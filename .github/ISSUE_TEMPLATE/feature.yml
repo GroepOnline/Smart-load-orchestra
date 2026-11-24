@@ -15,13 +15,12 @@ body:
       label: Problem Statement
       description: What problem does this solve, and for whom? Why can't existing entities/endpoints cover it?
       placeholder: "e.g. Burst submissions from `http-burst` sources need X because ..."
-      render: markdown
     validations:
       required: true
   - type: input
     id: spec-linear-ref
     attributes:
-      label: "SPEC v2.4 / Linear `P-1GR-36` Reference"
+      label: "SPEC v2.4 / Linear P-1GR-36 Reference"
       description: "Link the Linear issue (`1GR-XXXX`), the Notion spec section, or the milestone this belongs to. Work without a Linear anchor does not enter the queue."
       placeholder: "1GR-1234 · SPEC-BUILD-EXEC-01 §X.Y · milestone M1"
     validations:
@@ -36,7 +35,6 @@ body:
         - New/changed schema(s): ...
         - OpenAPI paths: ...
         - Lua: ... (or "none — stays in Go")
-      render: markdown
     validations:
       required: true
   - type: checkboxes
@@ -58,7 +56,6 @@ body:
         - [ ] `make verify` all 5 phases exit 0
         - [ ] New schema validates against JSON Schema Draft 2020-12
         - [ ] Lua script covered by integration test under `-tags=integration`
-      render: markdown
     validations:
       required: true
   - type: textarea
@@ -66,6 +63,5 @@ body:
     attributes:
       label: Alternatives Considered
       description: "Optional — other approaches evaluated and why they were rejected (e.g. new entity vs extending `PlatformPolicy`)."
-      render: markdown
     validations:
       required: false

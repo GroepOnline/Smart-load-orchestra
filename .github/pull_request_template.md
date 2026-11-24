@@ -43,10 +43,13 @@ v1 is **headless, 100% API-first** for **ephemeral workloads** only. Confirm non
 | `verify-cluster` | `go test -race -tags=integration ./tests/integration/...` | ⬜ pass ⬜ fail ⬜ n/a | |
 | `verify-security` | `govulncheck ./...` | ⬜ pass ⬜ fail ⬜ n/a | |
 
+> **Note on `n/a`:** Only for docs/governance-only PRs (or before `GNUmakefile` lands in M0), with a brief justification in the Evidence column. All code/schema/config PRs require exit code `0` across all 5 phases (`AGENTS.md` §5, `REVIEW.md` §2 Laag C).
+
 <!--
 Paste real command output or link the CI run for each phase. Per REVIEW.md §2 Laag C,
-a claimed pass without evidence is a [BLOCKER]. Run `go test -race` with CGO_ENABLED=1;
-release binaries build with CGO_ENABLED=0 (AGENTS.md §2).
+a claimed pass without evidence is a [BLOCKER]. `n/a` is only valid for docs/governance-only
+PRs (or before `GNUmakefile` lands in M0) and must carry a brief justification.
+Run `go test -race` with CGO_ENABLED=1; release binaries build with CGO_ENABLED=0 (AGENTS.md §2).
 -->
 
 ## Security & Review Notes

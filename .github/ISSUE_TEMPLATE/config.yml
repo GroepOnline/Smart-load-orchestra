@@ -5,7 +5,7 @@ contact_links:
     about: Canonical planning and issue tracker per AGENTS.md §1. File and track all work in Linear first; GitHub issues mirror via the event-driven sync.
   - name: AGENTS.md
     url: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/AGENTS.md
-    about: Single source of truth — scope (Laag 1), 20 schemas, stack pins, zero-hardcode classes A/B/C, invariants and the 5-phase `make verify` gate.
+    about: Single source of truth — scope (Laag 1), 20 schemas, stack pins, zero-hardcode classes A/B/C, invariants and the 5-phase make verify gate.
   - name: REVIEW.md
     url: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/REVIEW.md
     about: Independent review protocol — context order, three-layer checklist (scope/zero-hardcode, Go/distributed-systems, verification evidence), learned patterns and verdict format.
