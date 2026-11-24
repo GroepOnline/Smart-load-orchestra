@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -339,9 +341,9 @@ func TestExporterDropsOnFullQueue(t *testing.T) {
 }
 
 func TestExporterShutdownTimeout(t *testing.T) {
-	blocking := roundTripFunc(func(*http.Request) (*http.Response, error) {
-		<-make(chan struct{})
-		return nil, nil
+	blocking := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
 	})
 	exporter, err := NewExporter(ExporterConfig{
 		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1,
@@ -358,6 +360,238 @@ func TestExporterShutdownTimeout(t *testing.T) {
 	}
 	if err := exporter.Shutdown(context.Background()); err != nil {
 		t.Errorf("second Shutdown = %v; want nil", err)
+	}
+}
+
+func TestExporterConcurrentExportAndDropped(t *testing.T) {
+	release := make(chan struct{})
+	var delivered atomic.Int64
+	blocking := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		select {
+		case <-release:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+		delivered.Add(1)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+	})
+	exporter, err := NewExporter(ExporterConfig{
+		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const goroutines = 8
+	const perGoroutine = 40
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for range goroutines {
+		go func() {
+			defer wg.Done()
+			span := &Span{ctx: newSpanContext(SpanContext{}), name: "GET /race", start: time.Now(), end: time.Now()}
+			for range perGoroutine {
+				exporter.Export(span)
+				_ = exporter.Dropped()
+			}
+		}()
+	}
+	wg.Wait()
+	close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := exporter.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	total := int64(goroutines * perGoroutine)
+	if got := delivered.Load() + exporter.Dropped(); got != total {
+		t.Errorf("delivered (%d) + dropped (%d) = %d; want %d", delivered.Load(), exporter.Dropped(), got, total)
+	}
+	if exporter.Dropped() == 0 {
+		t.Error("expected concurrent full-queue drops")
+	}
+}
+
+func TestTraceMiddlewareRejectsDuplicateTraceparent(t *testing.T) {
+	valid1 := "00-" + testTraceID + "-" + testSpanID + "-01"
+	valid2 := "00-11111111111111111111111111111111-2222222222222222-01"
+
+	for _, tc := range []struct {
+		name  string
+		setup func(*http.Request)
+	}{
+		{
+			name: "multiple header values",
+			setup: func(r *http.Request) {
+				r.Header.Add("traceparent", valid1)
+				r.Header.Add("traceparent", valid2)
+			},
+		},
+		{
+			name: "comma separated",
+			setup: func(r *http.Request) {
+				r.Header.Set("traceparent", valid1+", "+valid2)
+			},
+		},
+		{
+			name: "future version with comma",
+			setup: func(r *http.Request) {
+				r.Header.Set("traceparent", "01-"+testTraceID+"-"+testSpanID+"-01-extra,"+valid2)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var inside SpanContext
+			handler := Trace(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				inside = SpanFromContext(r.Context()).Context()
+				w.WriteHeader(http.StatusOK)
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/dup", nil)
+			tc.setup(req)
+			req.Header.Set("tracestate", "vendor=xyz")
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			if inside.HasParent {
+				t.Errorf("duplicate traceparent must start a new root, got parent %+v", inside)
+			}
+			if inside.Tracestate != "" {
+				t.Errorf("tracestate must not propagate when traceparent is rejected, got %q", inside.Tracestate)
+			}
+		})
+	}
+}
+
+func TestTraceMiddlewareTracestateValidation(t *testing.T) {
+	tooMany := make([]string, maxTracestateMembers+1)
+	for i := range tooMany {
+		tooMany[i] = "k" + strconv.Itoa(i) + "=v"
+	}
+	tooLong := "vendor=" + strings.Repeat("a", maxTracestateBytes)
+
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   string
+	}{
+		{"valid single", []string{"vendor=xyz"}, "vendor=xyz"},
+		{"valid multiple combined", []string{"a=1", "b=2"}, "a=1,b=2"},
+		{"oversized dropped", []string{tooLong}, ""},
+		{"control char dropped", []string{"vendor=abc\r\ndef"}, ""},
+		{"non-ascii dropped", []string{"vendor=abc\xff"}, ""},
+		{"too many members dropped", []string{strings.Join(tooMany, ",")}, ""},
+		{"missing equals dropped", []string{"vendoronly"}, ""},
+		{"empty key dropped", []string{"=val"}, ""},
+		{"extra equals dropped", []string{"k=a=b"}, ""},
+		{"only commas dropped", []string{", ,"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var inside SpanContext
+			handler := Trace(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				inside = SpanFromContext(r.Context()).Context()
+				w.WriteHeader(http.StatusOK)
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/ts", nil)
+			req.Header.Set("traceparent", "00-"+testTraceID+"-"+testSpanID+"-01")
+			for _, v := range tc.values {
+				req.Header.Add("tracestate", v)
+			}
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			if !inside.HasParent || inside.TraceIDHex() != testTraceID {
+				t.Fatalf("valid traceparent must still propagate regardless of tracestate: %+v", inside)
+			}
+			if inside.Tracestate != tc.want {
+				t.Errorf("tracestate = %q; want %q", inside.Tracestate, tc.want)
+			}
+		})
+	}
+}
+
+func TestExporterExportTimeoutCancelsStalledCollector(t *testing.T) {
+	var call atomic.Int64
+	secondDelivered := make(chan struct{})
+	client := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		n := call.Add(1)
+		if n == 1 {
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		}
+		close(secondDelivered)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
+	})
+	exporter, err := NewExporter(ExporterConfig{
+		Endpoint:      "http://collector.invalid",
+		Client:        client,
+		Buffer:        4,
+		ExportTimeout: 40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exporter.Export(&Span{ctx: newSpanContext(SpanContext{}), name: "GET /stalled"})
+	exporter.Export(&Span{ctx: newSpanContext(SpanContext{}), name: "GET /recovered"})
+
+	select {
+	case <-secondDelivered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled first export was not canceled by ExportTimeout")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := exporter.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if call.Load() != 2 {
+		t.Errorf("calls = %d; want 2", call.Load())
+	}
+}
+
+type countingReader struct {
+	remaining int
+	read      int64
+	closed    bool
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if c.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), c.remaining)
+	for i := range n {
+		p[i] = 'x'
+	}
+	c.remaining -= n
+	c.read += int64(n)
+	return n, nil
+}
+
+func (c *countingReader) Close() error {
+	c.closed = true
+	return nil
+}
+
+func TestExporterCapsResponseBodyDrain(t *testing.T) {
+	body := &countingReader{remaining: maxExportResponseBytes * 4}
+	client := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: http.Header{}}, nil
+	})
+	exporter, err := NewExporter(ExporterConfig{
+		Endpoint: "http://collector.invalid",
+		Client:   client,
+		Buffer:   2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exporter.Export(&Span{ctx: newSpanContext(SpanContext{}), name: "GET /bigbody"})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := exporter.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !body.closed {
+		t.Error("response body was not closed")
+	}
+	if body.read > maxExportResponseBytes {
+		t.Errorf("drained %d bytes; want <= %d", body.read, maxExportResponseBytes)
 	}
 }
 

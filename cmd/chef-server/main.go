@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -69,6 +70,10 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	otlpTimeout, err := envMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
+	if err != nil {
+		return err
+	}
 
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -77,12 +82,13 @@ func run(ctx context.Context, args []string) error {
 	defer func() { _ = ln.Close() }()
 
 	return serve(ctx, ln, serverConfig{
-		planes:   planeList,
-		level:    logLevel,
-		buckets:  buckets,
-		timeouts: timeouts,
-		shutdown: shutdown,
-		otlp:     os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+		planes:      planeList,
+		level:       logLevel,
+		buckets:     buckets,
+		timeouts:    timeouts,
+		shutdown:    shutdown,
+		otlp:        os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+		otlpTimeout: otlpTimeout,
 	})
 }
 
@@ -94,12 +100,13 @@ type httpTimeouts struct {
 }
 
 type serverConfig struct {
-	planes   []string
-	level    slog.Level
-	buckets  []float64
-	timeouts httpTimeouts
-	shutdown time.Duration
-	otlp     string
+	planes      []string
+	level       slog.Level
+	buckets     []float64
+	timeouts    httpTimeouts
+	shutdown    time.Duration
+	otlp        string
+	otlpTimeout time.Duration
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
@@ -131,6 +138,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 			Client:         client,
 			ServiceName:    "chef-server",
 			ServiceVersion: version,
+			ExportTimeout:  cfg.otlpTimeout,
 		})
 		if err != nil {
 			return err
@@ -214,8 +222,8 @@ func envMillis(name string) (time.Duration, error) {
 	if raw == "" {
 		return 0, nil
 	}
-	ms, err := strconv.Atoi(raw)
-	if err != nil || ms < 0 {
+	ms, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || ms < 0 || ms > math.MaxInt64/int64(time.Millisecond) {
 		return 0, fmt.Errorf("invalid %s %q: expected non-negative milliseconds", name, raw)
 	}
 	return time.Duration(ms) * time.Millisecond, nil
@@ -251,8 +259,8 @@ func envBuckets(name string) ([]float64, error) {
 	for _, part := range strings.Split(raw, ",") {
 		part = strings.TrimSpace(part)
 		v, err := strconv.ParseFloat(part, 64)
-		if err != nil || v <= 0 {
-			return nil, fmt.Errorf("invalid %s entry %q: expected positive seconds", name, part)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return nil, fmt.Errorf("invalid %s entry %q: expected positive finite seconds", name, part)
 		}
 		out = append(out, v)
 	}

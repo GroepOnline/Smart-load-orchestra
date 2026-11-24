@@ -73,6 +73,7 @@ exported with OTLP status `ERROR`.
 | `CHEF_HTTP_READ_HEADER_TIMEOUT_MS`, `CHEF_HTTP_READ_TIMEOUT_MS`, `CHEF_HTTP_WRITE_TIMEOUT_MS`, `CHEF_HTTP_IDLE_TIMEOUT_MS` | env | server timeouts (ms); unset = no timeout, matching the no-hardcoded-Class-C doctrine |
 | `CHEF_HTTP_SHUTDOWN_TIMEOUT_MS` | env | graceful-drain cap (ms); unset = unbounded drain |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | env (Class B) | OTLP/HTTP base URL; unset = tracing stays in-process |
+| `CHEF_OTLP_EXPORT_TIMEOUT_MS` | env | per-request OTLP export timeout (ms); unset = no per-request cap |
 
 ## Triage
 

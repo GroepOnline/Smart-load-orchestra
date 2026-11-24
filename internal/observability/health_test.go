@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +91,28 @@ func TestReadyzFailing(t *testing.T) {
 	checks := body["checks"].(map[string]any)
 	if checks["valkey"] != "connection refused" || checks["planes"] != "ok" {
 		t.Errorf("checks = %v", checks)
+	}
+}
+
+func TestReadyzSanitizesDependencySecrets(t *testing.T) {
+	h := newTestHealth(t,
+		Check{Name: "valkey", Func: func(context.Context) error {
+			return errors.New("dial redis://default:topsecret@valkey.internal:6379 failed: Bearer eyJsecret.tok")
+		}},
+	)
+	rec := httptest.NewRecorder()
+	h.Ready(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	res := rec.Result()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d; want 503", res.StatusCode)
+	}
+	body := decode(t, res)
+	msg, _ := body["checks"].(map[string]any)["valkey"].(string)
+	if strings.Contains(msg, "topsecret") || strings.Contains(msg, "eyJsecret.tok") {
+		t.Errorf("/readyz leaked dependency secret: %q", msg)
+	}
+	if !strings.Contains(msg, redactedValue) {
+		t.Errorf("/readyz did not redact secret: %q", msg)
 	}
 }
 

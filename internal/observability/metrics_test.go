@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,12 +56,12 @@ func TestMetricsExpositionBasics(t *testing.T) {
 }
 
 func TestMetricsReadinessGauge(t *testing.T) {
-	failing := errors.New("valkey unreachable")
+	errValkeyUnreachable := errors.New("valkey unreachable")
 	m := NewMetrics(MetricsConfig{
 		Version: "dev",
 		Planes:  []string{"control"},
 		Readiness: func(context.Context) map[string]error {
-			return map[string]error{"valkey": failing, "planes": nil}
+			return map[string]error{"valkey": errValkeyUnreachable, "planes": nil}
 		},
 	})
 	out := scrape(t, m)
@@ -126,11 +127,95 @@ func TestQuoteEscapes(t *testing.T) {
 
 func TestPathLabelFallback(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/raw/path", nil)
-	if got := pathLabel(req); got != "/raw/path" {
-		t.Errorf("pathLabel = %q; want URL path", got)
+	if got := pathLabel(req); got != unmatchedPathLabel {
+		t.Errorf("pathLabel(unmatched) = %q; want %q", got, unmatchedPathLabel)
 	}
 	req.Pattern = "GET /raw/path"
 	if got := pathLabel(req); got != "/raw/path" {
-		t.Errorf("pathLabel = %q; want route part of pattern", got)
+		t.Errorf("pathLabel(GET pattern) = %q; want /raw/path", got)
+	}
+	headReq := httptest.NewRequest(http.MethodHead, "/raw/path", nil)
+	headReq.Pattern = "GET /raw/path"
+	if got := pathLabel(headReq); got != "/raw/path" {
+		t.Errorf("pathLabel(HEAD against GET pattern) = %q; want /raw/path", got)
+	}
+	plainReq := httptest.NewRequest(http.MethodGet, "/plain", nil)
+	plainReq.Pattern = "/plain"
+	if got := pathLabel(plainReq); got != "/plain" {
+		t.Errorf("pathLabel(methodless pattern) = %q; want /plain", got)
+	}
+}
+
+func TestMetricsCardinalityUnmatchedHeadAndUnknownMethod(t *testing.T) {
+	m := NewMetrics(MetricsConfig{Version: "dev"})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := m.Instrument(mux)
+
+	// Unmatched 404 paths collapse to _unmatched.
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/probe-1", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/probe-2", nil))
+	// Unmatched 405 method not allowed collapses to _unmatched.
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/healthz", nil))
+	// HEAD against "GET /healthz" strips "GET " prefix cleanly.
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodHead, "/healthz", nil))
+	// Arbitrary/unknown HTTP methods collapse to OTHER.
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("BREW", "/probe-3", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("WEIRD_METHOD", "/probe-4", nil))
+
+	out := scrape(t, m)
+	for _, forbidden := range []string{"/probe-1", "/probe-2", "/probe-3", "/probe-4", "GET /healthz", "BREW", "WEIRD_METHOD"} {
+		if strings.Contains(out, forbidden) {
+			t.Errorf("unbounded/raw label %q leaked into exposition:\n%s", forbidden, out)
+		}
+	}
+	for _, want := range []string{
+		`chef_orchestrator_http_requests_total{code="404",method="GET",path="_unmatched"} 2`,
+		`chef_orchestrator_http_requests_total{code="405",method="POST",path="_unmatched"} 1`,
+		`chef_orchestrator_http_requests_total{code="200",method="HEAD",path="/healthz"} 1`,
+		`chef_orchestrator_http_requests_total{code="404",method="OTHER",path="_unmatched"} 2`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("exposition missing %q\n%s", want, out)
+		}
+	}
+}
+
+func TestMetricsFiltersInvalidBucketsAndCopiesConfig(t *testing.T) {
+	// Mutating DefaultDurationBuckets() return slice must not corrupt defaults.
+	def := DefaultDurationBuckets()
+	def[0] = 999
+	if got := DefaultDurationBuckets()[0]; got == 999 {
+		t.Fatal("DefaultDurationBuckets() returned shared slice")
+	}
+
+	// Non-positive, NaN, and Inf bounds are dropped.
+	planes := []string{"control"}
+	m := NewMetrics(MetricsConfig{
+		Version:         "dev",
+		Planes:          planes,
+		DurationBuckets: []float64{math.NaN(), math.Inf(1), math.Inf(-1), 0, -0.5, 0.2},
+	})
+	planes[0] = "mutated"
+	m.ObserveRequest(http.MethodGet, "/x", http.StatusOK, 100*time.Millisecond)
+	out := scrape(t, m)
+	if strings.Contains(out, `le="NaN"`) || strings.Contains(out, `plane="mutated"`) {
+		t.Errorf("invalid bucket or mutated plane leaked:\n%s", out)
+	}
+	if !strings.Contains(out, `le="0.2"`) || !strings.Contains(out, `plane="control"`) {
+		t.Errorf("expected valid bucket and copied plane:\n%s", out)
+	}
+
+	// If every supplied bucket is invalid, NewMetrics falls back to defaults.
+	fallback := NewMetrics(MetricsConfig{
+		Version:         "dev",
+		DurationBuckets: []float64{math.NaN(), math.Inf(1), -1},
+	})
+	fallback.ObserveRequest(http.MethodGet, "/y", http.StatusOK, 4*time.Millisecond)
+	fbOut := scrape(t, fallback)
+	if !strings.Contains(fbOut, `le="0.005"`) {
+		t.Errorf("expected fallback default buckets when all supplied bounds are invalid:\n%s", fbOut)
 	}
 }

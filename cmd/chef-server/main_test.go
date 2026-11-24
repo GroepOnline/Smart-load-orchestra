@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,7 +136,7 @@ func TestServeLifecycle(t *testing.T) {
 		}
 	}
 
-	// Unknown paths still get traced and counted.
+	// Unknown paths still get traced and counted under the bounded _unmatched label.
 	res, err = http.Get(base + "/nope")
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +145,19 @@ func TestServeLifecycle(t *testing.T) {
 		t.Errorf("unknown path = %d; want 404", res.StatusCode)
 	}
 	_ = res.Body.Close()
+
+	res = waitForHTTP(t, base+"/metrics")
+	data, err = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `path="/nope"`) {
+		t.Errorf("unmatched path leaked into /metrics:\n%s", string(data))
+	}
+	if !strings.Contains(string(data), `chef_orchestrator_http_requests_total{code="404",method="GET",path="_unmatched"} 1`) {
+		t.Errorf("expected _unmatched counter in /metrics:\n%s", string(data))
+	}
 
 	cancel()
 	if err := <-done; err != nil {
@@ -205,21 +220,63 @@ func TestRunBadListenAddr(t *testing.T) {
 }
 
 func TestRunInvalidEnvSingle(t *testing.T) {
+	overflowMillis := strconv.FormatInt(math.MaxInt64/int64(time.Millisecond)+1, 10)
 	for _, tc := range []struct{ name, value string }{
 		{"CHEF_LOG_LEVEL", "bogus"},
 		{"CHEF_METRICS_DURATION_BUCKETS", "abc"},
+		{"CHEF_METRICS_DURATION_BUCKETS", "NaN"},
+		{"CHEF_METRICS_DURATION_BUCKETS", "+Inf"},
+		{"CHEF_METRICS_DURATION_BUCKETS", "-Inf"},
+		{"CHEF_METRICS_DURATION_BUCKETS", "0.1,NaN"},
 		{"CHEF_HTTP_IDLE_TIMEOUT_MS", "-1"},
+		{"CHEF_HTTP_IDLE_TIMEOUT_MS", overflowMillis},
 		{"CHEF_HTTP_READ_TIMEOUT_MS", "x"},
 		{"CHEF_HTTP_SHUTDOWN_TIMEOUT_MS", "nope"},
+		{"CHEF_OTLP_EXPORT_TIMEOUT_MS", "-5"},
+		{"CHEF_OTLP_EXPORT_TIMEOUT_MS", overflowMillis},
 		{"OTEL_EXPORTER_OTLP_ENDPOINT", "notaurl"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
 			t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
 			t.Setenv(tc.name, tc.value)
 			if err := run(context.Background(), nil); err == nil {
 				t.Errorf("run with %s=%q = nil; want error", tc.name, tc.value)
 			}
 		})
+	}
+}
+
+func TestEnvMillisBounds(t *testing.T) {
+	maxValid := math.MaxInt64 / int64(time.Millisecond)
+	t.Setenv("TEST_MILLIS_MAX", strconv.FormatInt(maxValid, 10))
+	d, err := envMillis("TEST_MILLIS_MAX")
+	if err != nil || d != time.Duration(maxValid)*time.Millisecond {
+		t.Fatalf("envMillis(maxValid) = %v, %v", d, err)
+	}
+	for _, bad := range []string{
+		"-1",
+		strconv.FormatInt(maxValid+1, 10),
+		strconv.FormatInt(math.MaxInt64, 10),
+		"99999999999999999999999",
+	} {
+		t.Setenv("TEST_MILLIS_BAD", bad)
+		if got, err := envMillis("TEST_MILLIS_BAD"); err == nil {
+			t.Errorf("envMillis(%q) = %v, nil; want error", bad, got)
+		}
+	}
+}
+
+func TestEnvBucketsRejectsNonFinite(t *testing.T) {
+	for _, bad := range []string{"NaN", "+Inf", "-Inf", "Inf", "0", "-1", "0.5,NaN", "0.5,+Inf"} {
+		t.Setenv("TEST_BUCKETS_BAD", bad)
+		if got, err := envBuckets("TEST_BUCKETS_BAD"); err == nil {
+			t.Errorf("envBuckets(%q) = %v, nil; want error", bad, got)
+		}
+	}
+	t.Setenv("TEST_BUCKETS_OK", "0.01, 0.5, 2")
+	got, err := envBuckets("TEST_BUCKETS_OK")
+	if err != nil || len(got) != 3 {
+		t.Fatalf("envBuckets(valid) = %v, %v", got, err)
 	}
 }
 

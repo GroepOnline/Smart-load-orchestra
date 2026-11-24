@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +31,12 @@ const (
 	// otlpStatusOK / otlpStatusError are OTLP status enum values.
 	otlpStatusOK    = 1
 	otlpStatusError = 2
+	// W3C Trace Context tracestate bounds (section 3.3.1).
+	maxTracestateBytes   = 512
+	maxTracestateMembers = 32
+	// Cap drained OTLP response bodies so a misbehaving collector cannot force
+	// unbounded reads on the export worker.
+	maxExportResponseBytes = 64 * 1024
 )
 
 // defaultExportBuffer bounds the queued span backlog when ExporterConfig does
@@ -104,6 +111,9 @@ func isLowerHex(s string) bool {
 // fields (future versions may append fields).
 func ParseTraceparent(header string) (SpanContext, bool) {
 	var out SpanContext
+	if strings.Contains(header, ",") {
+		return out, false
+	}
 	parts := strings.Split(header, "-")
 	if len(parts) < 4 {
 		return out, false
@@ -166,18 +176,69 @@ func newSpanContext(parent SpanContext) SpanContext {
 	return out
 }
 
-// Trace returns middleware implementing W3C Trace Context: it accepts an
-// incoming traceparent, derives a child server span (or starts a new root),
-// echoes the span context back in the traceparent response header, stores the
-// span in the request context, and exports a finished span via exporter when
-// non-nil.
+// sanitizeTracestate validates and bounds incoming W3C tracestate headers per
+// W3C Trace Context section 3.3.1 (max 512 bytes, max 32 list-members,
+// printable ASCII 0x20..0x7E, each non-empty member shaped as key=value).
+// Invalid values are dropped (returning "") without invalidating traceparent.
+func sanitizeTracestate(values []string) string {
+	var nonEmpty []string
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			nonEmpty = append(nonEmpty, v)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return ""
+	}
+	combined := strings.Join(nonEmpty, ",")
+	if len(combined) > maxTracestateBytes {
+		return ""
+	}
+	for i := range len(combined) {
+		b := combined[i]
+		if b < 0x20 || b > 0x7e {
+			return ""
+		}
+	}
+	members := 0
+	for _, rawMember := range strings.Split(combined, ",") {
+		member := strings.TrimSpace(rawMember)
+		if member == "" {
+			continue
+		}
+		members++
+		if members > maxTracestateMembers {
+			return ""
+		}
+		k, v, ok := strings.Cut(member, "=")
+		if !ok || k == "" || strings.Contains(v, "=") {
+			return ""
+		}
+	}
+	if members == 0 {
+		return ""
+	}
+	return combined
+}
+
+// Trace returns middleware implementing W3C Trace Context: it accepts a single
+// valid incoming traceparent (rejecting duplicate traceparent headers per W3C
+// Trace Context section 3.2.1), derives a child server span (or starts a new
+// root), echoes the span context back in the traceparent response header,
+// stores the span in the request context, and exports a finished span via
+// exporter when non-nil.
 func Trace(exporter *Exporter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			parent, ok := ParseTraceparent(r.Header.Get("traceparent"))
+			var parent SpanContext
+			var ok bool
+			if vals := r.Header.Values("traceparent"); len(vals) == 1 {
+				parent, ok = ParseTraceparent(vals[0])
+			}
 			spanCtx := newSpanContext(parent)
 			if ok {
-				spanCtx.Tracestate = r.Header.Get("tracestate")
+				spanCtx.Tracestate = sanitizeTracestate(r.Header.Values("tracestate"))
 			}
 			span := &Span{
 				ctx:   spanCtx,
@@ -205,13 +266,16 @@ type Doer interface {
 
 // ExporterConfig wires the optional OTLP/HTTP export. Endpoint comes from the
 // OTEL_EXPORTER_OTLP_ENDPOINT Class-B env var read in cmd/chef-server; the
-// payload is posted to <endpoint>/v1/traces.
+// payload is posted to <endpoint>/v1/traces. ExportTimeout (when positive)
+// bounds each outbound export request so a stalled collector cannot wedge the
+// drain worker.
 type ExporterConfig struct {
 	Endpoint       string
 	Client         Doer
 	ServiceName    string
 	ServiceVersion string
 	Buffer         int
+	ExportTimeout  time.Duration
 }
 
 // Exporter asynchronously pushes finished spans to an OTLP/HTTP endpoint. A
@@ -225,7 +289,7 @@ type Exporter struct {
 	worker   sync.WaitGroup
 	mu       sync.RWMutex
 	closed   bool
-	dropped  int64
+	dropped  atomic.Int64
 }
 
 type exportSpan struct {
@@ -294,22 +358,20 @@ func (e *Exporter) Export(span *Span) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if e.closed {
-		e.dropped++
+		e.dropped.Add(1)
 		return
 	}
 	select {
 	case e.queue <- record:
 	default:
-		e.dropped++
+		e.dropped.Add(1)
 	}
 }
 
 // Dropped reports how many spans were discarded because the queue was full or
 // the exporter had already shut down.
 func (e *Exporter) Dropped() int64 {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.dropped
+	return e.dropped.Load()
 }
 
 // Shutdown stops accepting spans, drains the queue, and waits for in-flight
@@ -351,7 +413,13 @@ func (e *Exporter) deliver(record exportSpan) {
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequestWithContext(e.ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
+	ctx := e.ctx
+	cancel := func() {}
+	if e.cfg.ExportTimeout > 0 {
+		ctx, cancel = context.WithTimeout(e.ctx, e.cfg.ExportTimeout)
+	}
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return
 	}
@@ -360,7 +428,7 @@ func (e *Exporter) deliver(record exportSpan) {
 	if err != nil {
 		return
 	}
-	_, _ = io.Copy(io.Discard, res.Body)
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxExportResponseBytes))
 	_ = res.Body.Close()
 }
 

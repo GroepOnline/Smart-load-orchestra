@@ -70,7 +70,7 @@ func (h *Health) Ready(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			code = http.StatusServiceUnavailable
 			status = "unavailable"
-			detail[name] = err.Error()
+			detail[name] = ScrubString(err.Error())
 		} else {
 			detail[name] = "ok"
 		}

@@ -3,6 +3,7 @@ package observability
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,10 +12,14 @@ import (
 	"time"
 )
 
-// DefaultDurationBuckets is the fallback set of histogram boundaries (in
-// seconds) for HTTP request duration. Deployments override it through
-// MetricsConfig.DurationBuckets.
-var DefaultDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+var defaultDurationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
+
+// DefaultDurationBuckets returns a fresh copy of the fallback histogram
+// boundaries (in seconds) for HTTP request duration. Deployments override them
+// through MetricsConfig.DurationBuckets.
+func DefaultDurationBuckets() []float64 {
+	return append([]float64(nil), defaultDurationBuckets...)
+}
 
 const (
 	metricBuildInfo     = "chef_orchestrator_build_info"
@@ -22,6 +27,8 @@ const (
 	metricReadiness     = "chef_orchestrator_readiness"
 	metricRequestsTotal = "chef_orchestrator_http_requests_total"
 	metricDuration      = "chef_orchestrator_http_request_duration_seconds"
+	unmatchedPathLabel  = "_unmatched"
+	otherMethodLabel    = "OTHER"
 )
 
 // MetricsConfig carries the Class-B/C inputs for the metrics registry.
@@ -57,17 +64,39 @@ type Metrics struct {
 }
 
 // NewMetrics validates bucket configuration and returns an empty registry.
+// Non-positive, NaN, and infinite bucket bounds are ignored; if no valid
+// bounds remain, DefaultDurationBuckets() is used.
 func NewMetrics(cfg MetricsConfig) *Metrics {
-	buckets := append([]float64(nil), cfg.DurationBuckets...)
+	buckets := make([]float64, 0, len(cfg.DurationBuckets))
+	for _, b := range cfg.DurationBuckets {
+		if math.IsNaN(b) || math.IsInf(b, 0) || b <= 0 {
+			continue
+		}
+		buckets = append(buckets, b)
+	}
 	if len(buckets) == 0 {
-		buckets = append([]float64(nil), DefaultDurationBuckets...)
+		buckets = DefaultDurationBuckets()
 	}
 	slices.Sort(buckets)
 	buckets = slices.Compact(buckets)
+	cfgCopy := cfg
+	cfgCopy.Planes = append([]string(nil), cfg.Planes...)
+	cfgCopy.DurationBuckets = nil
 	return &Metrics{
-		cfg:     cfg,
+		cfg:     cfgCopy,
 		buckets: buckets,
 		series:  make(map[seriesKey]*series),
+	}
+}
+
+func normalizeMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost,
+		http.MethodPut, http.MethodPatch, http.MethodDelete,
+		http.MethodOptions:
+		return method
+	default:
+		return otherMethodLabel
 	}
 }
 
@@ -75,7 +104,7 @@ func NewMetrics(cfg MetricsConfig) *Metrics {
 func (m *Metrics) ObserveRequest(method, path string, code int, d time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := seriesKey{method: method, path: path, code: strconv.Itoa(code)}
+	key := seriesKey{method: normalizeMethod(method), path: path, code: strconv.Itoa(code)}
 	entry, ok := m.series[key]
 	if !ok {
 		entry = &series{buckets: make([]uint64, len(m.buckets)+1)}
@@ -94,7 +123,8 @@ func (m *Metrics) ObserveRequest(method, path string, code int, d time.Duration)
 }
 
 // Instrument wraps a handler so every request updates the registry. The path
-// label uses the ServeMux pattern when available and the URL path otherwise.
+// label uses the ServeMux route pattern when matched and collapses unmatched
+// routes to "_unmatched" to keep cardinality bounded.
 func (m *Metrics) Instrument(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
@@ -105,12 +135,16 @@ func (m *Metrics) Instrument(next http.Handler) http.Handler {
 }
 
 func pathLabel(r *http.Request) string {
-	if r.Pattern != "" {
-		// ServeMux patterns may carry a "<method> " (and host) prefix; the
-		// method already has its own label, so keep only the route part.
-		return strings.TrimPrefix(r.Pattern, r.Method+" ")
+	if r.Pattern == "" {
+		return unmatchedPathLabel
 	}
-	return r.URL.Path
+	// ServeMux patterns may carry a "<METHOD> " prefix (e.g. "GET /healthz",
+	// which also serves HEAD); the method already has its own label, so keep
+	// only the route part.
+	if _, route, ok := strings.Cut(r.Pattern, " "); ok {
+		return route
+	}
+	return r.Pattern
 }
 
 // Handler returns an http.Handler that renders the current registry in the

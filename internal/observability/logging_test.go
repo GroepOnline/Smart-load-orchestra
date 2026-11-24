@@ -4,20 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestIsSensitiveKey(t *testing.T) {
 	for _, key := range []string{
-		"token", "TOKEN", "access_token", "bearerToken", "secret",
-		"client_secret", "password", "PASSWORD", "authorization",
-		"Authorization", "api_key", "apiKey", "api-key", "X.API.Key",
-		"dsn", "sentry_dsn", "private_key", "privateKey", "jwt",
-		"jwt_token", "x-jwt", "cookie", "Cookie", "set-cookie",
+		"token", "TOKEN", "access_token", "bearerToken", "bearer", "Bearer",
+		"secret", "client_secret", "password", "PASSWORD", "passphrase",
+		"credential", "authorization", "Authorization", "api_key", "apiKey",
+		"api-key", "X.API.Key", "dsn", "sentry_dsn", "private_key", "privateKey",
+		"jwt", "jwt_token", "x-jwt", "cookie", "Cookie", "set-cookie",
 	} {
 		if !IsSensitiveKey(key) {
 			t.Errorf("IsSensitiveKey(%q) = false; want true", key)
@@ -91,16 +93,114 @@ func TestScrubAttrNestedGroups(t *testing.T) {
 }
 
 func TestScrubAttrSensitiveGroupMembers(t *testing.T) {
-	// slog never invokes ReplaceAttr on group attrs themselves, so a
-	// secret-shaped group name stays as a label — every member inside is
-	// still scrubbed recursively.
-	entry := captureLog(t, slog.Group("secret", slog.String("nested_token", "v")))
+	// Any attribute inside a sensitive slog.Group or logger.WithGroup must be
+	// redacted even when the leaf attribute's own key is non-sensitive.
+	entry := captureLog(t, slog.Group("secret",
+		slog.String("value", "raw-secret"),
+		slog.Group("inner", slog.String("raw", "nested-secret")),
+	))
 	group, ok := entry["secret"].(map[string]any)
 	if !ok {
 		t.Fatalf("group missing: %v", entry)
 	}
-	if group["nested_token"] != redactedValue {
-		t.Errorf("group member = %v; want redacted", group["nested_token"])
+	if group["value"] != redactedValue {
+		t.Errorf("secret.value = %v; want redacted", group["value"])
+	}
+	inner, ok := group["inner"].(map[string]any)
+	if !ok || inner["raw"] != redactedValue {
+		t.Errorf("secret.inner.raw = %v; want redacted", group["inner"])
+	}
+
+	var buf bytes.Buffer
+	logger := NewLogger(slog.LevelInfo, &buf)
+	logger.WithGroup("authorization").Info("auth-check", slog.String("header", "Bearer eyJraw"))
+	var withGroupEntry map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &withGroupEntry); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	authGroup, ok := withGroupEntry["authorization"].(map[string]any)
+	if !ok || authGroup["header"] != redactedValue {
+		t.Errorf("WithGroup(authorization).header = %v; want redacted", withGroupEntry)
+	}
+}
+
+type secretStringer struct{ text string }
+
+func (s secretStringer) String() string { return s.text }
+
+func TestScrubAttrContainersBearerAndImmutability(t *testing.T) {
+	headers := http.Header{
+		"Authorization": []string{"Bearer eyJheader.secret"},
+		"Cookie":        []string{"sid=topsecret"},
+		"X-Api-Key":     []string{"sk_live_999"},
+		"X-Custom":      []string{"Bearer eyJinline.token", "plain"},
+	}
+	strSlice := []string{"Bearer eyJslice.tok", "safe"}
+	strMap := map[string]string{"bearer": "tok", "note": "Bearer eyJmap.tok"}
+	typedSlice := []map[string]any{{"secret": "s1", "ok": "v1"}}
+	nestedMap := map[string]any{
+		"valuer": logValuer{},
+		"err":    errors.New("dial redis://default:s3cr3t@valkey:6379 failed"),
+		"str":    secretStringer{text: "Bearer eyJstringer.tok"},
+		"safe":   secretStringer{text: "plain-text"},
+	}
+
+	entry := captureLog(t,
+		slog.Any("headers", headers),
+		slog.Any("list", strSlice),
+		slog.Any("smap", strMap),
+		slog.Any("typed", typedSlice),
+		slog.Any("nested", nestedMap),
+		slog.Any("nested_hdr_map", map[string]http.Header{"upstream": {"Authorization": {"Bearer eyJnested.hdr"}}}),
+		slog.String("bearer", "eyJkeymatch.tok"),
+		slog.String("detail", "upstream Bearer eyJvalue.tok rejected"),
+		slog.Any("err_top", errors.New("rejected Bearer eyJerr.tok")),
+		slog.Any("raw_bytes", []byte("Bearer eyJbytes.tok")),
+	)
+
+	// Verify serialized output never contains raw secrets.
+	encoded, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"eyJheader.secret", "sid=topsecret", "sk_live_999", "eyJinline.token",
+		"eyJslice.tok", "eyJmap.tok", "s1", "s3cr3t", "eyJstringer.tok",
+		"eyJnested.hdr", "eyJkeymatch.tok", "eyJvalue.tok", "eyJerr.tok", "eyJbytes.tok",
+	} {
+		if strings.Contains(string(encoded), secret) {
+			t.Errorf("secret %q leaked into scrubbed log:\n%s", secret, string(encoded))
+		}
+	}
+
+	// Verify caller containers were NOT mutated.
+	if headers.Get("Authorization") != "Bearer eyJheader.secret" {
+		t.Errorf("caller http.Header mutated: %v", headers)
+	}
+	if headers["X-Custom"][0] != "Bearer eyJinline.token" {
+		t.Errorf("caller http.Header value slice mutated: %v", headers["X-Custom"])
+	}
+	if strSlice[0] != "Bearer eyJslice.tok" {
+		t.Errorf("caller []string mutated: %v", strSlice)
+	}
+	if strMap["bearer"] != "tok" || strMap["note"] != "Bearer eyJmap.tok" {
+		t.Errorf("caller map[string]string mutated: %v", strMap)
+	}
+	if typedSlice[0]["secret"] != "s1" {
+		t.Errorf("caller []map[string]any mutated: %v", typedSlice)
+	}
+
+	// Verify key-level and value-level redaction as well as preserved safe fields.
+	if got := entry["bearer"]; got != redactedValue {
+		t.Errorf("bearer = %v; want %q", got, redactedValue)
+	}
+	if got := entry["detail"]; got != "upstream Bearer [REDACTED] rejected" {
+		t.Errorf("detail = %v", got)
+	}
+	hdrOut := entry["headers"].(map[string]any)
+	customOut := hdrOut["X-Custom"].([]any)
+	if customOut[0] != "Bearer [REDACTED]" || customOut[1] != "plain" {
+		t.Errorf("headers.X-Custom = %v", customOut)
 	}
 }
 
