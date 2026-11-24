@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   sync:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
@@ -50,10 +51,13 @@ jobs:
           ids = sorted(set(re.findall(r"\b1GR-\d+\b", haystack, flags=re.IGNORECASE)))
           ids = [i.upper() for i in ids]
 
+          def sanitize_output(value):
+              return str(value).replace("\r", "").replace("\n", "")
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"summary={summary}\n")
-              out.write(f"url={url}\n")
-              out.write(f"issue_ids={','.join(ids)}\n")
+              out.write(f"summary={sanitize_output(summary)}\n")
+              out.write(f"url={sanitize_output(url)}\n")
+              out.write(f"issue_ids={sanitize_output(','.join(ids))}\n")
 
       - name: Sync status comment to Linear (1GR-xxxx)
         if: steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
