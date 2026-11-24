@@ -1,0 +1,24 @@
+.github/workflows/pr-review-agent.yml
+  s_ec762ae4eace8d::t_36e13251a534f0 1-39
+.github/scripts/pr_review_agent.py
+  s_ec762ae4eace8d::t_64b2dffa70ed94 1-197
+.github/workflows/sync-linear-notion.yml
+  s_ec762ae4eace8d::t_b0411c487aba70 17-18,81-84
+  s_ec762ae4eace8d::t_82f549dc59a4f8 110-141,165,167-168,170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a26dc64f4ccf704bd7b10125403efd52cc5ff9b1",
+  "prompts": {},
+  "sessions": {
+    "s_ec762ae4eace8d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a20b16-f355-7500-aa09-804e0389d476",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
