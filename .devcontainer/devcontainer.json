@@ -1,9 +1,13 @@
 {
   "name": "smart-load-orchestra",
-  "image": "mcr.microsoft.com/devcontainers/go:1",
+  "image": "mcr.microsoft.com/devcontainers/go:1.27-trixie",
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {},
-    "ghcr.io/devcontainers-contrib/features/gitleaks:2": {}
+    "ghcr.io/devcontainers-extra/features/gh-release:1": {
+      "repo": "gitleaks/gitleaks",
+      "binaryNames": "gitleaks",
+      "version": "8.30.1"
+    }
   },
   "customizations": {
     "vscode": {
@@ -30,6 +34,6 @@
       "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "go mod download && go version && gitleaks version && make --version | head -n 1 && docker compose version",
+  "postCreateCommand": "if [ -f go.mod ]; then go mod download; fi && go version && gitleaks version && make --version | head -n 1 && docker compose version",
   "remoteUser": "vscode"
 }

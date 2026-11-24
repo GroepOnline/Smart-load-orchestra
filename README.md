@@ -22,8 +22,9 @@ roots in `.env.example` are process-start configuration (Class B).
 ## Prerequisites
 
 - Go 1.27.x (`go.mod` pins `go 1.27.4`)
-- GCC / CGO toolchain — `go test -race`, golangci-lint and revive all run with
-  `CGO_ENABLED=1`; only release builds use `CGO_ENABLED=0`
+- GCC / CGO toolchain — `go test -race` and `golangci-lint` run with
+  `CGO_ENABLED=1` (and `go tool revive` inherits default CGO); only release
+  builds use `CGO_ENABLED=0`
 - GNU Make and curl (the Makefile downloads a checksum-verified golangci-lint
   into `.bin/`)
 - Docker or Podman with Compose v2 — needed for the local Valkey service and for
@@ -100,7 +101,8 @@ API surface under contract (JWT-protected; see `api/openapi/`):
 
 ## Configuration
 
-`.env.example` lists every Class B trust root read at process start:
+`.env.example` lists every Class B trust root (read at process start once
+runtime config loading lands in M1):
 `CHEF_BOOTSTRAP_OIDC_ISSUER`, `CHEF_BOOTSTRAP_OIDC_JWKS_URL`,
 `CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR`,
 `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD` and
