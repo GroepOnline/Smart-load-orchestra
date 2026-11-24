@@ -1,0 +1,274 @@
+package github
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+)
+
+// Safety bounds for response handling; response bodies are small JSON
+// documents and error snippets only need enough bytes to diagnose.
+var (
+	maxResponseBodyBytes = int64(4 << 20)
+	maxErrorBodyBytes    = 4 << 10
+)
+
+var errChecksBaseRequired = errors.New("checks client base URL is required")
+
+// doer is the outbound HTTP port satisfied by *http.Client; it exists so
+// tests can substitute a stub without touching the User-Agent transport.
+type doer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
+// APIError reports a non-2xx response from the GitHub Checks API.
+type APIError struct {
+	Method     string
+	Path       string
+	StatusCode int
+	Body       string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("github checks API %s %s: status %d: %s", e.Method, e.Path, e.StatusCode, e.Body)
+}
+
+// ChecksClient is a minimal GitHub Checks API client. It is safe for
+// concurrent use; the token is sent as a bearer credential and never
+// logged. baseURL selects the REST endpoint (DefaultAPIBaseURL for
+// github.com, an enterprise host, or a test server).
+type ChecksClient struct {
+	client doer
+	base   string
+	token  string
+}
+
+// NewChecksClient builds a client whose outbound requests carry
+// User-Agent "chefgroep-exec-bridge/<version>" via internal/httpclient.
+func NewChecksClient(baseURL, token, version string) (*ChecksClient, error) {
+	hc, err := httpclient.New("bridge", version)
+	if err != nil {
+		return nil, err
+	}
+	base := strings.TrimSuffix(baseURL, "/")
+	if base == "" {
+		return nil, errChecksBaseRequired
+	}
+	return &ChecksClient{client: hc, base: base, token: token}, nil
+}
+
+// CheckRunAnnotation is one Checks API annotation. Columns only apply
+// when start and end lines are equal.
+type CheckRunAnnotation struct {
+	Path            string `json:"path"`
+	StartLine       int    `json:"start_line"`
+	EndLine         int    `json:"end_line"`
+	StartColumn     *int   `json:"start_column,omitempty"`
+	EndColumn       *int   `json:"end_column,omitempty"`
+	AnnotationLevel string `json:"annotation_level"`
+	Message         string `json:"message"`
+	Title           string `json:"title,omitempty"`
+	RawDetails      string `json:"raw_details,omitempty"`
+}
+
+// CheckRunOutput is the output object of a check run. Title and summary
+// are required whenever output is sent; text is truncated to
+// MaxCheckRunTextBytes and annotations are split into batches of at most
+// MaxAnnotationsPerRequest.
+type CheckRunOutput struct {
+	Title       string               `json:"title"`
+	Summary     string               `json:"summary"`
+	Text        string               `json:"text,omitempty"`
+	Annotations []CheckRunAnnotation `json:"annotations,omitempty"`
+}
+
+// CreateCheckRunInput is the create-a-check-run request body subset.
+type CreateCheckRunInput struct {
+	Name       string          `json:"name"`
+	HeadSHA    string          `json:"head_sha"`
+	DetailsURL string          `json:"details_url,omitempty"`
+	ExternalID string          `json:"external_id,omitempty"`
+	Status     string          `json:"status,omitempty"`
+	Conclusion string          `json:"conclusion,omitempty"`
+	Output     *CheckRunOutput `json:"output,omitempty"`
+}
+
+// UpdateCheckRunInput is the update-a-check-run request body subset.
+type UpdateCheckRunInput struct {
+	Name        string          `json:"name,omitempty"`
+	DetailsURL  string          `json:"details_url,omitempty"`
+	ExternalID  string          `json:"external_id,omitempty"`
+	Status      string          `json:"status,omitempty"`
+	Conclusion  string          `json:"conclusion,omitempty"`
+	CompletedAt *time.Time      `json:"completed_at,omitempty"`
+	Output      *CheckRunOutput `json:"output,omitempty"`
+}
+
+func (c *ChecksClient) repoPath(owner, repo string) string {
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+}
+
+// CreateCheckRun creates a check run and returns its ID. When Output
+// carries more than MaxAnnotationsPerRequest annotations, the first batch
+// rides the create request and the remainder are appended through update
+// calls.
+func (c *ChecksClient) CreateCheckRun(ctx context.Context, owner, repo string, in CreateCheckRunInput) (int64, error) {
+	apiPath := c.repoPath(owner, repo) + "/check-runs"
+	var rest []CheckRunAnnotation
+	if in.Output != nil {
+		first, remaining, err := prepareOutput(in.Output)
+		if err != nil {
+			return 0, err
+		}
+		in.Output = first
+		rest = remaining
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	if err := c.do(ctx, http.MethodPost, apiPath, in, &out); err != nil {
+		return 0, err
+	}
+	if len(rest) > 0 {
+		checkPath := fmt.Sprintf("%s/check-runs/%d", c.repoPath(owner, repo), out.ID)
+		for len(rest) > 0 {
+			batch, remaining := nextAnnotationBatch(rest)
+			rest = remaining
+			if err := c.patchAnnotations(ctx, checkPath, in.Output, batch); err != nil {
+				return out.ID, err
+			}
+		}
+	}
+	return out.ID, nil
+}
+
+// UpdateCheckRun updates a check run. When Output carries more than
+// MaxAnnotationsPerRequest annotations, the first request carries the
+// truncated text plus the first batch and each subsequent PATCH appends
+// the next annotation batch (the API appends annotations per request).
+func (c *ChecksClient) UpdateCheckRun(ctx context.Context, owner, repo string, checkRunID int64, in UpdateCheckRunInput) error {
+	apiPath := fmt.Sprintf("%s/check-runs/%d", c.repoPath(owner, repo), checkRunID)
+	if in.Output == nil {
+		return c.do(ctx, http.MethodPatch, apiPath, in, nil)
+	}
+	first, rest, err := prepareOutput(in.Output)
+	if err != nil {
+		return err
+	}
+	in.Output = first
+	if err := c.do(ctx, http.MethodPatch, apiPath, in, nil); err != nil {
+		return err
+	}
+	for len(rest) > 0 {
+		batch, remaining := nextAnnotationBatch(rest)
+		rest = remaining
+		if err := c.patchAnnotations(ctx, apiPath, first, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// patchAnnotations sends one update carrying only an annotation batch;
+// title and summary are repeated because the API requires them whenever
+// output is present, and omitted fields stay unchanged.
+func (c *ChecksClient) patchAnnotations(ctx context.Context, apiPath string, base *CheckRunOutput, annotations []CheckRunAnnotation) error {
+	payload := UpdateCheckRunInput{
+		Output: &CheckRunOutput{
+			Title:       base.Title,
+			Summary:     base.Summary,
+			Annotations: annotations,
+		},
+	}
+	return c.do(ctx, http.MethodPatch, apiPath, payload, nil)
+}
+
+// prepareOutput validates output, truncates text to MaxCheckRunTextBytes
+// on a rune boundary and splits annotations into the first batch plus the
+// remainder for subsequent requests.
+func prepareOutput(out *CheckRunOutput) (*CheckRunOutput, []CheckRunAnnotation, error) {
+	if out.Title == "" || out.Summary == "" {
+		return nil, nil, errors.New("check run output requires non-empty title and summary")
+	}
+	cp := *out
+	cp.Text = truncateRunes(cp.Text, MaxCheckRunTextBytes)
+	var rest []CheckRunAnnotation
+	if len(cp.Annotations) > MaxAnnotationsPerRequest {
+		rest = cp.Annotations[MaxAnnotationsPerRequest:]
+		cp.Annotations = cp.Annotations[:MaxAnnotationsPerRequest]
+	}
+	return &cp, rest, nil
+}
+
+func nextAnnotationBatch(annotations []CheckRunAnnotation) ([]CheckRunAnnotation, []CheckRunAnnotation) {
+	n := min(len(annotations), MaxAnnotationsPerRequest)
+	return annotations[:n], annotations[n:]
+}
+
+// truncateRunes bounds s to maxBytes without splitting a UTF-8 rune.
+func truncateRunes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
+}
+
+func (c *ChecksClient) do(ctx context.Context, method, apiPath string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("marshal %s %s body: %w", method, apiPath, err)
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+apiPath, body)
+	if err != nil {
+		return fmt.Errorf("build %s %s request: %w", method, apiPath, err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", GitHubAPIVersion)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", method, apiPath, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return fmt.Errorf("read %s %s response: %w", method, apiPath, err)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		snippet := raw
+		if len(snippet) > maxErrorBodyBytes {
+			snippet = snippet[:maxErrorBodyBytes]
+		}
+		return &APIError{Method: method, Path: apiPath, StatusCode: resp.StatusCode, Body: string(snippet)}
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode %s %s response: %w", method, apiPath, err)
+	}
+	return nil
+}
