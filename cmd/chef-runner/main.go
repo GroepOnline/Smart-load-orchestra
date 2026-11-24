@@ -147,17 +147,19 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes int64) (runtime.RuntimePolicy, string, error) {
 
-	flagsSet := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { flagsSet[f.Name] = true })
+	var flagGiven bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "heartbeat-interval-ms", "accept-ttl-ms", "running-lease-ttl-ms",
+			"reaper-interval-ms", "failover-budget-ms", "self-fence-margin-ms", "offline-log-buffer-bytes":
+			flagGiven = true
+		}
+	})
 
 	var policy runtime.RuntimePolicy
 	var source string
 
 	jsonGiven := timersJSON != "" || timersFile != ""
-	flagGiven := flagsSet["heartbeat-interval-ms"] || flagsSet["accept-ttl-ms"] ||
-		flagsSet["running-lease-ttl-ms"] || flagsSet["reaper-interval-ms"] ||
-		flagsSet["failover-budget-ms"] || flagsSet["self-fence-margin-ms"] ||
-		flagsSet["offline-log-buffer-bytes"]
 
 	switch {
 	case jsonGiven && flagGiven:
