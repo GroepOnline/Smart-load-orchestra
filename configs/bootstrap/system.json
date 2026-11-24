@@ -1,0 +1,28 @@
+{
+  "id": "sys_01KE5Q8600V6EZPEFVZ0YEB8F0",
+  "schema_version": "1.0",
+  "revision": 1,
+  "created_at": "2026-01-05T00:00:00Z",
+  "updated_at": "2026-01-05T00:00:00Z",
+  "adapter_type_id": "adt_01KE5Q8600F2VGRDS19RWCC8Z5",
+  "pool_id": "polp_01KE5Q86002G7PT7N53C4F5A0S",
+  "tier": 1,
+  "resources": {
+    "cpu_millis": 2000,
+    "memory_bytes": 4294967296,
+    "disk_bytes": 8589934592
+  },
+  "supported_isolation": [
+    "oci_arc_partial_pod"
+  ],
+  "handoff_modes": [
+    "jit_ephemeral"
+  ],
+  "capabilities": [],
+  "labels": [
+    "example-oci-b"
+  ],
+  "trust_policy": "UNTRUSTED_GENERIC",
+  "max_concurrency": 1,
+  "status": "pending"
+}

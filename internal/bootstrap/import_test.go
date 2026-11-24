@@ -1,0 +1,473 @@
+package bootstrap_test
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// importTime mirrors the canonical inventory's latest_partial_refresh_at so
+// the committed fixtures are reproducible without wall-clock time.
+var importTime = time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func importCanonical(t *testing.T) bootstrap.Result {
+	t.Helper()
+	result, err := bootstrap.Import(
+		readFixture(t, "workflow-routing.json"),
+		readFixture(t, "dynamic-ci-capacity-policy.json"),
+		readFixture(t, "bootstrap-mapping.json"),
+		importTime,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestImportCanonicalSources(t *testing.T) {
+	result := importCanonical(t)
+	if len(result.Pools) != 7 {
+		t.Errorf("pools = %d, want 7", len(result.Pools))
+	}
+	if len(result.Systems) != 4 {
+		t.Errorf("systems = %d, want 4", len(result.Systems))
+	}
+	if len(result.Rules) != 7 {
+		t.Errorf("rules = %d, want 7", len(result.Rules))
+	}
+	for _, pool := range result.Pools {
+		if err := pool.Validate(); err != nil {
+			t.Errorf("pool %s: %v", pool.ID, err)
+		}
+	}
+	for _, system := range result.Systems {
+		if err := system.Validate(); err != nil {
+			t.Errorf("system %s: %v", system.ID, err)
+		}
+	}
+	for i := range result.Rules {
+		if err := result.Rules[i].Validate(); err != nil {
+			t.Errorf("rule %s: %v", result.Rules[i].ID, err)
+		}
+	}
+}
+
+func TestImportIsDeterministic(t *testing.T) {
+	first, err := importCanonical(t).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := importCanonical(t).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(first) != string(second) {
+		t.Fatal("repeated imports produced different bytes")
+	}
+	if !strings.Contains(string(first), `"pools"`) {
+		t.Fatal("marshal output is missing pools")
+	}
+}
+
+func TestImportLosslessMapping(t *testing.T) {
+	result := importCanonical(t)
+	routing, err := bootstrap.ParseWorkflowRouting(readFixture(t, "workflow-routing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := bootstrap.ParseCapacityPolicy(readFixture(t, "dynamic-ci-capacity-policy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Every source route is fully captured in its rule: id, status, trust
+	// class, group, repositories and labels, plus every unconsumed field.
+	for _, route := range routing.Routes {
+		rule := findRule(t, result, route.ID)
+		if got := rule.Then["route_status"]; got != route.Status {
+			t.Errorf("route %s: route_status %v, want %s", route.ID, got, route.Status)
+		}
+		if got := rule.When["trust_class"]; got != route.TrustClass {
+			t.Errorf("route %s: trust_class %v, want %s", route.ID, got, route.TrustClass)
+		}
+		if got := rule.When["runner_group"]; got != route.RunnerGroup {
+			t.Errorf("route %s: runner_group %v, want %s", route.ID, got, route.RunnerGroup)
+		}
+		repos := toStrings(t, rule.When["repositories"])
+		if len(repos) != len(route.Repositories) {
+			t.Errorf("route %s: captured %d repositories, want %d", route.ID, len(repos), len(route.Repositories))
+		}
+		labels := toStrings(t, rule.When["labels"])
+		if len(labels) != len(route.Labels) {
+			t.Errorf("route %s: captured %d labels, want %d", route.ID, len(labels), len(route.Labels))
+		}
+		for _, label := range route.Labels {
+			if !contains(labels, label) {
+				t.Errorf("route %s: label %q not captured", route.ID, label)
+			}
+		}
+		if route.PlaneID != nil {
+			got, ok := rule.Then["plane_id"].(*string)
+			if !ok || got == nil || *got != *route.PlaneID {
+				t.Errorf("route %s: plane_id %v, want %s", route.ID, rule.Then["plane_id"], *route.PlaneID)
+			}
+		}
+		for key := range route.Extra {
+			extras, ok := rule.When["route_extras"].(map[string]any)
+			if !ok {
+				t.Fatalf("route %s: route_extras is not an object", route.ID)
+			}
+			if _, ok := extras[key]; !ok {
+				t.Errorf("route %s: unconsumed source field %q not captured", route.ID, key)
+			}
+		}
+	}
+
+	// Every route definition kind becomes a pool name.
+	poolNames := map[string]bool{}
+	for _, pool := range result.Pools {
+		poolNames[pool.Name] = true
+	}
+	for _, def := range policy.RouteDefinitions {
+		if !poolNames[def.Kind] {
+			t.Errorf("route definition kind %q has no pool", def.Kind)
+		}
+	}
+
+	// Every capacity profile becomes a system with faithful resources; a
+	// system is matched to its profile by its resource signature.
+	for name, profile := range policy.Profiles {
+		var found *domain.System
+		for i := range result.Systems {
+			system := &result.Systems[i]
+			if system.Resources.CPUMillis != profile.CPUMillis ||
+				system.Resources.MemoryBytes != profile.MemoryMib<<20 ||
+				system.MaxConcurrency != profile.Slots ||
+				len(system.Capabilities) != len(profile.RequiredCapabilities) {
+				continue
+			}
+			found = system
+			break
+		}
+		if found == nil {
+			t.Errorf("profile %q has no system", name)
+			continue
+		}
+		if len(found.Capabilities) != len(profile.RequiredCapabilities) {
+			t.Errorf("profile %s: capabilities %d, want %d", name, len(found.Capabilities), len(profile.RequiredCapabilities))
+		}
+		for _, capability := range profile.RequiredCapabilities {
+			if !contains(found.Capabilities, capability) {
+				t.Errorf("profile %s: capability %q not captured", name, capability)
+			}
+		}
+		if profile.EphemeralDiskMib != nil {
+			if found.Resources.DiskBytes == nil || *found.Resources.DiskBytes != *profile.EphemeralDiskMib<<20 {
+				t.Errorf("profile %s: disk bytes not captured", name)
+			}
+		}
+	}
+}
+
+func findRule(t *testing.T, result bootstrap.Result, routeID string) domain.Rule {
+	t.Helper()
+	for i := range result.Rules {
+		if result.Rules[i].When["route_id"] == routeID {
+			return result.Rules[i]
+		}
+	}
+	t.Fatalf("no rule carries route %q", routeID)
+	return domain.Rule{}
+}
+
+func toStrings(t *testing.T, value any) []string {
+	t.Helper()
+	switch items := value.(type) {
+	case []string:
+		return items
+	case []any:
+		out := make([]string, 0, len(items))
+		for _, item := range items {
+			out = append(out, item.(string))
+		}
+		return out
+	default:
+		t.Fatalf("value %v is not a string list", value)
+		return nil
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDispatchModes(t *testing.T) {
+	result := importCanonical(t)
+	routing, err := bootstrap.ParseWorkflowRouting(readFixture(t, "workflow-routing.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]bool{}
+	for _, route := range routing.Routes {
+		rule := findRule(t, result, route.ID)
+		mode, ok := rule.Then["dispatch_mode"].(string)
+		if !ok {
+			t.Fatalf("route %s: dispatch_mode is not a string", route.ID)
+		}
+		modes[mode] = true
+	}
+	for _, want := range []string{"shadow", "canary", "live"} {
+		if !modes[want] {
+			t.Errorf("dispatch mode %q not exercised by the canonical inventory", want)
+		}
+	}
+}
+
+func TestImportAltVariant(t *testing.T) {
+	// The alt inventory carries the blocked publisher route; the importer
+	// must accept both source variants.
+	_, err := bootstrap.Import(
+		readFixture(t, "workflow-routing-alt.json"),
+		readFixture(t, "dynamic-ci-capacity-policy.json"),
+		readFixture(t, "bootstrap-mapping.json"),
+		importTime,
+	)
+	if err != nil {
+		t.Fatalf("alt routing variant: %v", err)
+	}
+}
+
+func TestImportRejectsInvalidInput(t *testing.T) {
+	routing := readFixture(t, "workflow-routing.json")
+	policy := readFixture(t, "dynamic-ci-capacity-policy.json")
+	mapping := readFixture(t, "bootstrap-mapping.json")
+
+	tests := []struct {
+		name    string
+		routing []byte
+		policy  []byte
+		mapping []byte
+		at      time.Time
+		wantIn  string
+		wantF   string
+	}{
+		{
+			name:    "malformed routing json",
+			routing: []byte("{"),
+			policy:  policy,
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "workflow-routing.json",
+			wantF:   "",
+		},
+		{
+			name:    "duplicate route id",
+			routing: []byte(strings.Replace(string(routing), `"id": "route-deploy-reserved"`, `"id": "route-live-primary"`, 1)),
+			policy:  policy,
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "workflow-routing.json",
+			wantF:   "id",
+		},
+		{
+			name:    "unmapped route status",
+			routing: []byte(strings.Replace(string(routing), `"status": "admitted_unproven"`, `"status": "mystery_status"`, 1)),
+			policy:  policy,
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "status_dispatch",
+			wantF:   "",
+		},
+		{
+			name:    "route without resolvable pool",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"route-publish-pending": "external"`, `"route-publish-pending-x": "external"`, 1)),
+			at:      importTime,
+			wantIn:  "matches no route definition",
+			wantF:   "",
+		},
+		{
+			name:    "route without profile assignment",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"route-deploy-reserved": "light"`, `"route-deploy-reserved-x": "light"`, 1)),
+			at:      importTime,
+			wantIn:  "route_profiles",
+			wantF:   "",
+		},
+		{
+			name:    "missing pool tiers",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"external": [{"tier": 1, "placement": "spread"}],`, `"external-x": [{"tier": 1, "placement": "spread"}],`, 1)),
+			at:      importTime,
+			wantIn:  "pool_tiers",
+			wantF:   "",
+		},
+		{
+			name:    "missing profile binding",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"experiment": {`, `"experiment-x": {`, 1)),
+			at:      importTime,
+			wantIn:  "profile_bindings",
+			wantF:   "",
+		},
+		{
+			name:    "profile bound to unknown pool",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"pool": "oci_arc_native"`, `"pool": "nowhere"`, 1)),
+			at:      importTime,
+			wantIn:  "is not a source route kind",
+			wantF:   "pool",
+		},
+		{
+			name:    "invalid placement",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"placement": "binpack"`, `"placement": "packed"`, 1)),
+			at:      importTime,
+			wantIn:  "invalid placement",
+			wantF:   "placement",
+		},
+		{
+			name:    "invalid dispatch mode",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"planned_not_live": "shadow"`, `"planned_not_live": "stealth"`, 1)),
+			at:      importTime,
+			wantIn:  "invalid dispatch mode",
+			wantF:   "",
+		},
+		{
+			name:    "invalid adapter name",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"adapter": "moby-rootless"`, `"adapter": "hyperd"`, 1)),
+			at:      importTime,
+			wantIn:  "invalid adapter name",
+			wantF:   "adapter",
+		},
+		{
+			name:    "invalid system status",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"status": "pending"`, `"status": "primed"`, 1)),
+			at:      importTime,
+			wantIn:  "invalid system status",
+			wantF:   "status",
+		},
+		{
+			name:    "invalid handoff mode",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"handoff_modes": ["jit_ephemeral"]`, `"handoff_modes": ["teleport"]`, 1)),
+			at:      importTime,
+			wantIn:  "handoff_modes",
+			wantF:   "",
+		},
+		{
+			name:    "missing source timestamp",
+			routing: routing,
+			policy:  policy,
+			mapping: mapping,
+			at:      time.Time{},
+			wantIn:  "must not be zero",
+			wantF:   "",
+		},
+		{
+			name:    "non-utc timestamp",
+			routing: routing,
+			policy:  policy,
+			mapping: mapping,
+			at:      time.Date(2026, 11, 3, 6, 6, 43, 0, time.FixedZone("CET", 3600)),
+			wantIn:  "must be UTC",
+			wantF:   "",
+		},
+		{
+			name:    "memory overflow",
+			routing: routing,
+			policy:  []byte(strings.Replace(string(policy), `"memory_mib": 8192`, `"memory_mib": 4503599627370496`, 1)),
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "overflows the byte domain",
+			wantF:   "memory_mib",
+		},
+		{
+			name:    "malformed capacity policy",
+			routing: routing,
+			policy:  []byte("[]"),
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "dynamic-ci-capacity-policy.json",
+			wantF:   "",
+		},
+		{
+			name:    "capacity policy without profiles",
+			routing: routing,
+			policy:  []byte(`{"schema_version":1,"as_of_utc":"2026-01-01T00:00:00Z","profiles":{},"route_definitions":[]}`),
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "at least one profile is required",
+			wantF:   "",
+		},
+		{
+			name:    "malformed mapping",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte("["),
+			at:      importTime,
+			wantIn:  "bootstrap-mapping.json",
+			wantF:   "",
+		},
+		{
+			name:    "unsupported source schema version",
+			routing: []byte(strings.Replace(string(routing), `"schema_version": 1`, `"schema_version": 2`, 1)),
+			policy:  policy,
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "unsupported source schema_version",
+			wantF:   "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := bootstrap.Import(tt.routing, tt.policy, tt.mapping, tt.at)
+			if err == nil {
+				t.Fatal("import succeeded, want failure")
+			}
+			var importErr *bootstrap.ImportError
+			if !errors.As(err, &importErr) {
+				t.Fatalf("error %T is not *bootstrap.ImportError: %v", err, err)
+			}
+			if tt.wantIn != "" && !strings.Contains(err.Error(), tt.wantIn) {
+				t.Errorf("error %q does not mention %q", err.Error(), tt.wantIn)
+			}
+			if tt.wantF != "" && importErr.Field != tt.wantF {
+				t.Errorf("error field = %q, want %q", importErr.Field, tt.wantF)
+			}
+		})
+	}
+}
