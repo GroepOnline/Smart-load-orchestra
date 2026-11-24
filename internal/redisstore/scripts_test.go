@@ -387,6 +387,61 @@ func TestReapRechecksLeaseInsideScript(t *testing.T) {
 	}
 }
 
+// A lease member the attempt-id grammar rejects must not stall reaping: the
+// candidate read is oldest-first, so a member that is never removed would fill
+// every later batch.
+func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
+	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	ctr, _ := PoolCtrKey("p1")
+	leases, _ := PoolLeasesKey("p1")
+	start := env.clock.Now().UnixMilli()
+	env.fake.mu.Lock()
+	z := env.fake.zset(leases)
+	z["bad{1}"] = start - 2
+	z[""] = start - 1
+	z["late}"] = start + 60_000
+	env.fake.mu.Unlock()
+	env.clock.Advance(2 * time.Second)
+
+	var reaped []string
+	for i := 0; i < 3; i++ {
+		got, err := env.store.ReapExpiredLeases(ctx, "p1", 1, Pin{})
+		if err != nil {
+			t.Fatalf("reap %d: %v", i, err)
+		}
+		reaped = append(reaped, got...)
+	}
+	if strings.Join(reaped, ",") != "a1" {
+		t.Fatalf("reaped=%q, want [a1]", reaped)
+	}
+	if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "reconciling" {
+		t.Fatalf("a1 state=%q, want reconciling", state)
+	}
+	if got := env.hashField(t, ctr, "inflight"); got != "0" {
+		t.Fatalf("inflight=%q, want 0", got)
+	}
+
+	t.Run("unexpired member is re-checked and kept", func(t *testing.T) {
+		now := env.clock.Now().UnixMilli()
+		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases}, []any{now, "late}"}, Pin{})
+		if items, ok := reply.([]interface{}); err != nil || !ok || len(items) != 0 {
+			t.Fatalf("reply=%v err=%v, want none", reply, err)
+		}
+		env.fake.mu.Lock()
+		defer env.fake.mu.Unlock()
+		left := env.fake.zsets[leases]
+		if _, ok := left["late}"]; !ok || len(left) != 1 {
+			t.Fatalf("lease zset=%v, want only the unexpired member", left)
+		}
+	})
+}
+
 func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
@@ -415,6 +470,10 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a2"}},
 		{"reap arity", ReapExpiredLeases, []string{ctr, leases, att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
+		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a1", "a2"}},
+		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases}, []any{now, "a1"}},
+		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
+		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:"}, []any{now, ""}},
 	} {
 		if _, err := env.store.pin.Run(ctx, tc.script, tc.keys, tc.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Errorf("%s: err=%v, want ErrBadInput", tc.name, err)

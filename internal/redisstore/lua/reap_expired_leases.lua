@@ -8,12 +8,17 @@
 -- see each key touched here; the script only compares keys, it never builds
 -- one. Each lease is re-checked because a holder may renew or complete
 -- between that read and this script.
+-- A lease member the attempt-id grammar rejects (empty, or containing '{' or
+-- '}') has no attempt key to declare. The caller passes it after the
+-- candidates and the script only drops it from the lease zset once expired, so
+-- it can never wedge the oldest-first candidate read; it is never reconciled.
 -- Single slot: every key shares the {pool:<pid>} hash tag.
 -- KEYS[1]   = {pool:<pid>}:ctr          hash: seq, inflight
 -- KEYS[2]   = {pool:<pid>}:leases       zset: attempt_id -> lease_exp_ms
 -- KEYS[2+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[1+i]
 -- ARGV[1]   = now_ms
--- ARGV[1+i] = aid_i                     candidate attempt id
+-- ARGV[1+i] = aid_i                     candidate attempt id, i = 1..#KEYS-2
+-- ARGV[#KEYS-1+j] = member_j            unaddressable lease member to drop
 -- Returns array of reaped attempt ids.
 
 local now_ms = tonumber(ARGV[1])
@@ -28,8 +33,13 @@ local function strip_suffix(key, suffix)
   return string.sub(key, 1, #key - #suffix)
 end
 
+-- Mirrors the Go key builders' id check (checkID in keys.go).
+local function bad_id(id)
+  return id == '' or string.find(id, '[{}]') ~= nil
+end
+
 local n = #KEYS - 2
-if n < 0 or #ARGV ~= n + 1 then
+if n < 0 or #ARGV < n + 1 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local base = strip_suffix(KEYS[2], ':leases')
@@ -38,7 +48,12 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' then
 end
 for i = 1, n do
   local aid = ARGV[i + 1]
-  if aid == '' or KEYS[i + 2] ~= base .. ':att:' .. aid then
+  if bad_id(aid) or KEYS[i + 2] ~= base .. ':att:' .. aid then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+end
+for j = n + 2, #ARGV do
+  if not bad_id(ARGV[j]) then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 end
@@ -64,6 +79,12 @@ for i = 1, n do
       reaped[#reaped + 1] = aid
     end
     redis.call('ZREM', KEYS[2], aid)
+  end
+end
+for j = n + 2, #ARGV do
+  local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], ARGV[j]))
+  if lease_exp and lease_exp <= now_ms then
+    redis.call('ZREM', KEYS[2], ARGV[j])
   end
 end
 return reaped

@@ -138,6 +138,9 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 // the reconciled attempt ids. It reads up to batch expired members first and
 // declares each attempt key to the script, which re-checks every lease before
 // acting because a holder may renew or complete between the read and the write.
+// A member the attempt-id grammar rejects has no key to declare; it is passed
+// after the candidates and only dropped from the lease zset, so one bad member
+// cannot block the oldest-first read for every later lease in the pool.
 func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int, pin Pin) ([]string, error) {
 	if batch < 1 {
 		return nil, ErrBadInput
@@ -162,14 +165,20 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	keys = append(keys, ctr, leases)
 	args := make([]any, 0, len(expired)+1)
 	args = append(args, now)
+	var unaddressable []any
 	for _, aid := range expired {
 		att, err := PoolAttemptKey(poolID, aid)
+		if errors.Is(err, ErrKey) {
+			unaddressable = append(unaddressable, aid)
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("redisstore: lease member %q: %w", aid, err)
 		}
 		keys = append(keys, att)
 		args = append(args, aid)
 	}
+	args = append(args, unaddressable...)
 	reply, err := s.pin.Run(ctx, ReapExpiredLeases, keys, args, pin)
 	if err != nil {
 		return nil, err

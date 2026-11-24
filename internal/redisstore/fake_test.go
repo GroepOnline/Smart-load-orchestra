@@ -602,13 +602,19 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 }
 
 func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
-	now, aids := atoi(args[0]), args[1:]
+	n := len(keys) - 2
 	base, ok := poolShapeBase(keys[1], ":leases")
-	if !ok || len(keys) != len(aids)+2 || keys[0] != base+":ctr" {
+	if !ok || n < 0 || len(args) < n+1 || keys[0] != base+":ctr" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	now, aids, unaddressable := atoi(args[0]), args[1:n+1], args[n+1:]
 	for i, aid := range aids {
-		if aid == "" || keys[i+2] != base+":att:"+aid {
+		if checkID("attempt", aid) != nil || keys[i+2] != base+":att:"+aid {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	for _, member := range unaddressable {
+		if checkID("attempt", member) == nil {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 	}
@@ -633,6 +639,11 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 			reaped = append(reaped, aid)
 		}
 		delete(f.zset(keys[1]), aid)
+	}
+	for _, member := range unaddressable {
+		if exp, ok := f.zsets[keys[1]][member]; ok && exp <= now {
+			delete(f.zset(keys[1]), member)
+		}
 	}
 	return reaped, nil
 }

@@ -165,12 +165,25 @@ func TestRealValkey(t *testing.T) {
 	if got := client.HGet(ctx, att3, "state").Val(); got != "claimed" {
 		t.Fatalf("live lease state=%q, want claimed", got)
 	}
+	if err := client.ZAdd(ctx, leases, redis.Z{Score: float64(now - 1), Member: "bad{1}"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if reaped, err := store.ReapExpiredLeases(ctx, "rv", 1, Pin{}); err != nil || len(reaped) != 0 {
+		t.Fatalf("reap of an unaddressable member=%v err=%v, want none", reaped, err)
+	}
+	if err := client.ZScore(ctx, leases, "bad{1}").Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("unaddressable member still leased: %v", err)
+	}
+	if got := client.HGet(ctx, att3, "state").Val(); got != "claimed" {
+		t.Fatalf("a3 state=%q after dropping an unaddressable member, want claimed", got)
+	}
 	for name, call := range map[string]struct {
 		script *Script
 		keys   []string
 		args   []any
 	}{
 		"reap":     {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a9"}},
+		"strays":   {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
 		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys}, []any{now, 1, "s1", "a9", "failed", ""}},
