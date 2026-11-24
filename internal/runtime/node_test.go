@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type capturedRequest struct {
@@ -62,7 +63,12 @@ func (s *testServer) handler(t *testing.T) http.Handler {
 	})
 }
 
-const testNodeResponseBytes = 1 << 16
+const (
+	testNodeResponseBytes = 1 << 16
+	// testNodeRequestTimeout is generous so healthy round trips never trip it
+	// on a loaded CI runner; the hang test uses its own short bound.
+	testNodeRequestTimeout = 30 * time.Second
+)
 
 func newTestClient(t *testing.T, srv *httptest.Server) *NodeClient {
 	t.Helper()
@@ -73,6 +79,7 @@ func newTestClient(t *testing.T, srv *httptest.Server) *NodeClient {
 		Version:  "9.9.9-test",
 
 		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   testNodeRequestTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +98,7 @@ func lastRequest(t *testing.T, s *testServer) capturedRequest {
 }
 
 func TestNodeClientConfigValidation(t *testing.T) {
-	base := NodeClientConfig{BaseURL: "https://cp.example", SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes}
+	base := NodeClientConfig{BaseURL: "https://cp.example", SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout}
 	if _, err := NewNodeClient(base); err != nil {
 		t.Fatalf("base config rejected: %v", err)
 	}
@@ -108,6 +115,8 @@ func TestNodeClientConfigValidation(t *testing.T) {
 		func(c *NodeClientConfig) { c.Version = "bad\nversion" },
 		func(c *NodeClientConfig) { c.MaxResponseBytes = 0 },
 		func(c *NodeClientConfig) { c.MaxResponseBytes = -1 },
+		func(c *NodeClientConfig) { c.RequestTimeout = 0 },
+		func(c *NodeClientConfig) { c.RequestTimeout = -time.Second },
 	} {
 		cfg := base
 		mutate(&cfg)
@@ -287,12 +296,43 @@ func TestNodeClientTransportError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
 	srv.Close()
-	c, err := NewNodeClient(NodeClientConfig{BaseURL: url, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes})
+	c, err := NewNodeClient(NodeClientConfig{BaseURL: url, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Heartbeat(context.Background(), Heartbeat{}); err == nil {
 		t.Fatal("expected transport error")
+	}
+}
+
+// TestNodeClientRequestTimeout pins that RequestTimeout bounds a stalled
+// control plane even when the caller passes a context without a deadline.
+func TestNodeClientRequestTimeout(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	const bound = 50 * time.Millisecond
+	c, err := NewNodeClient(NodeClientConfig{BaseURL: srv.URL, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: bound})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Heartbeat(context.Background(), Heartbeat{}) }()
+	select {
+	case err := <-done:
+		var nerr interface{ Timeout() bool }
+		if err == nil || !errors.As(err, &nerr) || !nerr.Timeout() {
+			t.Fatalf("err = %v; want a client timeout error", err)
+		}
+	case <-time.After(testNodeRequestTimeout):
+		t.Fatal("heartbeat did not honour RequestTimeout against a stalled server")
 	}
 }
 
@@ -310,7 +350,7 @@ func TestNodeClientResponseLimit(t *testing.T) {
 		{"max int64 bound does not wrap", math.MaxInt64, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := NewNodeClient(NodeClientConfig{BaseURL: srv.URL, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: tt.limit})
+			c, err := NewNodeClient(NodeClientConfig{BaseURL: srv.URL, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: tt.limit, RequestTimeout: testNodeRequestTimeout})
 			if err != nil {
 				t.Fatal(err)
 			}

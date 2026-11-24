@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -38,6 +39,13 @@ type NodeClientConfig struct {
 	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
 	// supplied by the caller.
 	MaxResponseBytes int64
+	// RequestTimeout bounds every node-plane round trip, including reading
+	// the response body, so a stalled control plane cannot hang a heartbeat
+	// or lease renewal past the self-fence window even when the caller's
+	// context carries no deadline. It is Class-C timer data (derived from the
+	// RuntimePolicy heartbeat/self-fence budget) and must be supplied by the
+	// caller.
+	RequestTimeout time.Duration
 }
 
 // NodeClient calls the /v1/node/* plane. Every request carries
@@ -70,6 +78,9 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if cfg.MaxResponseBytes < 1 {
 		return nil, fmt.Errorf("runtime: node max response bytes must be >= 1 (got %d)", cfg.MaxResponseBytes)
 	}
+	if cfg.RequestTimeout <= 0 {
+		return nil, fmt.Errorf("runtime: node request timeout must be positive (got %s)", cfg.RequestTimeout)
+	}
 	// httpclient.New is the single User-Agent validator: it only accepts a
 	// Version matching ^[A-Za-z0-9][A-Za-z0-9._+-]*$, so CR/LF header injection
 	// is refused here (pinned by TestNodeClientConfigValidation).
@@ -77,6 +88,7 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	hc.Timeout = cfg.RequestTimeout
 	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
