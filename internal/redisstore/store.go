@@ -167,13 +167,11 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	args = append(args, now)
 	var unaddressable []any
 	for _, aid := range expired {
+		// poolID is already validated, so only the member's id can fail here.
 		att, err := PoolAttemptKey(poolID, aid)
-		if errors.Is(err, ErrKey) {
+		if err != nil {
 			unaddressable = append(unaddressable, aid)
 			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("redisstore: lease member %q: %w", aid, err)
 		}
 		keys = append(keys, att)
 		args = append(args, aid)
