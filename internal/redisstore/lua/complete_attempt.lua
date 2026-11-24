@@ -2,7 +2,8 @@
 --
 -- No System.status check: completing is reporting a fact and must stay
 -- possible after the system left 'online'.
--- Single slot: every key shares the {pool:<pid>} hash tag.
+-- Single slot: every key shares the {pool:<pid>} hash tag. KEYS must match
+-- sys_id/attempt_id exactly; a mismatch is rejected before any read or write.
 -- KEYS[1] = {pool:<pid>}:ctr        hash: seq, inflight
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
@@ -23,6 +24,19 @@ local sys_id = ARGV[3]
 local aid = ARGV[4]
 local outcome = ARGV[5]
 local reason = ARGV[6]
+
+local function strip_suffix(key, suffix)
+  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
+    return nil
+  end
+  return string.sub(key, 1, #key - #suffix)
+end
+local base = strip_suffix(KEYS[1], ':ctr')
+if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
+  or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
+  or KEYS[4] ~= base .. ':sys:' .. sys_id then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 
 local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp')
 local state = att[1]

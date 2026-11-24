@@ -29,8 +29,8 @@ func TestTranslate(t *testing.T) {
 	if translate(nil) != nil {
 		t.Fatal("nil input")
 	}
-	raw := errors.New("connection refused")
-	if got := translate(raw); got != raw {
+	errRaw := errors.New("connection refused")
+	if got := translate(errRaw); got != errRaw {
 		t.Fatalf("non-script error rewritten: %v", got)
 	}
 	scriptErr := error(fakeRedisErr("ERR_FENCE_MISMATCH token expired"))

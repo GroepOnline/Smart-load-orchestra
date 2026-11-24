@@ -1,6 +1,7 @@
--- claim_attempt.lua — atomically lease a offered attempt to an online system.
+-- claim_attempt.lua — atomically lease an offered attempt to an online system.
 --
--- Single slot: every key shares the {pool:<pid>} hash tag.
+-- Single slot: every key shares the {pool:<pid>} hash tag. KEYS must match
+-- sys_id/attempt_id exactly; a mismatch is rejected before any read or write.
 -- KEYS[1] = {pool:<pid>}:ctr        hash: seq (fence counter), inflight
 -- KEYS[2] = {pool:<pid>}:sys:<sid>  hash: status, err_streak
 -- KEYS[3] = {pool:<pid>}:att:<aid>  hash: state, kind, sys, fence, lease_exp, ...
@@ -21,6 +22,19 @@ if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 or n
 end
 local sys_id = ARGV[3]
 local aid = ARGV[4]
+
+local function strip_suffix(key, suffix)
+  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
+    return nil
+  end
+  return string.sub(key, 1, #key - #suffix)
+end
+local base = strip_suffix(KEYS[1], ':ctr')
+if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
+  or KEYS[2] ~= base .. ':sys:' .. sys_id or KEYS[3] ~= base .. ':att:' .. aid
+  or KEYS[4] ~= base .. ':leases' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 
 local status = redis.call('HGET', KEYS[2], 'status')
 if status ~= 'online' then

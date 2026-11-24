@@ -79,7 +79,7 @@ func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 	if leaseTTL < time.Millisecond {
 		return 0, 0, ErrBadInput
 	}
-	ctr, sys, att, leases, base, err := poolKeys(poolID, sysID, attemptID)
+	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -90,7 +90,6 @@ func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 	if err != nil {
 		return 0, 0, err
 	}
-	_ = base
 	fence, err := int64At(reply, 0)
 	if err != nil {
 		return 0, 0, err
@@ -108,7 +107,7 @@ func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string,
 	if leaseTTL < time.Millisecond {
 		return 0, ErrBadInput
 	}
-	_, sys, att, leases, _, err := poolKeys(poolID, sysID, attemptID)
+	_, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return 0, err
 	}
@@ -124,7 +123,7 @@ func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string,
 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
 func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
-	ctr, sys, att, leases, _, err := poolKeys(poolID, sysID, attemptID)
+	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return err
 	}
@@ -136,7 +135,12 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 }
 
 // ReapExpiredLeases fences off leases expired at the clock's now and returns
-// the reconciled attempt ids.
+// the reconciled attempt ids. It reads up to batch expired members first and
+// declares each attempt key to the script, which re-checks every lease before
+// acting because a holder may renew or complete between the read and the write.
+// A member the attempt-id grammar rejects has no key to declare; it is passed
+// after the candidates and only dropped from the lease zset, so one bad member
+// cannot block the oldest-first read for every later lease in the pool.
 func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int, pin Pin) ([]string, error) {
 	if batch < 1 {
 		return nil, ErrBadInput
@@ -149,14 +153,31 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if err != nil {
 		return nil, err
 	}
-	base, err := PoolBase(poolID)
+	now := s.nowMs()
+	expired, err := s.pin.RangeByScore(ctx, leases, now, batch)
 	if err != nil {
 		return nil, err
 	}
-	reply, err := s.pin.Run(ctx, ReapExpiredLeases,
-		[]string{ctr, leases},
-		[]any{s.nowMs(), base, batch},
-		pin)
+	if len(expired) == 0 {
+		return []string{}, nil
+	}
+	keys := make([]string, 0, len(expired)+2)
+	keys = append(keys, ctr, leases)
+	args := make([]any, 0, len(expired)+1)
+	args = append(args, now)
+	var unaddressable []any
+	for _, aid := range expired {
+		// poolID is already validated, so only the member's id can fail here.
+		att, err := PoolAttemptKey(poolID, aid)
+		if err != nil {
+			unaddressable = append(unaddressable, aid)
+			continue
+		}
+		keys = append(keys, att)
+		args = append(args, aid)
+	}
+	args = append(args, unaddressable...)
+	reply, err := s.pin.Run(ctx, ReapExpiredLeases, keys, args, pin)
 	if err != nil {
 		return nil, err
 	}
@@ -269,21 +290,20 @@ func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, ba
 	return int64Reply(reply)
 }
 
-func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases, base string, err error) {
+func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, err error) {
 	if ctr, err = PoolCtrKey(poolID); err != nil {
-		return
+		return "", "", "", "", err
 	}
 	if sys, err = PoolSystemKey(poolID, sysID); err != nil {
-		return
+		return "", "", "", "", err
 	}
 	if att, err = PoolAttemptKey(poolID, attemptID); err != nil {
-		return
+		return "", "", "", "", err
 	}
 	if leases, err = PoolLeasesKey(poolID); err != nil {
-		return
+		return "", "", "", "", err
 	}
-	base, err = PoolBase(poolID)
-	return
+	return ctr, sys, att, leases, nil
 }
 
 func budgetKeys(budgetID string) ([4]string, error) {

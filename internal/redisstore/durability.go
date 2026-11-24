@@ -3,6 +3,7 @@ package redisstore
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -36,6 +37,9 @@ func (p Pin) validate() error {
 // write on its own connection.
 type DurabilityPin interface {
 	Run(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error)
+	// RangeByScore reads up to limit members of the zset at key scored at most
+	// maxScore, lowest first, from the same server the pin runs key's scripts on.
+	RangeByScore(ctx context.Context, key string, maxScore int64, limit int) ([]string, error)
 }
 
 // scriptConn is the connection surface a pinned run needs; *redis.Conn
@@ -66,9 +70,17 @@ func (p *StandalonePin) Run(ctx context.Context, script *Script, keys []string, 
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("%w: script %s needs a slot key", ErrPinConfig, script.Name)
 	}
+	if err := AssertSameSlot(keys); err != nil {
+		return nil, err
+	}
 	conn := p.client.Conn()
 	defer func() { _ = conn.Close() }()
 	return runPinned(ctx, conn, script, keys, args, pin)
+}
+
+// RangeByScore reads expired zset members on the standalone server.
+func (p *StandalonePin) RangeByScore(ctx context.Context, key string, maxScore int64, limit int) ([]string, error) {
+	return rangeByScore(ctx, p.client, key, maxScore, limit)
 }
 
 // MasterResolver resolves the master client for a key's slot;
@@ -89,14 +101,17 @@ func NewClusterPin(cluster *redis.ClusterClient) *ClusterPin {
 	return &ClusterPin{resolver: cluster}
 }
 
-// Run resolves the master for keys[0]'s slot and executes the script plus
-// WAITAOF on one pinned master connection.
+// Run rejects keys spanning more than one slot, resolves the master for that
+// slot and executes the script plus WAITAOF on one pinned master connection.
 func (p *ClusterPin) Run(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error) {
 	if err := pin.validate(); err != nil {
 		return nil, err
 	}
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("%w: script %s needs a slot key", ErrPinConfig, script.Name)
+	}
+	if err := AssertSameSlot(keys); err != nil {
+		return nil, err
 	}
 	master, err := p.resolver.MasterForKey(ctx, keys[0])
 	if err != nil {
@@ -105,6 +120,33 @@ func (p *ClusterPin) Run(ctx context.Context, script *Script, keys []string, arg
 	conn := master.Conn()
 	defer func() { _ = conn.Close() }()
 	return runPinned(ctx, conn, script, keys, args, pin)
+}
+
+// RangeByScore reads expired zset members on the master owning key's slot,
+// the same node the follow-up script runs on.
+func (p *ClusterPin) RangeByScore(ctx context.Context, key string, maxScore int64, limit int) ([]string, error) {
+	master, err := p.resolver.MasterForKey(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: resolve master for %q: %w", key, err)
+	}
+	return rangeByScore(ctx, master, key, maxScore, limit)
+}
+
+func rangeByScore(ctx context.Context, c redis.Cmdable, key string, maxScore int64, limit int) ([]string, error) {
+	if limit < 1 {
+		return nil, ErrBadInput
+	}
+	members, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:     key,
+		Start:   "-inf",
+		Stop:    strconv.FormatInt(maxScore, 10),
+		ByScore: true,
+		Count:   int64(limit),
+	}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: range %q: %w", key, err)
+	}
+	return members, nil
 }
 
 // runPinned executes EVALSHA with a bounded NOSCRIPT reload, then enforces the

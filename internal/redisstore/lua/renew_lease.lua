@@ -1,6 +1,7 @@
 -- renew_lease.lua — extend a held lease and mark the attempt running.
 --
--- Single slot: every key shares the {pool:<pid>} hash tag.
+-- Single slot: every key shares the {pool:<pid>} hash tag. KEYS must match
+-- sys_id/attempt_id exactly; a mismatch is rejected before any read or write.
 -- KEYS[1] = {pool:<pid>}:sys:<sid>  hash: status
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
@@ -21,6 +22,18 @@ if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 or n
 end
 local sys_id = ARGV[4]
 local aid = ARGV[5]
+
+local function strip_suffix(key, suffix)
+  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
+    return nil
+  end
+  return string.sub(key, 1, #key - #suffix)
+end
+local base = strip_suffix(KEYS[3], ':leases')
+if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
+  or KEYS[1] ~= base .. ':sys:' .. sys_id or KEYS[2] ~= base .. ':att:' .. aid then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 
 local status = redis.call('HGET', KEYS[1], 'status')
 if status ~= 'online' then
