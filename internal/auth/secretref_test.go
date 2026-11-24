@@ -65,6 +65,12 @@ func TestEnvBackendDefaultLookup(t *testing.T) {
 
 func TestFileBackend(t *testing.T) {
 	root := t.TempDir()
+	if !confinedSecretOpenSupported {
+		if _, err := NewFileBackend(root, testMaxSecretBytes); !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("unsupported file backend: got %v; want ErrUnsupported", err)
+		}
+		return
+	}
 	if err := os.WriteFile(filepath.Join(root, "keystore"), []byte("file-secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +122,9 @@ func TestFileBackend(t *testing.T) {
 }
 
 func TestFileBackendMaxBytesAndClose(t *testing.T) {
+	if !confinedSecretOpenSupported {
+		t.Skip("file backend unavailable on this platform")
+	}
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "exact"), []byte("12345678"), 0o600); err != nil {
 		t.Fatal(err)

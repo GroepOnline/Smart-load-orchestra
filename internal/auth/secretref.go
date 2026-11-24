@@ -108,13 +108,17 @@ type fileBackend struct {
 // opened read-only through os.Root: ".." segments, absolute paths and
 // symlinks can never escape the root. maxSecretBytes caps the bytes read per
 // secret (Class-C policy, required > 0). The returned backend implements
-// io.Closer to release the underlying directory descriptor.
+// io.Closer to release the underlying directory descriptor. Platforms without
+// confined nonblocking opens do not support the file backend.
 func NewFileBackend(rootDir string, maxSecretBytes int64) (Backend, error) {
 	if rootDir == "" {
 		return nil, fmt.Errorf("%w: file backend root is required", ErrInvalidSecretRef)
 	}
 	if maxSecretBytes <= 0 {
 		return nil, fmt.Errorf("%w: file backend max secret bytes must be positive (Class-C policy)", ErrInvalidSecretRef)
+	}
+	if !confinedSecretOpenSupported {
+		return nil, fmt.Errorf("%w: confined nonblocking secret file opens unavailable", errors.ErrUnsupported)
 	}
 	root, err := os.OpenRoot(rootDir)
 	if err != nil {
@@ -129,7 +133,7 @@ func (b *fileBackend) Resolve(_ context.Context, uri string) ([]byte, error) {
 	if uri == "" || filepath.IsAbs(uri) || filepath.Clean(uri) == "." || strings.ContainsRune(uri, 0) {
 		return nil, fmt.Errorf("%w: invalid secret file path", ErrInvalidSecretRef)
 	}
-	f, err := b.root.Open(uri)
+	f, err := openSecretFile(b.root, uri)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("%w: %s", ErrSecretNotFound, uri)
