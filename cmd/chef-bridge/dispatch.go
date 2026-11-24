@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -82,46 +83,18 @@ func redact(text, token string) string {
 }
 
 func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := newFlagSet("dispatch-dryrun", stderr)
-	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
-	endpointFlag := fs.String("endpoint", "", "control-plane dispatch endpoint URL (overrides "+envControlEndpoint+")")
-	payloadPath := fs.String("payload", "", "path to webhook job JSON payload ('-' reads stdin)")
-	repo := fs.String("repo", "", "repository full name (overrides payload)")
-	labels := fs.String("labels", "", "comma-separated label names (overrides payload)")
-	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
-	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout for the dry-run request")
-	if code := parseFlags(fs, args); code >= 0 {
+	opts, code := parseDispatchOptions(args, stderr)
+	if code >= 0 {
 		return code
 	}
-	if fs.NArg() != 0 {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: unexpected arguments: %v\n", fs.Args())
-		return 1
-	}
-	if *policyPath == "" {
-		fmt.Fprintln(stderr, "chef-bridge dispatch-dryrun: --policy is required")
-		return 1
-	}
-	endpoint := *endpointFlag
-	if endpoint == "" {
-		endpoint = os.Getenv(envControlEndpoint)
-	}
-	if endpoint == "" {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: endpoint is required (set --endpoint or %s)\n", envControlEndpoint)
-		return 1
-	}
-	target, err := dispatchURL(endpoint)
+	policy, err := loadCanaryPolicy(opts.policyPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", redactUserInfo(err.Error()))
+		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
 	}
-	policy, err := loadCanaryPolicy(*policyPath)
+	job, err := resolveJob(opts.fs, opts.payloadPath, &opts.repo, &opts.labels, &opts.deliveryID, stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
-		return 1
-	}
-	job, err := resolveJob(fs, *payloadPath, repo, labels, deliveryID, stdin)
-	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
+		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
 	}
 	decision := policy.decide(job)
@@ -132,13 +105,75 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	if !decision.Selected || policy.DispatchMode == modeShadow {
 		report.DispatchReason = dispatchSkipReason(decision, policy.DispatchMode)
-		if err := printJSON(stdout, report); err != nil {
-			fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
-			return 1
-		}
-		return 0
+		return printDispatchReport(stdout, stderr, report, 0)
 	}
+	status, err := sendDispatch(opts, job, decision, &report, stderr)
+	if err != nil {
+		return 1
+	}
+	return printDispatchReport(stdout, stderr, report, status)
+}
 
+// dispatchOptions holds the parsed dispatch-dryrun flags.
+type dispatchOptions struct {
+	fs          *flag.FlagSet
+	policyPath  string
+	target      string
+	payloadPath string
+	repo        string
+	labels      string
+	deliveryID  string
+	timeout     time.Duration
+}
+
+// parseDispatchOptions parses flags and enforces the required ones. A non-negative
+// return code means the caller should exit with it.
+func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int) {
+	fs := newFlagSet("dispatch-dryrun", stderr)
+	opts := dispatchOptions{fs: fs}
+	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
+	endpointFlag := fs.String("endpoint", "", "control-plane dispatch endpoint URL (overrides "+envControlEndpoint+")")
+	payloadPath := fs.String("payload", "", "path to webhook job JSON payload ('-' reads stdin)")
+	repo := fs.String("repo", "", "repository full name (overrides payload)")
+	labels := fs.String("labels", "", "comma-separated label names (overrides payload)")
+	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
+	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout for the dry-run request")
+	if code := parseFlags(fs, args); code >= 0 {
+		return opts, code
+	}
+	if fs.NArg() != 0 {
+		warn(stderr, "chef-bridge dispatch-dryrun: unexpected arguments: %v\n", fs.Args())
+		return opts, 1
+	}
+	if *policyPath == "" {
+		warn(stderr, "chef-bridge dispatch-dryrun: --policy is required\n")
+		return opts, 1
+	}
+	endpoint := *endpointFlag
+	if endpoint == "" {
+		endpoint = os.Getenv(envControlEndpoint)
+	}
+	if endpoint == "" {
+		warn(stderr, "chef-bridge dispatch-dryrun: endpoint is required (set --endpoint or %s)\n", envControlEndpoint)
+		return opts, 1
+	}
+	target, err := dispatchURL(endpoint)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", redactUserInfo(err.Error()))
+		return opts, 1
+	}
+	opts.policyPath = *policyPath
+	opts.target = target
+	opts.payloadPath = *payloadPath
+	opts.repo = *repo
+	opts.labels = *labels
+	opts.deliveryID = *deliveryID
+	opts.timeout = *timeout
+	return opts, -1
+}
+
+// sendDispatch posts the dry-run body and fills the response fields of report.
+func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, report *dispatchReport, stderr io.Writer) (int, error) {
 	payload, err := json.Marshal(dispatchBody{
 		Kind:          dispatchKind,
 		SchemaVersion: dispatchSchemaVersion,
@@ -148,13 +183,13 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		Decision:      decision,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: encode dispatch body: %v\n", err)
-		return 1
+		warn(stderr, "chef-bridge dispatch-dryrun: encode dispatch body: %v\n", err)
+		return 0, err
 	}
-	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(payload))
+	req, err := http.NewRequest(http.MethodPost, opts.target, bytes.NewReader(payload))
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: build request: %v\n", err)
-		return 1
+		warn(stderr, "chef-bridge dispatch-dryrun: build request: %v\n", err)
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", job.DeliveryID)
@@ -164,22 +199,21 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	client, err := httpclient.New("bridge", version)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
-		return 1
+		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
+		return 0, err
 	}
-	client.Timeout = *timeout
-
+	client.Timeout = opts.timeout
 	report.Dispatched = true
 	resp, err := client.Do(req)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: request failed: %v\n", redact(err.Error(), token))
-		return 1
+		warn(stderr, "chef-bridge dispatch-dryrun: request failed: %v\n", redact(err.Error(), token))
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: read response: %v\n", redact(err.Error(), token))
-		return 1
+		warn(stderr, "chef-bridge dispatch-dryrun: read response: %v\n", redact(err.Error(), token))
+		return 0, err
 	}
 	report.HTTPStatus = resp.StatusCode
 	if len(raw) > maxResponseBodyBytes {
@@ -187,11 +221,16 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		raw = raw[:maxResponseBodyBytes]
 	}
 	report.ResponseBody = redact(string(raw), token)
+	return resp.StatusCode, nil
+}
+
+// printDispatchReport renders the report and maps the HTTP status to an exit code.
+func printDispatchReport(stdout, stderr io.Writer, report dispatchReport, status int) int {
 	if err := printJSON(stdout, report); err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
+		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
 	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+	if status != 0 && (status < http.StatusOK || status >= http.StatusMultipleChoices) {
 		return 1
 	}
 	return 0

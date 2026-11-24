@@ -160,6 +160,52 @@ func supportsDryRunPUT(path string) bool {
 }
 
 func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	req, err := parseApplyRequest(args, stderr)
+	if errors.Is(err, errHelpShown) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	raw, err := readInput(req.file, stdin)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", req.file, err)
+	}
+	if !json.Valid(raw) {
+		return fmt.Errorf("%s is not valid JSON", req.file)
+	}
+	rawurl, err := applyURL(req.endpoint, req.path, req.dryRun)
+	if err != nil {
+		return err
+	}
+	res, err := apiDo(ctx, http.MethodPut, rawurl, raw, req.hdr, req.dryRun)
+	if err != nil {
+		return err
+	}
+	body, err := readBody(res)
+	if err != nil {
+		return err
+	}
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return responseError(http.MethodPut, req.path, res, body)
+	}
+	return writeBody(stdout, body)
+}
+
+// errHelpShown reports that a flag set already printed its help text.
+var errHelpShown = errors.New("help shown")
+
+// applyInvocation is a validated apply invocation.
+type applyInvocation struct {
+	path     string
+	file     string
+	endpoint string
+	hdr      http.Header
+	dryRun   bool
+}
+
+// parseApplyRequest parses flags and enforces the apply preconditions.
+func parseApplyRequest(args []string, stderr io.Writer) (applyInvocation, error) {
 	fs := pflag.NewFlagSet("apply", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
@@ -169,72 +215,68 @@ func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	dryRun := fs.Bool("dry-run", false, "validate a supported control PUT without persisting")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			return nil
+			return applyInvocation{}, errHelpShown
 		}
-		return err
+		return applyInvocation{}, err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("apply requires exactly one resource path, got %d", fs.NArg())
+		return applyInvocation{}, fmt.Errorf("apply requires exactly one resource path, got %d", fs.NArg())
 	}
 	path, err := cleanResourcePath(fs.Arg(0))
 	if err != nil {
-		return err
+		return applyInvocation{}, err
 	}
 	if *dryRun && !supportsDryRunPUT(path) {
-		return fmt.Errorf("dry-run is not supported for this PUT path")
+		return applyInvocation{}, fmt.Errorf("dry-run is not supported for this PUT path")
 	}
 	if *dryRun && (*createOnly || *ifMatch == "") {
-		return fmt.Errorf("dry-run PUT requires --if-match, not --create-only")
+		return applyInvocation{}, fmt.Errorf("dry-run PUT requires --if-match, not --create-only")
 	}
 	if *file == "" {
-		return fmt.Errorf("--file is required (use - for stdin)")
+		return applyInvocation{}, fmt.Errorf("--file is required (use - for stdin)")
 	}
-	hdr := http.Header{}
-	switch {
-	case *createOnly && *ifMatch != "":
-		return fmt.Errorf("choose only one of --create-only or --if-match")
-	case *createOnly:
-		hdr.Set("If-None-Match", "*")
-	case *ifMatch != "":
-		etag, err := normalizeIfMatch(*ifMatch)
-		if err != nil {
-			return err
-		}
-		hdr.Set("If-Match", etag)
-	default:
-		return fmt.Errorf("one precondition is required: --create-only or --if-match <rev>")
-	}
-	raw, err := readInput(*file, stdin)
+	hdr, err := preconditionHeader(*createOnly, *ifMatch)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", *file, err)
-	}
-	if !json.Valid(raw) {
-		return fmt.Errorf("%s is not valid JSON", *file)
+		return applyInvocation{}, err
 	}
 	ep, err := resolveEndpoint(*endpoint)
 	if err != nil {
-		return err
+		return applyInvocation{}, err
 	}
-	rawurl := ep + path
-	if *dryRun {
-		base, err := url.Parse(ep)
-		if err != nil || base.Path != "" || base.RawQuery != "" || base.ForceQuery || strings.Contains(ep, "#") {
-			return fmt.Errorf("dry-run requires a control endpoint without a path, query, or fragment")
+	return applyInvocation{path: path, file: *file, endpoint: ep, hdr: hdr, dryRun: *dryRun}, nil
+}
+
+// preconditionHeader maps the create-only/if-match flags onto exactly one
+// conditional header.
+func preconditionHeader(createOnly bool, ifMatch string) (http.Header, error) {
+	hdr := http.Header{}
+	switch {
+	case createOnly && ifMatch != "":
+		return nil, fmt.Errorf("choose only one of --create-only or --if-match")
+	case createOnly:
+		hdr.Set("If-None-Match", "*")
+	case ifMatch != "":
+		etag, err := normalizeIfMatch(ifMatch)
+		if err != nil {
+			return nil, err
 		}
-		rawurl += "?dry_run=true"
+		hdr.Set("If-Match", etag)
+	default:
+		return nil, fmt.Errorf("one precondition is required: --create-only or --if-match <rev>")
 	}
-	res, err := apiDo(ctx, http.MethodPut, rawurl, raw, hdr, *dryRun)
-	if err != nil {
-		return err
+	return hdr, nil
+}
+
+// applyURL joins the endpoint and resource path, adding the dry-run query.
+func applyURL(endpoint, path string, dryRun bool) (string, error) {
+	if !dryRun {
+		return endpoint + path, nil
 	}
-	body, err := readBody(res)
-	if err != nil {
-		return err
+	base, err := url.Parse(endpoint)
+	if err != nil || base.Path != "" || base.RawQuery != "" || base.ForceQuery || strings.Contains(endpoint, "#") {
+		return "", fmt.Errorf("dry-run requires a control endpoint without a path, query, or fragment")
 	}
-	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodPut, path, res, body)
-	}
-	return writeBody(stdout, body)
+	return endpoint + path + "?dry_run=true", nil
 }
 
 func validateCmd(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -283,23 +325,26 @@ func validateCmd(_ context.Context, args []string, stdin io.Reader, stdout, stde
 			report["errors"] = []string{verr.Error()}
 		}
 	}
-	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
-			return err
-		}
-	} else if verr == nil {
-		if _, err := fmt.Fprintf(stdout, "valid: %s conforms to %s\n", instancePath, *schema); err != nil {
-			return err
-		}
-	} else {
-		if _, err := fmt.Fprintf(stdout, "invalid: %s does not conform to %s\n%s\n", instancePath, *schema, verr.Error()); err != nil {
-			return err
-		}
+	if err := writeValidationReport(stdout, report, *asJSON, verr, instancePath, *schema); err != nil {
+		return err
 	}
 	if verr != nil {
 		return fmt.Errorf("validation failed: %s does not conform to %s", instancePath, *schema)
 	}
 	return nil
+}
+
+// writeValidationReport renders the report as JSON or human text.
+func writeValidationReport(w io.Writer, report map[string]any, asJSON bool, verr error, instancePath, schema string) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(report)
+	}
+	if verr == nil {
+		_, err := fmt.Fprintf(w, "valid: %s conforms to %s\n", instancePath, schema)
+		return err
+	}
+	_, err := fmt.Fprintf(w, "invalid: %s does not conform to %s\n%s\n", instancePath, schema, verr.Error())
+	return err
 }

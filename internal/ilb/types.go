@@ -131,17 +131,41 @@ func nonnegativeFinite(values ...float64) bool {
 // Validate enforces the domain of every policy knob at the boundary, so the
 // scorer never runs on an undefined configuration.
 func (p PolicyConfig) Validate() error {
-	if !(p.EWMADecay > 0 && p.EWMADecay < 1) {
-		return fmt.Errorf("ewma_decay must be in (0,1), got %v", p.EWMADecay)
+	if err := p.validateDecay(); err != nil {
+		return err
 	}
-	if !(p.PeakDecay > 0 && p.PeakDecay < 1) {
-		return fmt.Errorf("peak_decay must be in (0,1), got %v", p.PeakDecay)
+	if err := p.validateMagnitudes(); err != nil {
+		return err
 	}
+	for class, cap := range p.SourceClassCaps {
+		if class == "" || cap < 0 {
+			return fmt.Errorf("invalid source cap %q=%d", class, cap)
+		}
+	}
+	return nil
+}
+
+// validateDecay checks the discount factors, which must lie strictly inside (0,1).
+func (p PolicyConfig) validateDecay() error {
+	for _, f := range []struct {
+		name string
+		v    float64
+	}{
+		{"ewma_decay", p.EWMADecay},
+		{"peak_decay", p.PeakDecay},
+		{"discount_gamma", p.DiscountGamma},
+	} {
+		if !(f.v > 0 && f.v < 1) {
+			return fmt.Errorf("%s must be in (0,1), got %v", f.name, f.v)
+		}
+	}
+	return nil
+}
+
+// validateMagnitudes checks the non-negative scores, limits and counters.
+func (p PolicyConfig) validateMagnitudes() error {
 	if !nonnegativeFinite(p.UCB1Mu) {
 		return fmt.Errorf("ucb1_mu must be >= 0, got %v", p.UCB1Mu)
-	}
-	if !(p.DiscountGamma > 0 && p.DiscountGamma < 1) {
-		return fmt.Errorf("discount_gamma must be in (0,1), got %v", p.DiscountGamma)
 	}
 	w := p.Weights
 	if !nonnegativeFinite(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost) {
@@ -151,34 +175,33 @@ func (p PolicyConfig) Validate() error {
 	if l.CPUAvg10 < 0 || l.MemoryAvg10 < 0 || l.IOAvg10 < 0 || l.MaxAgeMs < 0 {
 		return fmt.Errorf("psi limits must be >= 0, got %+v", l)
 	}
-	if p.LatencySaturationMs < 0 {
-		return fmt.Errorf("latency_saturation_ms must be >= 0, got %d", p.LatencySaturationMs)
+	for _, f := range []struct {
+		name string
+		v    float64
+	}{
+		{"cost_saturation_units", p.CostSaturationUnits},
+		{"fit_saturation", p.FitSaturation},
+		{"tier_hysteresis", p.TierHysteresis},
+	} {
+		if !nonnegativeFinite(f.v) {
+			return fmt.Errorf("%s must be >= 0, got %v", f.name, f.v)
+		}
 	}
-	if !nonnegativeFinite(p.CostSaturationUnits) {
-		return fmt.Errorf("cost_saturation_units must be >= 0, got %v", p.CostSaturationUnits)
-	}
-	if !nonnegativeFinite(p.FitSaturation) {
-		return fmt.Errorf("fit_saturation must be >= 0, got %v", p.FitSaturation)
-	}
-	if !nonnegativeFinite(p.TierHysteresis) {
-		return fmt.Errorf("tier_hysteresis must be >= 0, got %v", p.TierHysteresis)
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{
+		{"latency_saturation_ms", p.LatencySaturationMs},
+		{"max_burst_starts_per_minute", p.MaxBurstStartsPerMinute},
+		{"min_estimated_units", p.MinEstimatedUnits},
+		{"error_streak_cooldown_ms", p.ErrorStreakCooldownMs},
+	} {
+		if f.v < 0 {
+			return fmt.Errorf("%s must be >= 0, got %d", f.name, f.v)
+		}
 	}
 	if p.TopKPerBudget < 0 {
 		return fmt.Errorf("top_k_per_budget must be >= 0, got %d", p.TopKPerBudget)
-	}
-	if p.MaxBurstStartsPerMinute < 0 {
-		return fmt.Errorf("max_burst_starts_per_minute must be >= 0, got %d", p.MaxBurstStartsPerMinute)
-	}
-	if p.MinEstimatedUnits < 0 {
-		return fmt.Errorf("min_estimated_units must be >= 0, got %d", p.MinEstimatedUnits)
-	}
-	if p.ErrorStreakCooldownMs < 0 {
-		return fmt.Errorf("error_streak_cooldown_ms must be >= 0, got %d", p.ErrorStreakCooldownMs)
-	}
-	for class, cap := range p.SourceClassCaps {
-		if class == "" || cap < 0 {
-			return fmt.Errorf("invalid source cap %q=%d", class, cap)
-		}
 	}
 	return nil
 }

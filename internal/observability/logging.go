@@ -168,7 +168,7 @@ func scrubHeaderMap(m map[string][]string) map[string][]string {
 
 func isNilPointer(v any) bool {
 	rv := reflect.ValueOf(v)
-	return rv.Kind() == reflect.Ptr && rv.IsNil()
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
 }
 
 func scrubAny(v any) (any, bool) {
@@ -177,82 +177,97 @@ func scrubAny(v any) (any, bool) {
 	}
 	switch typed := v.(type) {
 	case string:
-		if scrubbed, changed := scrubStringValue(typed); changed {
-			return scrubbed, true
-		}
-		return nil, false
+		return scrubString(typed)
 	case []byte:
-		if scrubbed, changed := scrubStringValue(string(typed)); changed {
-			return scrubbed, true
-		}
-		return nil, false
+		return scrubString(string(typed))
 	case http.Header:
 		return http.Header(scrubHeaderMap(typed)), true
 	case map[string][]string:
 		return scrubHeaderMap(typed), true
 	case map[string]any:
-		out := make(map[string]any, len(typed))
-		for k, val := range typed {
-			if IsSensitiveKey(k) {
-				out[k] = redactedValue
-				continue
-			}
-			if nested, ok := scrubAny(val); ok {
-				out[k] = nested
-			} else {
-				out[k] = val
-			}
-		}
-		return out, true
+		return scrubAnyMap(typed), true
 	case map[string]string:
-		out := make(map[string]string, len(typed))
-		for k, val := range typed {
-			if IsSensitiveKey(k) {
-				out[k] = redactedValue
-			} else {
-				out[k] = ScrubString(val)
-			}
-		}
-		return out, true
+		return scrubStringMap(typed), true
 	case []string:
-		out := make([]string, len(typed))
-		for i, val := range typed {
-			out[i] = ScrubString(val)
-		}
-		return out, true
+		return scrubStringSlice(typed), true
 	case []any:
-		out := make([]any, len(typed))
-		for i, val := range typed {
-			if nested, ok := scrubAny(val); ok {
-				out[i] = nested
-			} else {
-				out[i] = val
-			}
-		}
-		return out, true
+		return scrubAnySlice(typed), true
 	case slog.LogValuer:
 		if isNilPointer(v) {
 			return nil, false
 		}
 		return slogValueToAny(typed.LogValue()), true
 	case error:
-		if isNilPointer(v) {
-			return nil, false
-		}
-		if scrubbed, changed := scrubStringValue(typed.Error()); changed {
-			return scrubbed, true
-		}
-		return nil, false
+		return scrubNilableText(v, typed.Error())
 	case fmt.Stringer:
-		if isNilPointer(v) {
-			return nil, false
-		}
-		if scrubbed, changed := scrubStringValue(typed.String()); changed {
-			return scrubbed, true
-		}
-		return nil, false
+		return scrubNilableText(v, typed.String())
 	}
 	return scrubReflected(v)
+}
+
+// scrubString redacts a single string, reporting whether anything changed.
+func scrubString(s string) (any, bool) {
+	if scrubbed, changed := scrubStringValue(s); changed {
+		return scrubbed, true
+	}
+	return nil, false
+}
+
+// scrubNilableText scrubs the text of an error or Stringer, treating a typed
+// nil pointer as absent.
+func scrubNilableText(v any, text string) (any, bool) {
+	if isNilPointer(v) {
+		return nil, false
+	}
+	return scrubString(text)
+}
+
+func scrubAnyMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, val := range in {
+		if IsSensitiveKey(k) {
+			out[k] = redactedValue
+			continue
+		}
+		if nested, ok := scrubAny(val); ok {
+			out[k] = nested
+		} else {
+			out[k] = val
+		}
+	}
+	return out
+}
+
+func scrubStringMap(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, val := range in {
+		if IsSensitiveKey(k) {
+			out[k] = redactedValue
+		} else {
+			out[k] = ScrubString(val)
+		}
+	}
+	return out
+}
+
+func scrubStringSlice(in []string) []string {
+	out := make([]string, len(in))
+	for i, val := range in {
+		out[i] = ScrubString(val)
+	}
+	return out
+}
+
+func scrubAnySlice(in []any) []any {
+	out := make([]any, len(in))
+	for i, val := range in {
+		if nested, ok := scrubAny(val); ok {
+			out[i] = nested
+		} else {
+			out[i] = val
+		}
+	}
+	return out
 }
 
 func scrubReflected(v any) (any, bool) {

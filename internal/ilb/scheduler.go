@@ -65,6 +65,23 @@ func (s Scheduler) admission(in ScheduleInput) []string {
 // the machine-readable reasons a candidate is ineligible. An empty result
 // means the candidate may be scored.
 func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int64) []string {
+	reasons := fitReasons(sys, job)
+	reasons = append(reasons, psiReasons(sys, policy.PSILimits, nowMs)...)
+	if policy.MaxErrorStreak >= 0 && sys.Learn.ErrStreak > policy.MaxErrorStreak &&
+		(policy.ErrorStreakCooldownMs <= 0 || !sys.Learn.hasOutcome() || !elapsedBeyond(nowMs, sys.Learn.LastOutcomeMs, policy.ErrorStreakCooldownMs)) {
+		reasons = append(reasons, "error_streak")
+	}
+	if job.HandoffMode == HandoffBurst {
+		cap := minPositive(sys.MaxBurstStartsPerMinute, policy.MaxBurstStartsPerMinute)
+		if cap > 0 && sys.BurstStartsRecent >= cap {
+			reasons = append(reasons, "burst_limited")
+		}
+	}
+	return reasons
+}
+
+// fitReasons reports the static fit and capacity mismatches for one system.
+func fitReasons(sys SystemInput, job JobInput) []string {
 	var reasons []string
 	if sys.Status != StatusOnline {
 		reasons = append(reasons, "system_not_online")
@@ -88,7 +105,12 @@ func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int
 	if sys.MaxConcurrency > 0 && sys.InFlight >= sys.MaxConcurrency {
 		reasons = append(reasons, "at_capacity")
 	}
-	limits := policy.PSILimits
+	return reasons
+}
+
+// psiReasons reports every pressure limit the system currently violates.
+func psiReasons(sys SystemInput, limits PSILimits, nowMs int64) []string {
+	var reasons []string
 	if limits.MaxAgeMs > 0 && (sys.PSI.AsOfMs <= 0 || nowMs-sys.PSI.AsOfMs > limits.MaxAgeMs) {
 		reasons = append(reasons, "psi_stale")
 	}
@@ -101,17 +123,54 @@ func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int
 	if limits.IOAvg10 > 0 && sys.PSI.IOAvg10 > limits.IOAvg10 {
 		reasons = append(reasons, "psi_io")
 	}
-	if policy.MaxErrorStreak >= 0 && sys.Learn.ErrStreak > policy.MaxErrorStreak &&
-		(policy.ErrorStreakCooldownMs <= 0 || !sys.Learn.hasOutcome() || !elapsedBeyond(nowMs, sys.Learn.LastOutcomeMs, policy.ErrorStreakCooldownMs)) {
-		reasons = append(reasons, "error_streak")
+	return reasons
+}
+
+// effectivePolicy applies the rule's overrides to the scheduler policy.
+func effectivePolicy(base PolicyConfig, rule RuleInput) PolicyConfig {
+	if rule.PSIOverrides != nil {
+		base.PSILimits = *rule.PSIOverrides
 	}
-	if job.HandoffMode == HandoffBurst {
-		cap := minPositive(sys.MaxBurstStartsPerMinute, policy.MaxBurstStartsPerMinute)
-		if cap > 0 && sys.BurstStartsRecent >= cap {
-			reasons = append(reasons, "burst_limited")
+	if rule.WeightOverrides != nil {
+		base.Weights = *rule.WeightOverrides
+	}
+	if rule.TierHysteresis != nil {
+		base.TierHysteresis = *rule.TierHysteresis
+	}
+	return base
+}
+
+// scopedPool keeps the systems of one pool, ordered by tier then id, and sums
+// their assignments.
+func scopedPool(systems []SystemInput, poolID string) ([]SystemInput, int64) {
+	var scoped []SystemInput
+	var totalMicro int64
+	for _, sys := range systems {
+		if sys.PoolID != poolID {
+			continue
+		}
+		scoped = append(scoped, sys)
+		totalMicro = addNonnegative(totalMicro, max(0, sys.Learn.AssignmentsMicro))
+	}
+	sort.Slice(scoped, func(i, j int) bool {
+		if scoped[i].Tier != scoped[j].Tier {
+			return scoped[i].Tier < scoped[j].Tier
+		}
+		return scoped[i].ID < scoped[j].ID
+	})
+	return scoped, totalMicro
+}
+
+// baseTierOf picks the cascade base: the pool's lowest configured tier, so
+// escalation is measured against what the pool prefers, not what is present.
+func baseTierOf(scoped []SystemInput, tiers []PoolTier) int {
+	base := scoped[0].Tier
+	for _, t := range tiers {
+		if t.Tier < base {
+			base = t.Tier
 		}
 	}
-	return reasons
+	return base
 }
 
 func elapsedBeyond(now, then, limit int64) bool {
@@ -182,47 +241,16 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	if reasons := s.admission(in); len(reasons) > 0 {
 		return dec, &AdmissionError{JobID: in.Job.ID, Reasons: reasons}
 	}
-	policy := s.policy
-	if in.Rule.PSIOverrides != nil {
-		policy.PSILimits = *in.Rule.PSIOverrides
-	}
-	if in.Rule.WeightOverrides != nil {
-		policy.Weights = *in.Rule.WeightOverrides
-	}
-
-	if in.Rule.TierHysteresis != nil {
-		policy.TierHysteresis = *in.Rule.TierHysteresis
-	}
+	policy := effectivePolicy(s.policy, in.Rule)
 	if err := policy.Validate(); err != nil {
 		return dec, &AdmissionError{JobID: in.Job.ID, Reasons: []string{"invalid_rule_policy: " + err.Error()}}
 	}
 
-	var scoped []SystemInput
-	var totalMicro int64
-	for _, sys := range in.Systems {
-		if sys.PoolID != in.Pool.ID {
-			continue
-		}
-		scoped = append(scoped, sys)
-		totalMicro = addNonnegative(totalMicro, max(0, sys.Learn.AssignmentsMicro))
-	}
-	sort.Slice(scoped, func(i, j int) bool {
-		if scoped[i].Tier != scoped[j].Tier {
-			return scoped[i].Tier < scoped[j].Tier
-		}
-		return scoped[i].ID < scoped[j].ID
-	})
+	scoped, totalMicro := scopedPool(in.Systems, in.Pool.ID)
 	if len(scoped) == 0 {
 		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: map[string]int{"pool_empty": 0}}
 	}
-	// The cascade's base is the pool's lowest configured tier — escalation is
-	// measured against what the pool prefers, not what happens to be present.
-	baseTier := scoped[0].Tier
-	for _, t := range in.Pool.Tiers {
-		if t.Tier < baseTier {
-			baseTier = t.Tier
-		}
-	}
+	baseTier := baseTierOf(scoped, in.Pool.Tiers)
 
 	evaluated := make([]ScoredCandidate, 0, len(scoped))
 	eligible := make([]ScoredCandidate, 0, len(scoped))
