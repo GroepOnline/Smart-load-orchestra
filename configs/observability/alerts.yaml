@@ -1,0 +1,54 @@
+# Prometheus alerting rules for chef-server (M0 observability surface).
+# Metric names are emitted by internal/observability; see docs/runbooks/observability.md.
+groups:
+  - name: chef-server-availability
+    interval: 30s
+    rules:
+      - alert: ChefServerDown
+        expr: up{job="chef-server"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: chef-server
+        annotations:
+          summary: "chef-server instance {{ $labels.instance }} is down"
+          description: "Prometheus can no longer scrape /metrics on {{ $labels.instance }}. Check the process and host, see docs/runbooks/observability.md."
+          runbook: docs/runbooks/observability.md
+
+      - alert: ChefServerNotReady
+        expr: chef_orchestrator_readiness == 0
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-server
+        annotations:
+          summary: "chef-server readiness check {{ $labels.check }} failing on {{ $labels.instance }}"
+          description: "The /readyz endpoint reports check '{{ $labels.check }}' as failing for >5m. Requests are still served; verify the named dependency."
+
+      - alert: ChefServerHighErrorRate
+        expr: |
+          sum by (instance) (rate(chef_orchestrator_http_requests_total{code=~"5.."}[5m]))
+            / sum by (instance) (rate(chef_orchestrator_http_requests_total[5m]))
+            > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          component: chef-server
+        annotations:
+          summary: "chef-server {{ $labels.instance }} 5xx ratio above 5%"
+          description: "More than 5% of HTTP responses on {{ $labels.instance }} are 5xx over the last 10 minutes. Correlate with trace_id from the structured logs."
+
+      - alert: ChefServerSlowRequests
+        expr: |
+          histogram_quantile(0.99,
+            sum by (instance, le) (
+              rate(chef_orchestrator_http_request_duration_seconds_bucket[10m])
+            )
+          ) > 1
+        for: 15m
+        labels:
+          severity: info
+          component: chef-server
+        annotations:
+          summary: "chef-server {{ $labels.instance }} p99 latency above 1s"
+          description: "p99 request latency exceeds 1s for >15m on {{ $labels.instance }}. Tune bucket boundaries via CHEF_METRICS_DURATION_BUCKETS if needed."
