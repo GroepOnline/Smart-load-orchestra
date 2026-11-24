@@ -53,25 +53,34 @@ func StatusCode(err error) int {
 // ProblemCode maps an error to the machine-readable code carried in the
 // problem+json response body.
 func ProblemCode(err error) string {
-	for sentinel, code := range map[error]string{
-		ErrMissingToken:             "missing_token",
-		ErrMalformedToken:           "malformed_token",
-		ErrTokenExpired:             "token_expired",
-		ErrTokenTTLExceeded:         "token_ttl_exceeded",
-		ErrSubjectMismatch:          "subject_mismatch",
-		ErrTokenInactive:            "token_inactive",
-		ErrJWKSUnavailable:          "jwks_unavailable",
-		ErrIntrospectionUnavailable: "introspection_unavailable",
-		ErrUnknownSecretProvider:    "unknown_secret_provider",
-		ErrInvalidSecretRef:         "invalid_secret_ref",
-		ErrSecretBindingDenied:      "secret_binding_denied",
-		ErrSecretNotFound:           "secret_not_found",
-	} {
-		if errors.Is(err, sentinel) {
-			return code
-		}
+	switch {
+	case errors.Is(err, ErrMissingToken):
+		return "missing_token"
+	case errors.Is(err, ErrMalformedToken):
+		return "malformed_token"
+	case errors.Is(err, ErrTokenExpired):
+		return "token_expired"
+	case errors.Is(err, ErrTokenTTLExceeded):
+		return "token_ttl_exceeded"
+	case errors.Is(err, ErrSubjectMismatch):
+		return "subject_mismatch"
+	case errors.Is(err, ErrTokenInactive):
+		return "token_inactive"
+	case errors.Is(err, ErrJWKSUnavailable):
+		return "jwks_unavailable"
+	case errors.Is(err, ErrIntrospectionUnavailable):
+		return "introspection_unavailable"
+	case errors.Is(err, ErrUnknownSecretProvider):
+		return "unknown_secret_provider"
+	case errors.Is(err, ErrInvalidSecretRef):
+		return "invalid_secret_ref"
+	case errors.Is(err, ErrSecretBindingDenied):
+		return "secret_binding_denied"
+	case errors.Is(err, ErrSecretNotFound):
+		return "secret_not_found"
+	default:
+		return "unauthenticated"
 	}
-	return "unauthenticated"
 }
 
 // BearerChallenge builds the WWW-Authenticate parameter token for a 401 per

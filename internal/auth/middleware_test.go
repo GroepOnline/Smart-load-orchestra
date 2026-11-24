@@ -108,6 +108,7 @@ func TestMiddlewareErrorStatuses(t *testing.T) {
 	}{
 		{ErrToken, 401, "unauthenticated"},
 		{ErrTokenExpired, 401, "token_expired"},
+		{ErrTokenInactive, 401, "token_inactive"},
 		{ErrSubjectMismatch, 403, "subject_mismatch"},
 		{ErrJWKSUnavailable, 503, "jwks_unavailable"},
 		{ErrIntrospectionUnavailable, 503, "introspection_unavailable"},
@@ -186,5 +187,72 @@ func TestNodeAuthenticatorSubjectBinding(t *testing.T) {
 	}
 	if _, err := NewNodeAuthenticator(nil, nil); err == nil {
 		t.Error("nil verifier accepted")
+	}
+}
+
+func TestNodeAuthenticatorFailsClosedOnMissingPathSubject(t *testing.T) {
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	v := newTestVerifier(t, newSource(t, jwks.URL))
+	token := signToken(t, validClaims())
+
+	// Case 1: PathValueSubject("sysId") when middleware wraps ServeMux externally
+	// (r.PathValue("sysId") is empty before routing) MUST fail closed (403, never 2xx).
+	nodeAuth, err := NewNodeAuthenticator(v, PathValueSubject("sysId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := http.NewServeMux()
+	inner.HandleFunc("GET /v1/node/{sysId}/heartbeat", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	outer := RequireAuthentication(nodeAuth, inner)
+	req := httptest.NewRequest(http.MethodGet, "/v1/node/sys_OTHER/heartbeat", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	outer.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("missing PathValue status = %d; want 403 (fail closed)", rec.Code)
+	}
+	body := decodeProblem(t, rec)
+	if body["code"] != "subject_mismatch" {
+		t.Errorf("missing PathValue code = %v; want subject_mismatch", body["code"])
+	}
+
+	// Case 2: PathValueSubject("") fails closed.
+	if _, err := PathValueSubject("")(req); !errors.Is(err, ErrSubjectMismatch) {
+		t.Fatalf("empty param name err = %v; want ErrSubjectMismatch", err)
+	}
+
+	// Case 3: Custom SubjectExtractor returning ("", nil) MUST fail closed (403, never 2xx).
+	emptyExtractor, err := NewNodeAuthenticator(v, func(*http.Request) (string, error) {
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec2 := serveAuthed(t, emptyExtractor, req, func(*Principal) {
+		t.Error("next handler ran when SubjectExtractor returned empty subject")
+	})
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("empty extractor status = %d; want 403 (fail closed)", rec2.Code)
+	}
+}
+
+func TestProblemCodeDeterministic(t *testing.T) {
+	joined := errors.Join(ErrToken, ErrTokenInactive)
+	for range 100 {
+		if got := ProblemCode(joined); got != "token_inactive" {
+			t.Fatalf("ProblemCode(joined) = %q; want token_inactive", got)
+		}
+	}
+	for err, want := range map[error]string{
+		ErrUnknownSecretProvider: "unknown_secret_provider",
+		ErrInvalidSecretRef:      "invalid_secret_ref",
+		ErrSecretBindingDenied:   "secret_binding_denied",
+		ErrSecretNotFound:        "secret_not_found",
+	} {
+		if got := ProblemCode(err); got != want {
+			t.Errorf("ProblemCode(%v) = %q; want %q", err, got, want)
+		}
 	}
 }

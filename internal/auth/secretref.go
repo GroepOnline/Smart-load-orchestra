@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +67,9 @@ func (b BackendFunc) Provider() string { return b.Name }
 
 // Resolve implements Backend.
 func (b BackendFunc) Resolve(ctx context.Context, uri string) ([]byte, error) {
+	if b.Fn == nil {
+		return nil, fmt.Errorf("%w: nil secret backend resolver", ErrInvalidSecretRef)
+	}
 	return b.Fn(ctx, uri)
 }
 
@@ -95,37 +100,79 @@ func (b envBackend) Resolve(_ context.Context, uri string) ([]byte, error) {
 }
 
 type fileBackend struct {
-	root *os.Root
+	root     *os.Root
+	maxBytes int64
 }
 
 // NewFileBackend resolves external_uri as a relative path inside rootDir,
 // opened read-only through os.Root: ".." segments, absolute paths and
-// symlinks can never escape the root.
-func NewFileBackend(rootDir string) (Backend, error) {
+// symlinks can never escape the root. maxSecretBytes caps the bytes read per
+// secret (Class-C policy, required > 0). The returned backend implements
+// io.Closer to release the underlying directory descriptor.
+func NewFileBackend(rootDir string, maxSecretBytes int64) (Backend, error) {
 	if rootDir == "" {
 		return nil, fmt.Errorf("%w: file backend root is required", ErrInvalidSecretRef)
+	}
+	if maxSecretBytes <= 0 {
+		return nil, fmt.Errorf("%w: file backend max secret bytes must be positive (Class-C policy)", ErrInvalidSecretRef)
 	}
 	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return nil, fmt.Errorf("auth: open secret root: %w", err)
 	}
-	return fileBackend{root: root}, nil
+	return &fileBackend{root: root, maxBytes: maxSecretBytes}, nil
 }
 
-func (fileBackend) Provider() string { return "file" }
+func (*fileBackend) Provider() string { return "file" }
 
-func (b fileBackend) Resolve(_ context.Context, uri string) ([]byte, error) {
+func (b *fileBackend) Resolve(_ context.Context, uri string) ([]byte, error) {
 	if uri == "" || filepath.IsAbs(uri) || filepath.Clean(uri) == "." || strings.ContainsRune(uri, 0) {
 		return nil, fmt.Errorf("%w: invalid secret file path", ErrInvalidSecretRef)
 	}
-	data, err := b.root.ReadFile(uri)
+	f, err := b.root.Open(uri)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("%w: %s", ErrSecretNotFound, uri)
 		}
+		return nil, fmt.Errorf("auth: open secret file: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("auth: stat secret file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: secret path is not a regular file", ErrInvalidSecretRef)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, b.maxBytes+1))
+	if err != nil {
 		return nil, fmt.Errorf("auth: read secret file: %w", err)
 	}
+	if int64(len(data)) > b.maxBytes {
+		return nil, fmt.Errorf("%w: secret exceeds configured byte limit", ErrInvalidSecretRef)
+	}
 	return data, nil
+}
+
+// Close releases the underlying root directory file descriptor.
+func (b *fileBackend) Close() error {
+	if b == nil || b.root == nil {
+		return nil
+	}
+	return b.root.Close()
+}
+
+// ResolverConfig carries the built-in file backend settings and any custom
+// provider backends. Limits are Class-C data injected by the caller.
+type ResolverConfig struct {
+	// FileRoot, when non-empty, mounts the read-only root-confined file backend.
+	FileRoot string
+	// MaxSecretBytes caps the bytes read per secret file (Class-C policy;
+	// required > 0 whenever FileRoot is non-empty).
+	MaxSecretBytes int64
+	// Custom registers provider backends ahead of the built-ins (explicit
+	// precedence, including shadowing a built-in provider name).
+	Custom []Backend
 }
 
 // Resolver dispatches SecretRefs to the first backend claiming their
@@ -136,13 +183,22 @@ type Resolver struct {
 }
 
 // NewResolver wires custom backends first (explicit precedence), then the
-// built-in env backend, and — when fileRoot is non-empty — the built-in file
-// backend rooted read-only at fileRoot.
-func NewResolver(fileRoot string, custom ...Backend) (*Resolver, error) {
-	backends := slices.Clone(custom)
+// built-in env backend, and — when cfg.FileRoot is non-empty — the built-in
+// file backend rooted read-only at cfg.FileRoot with cfg.MaxSecretBytes.
+func NewResolver(cfg ResolverConfig) (*Resolver, error) {
+	backends := make([]Backend, 0, len(cfg.Custom)+2)
+	for _, b := range cfg.Custom {
+		if b == nil {
+			return nil, fmt.Errorf("%w: nil secret backend", ErrInvalidSecretRef)
+		}
+		if b.Provider() == "" {
+			return nil, fmt.Errorf("%w: secret backend provider is required", ErrInvalidSecretRef)
+		}
+		backends = append(backends, b)
+	}
 	backends = append(backends, NewEnvBackend(nil))
-	if fileRoot != "" {
-		file, err := NewFileBackend(fileRoot)
+	if cfg.FileRoot != "" {
+		file, err := NewFileBackend(cfg.FileRoot, cfg.MaxSecretBytes)
 		if err != nil {
 			return nil, err
 		}
@@ -151,13 +207,31 @@ func NewResolver(fileRoot string, custom ...Backend) (*Resolver, error) {
 	return &Resolver{backends: backends}, nil
 }
 
+// Close closes every backend implementing io.Closer (such as the root-confined
+// file backend) and returns any errors joined via errors.Join.
+func (r *Resolver) Close() error {
+	if r == nil {
+		return nil
+	}
+	var errs []error
+	for _, backend := range r.backends {
+		if closer, ok := backend.(io.Closer); ok {
+			if err := closer.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // Resolve validates the binding, selects the provider backend, and returns a
-// redacted Secret. An empty allowed_bindings list permits every binding.
+// redacted Secret. Empty allowed_bindings or empty caller binding fail closed
+// (deny all) per schemas/secret-ref.schema.json.
 func (r *Resolver) Resolve(ctx context.Context, ref SecretRef, binding string) (Secret, error) {
 	if ref.Provider == "" || ref.ExternalURI == "" {
 		return Secret{}, fmt.Errorf("%w: provider and external_uri are required", ErrInvalidSecretRef)
 	}
-	if len(ref.AllowedBindings) > 0 && !slices.Contains(ref.AllowedBindings, binding) {
+	if binding == "" || len(ref.AllowedBindings) == 0 || !slices.Contains(ref.AllowedBindings, binding) {
 		return Secret{}, fmt.Errorf("%w: %q", ErrSecretBindingDenied, binding)
 	}
 	for _, backend := range r.backends {
@@ -168,7 +242,7 @@ func (r *Resolver) Resolve(ctx context.Context, ref SecretRef, binding string) (
 		if err != nil {
 			return Secret{}, err
 		}
-		return Secret{value: value}, nil
+		return Secret{value: slices.Clone(value)}, nil
 	}
 	return Secret{}, fmt.Errorf("%w: %q", ErrUnknownSecretProvider, ref.Provider)
 }

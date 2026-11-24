@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -23,9 +24,15 @@ type IntrospectorConfig struct {
 	Timeout time.Duration
 	// MaxBodyBytes caps the response body (Class-C policy, required > 0).
 	MaxBodyBytes int64
+	// Audience, when non-empty, must appear in the introspection response's
+	// aud claim for the token to be accepted.
+	Audience string
 	// Headers are copied onto every introspection request, e.g. for the
 	// resource server's own credentials toward the endpoint.
 	Headers http.Header
+	// Now returns the current time; nil uses the system clock. Injected so
+	// tests can pin expiry validation.
+	Now func() time.Time
 }
 
 // Introspector validates opaque tokens through a configured RFC 7662
@@ -45,6 +52,12 @@ func NewIntrospector(cfg IntrospectorConfig) (*Introspector, error) {
 	}
 	if cfg.Timeout <= 0 || cfg.MaxBodyBytes <= 0 {
 		return nil, fmt.Errorf("auth: introspection timeout and body limit must be positive (Class-C policy)")
+	}
+	if cfg.Headers != nil {
+		cfg.Headers = cfg.Headers.Clone()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
 	return &Introspector{cfg: cfg}, nil
 }
@@ -73,12 +86,13 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, err)
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for name, values := range i.cfg.Headers {
 		for _, value := range values {
 			req.Header.Add(name, value)
 		}
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
 	res, err := i.cfg.Client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrIntrospectionUnavailable, err)
@@ -108,16 +122,27 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	if subject == "" {
 		subject = parsed.ClientID
 	}
-	p := &Principal{
-		Subject:  subject,
-		Scopes:   strings.Fields(parsed.Scope),
-		Audience: responseAud(parsed.Aud),
-		Method:   MethodIntrospection,
+	if subject == "" {
+		return nil, fmt.Errorf("%w: introspection response missing subject", ErrToken)
 	}
+	var expiresAt time.Time
 	if parsed.Exp > 0 {
-		p.ExpiresAt = time.Unix(parsed.Exp, 0).UTC()
+		expiresAt = time.Unix(parsed.Exp, 0).UTC()
+		if !expiresAt.After(i.cfg.Now()) {
+			return nil, fmt.Errorf("%w: introspection token expired", ErrTokenExpired)
+		}
 	}
-	return p, nil
+	aud := responseAud(parsed.Aud)
+	if i.cfg.Audience != "" && !slices.Contains(aud, i.cfg.Audience) {
+		return nil, fmt.Errorf("%w: introspection audience mismatch", ErrToken)
+	}
+	return &Principal{
+		Subject:   subject,
+		Scopes:    strings.Fields(parsed.Scope),
+		Audience:  aud,
+		Method:    MethodIntrospection,
+		ExpiresAt: expiresAt,
+	}, nil
 }
 
 func responseAud(v any) []string {
@@ -171,7 +196,7 @@ func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.R
 			}
 			// Read-only: stays locally verifiable while introspection is down.
 		case errors.Is(err, ErrTokenInactive):
-			return nil, fmt.Errorf("%w: introspection reported inactive", ErrToken)
+			return nil, err
 		default:
 			return nil, err
 		}
@@ -182,13 +207,15 @@ func (a *IntrospectingAuthenticator) Authenticate(ctx context.Context, r *http.R
 	return a.local.Verify(ctx, token, "")
 }
 
-// isMutating reports whether the HTTP method changes server state and must
-// therefore fail closed when configured introspection is unavailable.
+// isMutating reports whether the HTTP method may change server state and must
+// therefore fail closed when configured introspection is unavailable. Per
+// RFC 9110 only GET, HEAD and OPTIONS are treated as read-only; every other
+// method fails closed.
 func isMutating(method string) bool {
 	switch method {
-	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return true
-	default:
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
+	default:
+		return true
 	}
 }

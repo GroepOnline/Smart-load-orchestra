@@ -9,15 +9,22 @@ import (
 	"strings"
 )
 
-// SubjectExtractor returns the subject a request must authenticate as; an
-// empty result means the route carries no subject binding.
+// SubjectExtractor returns the non-empty subject a request must authenticate
+// as. Returning an empty string or an error fails closed.
 type SubjectExtractor func(r *http.Request) (string, error)
 
 // PathValueSubject binds the expected subject to a {name} path parameter
-// (plane-2 routes carry {sysId}).
+// (plane-2 routes carry {sysId}). Missing or empty path values fail closed.
 func PathValueSubject(name string) SubjectExtractor {
 	return func(r *http.Request) (string, error) {
-		return r.PathValue(name), nil
+		if name == "" {
+			return "", fmt.Errorf("%w: empty path parameter name", ErrSubjectMismatch)
+		}
+		value := r.PathValue(name)
+		if value == "" {
+			return "", fmt.Errorf("%w: missing path parameter %q", ErrSubjectMismatch, name)
+		}
+		return value, nil
 	}
 }
 
@@ -60,7 +67,13 @@ func (a *NodeAuthenticator) Authenticate(ctx context.Context, r *http.Request, t
 	if a.Subject != nil {
 		subject, err := a.Subject(r)
 		if err != nil {
+			if errors.Is(err, ErrSubjectMismatch) {
+				return nil, err
+			}
 			return nil, fmt.Errorf("%w: %w", ErrToken, err)
+		}
+		if subject == "" {
+			return nil, fmt.Errorf("%w: bound subject is empty", ErrSubjectMismatch)
 		}
 		expected = subject
 	}
@@ -102,9 +115,9 @@ func writeProblem(w http.ResponseWriter, err error) {
 	code := ProblemCode(err)
 	detail := ""
 	for _, sentinel := range []error{
-		ErrMissingToken, ErrMalformedToken, ErrToken, ErrTokenExpired,
+		ErrMissingToken, ErrMalformedToken, ErrTokenExpired,
 		ErrTokenTTLExceeded, ErrSubjectMismatch, ErrTokenInactive,
-		ErrJWKSUnavailable, ErrIntrospectionUnavailable,
+		ErrJWKSUnavailable, ErrIntrospectionUnavailable, ErrToken,
 	} {
 		if errors.Is(err, sentinel) {
 			detail = sentinel.Error()

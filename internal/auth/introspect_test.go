@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,16 +204,29 @@ func TestIntrospectingAuthenticator(t *testing.T) {
 		t.Fatalf("read err = %v; want ErrIntrospectionUnavailable", err)
 	}
 
-	// Inactive token -> 401, never falls back.
+	// Inactive token -> 401 with exact RFC 9457 code "token_inactive", never falls back.
 	inactive := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"active":false}`))
 	})
 	a, _ = NewIntrospectingAuthenticator(newIntrospector(t, inactive.URL, time.Second), nil)
-	if _, err := a.Authenticate(t.Context(), get, "tok"); !errors.Is(err, ErrToken) {
-		t.Fatalf("inactive err = %v; want ErrToken (401)", err)
+	if _, err := a.Authenticate(t.Context(), get, "tok"); !errors.Is(err, ErrTokenInactive) {
+		t.Fatalf("inactive err = %v; want ErrTokenInactive (401)", err)
 	}
-	if StatusCode(err) != http.StatusUnauthorized {
+	if StatusCode(ErrTokenInactive) != http.StatusUnauthorized {
 		t.Error("inactive token must map to 401")
+	}
+	if ProblemCode(ErrTokenInactive) != "token_inactive" {
+		t.Errorf("ProblemCode(ErrTokenInactive) = %q; want token_inactive", ProblemCode(ErrTokenInactive))
+	}
+	inactiveReq := httptest.NewRequest(http.MethodGet, "/v1/control/pools", nil)
+	inactiveReq.Header.Set("Authorization", "Bearer tok")
+	rec := serveAuthed(t, a, inactiveReq, func(*Principal) {})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("inactive HTTP status = %d; want 401", rec.Code)
+	}
+	body := decodeProblem(t, rec)
+	if body["code"] != "token_inactive" {
+		t.Errorf("inactive RFC 9457 code = %v; want token_inactive", body["code"])
 	}
 }
 
@@ -235,10 +249,12 @@ func TestIntrospectingAuthenticatorLocalFallback(t *testing.T) {
 	if err != nil || p.Subject != "sys_01JTEST" {
 		t.Fatalf("fallback = %v, %+v", err, p)
 	}
-	// Mutating request still fails closed even with a valid local JWT.
-	post := httptest.NewRequest(http.MethodDelete, "/v1/control/pools/pol_1", nil)
-	if _, err := a.Authenticate(t.Context(), post, raw); !errors.Is(err, ErrIntrospectionUnavailable) {
-		t.Fatalf("mutation err = %v; want ErrIntrospectionUnavailable", err)
+	// Mutating and unknown/non-standard methods still fail closed even with a valid local JWT.
+	for _, method := range []string{http.MethodDelete, "PROPFIND", "CUSTOM"} {
+		mutReq := httptest.NewRequest(method, "/v1/control/pools/pol_1", nil)
+		if _, err := a.Authenticate(t.Context(), mutReq, raw); !errors.Is(err, ErrIntrospectionUnavailable) {
+			t.Fatalf("%s err = %v; want ErrIntrospectionUnavailable", method, err)
+		}
 	}
 }
 
@@ -260,9 +276,12 @@ func TestIntrospectingAuthenticatorLocalOnly(t *testing.T) {
 }
 
 func TestIsMutating(t *testing.T) {
-	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+	for _, m := range []string{
+		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+		"PROPFIND", "CUSTOM", http.MethodTrace, http.MethodConnect, "",
+	} {
 		if !isMutating(m) {
-			t.Errorf("%s not mutating", m)
+			t.Errorf("%q not mutating (must fail closed)", m)
 		}
 	}
 	for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodOptions} {
@@ -272,28 +291,113 @@ func TestIsMutating(t *testing.T) {
 	}
 }
 
-func TestIntrospectHeadersAndBodyLimit(t *testing.T) {
-	var gotAuth string
+func TestIntrospectHeadersClonedNoDuplicationAndValidation(t *testing.T) {
+	var (
+		mu        sync.Mutex
+		gotAuth   string
+		gotCT     []string
+		gotAccept []string
+		gotExtra  string
+	)
 	srv := newIntrospection(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		gotAuth = r.Header.Get("Authorization")
+		gotCT = append([]string(nil), r.Header.Values("Content-Type")...)
+		gotAccept = append([]string(nil), r.Header.Values("Accept")...)
+		gotExtra = r.Header.Get("X-Mutated")
+		mu.Unlock()
 		activeHandler(w, r)
 	})
 	client, err := httpclient.New("auth", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	hdr := http.Header{"Authorization": {"Basic abc"}}
+	hdr := http.Header{
+		"Authorization": {"Basic abc"},
+		"Content-Type":  {"text/plain"},
+		"Accept":        {"text/html"},
+	}
 	intro, err := NewIntrospector(IntrospectorConfig{
 		URL: srv.URL, Client: client, Timeout: time.Second, MaxBodyBytes: 1 << 20, Headers: hdr,
+		Now: func() time.Time { return testNow },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Mutate caller's map concurrently with Introspect to prove defensive Clone under -race.
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			hdr.Set("Authorization", "Basic mutated")
+			hdr.Set("X-Mutated", "yes")
+		}
+	}()
 	if _, err := intro.Introspect(t.Context(), "t"); err != nil {
 		t.Fatal(err)
 	}
+	wg.Wait()
+
+	mu.Lock()
 	if gotAuth != "Basic abc" {
-		t.Errorf("static header not forwarded: %q", gotAuth)
+		t.Errorf("static header corrupted or not forwarded: %q", gotAuth)
+	}
+	if gotExtra != "" {
+		t.Errorf("caller map mutation leaked into request: %q", gotExtra)
+	}
+	if len(gotCT) != 1 || gotCT[0] != "application/x-www-form-urlencoded" {
+		t.Errorf("Content-Type headers = %v; want single application/x-www-form-urlencoded", gotCT)
+	}
+	if len(gotAccept) != 1 || gotAccept[0] != "application/json" {
+		t.Errorf("Accept headers = %v; want single application/json", gotAccept)
+	}
+	mu.Unlock()
+	<-srv.lastUA
+	<-srv.lastToken
+
+	// active:true with empty sub/username/client_id must be rejected with ErrToken.
+	emptySub := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"active":true}`))
+	})
+	introEmpty, err := NewIntrospector(IntrospectorConfig{
+		URL: emptySub.URL, Client: client, Timeout: time.Second, MaxBodyBytes: 1 << 20,
+		Now: func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := introEmpty.Introspect(t.Context(), "t"); !errors.Is(err, ErrToken) {
+		t.Fatalf("empty subject err = %v; want ErrToken", err)
+	}
+
+	// active:true with exp <= now must be rejected with ErrTokenExpired.
+	expiredSrv := newIntrospection(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"active":true,"sub":"worker-7","exp":1700000000}`))
+	})
+	introExp, err := NewIntrospector(IntrospectorConfig{
+		URL: expiredSrv.URL, Client: client, Timeout: time.Second, MaxBodyBytes: 1 << 20,
+		Now: func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := introExp.Introspect(t.Context(), "t"); !errors.Is(err, ErrTokenExpired) {
+		t.Fatalf("expired introspection err = %v; want ErrTokenExpired", err)
+	}
+
+	// Optional Audience mismatch must be rejected with ErrToken.
+	introAud, err := NewIntrospector(IntrospectorConfig{
+		URL: srv.URL, Client: client, Timeout: time.Second, MaxBodyBytes: 1 << 20,
+		Audience: "other-aud",
+		Now:      func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := introAud.Introspect(t.Context(), "t"); !errors.Is(err, ErrToken) {
+		t.Fatalf("audience mismatch err = %v; want ErrToken", err)
 	}
 	<-srv.lastUA
 	<-srv.lastToken

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,6 +120,7 @@ func newSource(t *testing.T, url string) *HTTPJWKSSource {
 	src, err := NewHTTPJWKSSource(HTTPJWKSSource{
 		URL:              url,
 		Client:           agentClient(t),
+		Timeout:          2 * time.Second,
 		MaxDocumentBytes: 1 << 20,
 		MaxKeys:          16,
 	})
@@ -131,11 +133,12 @@ func newSource(t *testing.T, url string) *HTTPJWKSSource {
 func newTestVerifier(t *testing.T, src KeySetSource) *Verifier {
 	t.Helper()
 	v, err := NewVerifier(src, VerifierConfig{
-		Audience:    testAudience,
-		Issuer:      testIssuer,
-		MaxTokenTTL: testMaxTTL,
-		KeyRefresh:  time.Hour,
-		Now:         func() time.Time { return testNow },
+		Audience:           testAudience,
+		Issuer:             testIssuer,
+		MaxTokenTTL:        testMaxTTL,
+		KeyRefresh:         time.Hour,
+		MinRefreshInterval: 30 * time.Second,
+		Now:                func() time.Time { return testNow },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -144,11 +147,11 @@ func newTestVerifier(t *testing.T, src KeySetSource) *Verifier {
 }
 
 type claimSet struct {
-	sub, iss string
-	aud      []string
-	iat, exp time.Time
-	kid      string
-	scope    string
+	sub, iss      string
+	aud           []string
+	iat, exp, nbf time.Time
+	kid           string
+	scope         any
 }
 
 func signToken(t *testing.T, c claimSet) string {
@@ -169,7 +172,10 @@ func signToken(t *testing.T, c claimSet) string {
 	if !c.exp.IsZero() {
 		b = b.Expiration(c.exp)
 	}
-	if c.scope != "" {
+	if !c.nbf.IsZero() {
+		b = b.NotBefore(c.nbf)
+	}
+	if c.scope != nil {
 		b = b.Claim("scope", c.scope)
 	}
 	tok, err := b.Build()
@@ -245,6 +251,8 @@ func TestVerifyRejections(t *testing.T) {
 		"missing exp":    {func(c *claimSet) { c.exp = time.Time{} }, ErrToken},
 		"missing sub":    {func(c *claimSet) { c.sub = "" }, ErrToken},
 		"negative ttl":   {func(c *claimSet) { c.exp = c.iat.Add(-time.Second) }, ErrTokenExpired},
+		"future nbf":     {func(c *claimSet) { c.nbf = testNow.Add(time.Minute) }, ErrToken},
+		"future iat":     {func(c *claimSet) { c.iat = testNow.Add(time.Minute); c.exp = testNow.Add(5 * time.Minute) }, ErrToken},
 	}
 	for name, tc := range cases {
 		c := validClaims()
@@ -271,20 +279,249 @@ func TestVerifyAlgNoneAndGarbage(t *testing.T) {
 	}
 }
 
-func TestVerifyUnknownKIDRefetch(t *testing.T) {
+func TestVerifyUnknownKIDThrottlingAndRotation(t *testing.T) {
+	var nowMu sync.Mutex
+	now := testNow
+	clock := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+
 	srv := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), "rotated-out"))
-	v := newTestVerifier(t, newSource(t, srv.URL))
+	v, err := NewVerifier(newSource(t, srv.URL), VerifierConfig{
+		Audience:           testAudience,
+		Issuer:             testIssuer,
+		MaxTokenTTL:        testMaxTTL,
+		KeyRefresh:         time.Hour,
+		MinRefreshInterval: 30 * time.Second,
+		Now:                clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Cold start with unknown kid triggers exactly 1 fetch (not 2) and fails verification.
 	raw := signToken(t, validClaims())
 	if _, err := v.Verify(t.Context(), raw, "sys_01JTEST"); err == nil {
 		t.Fatal("verification succeeded against wrong key set")
 	}
-	// Rotate the published set to include our kid; next verify must refetch.
+	if got := srv.fetches.Load(); got != 1 {
+		t.Fatalf("cold unknown-kid fetches = %d; want 1", got)
+	}
+
+	// Flood of distinct unknown kids within MinRefreshInterval triggers 0 additional fetches.
+	advance(10 * time.Second)
+	for i := range 20 {
+		c := validClaims()
+		c.kid = "attacker-kid-" + string(rune('a'+i))
+		if _, err := v.Verify(t.Context(), signToken(t, c), "sys_01JTEST"); err == nil {
+			t.Fatal("attacker unknown-kid token accepted")
+		}
+	}
+	if got := srv.fetches.Load(); got != 1 {
+		t.Fatalf("fetches during unknown-kid flood = %d; want 1", got)
+	}
+
+	// Rotate the published set and advance past cooldown; next verify refetches once and succeeds.
 	srv.set.Store(makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	advance(25 * time.Second)
 	if _, err := v.Verify(t.Context(), raw, "sys_01JTEST"); err != nil {
 		t.Fatalf("Verify after rotation: %v", err)
 	}
-	if got := srv.fetches.Load(); got != 3 {
-		t.Errorf("fetches = %d; want 3 (initial + refetch + cached)", got)
+	if got := srv.fetches.Load(); got != 2 {
+		t.Errorf("fetches = %d; want 2 (initial + single rotated refetch)", got)
+	}
+}
+
+func TestVerifyConcurrentSingleflightAndNonBlockingHotPath(t *testing.T) {
+	var nowMu sync.Mutex
+	now := testNow
+	clock := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+
+	goodSet := makeSet(t, testPublic, jwa.EdDSA(), testKID)
+	var fetches atomic.Int32
+	fetchEntered := make(chan struct{})
+	releaseFetch := make(chan struct{})
+	var enterOnce sync.Once
+
+	src := KeySetSourceFunc(func(ctx context.Context) (jwk.Set, error) {
+		n := fetches.Add(1)
+		if n == 1 {
+			return goodSet, nil
+		}
+		enterOnce.Do(func() { close(fetchEntered) })
+		select {
+		case <-releaseFetch:
+			return goodSet, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+
+	v, err := NewVerifier(src, VerifierConfig{
+		Audience:           testAudience,
+		Issuer:             testIssuer,
+		MaxTokenTTL:        testMaxTTL,
+		KeyRefresh:         time.Hour,
+		MinRefreshInterval: 30 * time.Second,
+		Now:                clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	validTok := signToken(t, validClaims())
+	if _, err := v.Verify(t.Context(), validTok, "sys_01JTEST"); err != nil {
+		t.Fatalf("warm verify: %v", err)
+	}
+	advance(31 * time.Second)
+
+	// Launch concurrent unknown-kid requests that trigger a singleflight fetch.
+	const attackers = 16
+	var wg sync.WaitGroup
+	for i := range attackers {
+		c := validClaims()
+		c.kid = "flood-" + string(rune('A'+i))
+		tok := signToken(t, c)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = v.Verify(t.Context(), tok, "sys_01JTEST")
+		}()
+	}
+
+	// Wait until the single coalesced refresh is blocked inside Fetch.
+	select {
+	case <-fetchEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for coalesced JWKS fetch to start")
+	}
+
+	// While the attacker-triggered fetch is blocked, legitimate cached-kid
+	// verifications MUST complete immediately without blocking on the fetch.
+	hotDone := make(chan error, 4)
+	for range 4 {
+		go func() {
+			_, err := v.Verify(t.Context(), validTok, "sys_01JTEST")
+			hotDone <- err
+		}()
+	}
+	for range 4 {
+		select {
+		case err := <-hotDone:
+			if err != nil {
+				t.Fatalf("hot-path verify failed while refresh in flight: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("legitimate verification blocked on in-flight JWKS refresh")
+		}
+	}
+
+	close(releaseFetch)
+	wg.Wait()
+
+	if got := fetches.Load(); got != 2 {
+		t.Errorf("total fetches = %d; want 2 (1 initial + 1 coalesced across %d concurrent unknown kids)", got, attackers)
+	}
+}
+
+func TestVerifyRejectsHS256EvenWhenOctKeyInJWKS(t *testing.T) {
+	secret := []byte("super-secret-symmetric-key-32-bytes!!")
+	octKey, err := jwk.Import[jwk.Key](secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := octKey.Set(jwk.KeyIDKey, "sym-kid"); err != nil {
+		t.Fatal(err)
+	}
+	if err := octKey.Set(jwk.AlgorithmKey, jwa.HS256()); err != nil {
+		t.Fatal(err)
+	}
+	mixedSet := makeSet(t, testPublic, jwa.EdDSA(), testKID)
+	if err := mixedSet.AddKey(octKey); err != nil {
+		t.Fatal(err)
+	}
+
+	// HTTPJWKSSource.Fetch must strip the symmetric oct key while keeping EdDSA.
+	srv := newJWKS(t, mixedSet)
+	fetched, err := newSource(t, srv.URL).Fetch(t.Context())
+	if err != nil {
+		t.Fatalf("Fetch mixed JWKS: %v", err)
+	}
+	if _, found := fetched.LookupKeyID("sym-kid"); found {
+		t.Fatal("HTTPJWKSSource.Fetch retained symmetric oct key")
+	}
+	if _, found := fetched.LookupKeyID(testKID); !found {
+		t.Fatal("HTTPJWKSSource.Fetch dropped valid asymmetric key")
+	}
+
+	// Build a valid HS256 token signed with the exact secret injected into JWKS.
+	tok, err := jwt.NewBuilder().
+		Subject("sys_01JTEST").Issuer(testIssuer).Audience([]string{testAudience}).
+		IssuedAt(testNow.Add(-time.Minute)).Expiration(testNow.Add(5 * time.Minute)).
+		Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hsToken, err := jwt.Sign(tok, jwt.WithKey(jwa.HS256(), secret, jws.WithProtectedHeaders(protectedKID(t, "sym-kid"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reject HS256 through HTTP source AND through a direct KeySetSourceFunc returning the oct key.
+	for name, src := range map[string]KeySetSource{
+		"http_source": newSource(t, srv.URL),
+		"direct_oct":  KeySetSourceFunc(func(context.Context) (jwk.Set, error) { return mixedSet, nil }),
+	} {
+		v := newTestVerifier(t, src)
+		if _, err := v.Verify(t.Context(), string(hsToken), "sys_01JTEST"); !errors.Is(err, ErrToken) {
+			t.Errorf("%s: HS256 token err = %v; want ErrToken", name, err)
+		}
+		// Legitimate EdDSA token still passes against the same verifier.
+		if _, err := v.Verify(t.Context(), signToken(t, validClaims()), "sys_01JTEST"); err != nil {
+			t.Errorf("%s: valid EdDSA token rejected: %v", name, err)
+		}
+	}
+
+	// Narrowing AllowedAlgorithms to EdDSA rejects RS256 even with a valid RSA key in JWKS.
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaSrv := newJWKS(t, makeSet(t, rsaKey.Public(), jwa.RS256(), "rsa-only"))
+	edOnly, err := NewVerifier(newSource(t, rsaSrv.URL), VerifierConfig{
+		Audience:           testAudience,
+		Issuer:             testIssuer,
+		MaxTokenTTL:        testMaxTTL,
+		KeyRefresh:         time.Hour,
+		MinRefreshInterval: 30 * time.Second,
+		AllowedAlgorithms:  []jwa.SignatureAlgorithm{jwa.EdDSA()},
+		Now:                func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaSigned, err := jwt.Sign(tok, jwt.WithKey(jwa.RS256(), rsaKey, jws.WithProtectedHeaders(protectedKID(t, "rsa-only"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edOnly.Verify(t.Context(), string(rsaSigned), "sys_01JTEST"); !errors.Is(err, ErrToken) {
+		t.Errorf("disallowed RS256 err = %v; want ErrToken", err)
 	}
 }
 
@@ -301,7 +538,20 @@ func TestVerifyJWKSUnavailable(t *testing.T) {
 	}
 }
 
-func TestVerifyStaleSetOnOutage(t *testing.T) {
+func TestVerifyStaleSetOnOutageBackoff(t *testing.T) {
+	var nowMu sync.Mutex
+	now := testNow
+	clock := func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+
 	var calls atomic.Int32
 	good := makeSet(t, testPublic, jwa.EdDSA(), testKID)
 	src := KeySetSourceFunc(func(ctx context.Context) (jwk.Set, error) {
@@ -311,19 +561,43 @@ func TestVerifyStaleSetOnOutage(t *testing.T) {
 		return nil, errors.New("outage")
 	})
 	v, err := NewVerifier(src, VerifierConfig{
-		Audience: testAudience, Issuer: testIssuer, MaxTokenTTL: testMaxTTL,
-		KeyRefresh: 0, Now: func() time.Time { return testNow },
+		Audience:           testAudience,
+		Issuer:             testIssuer,
+		MaxTokenTTL:        testMaxTTL,
+		KeyRefresh:         time.Minute,
+		MinRefreshInterval: 30 * time.Second,
+		Now:                clock,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := signToken(t, validClaims())
+	c := validClaims()
+	c.exp = testNow.Add(8 * time.Minute)
+	raw := signToken(t, c)
 	if _, err := v.Verify(t.Context(), raw, "sys_01JTEST"); err != nil {
 		t.Fatal(err)
 	}
-	// Second verify refetches, fails, but must reuse the stale set.
+
+	// Expire cache (past KeyRefresh) while JWKS is down: single probe fails and
+	// reuses stale set; subsequent calls within MinRefreshInterval must NOT storm.
+	advance(2 * time.Minute)
+	for range 10 {
+		if _, err := v.Verify(t.Context(), raw, "sys_01JTEST"); err != nil {
+			t.Fatalf("stale-set fallback failed: %v", err)
+		}
+		advance(2 * time.Second)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("outage fetches during cooldown = %d; want 2 (1 initial + 1 probe)", got)
+	}
+
+	// Once MinRefreshInterval elapses since the failed probe, a single retry occurs.
+	advance(15 * time.Second)
 	if _, err := v.Verify(t.Context(), raw, "sys_01JTEST"); err != nil {
-		t.Fatalf("stale-set fallback failed: %v", err)
+		t.Fatalf("stale-set fallback after cooldown failed: %v", err)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("outage fetches after cooldown = %d; want 3", got)
 	}
 }
 
@@ -353,23 +627,66 @@ func TestVerifyRSAAndScope(t *testing.T) {
 	if len(p.Scopes) != 2 || p.Scopes[0] != "read" || p.Scopes[1] != "write" {
 		t.Errorf("scopes = %v", p.Scopes)
 	}
+
+	// JSON-decoded []any scope array is also extracted cleanly.
+	edSrv := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	edV := newTestVerifier(t, newSource(t, edSrv.URL))
+	c := validClaims()
+	c.scope = []any{"ci", "deploy"}
+	p2, err := edV.Verify(t.Context(), signToken(t, c), "sys_01JTEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p2.Scopes) != 2 || p2.Scopes[0] != "ci" || p2.Scopes[1] != "deploy" {
+		t.Errorf("array scopes = %v", p2.Scopes)
+	}
 }
 
 func TestNewVerifierValidation(t *testing.T) {
 	src := KeySetSourceFunc(func(ctx context.Context) (jwk.Set, error) { return jwk.NewSet(), nil })
-	if _, err := NewVerifier(nil, VerifierConfig{Audience: "a", MaxTokenTTL: time.Minute}); err == nil {
+	valid := VerifierConfig{
+		Audience:           "a",
+		Issuer:             "iss",
+		MaxTokenTTL:        time.Minute,
+		MinRefreshInterval: time.Second,
+	}
+	if _, err := NewVerifier(nil, valid); err == nil {
 		t.Error("nil source accepted")
 	}
-	if _, err := NewVerifier(src, VerifierConfig{MaxTokenTTL: time.Minute}); err == nil {
+	bad := valid
+	bad.Audience = ""
+	if _, err := NewVerifier(src, bad); err == nil {
 		t.Error("empty audience accepted")
 	}
-	if _, err := NewVerifier(src, VerifierConfig{Audience: "a"}); err == nil {
+	bad = valid
+	bad.Issuer = ""
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("empty issuer accepted")
+	}
+	bad = valid
+	bad.MaxTokenTTL = 0
+	if _, err := NewVerifier(src, bad); err == nil {
 		t.Error("zero MaxTokenTTL accepted")
+	}
+	bad = valid
+	bad.MinRefreshInterval = 0
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("zero MinRefreshInterval accepted")
+	}
+	bad = valid
+	bad.AllowedAlgorithms = []jwa.SignatureAlgorithm{jwa.HS256()}
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("HS256 AllowedAlgorithms accepted")
+	}
+	bad = valid
+	bad.AllowedAlgorithms = []jwa.SignatureAlgorithm{jwa.NoSignature()}
+	if _, err := NewVerifier(src, bad); err == nil {
+		t.Error("alg=none AllowedAlgorithms accepted")
 	}
 }
 
 func TestNewHTTPJWKSSourceValidation(t *testing.T) {
-	base := HTTPJWKSSource{URL: "https://x", Client: agentClient(t), MaxDocumentBytes: 1, MaxKeys: 1}
+	base := HTTPJWKSSource{URL: "https://x", Client: agentClient(t), Timeout: time.Second, MaxDocumentBytes: 1, MaxKeys: 1}
 	if _, err := NewHTTPJWKSSource(base); err != nil {
 		t.Fatal(err)
 	}
@@ -384,6 +701,11 @@ func TestNewHTTPJWKSSourceValidation(t *testing.T) {
 		t.Error("nil client accepted")
 	}
 	bad = base
+	bad.Timeout = 0
+	if _, err := NewHTTPJWKSSource(bad); err == nil {
+		t.Error("zero Timeout accepted")
+	}
+	bad = base
 	bad.MaxDocumentBytes = 0
 	if _, err := NewHTTPJWKSSource(bad); err == nil {
 		t.Error("zero MaxDocumentBytes accepted")
@@ -395,7 +717,7 @@ func TestNewHTTPJWKSSourceValidation(t *testing.T) {
 	}
 }
 
-func TestHTTPJWKSSourceErrors(t *testing.T) {
+func TestHTTPJWKSSourceErrorsAndTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
@@ -403,5 +725,32 @@ func TestHTTPJWKSSourceErrors(t *testing.T) {
 	src := newSource(t, srv.URL)
 	if _, err := src.Fetch(t.Context()); err == nil {
 		t.Error("non-200 JWKS accepted")
+	}
+
+	// Slow JWKS server must be bounded by HTTPJWKSSource.Timeout.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slow.Close()
+	timedSrc, err := NewHTTPJWKSSource(HTTPJWKSSource{
+		URL:              slow.URL,
+		Client:           agentClient(t),
+		Timeout:          50 * time.Millisecond,
+		MaxDocumentBytes: 1 << 20,
+		MaxKeys:          16,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := timedSrc.Fetch(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("slow JWKS err = %v; want DeadlineExceeded", err)
+	}
+	v := newTestVerifier(t, timedSrc)
+	if _, err := v.Verify(t.Context(), signToken(t, validClaims()), "sys_01JTEST"); !errors.Is(err, ErrJWKSUnavailable) {
+		t.Fatalf("slow JWKS verify err = %v; want ErrJWKSUnavailable", err)
 	}
 }
