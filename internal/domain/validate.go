@@ -183,6 +183,31 @@ func (p *PlatformPolicy) Validate() error {
 			return err
 		}
 	}
+	if err := p.validateLeaseTiming(); err != nil {
+		return err
+	}
+	if err := validatePolicyLimits(p.Limits); err != nil {
+		return err
+	}
+	if p.ControlEndpoints == nil {
+		return invalid(kind, "control_endpoints", "must be present")
+	}
+	for i, ep := range p.ControlEndpoints {
+		if err := checkURI(kind, fmt.Sprintf("control_endpoints[%d]", i), ep); err != nil {
+			return err
+		}
+	}
+	if !p.DispatchMode.Valid() {
+		return invalid(kind, "dispatch_mode", fmt.Sprintf("invalid value %q", p.DispatchMode))
+	}
+	if !p.DedupePolicy.Valid() {
+		return invalid(kind, "dedupe_policy", fmt.Sprintf("invalid value %q", p.DedupePolicy))
+	}
+	return nil
+}
+
+func (p *PlatformPolicy) validateLeaseTiming() error {
+	const kind = KindPlatformPolicy
 	// Guard: accept_ttl >= failover + heartbeat (subtraction avoids overflow).
 	if p.AcceptTTLMs < p.FailoverBudgetMs || p.AcceptTTLMs-p.FailoverBudgetMs < p.HeartbeatIntervalMs {
 		return invalid(kind, "accept_ttl_ms", "must be >= failover_budget_ms + heartbeat_interval_ms")
@@ -191,10 +216,15 @@ func (p *PlatformPolicy) Validate() error {
 	if p.RunningLeaseTTLMs < p.FailoverBudgetMs || (p.RunningLeaseTTLMs-p.FailoverBudgetMs)/3 < p.HeartbeatIntervalMs {
 		return invalid(kind, "running_lease_ttl_ms", "must be >= 3*heartbeat_interval_ms + failover_budget_ms")
 	}
-	if p.Limits == nil {
+	return nil
+}
+
+func validatePolicyLimits(limits []Limit) error {
+	const kind = KindPlatformPolicy
+	if limits == nil {
 		return invalid(kind, "limits", "must be present")
 	}
-	for i, l := range p.Limits {
+	for i, l := range limits {
 		field := fmt.Sprintf("limits[%d]", i)
 		if err := checkNonEmpty(kind, field+".name", l.Name); err != nil {
 			return err
@@ -220,20 +250,6 @@ func (p *PlatformPolicy) Validate() error {
 				return invalid(kind, field+".sync_proposal.observed_at", err.Error())
 			}
 		}
-	}
-	if p.ControlEndpoints == nil {
-		return invalid(kind, "control_endpoints", "must be present")
-	}
-	for i, ep := range p.ControlEndpoints {
-		if err := checkURI(kind, fmt.Sprintf("control_endpoints[%d]", i), ep); err != nil {
-			return err
-		}
-	}
-	if !p.DispatchMode.Valid() {
-		return invalid(kind, "dispatch_mode", fmt.Sprintf("invalid value %q", p.DispatchMode))
-	}
-	if !p.DedupePolicy.Valid() {
-		return invalid(kind, "dedupe_policy", fmt.Sprintf("invalid value %q", p.DedupePolicy))
 	}
 	return nil
 }
@@ -319,6 +335,11 @@ func (s *System) Validate() error {
 	if !s.Status.Valid() {
 		return invalid(kind, "status", fmt.Sprintf("invalid value %q", s.Status))
 	}
+	return s.validateOverrides()
+}
+
+func (s *System) validateOverrides() error {
+	const kind = KindSystem
 	if s.LeaseTTLOverrideMs != nil {
 		if err := checkPos(kind, "lease_ttl_override_ms", *s.LeaseTTLOverrideMs); err != nil {
 			return err

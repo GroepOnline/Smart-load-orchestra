@@ -128,6 +128,18 @@ type secretStringer struct{ text string }
 
 func (s secretStringer) String() string { return s.text }
 
+type textError struct{ text string }
+
+func (e textError) Error() string { return e.text }
+
+func TestScrubAnyTypedNil(t *testing.T) {
+	for _, value := range []any{(*secretStringer)(nil), (*textError)(nil)} {
+		if _, changed := scrubAny(value); changed {
+			t.Errorf("typed nil %T should not be scrubbed", value)
+		}
+	}
+}
+
 func TestScrubAttrContainersBearerAndImmutability(t *testing.T) {
 	headers := http.Header{
 		"Authorization": []string{"Bearer eyJheader.secret"},

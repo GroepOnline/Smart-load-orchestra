@@ -35,7 +35,7 @@ func newIntrospection(t *testing.T, handler func(w http.ResponseWriter, r *http.
 		}
 		s.handler(w, r)
 	}))
-	t.Cleanup(s.Server.Close)
+	t.Cleanup(s.Close)
 	return s
 }
 

@@ -115,22 +115,13 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 	if !parsed.Active {
 		return nil, ErrTokenInactive
 	}
-	subject := parsed.Sub
-	if subject == "" {
-		subject = parsed.Username
-	}
-	if subject == "" {
-		subject = parsed.ClientID
-	}
+	subject := firstNonEmpty(parsed.Sub, parsed.Username, parsed.ClientID)
 	if subject == "" {
 		return nil, fmt.Errorf("%w: introspection response missing subject", ErrToken)
 	}
-	var expiresAt time.Time
-	if parsed.Exp > 0 {
-		expiresAt = time.Unix(parsed.Exp, 0).UTC()
-		if !expiresAt.After(i.cfg.Now()) {
-			return nil, fmt.Errorf("%w: introspection token expired", ErrTokenExpired)
-		}
+	expiresAt, err := i.expiry(parsed.Exp)
+	if err != nil {
+		return nil, err
 	}
 	aud := responseAud(parsed.Aud)
 	if i.cfg.Audience != "" && !slices.Contains(aud, i.cfg.Audience) {
@@ -143,6 +134,28 @@ func (i *Introspector) Introspect(ctx context.Context, token string) (*Principal
 		Method:    MethodIntrospection,
 		ExpiresAt: expiresAt,
 	}, nil
+}
+
+// expiry converts the response "exp" claim, rejecting an already expired token.
+func (i *Introspector) expiry(exp int64) (time.Time, error) {
+	if exp <= 0 {
+		return time.Time{}, nil
+	}
+	expiresAt := time.Unix(exp, 0).UTC()
+	if !expiresAt.After(i.cfg.Now()) {
+		return time.Time{}, fmt.Errorf("%w: introspection token expired", ErrTokenExpired)
+	}
+	return expiresAt, nil
+}
+
+// firstNonEmpty returns the first non-empty candidate.
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func responseAud(v any) []string {
