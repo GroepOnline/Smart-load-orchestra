@@ -12,9 +12,9 @@ set -euo pipefail
 files=("$@")
 if (( ${#files[@]} == 0 )); then
   files=()
-  while IFS= read -r f; do
+  while IFS= read -r -d '' f; do
     files+=("$f")
-  done < <(git ls-files)
+  done < <(git ls-files -z)
 fi
 
 is_excluded() {
@@ -28,21 +28,23 @@ reported=0
 for f in ${files[@]+"${files[@]}"}; do
   norm="${f#./}"
   is_excluded "$norm" && continue
-  [[ -f "$f" ]] || continue
+  [[ -L "$f" || ! -f "$f" ]] && continue
   # Skip binary/empty files: grep -I treats binary files as non-matching.
-  grep -qI . "$f" || continue
-  # Strip issue-linked markers, then flag any bare TODO/FIXME that remains.
+  grep -qI . -- "$f" || continue
+  # Strip issue-linked markers, then flag any bare TODO/FIXME word that remains.
   while IFS= read -r hit; do
     echo "FAIL: $hit" >&2
     reported=1
   done < <(
-    awk -v file="$norm" '
+    CHECK_FILE="$norm" awk '
       {
         line = $0
-        gsub(/(TODO|FIXME)\(1GR-[0-9]+\)/, "", line)
-        if (line ~ /(TODO|FIXME)/) printf "%s:%d: %s", file, NR, $0 ORS
+        gsub(/(^|[^A-Za-z0-9_])(TODO|FIXME)\(1GR-[0-9]+\)/, " ", line)
+        if (line ~ /(^|[^A-Za-z0-9_])(TODO|FIXME)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d: %s\n", ENVIRON["CHECK_FILE"], NR, $0
+        }
       }
-    ' "$f"
+    ' < "$f"
   )
 done
 (( reported == 0 )) || exit 1

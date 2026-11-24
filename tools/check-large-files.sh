@@ -41,10 +41,16 @@ while (( $# )); do
   esac
 done
 
+if [[ ! "$max_bytes" =~ ^[0-9]+$ ]]; then
+  echo "FAIL: --max-bytes must be a non-negative integer: $max_bytes" >&2
+  exit 2
+fi
+max_bytes=$((10#$max_bytes))
+
 if (( ${#files[@]} == 0 )); then
-  while IFS= read -r f; do
+  while IFS= read -r -d '' f; do
     files+=("$f")
-  done < <(git ls-files)
+  done < <(git ls-files -z)
 fi
 
 is_allowlisted() {
@@ -56,9 +62,9 @@ is_allowlisted() {
 
 failed=0
 for f in ${files[@]+"${files[@]}"}; do
-  [[ -f "$f" ]] || continue
+  [[ -L "$f" || ! -f "$f" ]] && continue
   is_allowlisted "${f#./}" && continue
-  size=$(wc -c < "$f")
+  size=$(( $(wc -c < "$f") ))
   if (( size > max_bytes )); then
     echo "FAIL: $f is $size bytes, exceeds the limit ($max_bytes bytes)" >&2
     failed=1
