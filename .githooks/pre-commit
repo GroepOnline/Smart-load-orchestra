@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+if [ "$branch" = "main" ]; then
+  echo "BLOCKED: direct commits to main are forbidden; open a feature/fix branch." >&2
+  exit 1
+fi
+
+if [ -f AGENTS.md ]; then
+  size="$(wc -c < AGENTS.md)"
+  if [ "$size" -gt 12288 ]; then
+    echo "BLOCKED: AGENTS.md exceeds 12 KiB ($size bytes)." >&2
+    exit 1
+  fi
+fi
+
+staged_go="$(git diff --cached --name-only --diff-filter=ACM -- '*.go' | grep -v '_gen\.go$' | grep -v '\.gen\.go$' || true)"
+if [ -n "$staged_go" ]; then
+  unformatted="$(gofmt -l $staged_go)"
+  if [ -n "$unformatted" ]; then
+    echo "BLOCKED: run gofmt on staged Go files:" >&2
+    echo "$unformatted" >&2
+    exit 1
+  fi
+fi
+
+staged_diff="$(git diff --cached -U0 -- '*.go' | grep '^+' | grep -v '^+++' || true)"
+if echo "$staged_diff" | grep -Eq 'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk'; then
+  echo "BLOCKED: banned import detected in staged Go diff." >&2
+  exit 1
+fi
+if echo "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
+  echo "BLOCKED: bare //nolint without specific linter and explanation." >&2
+  exit 1
+fi
