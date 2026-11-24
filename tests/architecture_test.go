@@ -67,8 +67,7 @@ func TestZeroHardcodeCompliance(t *testing.T) {
 	const attribution = "Class A constants require an adapter path and valid source/checked attribution"
 	assertFixture(t, "hardcode-valid", "../internal/storage/adapter.go", zeroHardcode)
 	assertFixture(t, "hardcode-valid", "../internal/domain/adapter.go", zeroHardcode, attribution)
-	assertFixture(t, "hardcode-invalid", "../internal/storage/adapter.go", zeroHardcode, attribution,
-		"policy initialized in code: failoverBudget", "forbidden token prefix or product endpoint literal")
+	assertFixture(t, "hardcode-invalid", "../internal/storage/adapter.go", zeroHardcode, attribution, attribution, "policy initialized in code: failoverBudget", attribution, "forbidden token prefix or product endpoint literal")
 }
 
 var (
@@ -97,7 +96,7 @@ func zeroHardcode(path string, file *ast.File) []string {
 			for _, spec := range n.Specs {
 				value := spec.(*ast.ValueSpec)
 				doc := strings.Join([]string{n.Doc.Text(), value.Doc.Text(), value.Comment.Text()}, "\n")
-				classA := strings.Contains(strings.ToLower(doc), "class a") || sourceTag.MatchString(doc) || checkedTag.MatchString(doc)
+				classA := strings.Contains(strings.ToLower(doc), "class a") || sourceTag.MatchString(doc) || checkedTag.MatchString(doc) || (n.Tok == token.CONST && classAPath(path))
 				if classA {
 					if !classAPath(path) || !attributed(doc) || n.Tok != token.CONST {
 						findings = append(findings, "Class A constants require an adapter path and valid source/checked attribution")
