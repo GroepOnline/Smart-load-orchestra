@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/rate-card.schema.json",
+  "title": "RateCard",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^prc_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "unit": {
+      "type": "string",
+      "enum": [
+        "usd_micro",
+        "minutes",
+        "credits",
+        "vcpu_seconds"
+      ]
+    },
+    "unit_multiplier": {
+      "type": "number",
+      "minimum": 0
+    },
+    "free_allowance": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "api",
+        "docs",
+        "headers",
+        "manual"
+      ]
+    },
+    "effective_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "unit",
+    "unit_multiplier",
+    "free_allowance",
+    "source",
+    "effective_at"
+  ],
+  "additionalProperties": false
+}

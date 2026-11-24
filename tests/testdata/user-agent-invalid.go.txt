@@ -1,0 +1,5 @@
+package github
+
+import outbound "net/http"
+
+var client = &outbound.Client{}

@@ -1,0 +1,193 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/system.schema.json",
+  "title": "System",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "adapter_type_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^adt_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "pool_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "tier": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "cpu_millis": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "disk_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cpu_millis",
+        "memory_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "supported_isolation": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "handoff_modes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "jit_ephemeral",
+          "external-ci",
+          "http-burst",
+          "cd"
+        ]
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "trust_policy": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rate_card_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^prc_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "budget_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "max_concurrency": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "secret_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "online",
+        "rejected",
+        "paused",
+        "unhealthy",
+        "draining",
+        "decommissioned"
+      ]
+    },
+    "lease_ttl_override_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "max_burst_starts_per_minute": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "burst_hold_sec": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "burst_cooldown_sec": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "adapter_type_id",
+    "pool_id",
+    "tier",
+    "resources",
+    "supported_isolation",
+    "handoff_modes",
+    "capabilities",
+    "labels",
+    "trust_policy",
+    "max_concurrency",
+    "status"
+  ],
+  "additionalProperties": false
+}

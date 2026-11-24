@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/platform-policy.schema.json",
+  "title": "PlatformPolicy",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^pol_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "heartbeat_interval_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "accept_ttl_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "running_lease_ttl_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "reaper_interval_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "failover_budget_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "self_fence_margin_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "offline_log_buffer_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "node_jwt_max_ttl_sec": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "runner_image_max_age_days": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "limits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sync_proposal": {
+            "type": "object",
+            "properties": {
+              "current_limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "proposed_limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "format": "uri"
+              },
+              "observed_at": {
+                "type": "string",
+                "minLength": 1,
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "current_limit",
+              "proposed_limit",
+              "source",
+              "observed_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "unit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "control_endpoints": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "format": "uri"
+      }
+    },
+    "dispatch_mode": {
+      "type": "string",
+      "enum": [
+        "shadow",
+        "canary",
+        "live"
+      ]
+    },
+    "dedupe_policy": {
+      "type": "string",
+      "enum": [
+        "none",
+        "supersede_queued",
+        "drop_if_queued"
+      ]
+    },
+    "max_burst_starts_per_minute": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "burst_hold_sec": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "burst_cooldown_sec": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "heartbeat_interval_ms",
+    "accept_ttl_ms",
+    "running_lease_ttl_ms",
+    "reaper_interval_ms",
+    "failover_budget_ms",
+    "self_fence_margin_ms",
+    "offline_log_buffer_bytes",
+    "node_jwt_max_ttl_sec",
+    "runner_image_max_age_days",
+    "limits",
+    "control_endpoints",
+    "dispatch_mode",
+    "dedupe_policy",
+    "max_burst_starts_per_minute",
+    "burst_hold_sec",
+    "burst_cooldown_sec"
+  ],
+  "additionalProperties": false
+}

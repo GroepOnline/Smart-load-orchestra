@@ -1,0 +1,49 @@
+SHELL := /bin/bash
+.DELETE_ON_ERROR:
+
+VERIFY_PROFILE ?= m0
+GOLANGCI_VERSION := 2.15.0
+GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
+GOLANGCI_ARCH := $(shell go env GOARCH)
+GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+
+.PHONY: build verify verify-openapi verify-lint verify-unit-pbt-cov verify-cluster verify-security
+
+build:
+	CGO_ENABLED=0 go build ./cmd/...
+
+verify: verify-openapi verify-lint verify-unit-pbt-cov verify-cluster verify-security
+
+verify-openapi:
+	set -e; for spec in api/openapi/*-v1.yaml; do go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml "$$spec"; done
+	go generate ./internal/httpapi/...
+	git diff --exit-code -- internal/httpapi/
+	test -z "$$(git ls-files --others --exclude-standard -- internal/httpapi/)"
+
+$(GOLANGCI_BIN):
+	@test -n "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" || { echo 'golangci-lint requires Linux amd64 or arm64' >&2; exit 1; }
+	@mkdir -p "$(@D)"
+	@set -eu -o pipefail; \
+	  tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	  asset='golangci-lint-$(GOLANGCI_VERSION)-linux-$(GOLANGCI_ARCH)'; \
+	  curl -fsSL "https://github.com/golangci/golangci-lint/releases/download/v$(GOLANGCI_VERSION)/$$asset.tar.gz" -o "$$tmp/lint.tar.gz"; \
+	  printf '%s  %s\n' "$(GOLANGCI_SHA_$(GOLANGCI_ARCH))" "$$tmp/lint.tar.gz" | sha256sum -c -; \
+	  tar -xzf "$$tmp/lint.tar.gz" -C "$$tmp" -- "$$asset/golangci-lint"; \
+	  mv "$$tmp/$$asset/golangci-lint" "$@"
+
+verify-lint: $(GOLANGCI_BIN)
+	CGO_ENABLED=1 $(GOLANGCI_BIN) run ./...
+	CGO_ENABLED=1 $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
+	go tool revive -config revive.toml -set_exit_status ./...
+
+verify-unit-pbt-cov:
+	CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
+
+verify-cluster:
+	@test "$(VERIFY_PROFILE)" = m0 || { echo "verify profile '$(VERIFY_PROFILE)' is not implemented" >&2; exit 1; }
+	CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...
+
+verify-security:
+	go tool govulncheck ./...

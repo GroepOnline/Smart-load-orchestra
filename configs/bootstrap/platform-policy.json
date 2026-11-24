@@ -1,0 +1,23 @@
+{
+  "id": "pol_00000000000000000000000000",
+  "schema_version": "1.0",
+  "revision": 1,
+  "created_at": "2026-11-24T00:00:00Z",
+  "updated_at": "2026-11-24T00:00:00Z",
+  "heartbeat_interval_ms": 5000,
+  "accept_ttl_ms": 20000,
+  "running_lease_ttl_ms": 45000,
+  "reaper_interval_ms": 5000,
+  "failover_budget_ms": 15000,
+  "self_fence_margin_ms": 5000,
+  "offline_log_buffer_bytes": 1048576,
+  "node_jwt_max_ttl_sec": 600,
+  "runner_image_max_age_days": 63,
+  "limits": [],
+  "control_endpoints": [],
+  "dispatch_mode": "shadow",
+  "dedupe_policy": "none",
+  "max_burst_starts_per_minute": 0,
+  "burst_hold_sec": 0,
+  "burst_cooldown_sec": 0
+}

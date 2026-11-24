@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/decision-trace.schema.json",
+  "title": "DecisionTrace",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^trc_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "job_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "from_system_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to_system_id": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "system_id": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+          },
+          "score_micro": {
+            "type": "integer"
+          },
+          "subscores": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "rejection_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "required": [
+          "system_id",
+          "score_micro",
+          "subscores",
+          "rejection_reasons"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tier_escalation": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "job_id",
+    "from_system_id",
+    "to_system_id",
+    "candidates",
+    "tier_escalation"
+  ],
+  "additionalProperties": false
+}

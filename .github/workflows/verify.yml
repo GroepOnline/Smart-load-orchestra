@@ -1,0 +1,54 @@
+name: M0 verification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: verify (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - name: Confirm native toolchain
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
+          cc --version
+          docker info --format '{{.ServerVersion}}'
+      - name: Build M0 binaries
+        run: make build
+      - name: Run five verification phases
+        run: VERIFY_PROFILE=m0 make verify
+
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    if: ${{ always() }}
+    needs: [native]
+    steps:
+      - name: Require both architectures
+        env:
+          RESULT: ${{ needs.native.result }}
+        run: test "$RESULT" = success

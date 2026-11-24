@@ -1,0 +1,908 @@
+openapi: 3.1.2
+info:
+  title: ChefGroep Node API
+  version: 1.0.0
+  description: Locally validated JWKS JWT only; no introspection. Tokens must target the node audience; the
+    authenticated subject matches sysId (or the system bound to attId) and token TTL meets PlatformPolicy.node_jwt_max_ttl_sec.
+    Claim and renew require System.status online.
+tags:
+  - name: node
+    description: node plane operations
+security:
+  - BearerJWT: []
+paths:
+  /v1/node/enroll:
+    post:
+      operationId: EnrollNode
+      summary: Enroll Node
+      description: Enroll Node.
+      tags:
+        - node
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Enrollment'
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/enroll/{regId}/status:
+    get:
+      operationId: GetEnrollment
+      summary: Get Enrollment
+      description: Get Enrollment.
+      tags:
+        - node
+      parameters:
+        - name: regId
+          in: path
+          description: Identifier for regId.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registration'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/{sysId}/ws-ticket:
+    post:
+      operationId: IssueNodeTicket
+      summary: Issue Node Ticket
+      description: Issue Node Ticket.
+      tags:
+        - node
+      parameters:
+        - name: sysId
+          in: path
+          description: Identifier for sysId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/{sysId}/channel:
+    get:
+      operationId: OpenNodeChannel
+      summary: Open Node Channel
+      description: Upgrade to the node channel. Frames carry a monotonic sequence and a typed message payload;
+        authenticated JWT subject must equal the path sysId.
+      tags:
+        - node
+      parameters:
+        - name: sysId
+          in: path
+          description: Identifier for sysId.
+          required: true
+          schema:
+            type: string
+      responses:
+        '101':
+          description: WebSocket protocol upgrade.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      x-websocket:
+        messageSchema:
+          $ref: '#/components/schemas/NodeFrame'
+  /v1/node/{sysId}/heartbeat:
+    post:
+      operationId: Heartbeat
+      summary: Heartbeat
+      description: Heartbeat.
+      tags:
+        - node
+      parameters:
+        - name: sysId
+          in: path
+          description: Identifier for sysId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Heartbeat'
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/{sysId}/leases/claim:
+    post:
+      operationId: ClaimLease
+      summary: Claim Lease
+      description: Claim an offered lease only when the associated System.status is online and the JWT subject
+        equals sysId.
+      tags:
+        - node
+      parameters:
+        - name: sysId
+          in: path
+          description: Identifier for sysId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attempt_id:
+                  type: string
+              required:
+                - attempt_id
+              additionalProperties: false
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/lease/renew:
+    post:
+      operationId: RenewLease
+      summary: Renew Lease
+      description: Renew only when the bound System.status is online, the JWT subject matches that system,
+        and the presented fence equals the stored fence.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/credentials:
+    post:
+      operationId: IssueAttemptCredentials
+      summary: Issue Attempt Credentials
+      description: Issue Attempt Credentials.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credentials'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/artifacts/presign:
+    post:
+      operationId: PresignArtifact
+      summary: Presign Artifact
+      description: Presign Artifact.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresignRequest'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Presign'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/logs:
+    post:
+      operationId: AppendAttemptLogs
+      summary: Append Attempt Logs
+      description: Append Attempt Logs.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogBatch'
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/complete:
+    post:
+      operationId: CompleteAttempt
+      summary: Complete Attempt
+      description: Complete Attempt.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+        - name: X-Fence-Token
+          in: header
+          description: Must equal the current attempt fence.
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Completion'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attempt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+components:
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Bearer JWT for the node audience.
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+      required:
+        - type
+        - title
+        - status
+      additionalProperties: false
+    Accepted:
+      type: object
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+      required:
+        - id
+        - state
+      additionalProperties: false
+    Registration:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^reg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+        resources:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        capabilities:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        system_id:
+          type: string
+          minLength: 1
+          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - status
+        - resources
+        - capabilities
+      additionalProperties: false
+    Attempt:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        system_id:
+          type: string
+          minLength: 1
+          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        fence_token:
+          type: integer
+          minimum: 1
+        lease_expires_at_ms:
+          type: integer
+          minimum: 1
+        handoff_mode:
+          type: string
+          enum:
+            - jit_ephemeral
+            - external-ci
+            - http-burst
+            - cd
+        isolation_class:
+          type: string
+          minLength: 1
+        estimated_units:
+          type: integer
+          minimum: 1
+        measured_usage:
+          type: integer
+          minimum: 0
+        state:
+          type: string
+          enum:
+            - offered
+            - claimed
+            - running
+            - reconciling
+            - succeeded
+            - failed
+            - cancelled
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - job_id
+        - system_id
+        - fence_token
+        - lease_expires_at_ms
+        - handoff_mode
+        - isolation_class
+        - estimated_units
+        - state
+      additionalProperties: false
+    Enrollment:
+      type: object
+      properties:
+        resources:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        capabilities:
+          type: array
+          items:
+            type: string
+      required:
+        - resources
+        - capabilities
+      additionalProperties: false
+    Heartbeat:
+      type: object
+      properties:
+        capacity:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        available_slots:
+          type: integer
+          minimum: 0
+      required:
+        - capacity
+        - available_slots
+      additionalProperties: false
+    Ticket:
+      type: object
+      properties:
+        ticket:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required:
+        - ticket
+        - expires_at
+      additionalProperties: false
+    NodeFrame:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+            - heartbeat
+            - offer
+            - ack
+            - log
+            - completion
+        sequence:
+          type: integer
+          minimum: 0
+        payload:
+          type: object
+          additionalProperties: true
+      required:
+        - type
+        - sequence
+        - payload
+      additionalProperties: false
+    FenceInput:
+      type: object
+      properties:
+        fence_token:
+          type: integer
+          format: int64
+          minimum: 1
+      required:
+        - fence_token
+      additionalProperties: false
+    Completion:
+      type: object
+      properties:
+        exit_code:
+          type: integer
+        completion_id:
+          type: string
+      required:
+        - exit_code
+        - completion_id
+      additionalProperties: false
+    Credentials:
+      type: object
+      properties:
+        secret_ref:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required:
+        - secret_ref
+        - expires_at
+      additionalProperties: false
+    PresignRequest:
+      type: object
+      properties:
+        artifact_path:
+          type: string
+        method:
+          type: string
+          enum:
+            - GET
+            - PUT
+      required:
+        - artifact_path
+        - method
+      additionalProperties: false
+    Presign:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+      required:
+        - url
+        - expires_at
+      additionalProperties: false
+    LogBatch:
+      type: object
+      properties:
+        offset:
+          type: integer
+          minimum: 0
+        messages:
+          type: array
+          items:
+            type: string
+      required:
+        - offset
+        - messages
+      additionalProperties: false
+  responses:
+    BadRequest:
+      description: Invalid request or missing idempotency key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: JWT invalid or expired.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Insufficient scope, trust or node admission.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Idempotency, state or fencing conflict.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unprocessable:
+      description: Request does not satisfy the operation contract.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnexpectedError:
+      description: Unexpected error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
