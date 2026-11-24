@@ -27,17 +27,33 @@ const (
 // gate is cross-architecture: the same seeds must reproduce these exact
 // digests on native amd64 and arm64, which is only possible when every score
 // and rank is bit-identical.
+//
+// Regenerated after the epoch-zero outcome correction (LearnState.HasOutcome,
+// state.go/scorer.go): the previous LastOutcomeMs==0 cold sentinel conflated
+// "outcome applied at nowMs=0" with "tracker cold", discarding real latency
+// and cost data for anything first sampled at epoch zero. Attribution (per
+// seed, first diverging step): seeds 2,3,7,8,9 diverge at step 2, where a
+// step-0-sampled system's inflated cold-optimistic score no longer outranks
+// its pool peers; seeds 0,1,4,5,6 keep the same choice until step 6, when the
+// corrected (lower, truthful) latency/cost factors of the same epoch-zero
+// system change its score_micro. Sole-cause proof: reverting only
+// LearnState.hasOutcome() to the old sentinel reproduces every old digest
+// bit-exactly; the error_streak filter rewrite is algebraically equivalent on
+// monotone clocks (unsigned elapsedBeyond ≡ old signed comparison plus a
+// clock-rewind guard). Spec basis: AGENTS.md §4.1 — cold trackers score
+// optimistically, warm trackers score their quantized EWMA state via the
+// single-rounding detmath pipeline.
 var goldenDigests = [10]string{
-	"883f6e4a19cc90c43140acf4a49ed873acc6ea963b47cbd0b22a2e60361889d5",
-	"5408e693868e18a5759721849401a3709a6e40b778a157ef5f88babdffc81e4f",
-	"5fe137fee47c66a477438249b0cea5f95ba477f5eff5ce6826ad5d30e27d6deb",
-	"5d9f49e793f0a3170cca72b2beb4cb8660172e684ada7ecb8af3b2c01875f5f8",
-	"53a96d66057847aeb7f4dfb6472ee8c047bbeaf0d072c6fe1fc05ebcfb1ef221",
-	"80d85a26202773ff160724571b32362092bdb4f67a40e8e1f368c366960a2be4",
-	"a8e3756815411a84cc161e9bc97a7891f1e025ec9e23e30a39f50b61ac27a426",
-	"1f2a1fce7da6fac8f9a907e41ce99efd469894e307d5fa6150f3be2714c13488",
-	"b934a80fb4b610375f6570ab4ecb12e7b307679eda775fdad0232c462ce8f0f2",
-	"f7f81b05c6e04ba3d167327fc57169360af09fe51b74e9b742152d5965753243",
+	"5bd74c4c760d641f0c92fd8d806aa05a0451a57f7897e7cb921800428580571f", // step 2 state / step 6 score, epoch-zero
+	"ac61c53f9b5e60bcd3bf1008cbe6c0a431dc262649ebf1aa14c9bf4e1fb1a110", // step 2 state / step 6 score, epoch-zero
+	"9358eb220b0585439379fa0e8112c38a96a0220345d12b69c74c531b3d49d295", // step 2 rank flip, epoch-zero
+	"f532a3167db427419627ae5430d6fb80f9f70084c704fccc75acea73cbc2f92e", // step 2 rank flip, epoch-zero
+	"7da9f781d8ac549a91441ec3c06d4c9e054a2aa393c175505c53d031044531e5", // step 2 state / step 6 score, epoch-zero
+	"3a08cfe0727854d13c336b85d77b3c795b60393467e56ff8a5b2f77e77838275", // step 2 state / step 6 score, epoch-zero
+	"bcf2016a2a19e00f289ffe84d23da9fcd1dd2191aa729058dfa2e58110df4ad5", // step 2 state / step 6 score, epoch-zero
+	"69b148895afda7f506e164cd43999d675fdb13f6e1188ad6fe0496d1dbedd03f", // step 2 rank flip, epoch-zero
+	"63d908984127729aaf82035ed20caea6c89b6c0e34c126db0c0f63ddb95251be", // step 2 rank flip, epoch-zero
+	"a3f5cf081893d68ac2d3a9a530596dac1d6e90bd004fa02beb3ca197d93c3c91", // step 2 rank flip, epoch-zero
 }
 
 type simSystem struct {
@@ -323,7 +339,7 @@ func runSim(seed byte) simResult {
 				stats.psiAssigns++
 			}
 			// Outcome: hidden truth sampled by the seed only.
-			lat := chosen.latMs * (0.9 + 0.2*rng.Float64())
+			lat := mul(chosen.latMs, 0.9+mul(0.2, rng.Float64()))
 			latMs := int64(lat)
 			failed := rng.Float64() < chosen.errP
 			cost := int64(lat * 10_000)
@@ -352,7 +368,7 @@ func TestSimulatorDeterminism(t *testing.T) {
 				t.Fatalf("seed %d not self-consistent: %s != %s", seed, first.digest, second.digest)
 			}
 			t.Logf("seed %d digest %s", seed, first.digest)
-			if want := goldenDigests[seed]; want != "" && first.digest != want {
+			if want := goldenDigests[seed]; want == "" || first.digest != want {
 				t.Errorf("seed %d digest %s, want golden %s", seed, first.digest, want)
 			}
 		}

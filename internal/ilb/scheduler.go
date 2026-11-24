@@ -1,6 +1,16 @@
 package ilb
 
-import "sort"
+import (
+	"math"
+	"sort"
+)
+
+func addNonnegative(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
 
 // Scheduler is the deterministic placement engine: a validated PolicyConfig
 // plus pure functions over explicit inputs. It holds no state and no clock —
@@ -27,6 +37,9 @@ func (s Scheduler) Policy() PolicyConfig { return s.policy }
 func (s Scheduler) admission(in ScheduleInput) []string {
 	var reasons []string
 	job := in.Job
+	if job.PoolID != "" && job.PoolID != in.Pool.ID {
+		reasons = append(reasons, "pool_mismatch")
+	}
 	if job.EstimatedUnits < s.policy.MinEstimatedUnits || job.EstimatedUnits <= 0 {
 		reasons = append(reasons, "estimated_units")
 	}
@@ -89,7 +102,7 @@ func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int
 		reasons = append(reasons, "psi_io")
 	}
 	if policy.MaxErrorStreak >= 0 && sys.Learn.ErrStreak > policy.MaxErrorStreak &&
-		(policy.ErrorStreakCooldownMs <= 0 || nowMs-sys.Learn.LastOutcomeMs <= policy.ErrorStreakCooldownMs) {
+		(policy.ErrorStreakCooldownMs <= 0 || !sys.Learn.hasOutcome() || !elapsedBeyond(nowMs, sys.Learn.LastOutcomeMs, policy.ErrorStreakCooldownMs)) {
 		reasons = append(reasons, "error_streak")
 	}
 	if job.HandoffMode == HandoffBurst {
@@ -99,6 +112,10 @@ func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int
 		}
 	}
 	return reasons
+}
+
+func elapsedBeyond(now, then, limit int64) bool {
+	return now > then && uint64(now)-uint64(then) > uint64(limit)
 }
 
 func contains(list []string, want string) bool {
@@ -173,6 +190,13 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 		policy.Weights = *in.Rule.WeightOverrides
 	}
 
+	if in.Rule.TierHysteresis != nil {
+		policy.TierHysteresis = *in.Rule.TierHysteresis
+	}
+	if err := policy.Validate(); err != nil {
+		return dec, &AdmissionError{JobID: in.Job.ID, Reasons: []string{"invalid_rule_policy: " + err.Error()}}
+	}
+
 	var scoped []SystemInput
 	var totalMicro int64
 	for _, sys := range in.Systems {
@@ -180,7 +204,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			continue
 		}
 		scoped = append(scoped, sys)
-		totalMicro += sys.Learn.AssignmentsMicro
+		totalMicro = addNonnegative(totalMicro, max(0, sys.Learn.AssignmentsMicro))
 	}
 	sort.Slice(scoped, func(i, j int) bool {
 		if scoped[i].Tier != scoped[j].Tier {
@@ -218,7 +242,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	sort.SliceStable(evaluated, func(i, j int) bool { return lessRanked(evaluated[i], evaluated[j]) })
 	dec.Trace.Candidates = evaluated
 
-	chosenTier := 0
+	chosenTier, foundTier := 0, false
 	for _, tier := range tiersOf(scoped) {
 		found := false
 		for _, candidate := range eligible {
@@ -228,11 +252,11 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			}
 		}
 		if found {
-			chosenTier = tier
+			chosenTier, foundTier = tier, true
 			break
 		}
 	}
-	if chosenTier == 0 {
+	if !foundTier {
 		reasons := map[string]int{}
 		for _, candidate := range evaluated {
 			for _, reason := range candidate.RejectionReasons {
