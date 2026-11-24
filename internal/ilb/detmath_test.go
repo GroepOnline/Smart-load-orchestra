@@ -1,0 +1,175 @@
+package ilb
+
+import (
+	"math"
+	"testing"
+)
+
+func TestQuantizeDequantizeRoundTrip(t *testing.T) {
+	for _, x := range []float64{0, 0.5, 0.9, 1, 2.5, 0.123456, 63.75} {
+		if got := Dequantize(Quantize(x)); math.Abs(got-x) > 1e-6 {
+			t.Errorf("roundtrip(%v) = %v", x, got)
+		}
+	}
+	if Quantize(0.5) != 500000 {
+		t.Fatal("quantize(0.5) != 500000")
+	}
+	if Quantize(-0.4) != -400000 {
+		t.Fatal("quantize(-0.4) != -400000")
+	}
+}
+
+func TestScoreMicro(t *testing.T) {
+	if got := ScoreMicro(1.25); got != 1_250_000 {
+		t.Fatalf("ScoreMicro(1.25) = %d", got)
+	}
+	if got := ScoreMicro(-0.25); got != -250_000 {
+		t.Fatalf("ScoreMicro(-0.25) = %d", got)
+	}
+}
+
+func TestUpdateEWMA(t *testing.T) {
+	if got := UpdateEWMA(1_000_000, 0, 500_000); got != 500_000 {
+		t.Fatalf("ewma(1.0 -> 0, g=0.5) = %d, want 500000", got)
+	}
+	if got := UpdateEWMA(1_000_000, 2_000_000, 900_000); got != 1_100_000 {
+		t.Fatalf("ewma(1.0 -> 2.0, g=0.9) = %d, want 1100000", got)
+	}
+	if got := UpdateEWMA(777_000, 777_000, 850_000); got != 777_000 {
+		t.Fatalf("ewma fixed point = %d, want 777000", got)
+	}
+	// Monotonic toward the sample.
+	prev := int64(0)
+	for range 20 {
+		prev = UpdateEWMA(prev, 1_000_000, 500_000)
+	}
+	if prev < 999_000 || prev > 1_000_000 {
+		t.Fatalf("ewma did not converge to sample: %d", prev)
+	}
+}
+
+func TestUpdatePeakEWMA(t *testing.T) {
+	// Rising sample attacks immediately.
+	if got := UpdatePeakEWMA(500_000, 2_000_000, 900_000); got != 2_000_000 {
+		t.Fatalf("peak attack = %d, want 2000000", got)
+	}
+	// Falling sample decays at the EWMA rate, not instantly.
+	got := UpdatePeakEWMA(2_000_000, 400_000, 500_000)
+	if got <= 400_000 || got >= 2_000_000 {
+		t.Fatalf("peak decay = %d, want strictly inside (400000, 2000000)", got)
+	}
+	if UpdatePeakEWMA(2_000_000, 400_000, 500_000) != 1_200_000 {
+		t.Fatalf("peak decay exact = %d, want 1200000", got)
+	}
+}
+
+func TestDecayCounts(t *testing.T) {
+	if got := DecayCounts(1_000_000, 900_000); got != 900_000 {
+		t.Fatalf("decay = %d, want 900000", got)
+	}
+	if got := DecayCounts(0, 900_000); got != 0 {
+		t.Fatalf("decay of zero = %d", got)
+	}
+}
+
+func TestLnMicro(t *testing.T) {
+	for _, tt := range []struct {
+		x    int64
+		want int64
+		tol  int64
+	}{
+		{1_000_000, 0, 0},
+		{2_000_000, 693_147, 1},
+		{4_000_000, 1_386_294, 1},
+		{2_718_282, 1_000_000, 16},
+		{10_000_000, 2_302_585, 16},
+		{500_000, -693_147, 16},
+		{250_000, -1_386_294, 16},
+		{1, -13_815_511, 64},
+		{0, 0, 0},
+		{-5, 0, 0},
+	} {
+		if got := lnMicro(tt.x); got < tt.want-tt.tol || got > tt.want+tt.tol {
+			t.Errorf("lnMicro(%d) = %d, want %d±%d", tt.x, got, tt.want, tt.tol)
+		}
+	}
+	// ln(a*b) = ln(a)+ln(b) within fixed-point error.
+	if diff := lnMicro(6_000_000) - lnMicro(3_000_000) - lnMicro(2_000_000); diff < -2 || diff > 2 {
+		t.Fatalf("ln(6)-ln(3)-ln(2) = %d", diff)
+	}
+}
+
+func TestSqrtMicro(t *testing.T) {
+	for _, tt := range []struct {
+		x, want int64
+	}{
+		{0, 0},
+		{-3, 0},
+		{1_000_000, 1_000_000},
+		{4_000_000, 2_000_000},
+		{250_000, 500_000},
+	} {
+		if got := sqrtMicro(tt.x); got != tt.want {
+			t.Errorf("sqrtMicro(%d) = %d, want %d", tt.x, got, tt.want)
+		}
+	}
+	// Floor semantics: sqrt(2) ≈ 1.414213.
+	if got := sqrtMicro(2_000_000); got != 1_414_213 {
+		t.Fatalf("sqrtMicro(2) = %d, want 1414213", got)
+	}
+	// Overflow clamp must not panic.
+	if got := sqrtMicro(math.MaxInt64); got <= 0 {
+		t.Fatalf("sqrtMicro(max) = %d", got)
+	}
+}
+
+func TestISqrt(t *testing.T) {
+	if isqrt(0) != 0 || isqrt(1) != 1 || isqrt(2) != 1 {
+		t.Fatal("isqrt small values")
+	}
+	if isqrt(9) != 3 || isqrt(15) != 3 || isqrt(16) != 4 {
+		t.Fatal("isqrt boundaries")
+	}
+	if isqrt(math.MaxInt64) != 3_037_000_499 {
+		t.Fatalf("isqrt(maxInt64) = %d", isqrt(math.MaxInt64))
+	}
+}
+
+func TestUCB1BonusMicro(t *testing.T) {
+	// Disabled by mu or by a total at/below 1.
+	if got := ucb1BonusMicro(1_000_000, 10_000_000, 0); got != 0 {
+		t.Fatalf("bonus with mu=0 = %d", got)
+	}
+	if got := ucb1BonusMicro(1_000_000, 1_000_000, 2_000_000); got != 0 {
+		t.Fatalf("bonus with total=1 = %d", got)
+	}
+	// Never-played arm dominates every played one.
+	unplayed := ucb1BonusMicro(0, 10_000_000, 1_000_000)
+	played := ucb1BonusMicro(1_000_000, 10_000_000, 1_000_000)
+	if unplayed <= played {
+		t.Fatalf("unplayed bonus %d <= played %d", unplayed, played)
+	}
+	// Bonus shrinks as the arm is played more.
+	if ucb1BonusMicro(2_000_000, 10_000_000, 1_000_000) >= played {
+		t.Fatal("bonus did not shrink with more plays")
+	}
+	// Bonus grows as the pool total grows.
+	if ucb1BonusMicro(1_000_000, 100_000_000, 1_000_000) <= played {
+		t.Fatal("bonus did not grow with larger total")
+	}
+}
+
+func TestDeterministicRepeat(t *testing.T) {
+	// The same inputs must reproduce the exact same bit pattern; this is the
+	// property the cross-arch gate relies on.
+	ewma := UpdateEWMA(1_234_567, 8_765_432, 777_777)
+	ln := lnMicro(987_654_321)
+	for range 3 {
+		if got := UpdateEWMA(1_234_567, 8_765_432, 777_777); got != ewma {
+			t.Fatalf("ewma not repeatable: %d != %d", got, ewma)
+		}
+		if got := lnMicro(987_654_321); got != ln {
+			t.Fatalf("lnMicro not repeatable: %d != %d", got, ln)
+		}
+	}
+}

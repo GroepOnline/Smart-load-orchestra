@@ -1,0 +1,165 @@
+package ilb
+
+import "math"
+
+// microScale is the fixed-point resolution used throughout the ILB: every
+// score, weight, decay factor and bandit count is quantized to integer micro
+// units so the pipeline is reproducible bit-for-bit on amd64 and arm64.
+const microScale int64 = 1_000_000
+
+// ln2Micro is ln(2) expressed in micro units (0.693147180559945…).
+const ln2Micro int64 = 693_147
+
+// rejectedScoreMicro orders rejected candidates strictly behind every scored
+// candidate regardless of how negative a hysteresis penalty pushes a score.
+const rejectedScoreMicro = math.MinInt64
+
+// Quantize converts a unitless coefficient into fixed-point micro units at an
+// explicit rounding boundary.
+func Quantize(x float64) int64 {
+	return int64(math.Round(float64(x * float64(microScale))))
+}
+
+// Dequantize converts fixed-point micro units back to float64. The division
+// is correctly rounded IEEE-754, hence identical on every architecture.
+func Dequantize(micro int64) float64 {
+	return float64(micro) / float64(microScale)
+}
+
+// ScoreMicro converts a floating score into its final quantized form. This is
+// the single rounding boundary between the float scoring pipeline and the
+// integer world the rest of the system compares and ranks on.
+func ScoreMicro(score float64) int64 {
+	return int64(math.Round(float64(score * float64(microScale))))
+}
+
+// mul returns a*b. The explicit float64 conversion forces the product to be
+// rounded before callers can add it to anything, which blocks the compiler
+// from fusing the multiply into a fused-multiply-add (FMA) — the one floating
+// point operation whose result legitimately differs between amd64 and arm64.
+func mul(a, b float64) float64 {
+	return float64(a * b)
+}
+
+// mulMicro multiplies two fixed-point quantities: (a*b)/microScale. Pure
+// integer math, deterministic by construction.
+func mulMicro(a, b int64) int64 {
+	return a * b / microScale
+}
+
+// UpdateEWMA computes next = gamma*prev + (1-gamma)*sample with gamma already
+// quantized. Both products pass through mul so neither can fuse into the final
+// addition; the sum is then re-quantized at an explicit rounding boundary.
+func UpdateEWMA(prevMicro, sampleMicro, gammaMicro int64) int64 {
+	gamma := Dequantize(gammaMicro)
+	decayed := mul(gamma, Dequantize(prevMicro))
+	innovation := mul(float64(1)-gamma, Dequantize(sampleMicro))
+	return int64(math.Round(mul(decayed+innovation, float64(microScale))))
+}
+
+// UpdatePeakEWMA is the peak-holding EWMA variant: it attacks upward jumps
+// immediately and decays downward at the EWMA rate, so it tracks the recent
+// worst-case of a latency or pressure signal.
+func UpdatePeakEWMA(prevMicro, sampleMicro, gammaMicro int64) int64 {
+	next := UpdateEWMA(prevMicro, sampleMicro, gammaMicro)
+	if sampleMicro > next {
+		return sampleMicro
+	}
+	return next
+}
+
+// DecayCounts applies one discounted-UCB1 discount round to a stored
+// assignment count: count <- gamma * count in fixed point. The caller applies
+// it to every arm in the pool once per decision round before incrementing the
+// winner, which keeps the update ordered and replayable.
+func DecayCounts(assignmentsMicro, gammaMicro int64) int64 {
+	return mulMicro(assignmentsMicro, gammaMicro)
+}
+
+// lnMicro returns ln(x/microScale) in micro units for x > 0, computed with
+// integer math only: 2^k range reduction into [1,2) followed by the atanh
+// series 2*(z + z^3/3 + z^5/5 + ...) with z = (x-1)/(x+1) <= 1/3. No floats,
+// so identical on every architecture.
+func lnMicro(x int64) int64 {
+	if x <= 0 {
+		return 0
+	}
+	negate := false
+	if x < microScale {
+		// ln(x) = -ln(1/x); 1/x expressed in the same fixed point.
+		x = microScale * microScale / x
+		negate = true
+	}
+	var k int64
+	for x >= 2*microScale {
+		x /= 2
+		k++
+	}
+	z := (x - microScale) * microScale / (x + microScale)
+	z2 := mulMicro(z, z)
+	term := z
+	var acc int64
+	for i := int64(1); i < 200 && term != 0; i += 2 {
+		acc += term / i
+		term = mulMicro(term, z2)
+	}
+	out := 2*acc + k*ln2Micro
+	if negate {
+		return -out
+	}
+	return out
+}
+
+// isqrt returns floor(sqrt(n)) for n >= 0 via integer Newton iteration.
+func isqrt(n int64) int64 {
+	if n < 2 {
+		if n < 0 {
+			return 0
+		}
+		return n
+	}
+	// n/2+1 always exceeds sqrt(n) and never lets x+n/x overflow int64;
+	// Newton then descends monotonically to floor(sqrt(n)).
+	x := n/2 + 1
+	y := (x + n/x) / 2
+	for y < x {
+		x = y
+		y = (x + n/x) / 2
+	}
+	return x
+}
+
+// sqrtMicro returns sqrt(x/microScale) in micro units, i.e. floor of the
+// integer square root of x*microScale.
+func sqrtMicro(x int64) int64 {
+	if x <= 0 {
+		return 0
+	}
+	if x > math.MaxInt64/microScale {
+		x = math.MaxInt64 / microScale
+	}
+	return isqrt(x * microScale)
+}
+
+// ucb1BonusMicro returns the discounted-UCB1 exploration bonus
+// mu * sqrt(2*ln(total) / n) in micro units. Never-played arms (n <= 0) are
+// scored at the largest representable ratio so they dominate until sampled,
+// matching the classic UCB1 convention of an infinite bonus.
+func ucb1BonusMicro(nMicro, totalMicro, muMicro int64) int64 {
+	if muMicro <= 0 {
+		return 0
+	}
+	ln := lnMicro(totalMicro)
+	if ln <= 0 {
+		return 0
+	}
+	n := nMicro
+	if n <= 0 {
+		n = 1
+	}
+	ratio := 2 * ln * microScale / n
+	if ratio > math.MaxInt64/microScale {
+		ratio = math.MaxInt64 / microScale
+	}
+	return mulMicro(muMicro, sqrtMicro(ratio))
+}
