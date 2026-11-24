@@ -303,6 +303,8 @@ jobs:
           def status(outcome, conclusion):
               if conclusion == "skipped" or not conclusion:
                   return "overgeslagen"
+              if outcome == "cancelled":
+                  return "geannuleerd"
               return {"success": "gelukt", "failure": "gefaald"}.get(outcome or "success", outcome or "onbekend")
 
           run_attempt = int(os.environ.get("RUN_ATTEMPT") or "1")
@@ -325,7 +327,7 @@ jobs:
           else:
               posted = [i for i in os.environ["LINEAR_POSTED"].split(",") if i]
               failed = [i for i in os.environ["LINEAR_FAILED"].split(",") if i]
-              if posted and failed:
+              if posted and failed and os.environ["LINEAR_OUTCOME"] != "cancelled":
                   linear_status = "gedeeltelijk gelukt"
               else:
                   linear_status = status(os.environ["LINEAR_OUTCOME"], os.environ["LINEAR_CONCLUSION"])
@@ -362,12 +364,12 @@ jobs:
                   f.write("\n".join(lines) + "\n")
 
           # Behoud het faalsignaal: het job faalt wanneer een actieve target
-          # (meta/linear/notion) faalde; overgeslagen targets tellen niet mee.
+          # (meta/linear/notion) faalde of geannuleerd werd.
           # Fail closed voor reruns: mutaties zijn overgeslagen en
           # reconciliatie is handmatig werk — een geslaagde rerun zou anders
           # een vals "groen" geven alsof alles (her)synct.
           if rerun or any(
-              os.environ[key] == "failure"
+              os.environ[key] in ("failure", "cancelled")
               for key in ("META_OUTCOME", "LINEAR_OUTCOME", "NOTION_OUTCOME")
           ):
               raise SystemExit(1)
