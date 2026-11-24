@@ -12,24 +12,38 @@ if [ "${branch:-}" = "main" ]; then
   exit 1
 fi
 
-# AGENTS.md size gate (12 KiB)
-if [ -f AGENTS.md ]; then
-  size="$(wc -c < AGENTS.md)"
+# AGENTS.md size gate (12 KiB) on the staged blob, i.e. what gets committed.
+if git cat-file -e :AGENTS.md 2>/dev/null; then
+  size="$(git cat-file -s :AGENTS.md)"
   if [ "$size" -gt 12288 ]; then
-    echo "BLOCKED: AGENTS.md is ${size} bytes (> 12 KiB)." >&2
+    echo "BLOCKED: staged AGENTS.md is ${size} bytes (> 12 KiB)." >&2
     exit 1
   fi
 fi
 
-# gofmt on staged non-generated Go files
-mapfile -d '' staged_go < <(git diff --cached -z --name-only -- '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go' || true)
-if [ "${#staged_go[@]}" -gt 0 ]; then
-  unformatted="$(gofmt -l "${staged_go[@]}" 2>/dev/null || true)"
-  if [ -n "$unformatted" ]; then
-    echo "BLOCKED: the following staged Go files are not gofmt'ed:" >&2
-    echo "$unformatted" >&2
+# gofmt on the staged content of added/changed non-generated Go files, tests
+# included (same scope as the gofmt hook in .pre-commit-config.yaml). Fails
+# closed when gofmt is missing or cannot parse a file. A plain read loop keeps
+# this working on bash 3.2 (macOS), which has no `mapfile -d`.
+unformatted=""
+while IFS= read -r -d '' go_file; do
+  if ! command -v gofmt >/dev/null 2>&1; then
+    echo "BLOCKED: gofmt not found on PATH; cannot check staged Go files." >&2
     exit 1
   fi
+  if ! fmt_out="$(git show ":${go_file}" | gofmt -l 2>&1)"; then
+    echo "BLOCKED: gofmt failed on staged ${go_file}:" >&2
+    echo "$fmt_out" >&2
+    exit 1
+  fi
+  if [ -n "$fmt_out" ]; then
+    unformatted="${unformatted}${go_file}"$'\n'
+  fi
+done < <(git diff --cached -z --name-only --diff-filter=ACMR -- '*.go' ':!*.gen.go' ':!*_gen.go')
+if [ -n "$unformatted" ]; then
+  echo "BLOCKED: the following staged Go files are not gofmt'ed:" >&2
+  printf '%s' "$unformatted" >&2
+  exit 1
 fi
 
 # Print every added line of the staged diff for the given pathspecs.
@@ -75,12 +89,14 @@ scan_additions "banned import detected in staged Go diff." \
 scan_additions "bare //nolint without specific linter and explanation." \
   '//nolint($|[[:space:]]*$)' "$staged_diff"
 
-# Secret scan over all staged additions (excluding .githooks/ itself, whose
-# patterns would otherwise match). GitHub token prefixes: ghp_ (classic PAT),
-# gho_ (OAuth), ghu_ (user-to-server), ghs_ (server-to-server), ghr_ (refresh)
-# and github_pat_ (fine-grained PAT). The PEM rule covers RSA/EC/DSA/OPENSSH/
-# ENCRYPTED/PKCS#8 headers and the PGP "PRIVATE KEY BLOCK" armor.
-if ! added_lines="$(staged_additions ':!.githooks/*')"; then
+# Secret scan over all staged additions (excluding the hook scripts themselves,
+# whose patterns would otherwise match; .githooks/README.md is still scanned).
+# GitHub token prefixes: ghp_ (classic PAT), gho_ (OAuth), ghu_
+# (user-to-server), ghs_ (server-to-server), ghr_ (refresh) and github_pat_
+# (fine-grained PAT). The PEM rule covers RSA/EC/DSA/OPENSSH/ENCRYPTED/PKCS#8
+# headers and the PGP "PRIVATE KEY BLOCK" armor. This is a fast local check;
+# gitleaks in the hygiene workflow remains the authoritative secret scan.
+if ! added_lines="$(staged_additions ':!.githooks/pre-commit' ':!.githooks/pre-push')"; then
   echo "BLOCKED: could not read or filter staged additions for the secret scan." >&2
   exit 1
 fi
