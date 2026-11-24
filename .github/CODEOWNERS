@@ -1,0 +1,13 @@
+# CODEOWNERS — Bescherming tegen gate-gaming & ongeautoriseerde spec-/lint-wijzigingen
+# Vereist GitHub Branch Protection op `main` met "Require review from Code Owners" + verplichte check `verify`.
+
+/AGENTS.md                      @MisterWanted @ChefGroep
+/REVIEW.md                      @MisterWanted @ChefGroep
+/.golangci.yml                  @MisterWanted @ChefGroep
+/revive.toml                    @MisterWanted @ChefGroep
+/GNUmakefile                    @MisterWanted @ChefGroep
+/.github/                       @MisterWanted @ChefGroep
+/tests/architecture_test.go     @MisterWanted @ChefGroep
+/internal/ilb/*sim*             @MisterWanted @ChefGroep
+/tools/check-coverage*          @MisterWanted @ChefGroep
+/api/vacuum-ruleset.yaml        @MisterWanted @ChefGroep
