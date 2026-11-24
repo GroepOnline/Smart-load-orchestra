@@ -24,7 +24,15 @@ fi
 # gofmt on the staged content of added/changed non-generated Go files, tests
 # included (same scope as the gofmt hook in .pre-commit-config.yaml). Fails
 # closed when gofmt is missing or cannot parse a file. A plain read loop keeps
-# this working on bash 3.2 (macOS), which has no `mapfile -d`.
+# this working on bash 3.2 (macOS), which has no `mapfile -d`. The file list
+# goes through a temp file rather than process substitution so a failing
+# `git diff` is detected instead of silently yielding an empty list.
+staged_go_list="$(mktemp)"
+trap 'rm -f "$staged_go_list"' EXIT
+if ! git diff --cached -z --name-only --diff-filter=ACMR -- '*.go' ':!*.gen.go' ':!*_gen.go' >"$staged_go_list"; then
+  echo "BLOCKED: could not list staged Go files." >&2
+  exit 1
+fi
 unformatted=""
 while IFS= read -r -d '' go_file; do
   if ! command -v gofmt >/dev/null 2>&1; then
@@ -39,7 +47,7 @@ while IFS= read -r -d '' go_file; do
   if [ -n "$fmt_out" ]; then
     unformatted="${unformatted}${go_file}"$'\n'
   fi
-done < <(git diff --cached -z --name-only --diff-filter=ACMR -- '*.go' ':!*.gen.go' ':!*_gen.go')
+done <"$staged_go_list"
 if [ -n "$unformatted" ]; then
   echo "BLOCKED: the following staged Go files are not gofmt'ed:" >&2
   printf '%s' "$unformatted" >&2
