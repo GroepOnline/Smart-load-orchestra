@@ -10,6 +10,11 @@ permissions:
   contents: read
   pull-requests: read
 
+# Time-outbudget (Klasse C-stijl, lokaal voor deze workflow):
+# job 5 min = meta (snel, lokaal) + linear 2 + notion 2 + report 1.
+# Elke netwerkstap krijgt een eigen budget zodat één hangende call niet het
+# hele jobbudget opgebruikt; het report-stap draait altijd (`if: always()`),
+# ook na een time-out van een eerdere stap, zodat deeltjesresultaat zichtbaar is.
 jobs:
   sync:
     runs-on: ubuntu-24.04
@@ -60,6 +65,11 @@ jobs:
               out.write(f"issue_ids={sanitize_output(','.join(ids))}\n")
 
       - name: Sync status comment to Linear (1GR-xxxx)
+        id: linear
+        # continue-on-error: de Notion-stap moet nog steeds proberen, ook als
+        # Linear (deeltjes) faalt; het report-stap faalt het job alsnog.
+        continue-on-error: true
+        timeout-minutes: 2
         if: steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
         shell: python3 {0}
         env:
@@ -67,13 +77,23 @@ jobs:
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
         run: |
-          import json, os, urllib.request
+          import json, os, time, urllib.request
 
           headers = {
               "Authorization": os.environ["LINEAR_API_KEY"],
               "Content-Type": "application/json",
               "User-Agent": "chefgroep-exec-sync/1.0",
           }
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          def note(line):
+              # Incrementeel wegschrijven: regels die vóór een job-timeout
+              # (5 min) of stap-timeout (2 min) zijn geschreven, blijven
+              # zichtbaar in de job-summary — deeltjesresultaat blijft zichtbaar.
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as f:
+                      f.write(line + "\n")
 
           def gql(query, variables):
               req = urllib.request.Request(
@@ -84,26 +104,64 @@ jobs:
               with urllib.request.urlopen(req, timeout=15) as resp:
                   res = json.loads(resp.read().decode())
               if res.get("errors"):
-                  print(f"::warning title=Linear sync::{' '.join(e.get('message', '') for e in res['errors'])[:300]}")
+                  raise RuntimeError(" ".join(e.get("message", "") for e in res["errors"])[:300])
               return res
 
-          for ident in os.environ["ISSUE_IDS"].split(","):
-              if not ident:
-                  continue
-              res = gql(
-                  "query($id: String!) { issue(id: $id) { id identifier } }",
-                  {"id": ident},
-              )
-              issue = (res.get("data") or {}).get("issue")
-              if not issue:
-                  continue
-              body = f"**GitHub Auto-Sync (`Smart-load-orchestra`):** [{os.environ['SUMMARY']}]({os.environ['EVENT_URL']})"
-              gql(
-                  "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
-                  {"issueId": issue["id"], "body": body},
-              )
+          def gql_query(query, variables):
+              # Bounded retry (2 pogingen) ALLEEN voor read-only queries.
+              # Mutaties (commentCreate) worden nooit herhaald: commentCreate is
+              # niet idempotent en een dubbele poging kan dubbele comments geven.
+              last = None
+              for attempt in (1, 2):
+                  try:
+                      return gql(query, variables)
+                  except Exception as err:  # noqa: BLE001 - bewust breed, bounded
+                      last = err
+                      if attempt == 1:
+                          time.sleep(3)
+              raise last
+
+          note("### Linear sync")
+          posted, failed, missing = [], [], []
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for ident in os.environ["ISSUE_IDS"].split(","):
+                  if not ident:
+                      continue
+                  try:
+                      res = gql_query(
+                          "query($id: String!) { issue(id: $id) { id identifier } }",
+                          {"id": ident},
+                      )
+                      issue = (res.get("data") or {}).get("issue")
+                      if not issue:
+                          missing.append(ident)
+                          note(f"- `{ident}`: niet gevonden in Linear (overgeslagen)")
+                          continue
+                      body = f"**GitHub Auto-Sync (`Smart-load-orchestra`):** [{os.environ['SUMMARY']}]({os.environ['EVENT_URL']})"
+                      gql(
+                          "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
+                          {"issueId": issue["id"], "body": body},
+                      )
+                      posted.append(ident)
+                      note(f"- `{ident}`: comment geplaatst")
+                  except Exception as err:  # noqa: BLE001 - één issue mag de rest niet blokkeren
+                      failed.append(ident)
+                      note(f"- `{ident}`: GEFAALD — `{str(err)[:200]}`")
+                      print(f"::warning title=Linear sync::{ident} gefaald: {str(err)[:300]}")
+              out.write(f"linear_posted={','.join(posted)}\n")
+              out.write(f"linear_failed={','.join(failed)}\n")
+
+          # Faal zichtbaar wanneer iets niet is gelukt; geplaatste ids blijven
+          # in de outputs en summary staan (deeltjesresultaat).
+          if failed:
+              raise SystemExit(1)
 
       - name: Append compact changelog entry to Notion SPEC-BUILD-EXEC-01 (on merge / push to main)
+        id: notion
+        # continue-on-error: het report-stap draait altijd en faalt het job
+        # alsnog wanneer Notion faalde; Linear-resultaat blijft zichtbaar.
+        continue-on-error: true
+        timeout-minutes: 2
         if: (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
         shell: python3 {0}
         env:
@@ -111,7 +169,7 @@ jobs:
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
         run: |
-          import datetime, json, os, urllib.error, urllib.request
+          import datetime, json, os, time, urllib.error, urllib.request
 
           HINTS = {
               401: "NOTION_TOKEN is ongeldig of ingetrokken",
@@ -120,17 +178,20 @@ jobs:
               429: "rate limit",
           }
 
+          def headers():
+              return {
+                  "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
+                  "Notion-Version": "2022-06-28",
+                  "Content-Type": "application/json",
+                  "User-Agent": "chefgroep-exec-sync/1.1",
+              }
+
           def call(url, method="GET", payload=None):
               req = urllib.request.Request(
                   url,
                   data=json.dumps(payload).encode() if payload is not None else None,
                   method=method,
-                  headers={
-                      "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
-                      "Notion-Version": "2022-06-28",
-                      "Content-Type": "application/json",
-                      "User-Agent": "chefgroep-exec-sync/1.1",
-                  },
+                  headers=headers(),
               )
               try:
                   with urllib.request.urlopen(req, timeout=20) as resp:
@@ -141,8 +202,24 @@ jobs:
                   print(f"::error title=Notion sync failed::{err.code} {hint} | page={os.environ['NOTION_SPEC_PAGE_ID']} | {detail}")
                   raise SystemExit(1)
 
+          def call_get_retryable(url):
+              # Bounded retry (2 pogingen) ALLEEN voor de read-only preflight-GET.
+              # De append-PATCH wordt nooit herhaald: append is niet idempotent
+              # en een dubbele poging kan dubbele changelog-regels geven.
+              last = None
+              for attempt in (1, 2):
+                  try:
+                      return call(url)
+                  except SystemExit:
+                      raise
+                  except Exception as err:  # noqa: BLE001 - netwerkfouten, bounded
+                      last = err
+                      if attempt == 1:
+                          time.sleep(3)
+              raise last
+
           # Preflight: faal meteen met een bruikbare melding i.p.v. een halve append.
-          call(f"https://api.notion.com/v1/pages/{os.environ['NOTION_SPEC_PAGE_ID']}")
+          call_get_retryable(f"https://api.notion.com/v1/pages/{os.environ['NOTION_SPEC_PAGE_ID']}")
 
           ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
           issues = f" [{os.environ['ISSUE_IDS']}]" if os.environ["ISSUE_IDS"] else ""
@@ -171,4 +248,76 @@ jobs:
               "PATCH",
               payload,
           )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("notion_appended=1\n")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("### Notion sync\n")
+                  f.write(f"- Changelog-regel geplaatst op SPEC-BUILD-EXEC-01 ({ts})\n")
           print(f"appended changelog entry for {os.environ['EVENT_URL']}")
+
+      - name: Report sync outcome (partial completion visible)
+        id: report
+        # Draait altijd — ook na time-out/falen van eerdere stappen — zodat
+        # deeltjesresultaat expliciet in de job-summary staat en het job
+        # alsnog faalt wanneer een actieve target faalde.
+        if: always()
+        timeout-minutes: 1
+        shell: python3 {0}
+        env:
+          META_OUTCOME: ${{ steps.meta.outcome }}
+          META_CONCLUSION: ${{ steps.meta.conclusion }}
+          LINEAR_OUTCOME: ${{ steps.linear.outcome }}
+          LINEAR_CONCLUSION: ${{ steps.linear.conclusion }}
+          LINEAR_POSTED: ${{ steps.linear.outputs.linear_posted }}
+          LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
+          NOTION_OUTCOME: ${{ steps.notion.outcome }}
+          NOTION_CONCLUSION: ${{ steps.notion.conclusion }}
+        run: |
+          import os
+
+          def status(outcome, conclusion):
+              if conclusion == "skipped" or not conclusion:
+                  return "overgeslagen"
+              return {"success": "gelukt", "failure": "gefaald"}.get(outcome or "success", outcome or "onbekend")
+
+          lines = ["### Sync-resultaat", ""]
+
+          meta_status = status(os.environ["META_OUTCOME"], os.environ["META_CONCLUSION"])
+          lines.append(f"- Meta: {meta_status}")
+
+          if os.environ["LINEAR_CONCLUSION"] == "skipped" or not os.environ["LINEAR_CONCLUSION"]:
+              lines.append("- Linear: overgeslagen (geen 1GR-ids of geen LINEAR_API_KEY)")
+          else:
+              posted = [i for i in os.environ["LINEAR_POSTED"].split(",") if i]
+              failed = [i for i in os.environ["LINEAR_FAILED"].split(",") if i]
+              if posted and failed:
+                  linear_status = "gedeeltelijk gelukt"
+              else:
+                  linear_status = status(os.environ["LINEAR_OUTCOME"], os.environ["LINEAR_CONCLUSION"])
+              lines.append(
+                  f"- Linear: {linear_status}; geplaatst: {', '.join(posted) or '—'}"
+                  f"; gefaald: {', '.join(failed) or '—'}"
+              )
+
+          if os.environ["NOTION_CONCLUSION"] == "skipped" or not os.environ["NOTION_CONCLUSION"]:
+              lines.append("- Notion: overgeslagen (geen merge/push of geen NOTION_TOKEN)")
+          else:
+              lines.append(f"- Notion: {status(os.environ['NOTION_OUTCOME'], os.environ['NOTION_CONCLUSION'])}")
+
+          lines.append("")
+          lines.append("Bij een time-out of fout is dit overzicht gedeeltelijk;")
+          lines.append("per-issue Linear-resultaten bovenin zijn dan leidend.")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
+
+          # Behoud het faalsignaal: het job faalt wanneer een actieve target
+          # (meta/linear/notion) faalde; overgeslagen targets tellen niet mee.
+          if any(
+              os.environ[key] == "failure"
+              for key in ("META_OUTCOME", "LINEAR_OUTCOME", "NOTION_OUTCOME")
+          ):
+              raise SystemExit(1)
