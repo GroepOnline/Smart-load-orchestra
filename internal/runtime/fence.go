@@ -29,17 +29,23 @@ type SelfFence struct {
 	clock   domain.Clock
 	onFence func(FenceEvent)
 
-	mu       sync.Mutex
-	timer    *time.Timer
-	gen      uint64
-	armed    bool
-	leaseExp time.Time
-	fenceAt  time.Time
+	mu          sync.Mutex
+	timer       *time.Timer
+	gen         uint64
+	armed       bool
+	leaseExp    time.Time
+	fenceAt     time.Time
+	fenced      chan struct{}
+	fenceClosed bool
 }
 
-// NewSelfFence validates policy and returns a watchdog. clock must not be nil;
-// onFence is invoked once per arm when the self-fence deadline passes and must
-// not block.
+// NewSelfFence validates policy and returns a watchdog. clock must not be nil.
+//
+// When an armed deadline passes the watchdog first closes the channel
+// returned by Fenced, then invokes onFence exactly once for that arm in a
+// goroutine of its own with no lock held. A slow or blocking onFence therefore
+// never delays the fence signal, Arm, Disarm, Deadlines or a later fence;
+// callbacks of successive arms may run concurrently.
 func NewSelfFence(policy RuntimePolicy, clock domain.Clock, onFence func(FenceEvent)) (*SelfFence, error) {
 	if err := policy.Validate(); err != nil {
 		return nil, err
@@ -50,7 +56,17 @@ func NewSelfFence(policy RuntimePolicy, clock domain.Clock, onFence func(FenceEv
 	if onFence == nil {
 		return nil, errors.New("runtime: nil fence callback")
 	}
-	return &SelfFence{policy: policy, clock: clock, onFence: onFence}, nil
+	return &SelfFence{policy: policy, clock: clock, onFence: onFence, fenced: make(chan struct{})}, nil
+}
+
+// Fenced returns a channel that is closed when the current arm self-fences.
+// Arm called after a fence starts a new epoch with a fresh channel; Disarm
+// never closes it. Select on it to cancel the attempt without depending on
+// the onFence callback.
+func (w *SelfFence) Fenced() <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.fenced
 }
 
 // Arm (re)registers a lease expiry given as server epoch milliseconds. Safe to
@@ -58,18 +74,18 @@ func NewSelfFence(policy RuntimePolicy, clock domain.Clock, onFence func(FenceEv
 // pending fence.
 func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) {
 	now := w.clock.Now()
-	remainingMs := leaseExpiresAtUnixMs - now.UnixMilli()
-	ttl := time.Duration(remainingMs) * time.Millisecond
-	if remainingMs > 0 && ttl <= 0 {
-		ttl = time.Duration(math.MaxInt64)
-	}
-	margin := time.Duration(w.policy.SelfFenceMarginMs) * time.Millisecond
-	fenceIn := ttl - margin
-	if fenceIn < 0 {
-		fenceIn = 0
+	ttl := msDuration(saturatingSub(leaseExpiresAtUnixMs, now.UnixMilli()))
+	margin := msDuration(w.policy.SelfFenceMarginMs)
+	var fenceIn time.Duration
+	if ttl > margin {
+		fenceIn = ttl - margin
 	}
 
 	w.mu.Lock()
+	if w.fenceClosed {
+		w.fenced = make(chan struct{})
+		w.fenceClosed = false
+	}
 	w.leaseExp = now.Add(ttl)
 	w.fenceAt = now.Add(fenceIn)
 	w.armed = true
@@ -109,6 +125,8 @@ func (w *SelfFence) fire(gen uint64) {
 		return
 	}
 	w.armed = false
+	close(w.fenced)
+	w.fenceClosed = true
 	event := FenceEvent{
 		LeaseExpiresAt: w.leaseExp,
 		SelfFenceAt:    w.fenceAt,
@@ -117,4 +135,33 @@ func (w *SelfFence) fire(gen uint64) {
 	callback := w.onFence
 	w.mu.Unlock()
 	callback(event)
+}
+
+// saturatingSub returns a-b clamped to the int64 range. An absurd
+// lease_expires_at_ms far in the past must read as "expired", never wrap
+// around into a lease that lies far in the future.
+func saturatingSub(a, b int64) int64 {
+	d := a - b
+	if (a >= 0) != (b >= 0) && (d >= 0) != (a >= 0) {
+		if a >= 0 {
+			return math.MaxInt64
+		}
+		return math.MinInt64
+	}
+	return d
+}
+
+// msDuration converts milliseconds to a Duration, saturating at the Duration
+// range instead of wrapping. Without the bound a mis-scaled timestamp (for
+// example microseconds sent as milliseconds) could multiply into an
+// arbitrary positive countdown.
+func msDuration(ms int64) time.Duration {
+	limit := int64(math.MaxInt64) / int64(time.Millisecond)
+	switch {
+	case ms > limit:
+		return math.MaxInt64
+	case ms < -limit:
+		return math.MinInt64
+	}
+	return time.Duration(ms) * time.Millisecond
 }

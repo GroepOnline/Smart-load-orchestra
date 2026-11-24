@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -204,5 +206,200 @@ func TestSelfFenceFireOncePerArm(t *testing.T) {
 	defer mu.Unlock()
 	if count != 1 {
 		t.Fatalf("callback fired %d times; want exactly 1", count)
+	}
+}
+
+func TestSaturatingSub(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		a, b int64
+		want int64
+	}{
+		{"ordinary", 1500, 500, 1000},
+		{"negative result", 500, 1500, -1000},
+		{"underflow saturates", math.MinInt64, 1_800_000_000_000, math.MinInt64},
+		{"overflow saturates", math.MaxInt64, -1, math.MaxInt64},
+		{"exact min", math.MinInt64 + 1, 1, math.MinInt64},
+		{"exact max", math.MaxInt64 - 1, -1, math.MaxInt64},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := saturatingSub(tt.a, tt.b); got != tt.want {
+				t.Fatalf("saturatingSub(%d, %d) = %d; want %d", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMsDurationSaturates(t *testing.T) {
+	limit := int64(math.MaxInt64) / int64(time.Millisecond)
+	for _, tt := range []struct {
+		name string
+		ms   int64
+		want time.Duration
+	}{
+		{"zero", 0, 0},
+		{"ordinary", 1500, 1500 * time.Millisecond},
+		{"largest exact", limit, time.Duration(limit) * time.Millisecond},
+		{"one past limit", limit + 1, math.MaxInt64},
+		// 2*limit+3 ms used to wrap back to a small positive Duration.
+		{"wraps positive without bound", 2*limit + 3, math.MaxInt64},
+		{"microseconds sent as ms", 1_800_000_000_000_000, math.MaxInt64},
+		{"max int64", math.MaxInt64, math.MaxInt64},
+		{"most negative exact", -limit, time.Duration(-limit) * time.Millisecond},
+		{"one below negative limit", -limit - 1, math.MinInt64},
+		{"min int64", math.MinInt64, math.MinInt64},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := msDuration(tt.ms); got != tt.want {
+				t.Fatalf("msDuration(%d) = %d; want %d", tt.ms, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSelfFenceArmExtremeExpiries(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		expiresAt int64
+		wantFire  bool
+	}{
+		{"far future max int64", math.MaxInt64, false},
+		{"far future past ms range", time.Now().UnixMilli() + int64(math.MaxInt64)/int64(time.Millisecond) + 1, false},
+		{"mis-scaled nanoseconds", time.Now().UnixNano(), false},
+		{"far past min int64", math.MinInt64, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ch, cb := fenceChan()
+			w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Disarm()
+			w.Arm(tt.expiresAt)
+			leaseExp, fenceAt, armed := w.Deadlines()
+			if !tt.wantFire {
+				if !armed || !leaseExp.After(time.Now().Add(100*365*24*time.Hour)) || fenceAt.After(leaseExp) {
+					t.Fatalf("deadlines = %v/%v armed=%v; want a far-future fence", leaseExp, fenceAt, armed)
+				}
+			}
+			select {
+			case <-ch:
+				if !tt.wantFire {
+					t.Fatal("far-future lease fenced immediately")
+				}
+			case <-time.After(60 * time.Millisecond):
+				if tt.wantFire {
+					t.Fatal("far-past lease did not fence immediately")
+				}
+			}
+		})
+	}
+}
+
+func TestSelfFenceHugeMarginFencesImmediately(t *testing.T) {
+	policy := tinyPolicy()
+	policy.SelfFenceMarginMs = math.MaxInt64
+	ch, cb := fenceChan()
+	w, err := NewSelfFence(policy, realClock{}, cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Disarm()
+	w.Arm(time.Now().Add(time.Hour).UnixMilli())
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("margin beyond lease did not fence immediately")
+	}
+}
+
+// TestSelfFenceBlockingCallback pins the self-fencing semantics: the fence
+// signal is delivered by the watchdog itself, and a callback that never
+// returns cannot delay it, the watchdog API, or the next arm's fence.
+func TestSelfFenceBlockingCallback(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	var calls atomic.Int32
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, func(FenceEvent) {
+		calls.Add(1)
+		entered <- struct{}{}
+		<-release
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer close(release)
+	defer w.Disarm()
+
+	first := w.Fenced()
+	w.Arm(time.Now().Add(-time.Second).UnixMilli())
+	waitClosed(t, first, "first fence signal")
+	waitEntered(t, entered)
+
+	apiDone := make(chan struct{})
+	go func() {
+		defer close(apiDone)
+		w.Deadlines()
+		w.Arm(time.Now().Add(time.Hour).UnixMilli())
+		w.Disarm()
+	}()
+	waitClosed(t, apiDone, "Arm/Disarm/Deadlines while callback blocks")
+
+	second := w.Fenced()
+	if second == first {
+		t.Fatal("re-arm after fence reused the closed fence channel")
+	}
+	select {
+	case <-second:
+		t.Fatal("new epoch fence channel closed before its deadline")
+	default:
+	}
+	w.Arm(time.Now().Add(-time.Second).UnixMilli())
+	waitClosed(t, second, "second fence signal behind a blocked callback")
+	waitEntered(t, entered)
+
+	time.Sleep(30 * time.Millisecond)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("callback ran %d times; want exactly once per fenced arm (2)", got)
+	}
+}
+
+func TestSelfFenceFencedStableAcrossRenew(t *testing.T) {
+	_, cb := fenceChan()
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Disarm()
+	before := w.Fenced()
+	w.Arm(time.Now().Add(time.Hour).UnixMilli())
+	w.Arm(time.Now().Add(2 * time.Hour).UnixMilli())
+	w.Disarm()
+	w.Arm(time.Now().Add(time.Hour).UnixMilli())
+	if w.Fenced() != before {
+		t.Fatal("renew or disarm replaced an unfenced epoch channel")
+	}
+	select {
+	case <-before:
+		t.Fatal("fence channel closed without a fence")
+	default:
+	}
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("%s did not complete promptly", what)
+	}
+}
+
+func waitEntered(t *testing.T, entered <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fence callback never ran")
 	}
 }
