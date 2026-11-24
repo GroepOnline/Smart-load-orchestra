@@ -1,0 +1,5 @@
+package github
+
+import "github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+
+var newClient = httpclient.New

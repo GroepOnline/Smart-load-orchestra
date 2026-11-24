@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/attempt.schema.json",
+  "title": "Attempt",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "job_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "system_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "fence_token": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "lease_expires_at_ms": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "handoff_mode": {
+      "type": "string",
+      "enum": [
+        "jit_ephemeral",
+        "external-ci",
+        "http-burst",
+        "cd"
+      ]
+    },
+    "isolation_class": {
+      "type": "string",
+      "minLength": 1
+    },
+    "estimated_units": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "measured_usage": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "offered",
+        "claimed",
+        "running",
+        "reconciling",
+        "succeeded",
+        "failed",
+        "cancelled"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "job_id",
+    "system_id",
+    "fence_token",
+    "lease_expires_at_ms",
+    "handoff_mode",
+    "isolation_class",
+    "estimated_units",
+    "state"
+  ],
+  "additionalProperties": false
+}

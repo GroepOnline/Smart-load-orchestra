@@ -1,0 +1,26 @@
+extends:
+  - - spectral:oas
+    - recommended
+rules:
+  openapi-version:
+    description: Specify OpenAPI 3.1.2.
+    severity: error
+    given: $.openapi
+    then:
+      function: pattern
+      functionOptions:
+        match: '^3\.1\.2$'
+  operation-id:
+    description: Operations need stable generation names.
+    severity: error
+    given: $.paths[*][get,post,put,delete,patch]
+    then:
+      field: operationId
+      function: truthy
+  operation-description:
+    description: Operations must describe their behavior.
+    severity: error
+    given: $.paths[*][get,post,put,delete,patch]
+    then:
+      field: description
+      function: truthy

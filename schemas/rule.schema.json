@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/rule.schema.json",
+  "title": "Rule",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^rul_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "when": {
+      "type": "object"
+    },
+    "then": {
+      "type": "object"
+    },
+    "pool_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "apply_profile": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "allowed_isolation": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "weights": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "psi_thresholds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "tier_hysteresis": {
+      "type": "number",
+      "minimum": 0
+    },
+    "preemption": {
+      "type": "boolean"
+    },
+    "burst_budget_ref": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "when",
+    "then",
+    "pool_id",
+    "apply_profile",
+    "allowed_isolation",
+    "weights",
+    "psi_thresholds",
+    "tier_hysteresis",
+    "preemption",
+    "burst_budget_ref"
+  ],
+  "additionalProperties": false
+}

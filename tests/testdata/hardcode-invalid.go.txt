@@ -1,0 +1,8 @@
+package storage
+
+// Class A with no attribution.
+const multipartParts = 10000
+
+const failoverBudget = 15000
+
+const tokenPrefix = "cgat_"

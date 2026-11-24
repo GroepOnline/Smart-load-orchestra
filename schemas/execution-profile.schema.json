@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/execution-profile.schema.json",
+  "title": "ExecutionProfile",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "preferred_isolation_order": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "specs_by_isolation": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "default_resources": {
+      "type": "object",
+      "properties": {
+        "cpu_millis": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "memory_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "disk_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "cpu_millis",
+        "memory_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "timeout_sec": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "cache_policy": {
+      "type": "string",
+      "minLength": 1
+    },
+    "allowed_secret_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+      }
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "preferred_isolation_order",
+    "specs_by_isolation",
+    "default_resources",
+    "timeout_sec",
+    "cache_policy",
+    "allowed_secret_refs"
+  ],
+  "additionalProperties": false
+}

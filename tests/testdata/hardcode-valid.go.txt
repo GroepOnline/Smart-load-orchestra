@@ -1,0 +1,6 @@
+package storage
+
+// Class A: max multipart parts.
+// source: https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html
+// checked: 2026-11-24
+const multipartParts = 10000

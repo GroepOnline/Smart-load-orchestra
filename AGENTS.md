@@ -14,7 +14,7 @@ Single source of truth voor ontwikkelaars en coding-agents (Devin, Antigravity, 
 * **Taal & Binaries:** 100% Go `1.27.x`. Eén server-binary **`cmd/chef-server`** (met `--planes=control,node,telemetry` vlag/config zodat vlakken later los inzetbaar zijn), plus `cmd/chef-runner`, `cmd/chef-bridge`, `cmd/chef-cli`.
 * **CGO-scheiding (kritiek):** Gebruik `CGO_ENABLED=0` **uitsluitend bij `go build`** voor statische release-binaries. Draai `go test -race` altijd met cgo ingeschakeld (`CGO_ENABLED=1`).
 * **Primary Store:** Valkey `9.0` (min) / `9.1` (doel), compatibel met Redis `7.2+` / `8.2+` (vermijd Redis `8.0` i.v.m. EOL 1 dec 2026). Geen propriëtaire modules. Productie v1 start standalone met 100% cluster-veilige sleutels via een `DurabilityPin`-port (`standalone` + `cluster` met `MasterForKey` + `WaitAOF`).
-* **OpenAPI & Libraries:** `oapi-codegen >= v2.8.1` (GHSA-qf68-jmvg-6fww), `vacuum`, `jsonschema/v6 >= v6.0.3`, `jwx/v4 >= v4.6.0`, `go-redis/v9` (nieuwste stabiel bij M0), `coder/websocket`, `standard-webhooks`, `moby/moby/client`, `cgroups/v3`, `actions/scaleset`, `aws-sdk-go-v2/service/s3`. Pin CLI-tools (`golangci-lint`, `revive`, `vacuum`, `govulncheck`) via `go tool`.
+* **OpenAPI & Libraries:** `oapi-codegen >= v2.8.1` (GHSA-qf68-jmvg-6fww), `vacuum`, `jsonschema/v6 >= v6.0.3`, `jwx/v4 >= v4.6.0`, `go-redis/v9` (nieuwste stabiel bij M0), `coder/websocket`, `standard-webhooks`, `moby/moby/client`, `cgroups/v3`, `actions/scaleset`, `aws-sdk-go-v2/service/s3`. Gebruik `go tool` voor codegen, Revive, Vacuum en govulncheck; gebruik de checksummed upstream-binary voor golangci-lint.
 * **Verboden via `depguard`:** `github.com/docker/docker` (GO-2026-4883), `github.com/gorilla/websocket`, `github.com/modelcontextprotocol/go-sdk`.
 * **Rust-deur open:** Taal-agnostische HTTP/WS conformance-suite (`A4.2`) tegen `/v1/node/*`.
 
@@ -37,7 +37,7 @@ Single source of truth voor ontwikkelaars en coding-agents (Devin, Antigravity, 
 3. **HTTP, Auth & WAF:**
    * `If-None-Match: *` voor create-only PUT (`412`); `If-Match: "rev-<n>"` voor updates/deletes (`428`/`412`).
    * Vlak 2 (`/v1/node/*`): uitsluitend lokale JWKS JWT's (`jwt.sub == path.sysId`, max TTL `node_jwt_max_ttl_sec`, `System.status`-check in Lua). Vlak 1 & 3: generieke introspectie conditioneel op `CHEF_AUTH_INTROSPECT_URL` (fail-closed `503` voor mutaties, geen letterlijke `cgat_`-prefix in code).
-   * Verplichte `User-Agent: chefgroep-exec-<component>/<version>` op elke uitgaande HTTP-client. Geen `time.Now()` in `internal/{domain,ilb,redisstore}` (`forbidigo`).
+   * Verplichte `User-Agent: chefgroep-exec-<component>/<version>` op elke uitgaande HTTP/WS-client via `internal/httpclient`. Geen `time.Now()` in `internal/{domain,ilb,redisstore}` (`forbidigo`).
 
 ## 5. Verificatie (`make verify`), Gate-Hygiëne & Escalatie
 

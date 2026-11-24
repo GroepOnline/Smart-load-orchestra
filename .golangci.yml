@@ -1,0 +1,42 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - errcheck
+    - forbidigo
+    - govet
+    - nolintlint
+    - staticcheck
+    - unused
+  settings:
+    depguard:
+      rules:
+        banned:
+          files:
+            - "$all"
+          deny:
+            - pkg: github.com/docker/docker
+              desc: Use github.com/moby/moby/client.
+            - pkg: github.com/gorilla/websocket
+              desc: Use github.com/coder/websocket.
+            - pkg: github.com/modelcontextprotocol/go-sdk
+              desc: MCP is out of scope.
+    forbidigo:
+      forbid:
+        - pattern: '^time\.Now$'
+          msg: Inject a Clock port for nondeterministic time.
+      analyze-types: true
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    rules:
+      - path-except: '(^|/)internal/(domain|ilb|redisstore)/'
+        linters:
+          - forbidigo
+
+formatters:
+  enable:
+    - gofmt

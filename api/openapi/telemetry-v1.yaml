@@ -1,0 +1,694 @@
+openapi: 3.1.2
+info:
+  title: ChefGroep Telemetry API
+  version: 1.0.0
+  description: Read-only telemetry except ticket issuance and authorized DLQ replay. JWTs are verified locally.
+    When introspection is configured, mutations require successful introspection; unavailable introspection
+    returns 503.
+tags:
+  - name: telemetry
+    description: telemetry plane operations
+security:
+  - BearerJWT: []
+paths:
+  /v1/telemetry/overview:
+    get:
+      operationId: GetOverview
+      summary: Get Overview
+      description: Get Overview.
+      tags:
+        - telemetry
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Overview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/events:
+    get:
+      operationId: ListEvents
+      summary: List Events
+      description: List Events.
+      tags:
+        - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/events/stream:
+    get:
+      operationId: StreamEvents
+      summary: Stream Events
+      description: Stream Events.
+      tags:
+        - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/ws-tickets:
+    post:
+      operationId: IssueTelemetryTicket
+      summary: Issue Telemetry Ticket
+      description: Issue Telemetry Ticket.
+      tags:
+        - telemetry
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ticket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/ws:
+    get:
+      operationId: OpenTelemetryChannel
+      summary: Open Telemetry Channel
+      description: Open Telemetry Channel.
+      tags:
+        - telemetry
+      responses:
+        '101':
+          description: WebSocket protocol upgrade.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+      x-websocket:
+        messageSchema:
+          $ref: '#/components/schemas/Event'
+  /v1/telemetry/ilb/insights:
+    get:
+      operationId: ListILBInsights
+      summary: List ILBInsights
+      description: List ILBInsights.
+      tags:
+        - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DecisionTrace'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/attempts/{attId}/logs:
+    get:
+      operationId: GetAttemptLogs
+      summary: Get Attempt Logs
+      description: Get Attempt Logs.
+      tags:
+        - telemetry
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogRecord'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/ledger:
+    get:
+      operationId: ListLedger
+      summary: List Ledger
+      description: List Ledger.
+      tags:
+        - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LedgerRecord'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/audit:
+    get:
+      operationId: ListAudit
+      summary: List Audit
+      description: List Audit.
+      tags:
+        - telemetry
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditRecord'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/telemetry/dlq/{subId}/replay:
+    post:
+      operationId: ReplayDeadLetter
+      summary: Replay Dead Letter
+      description: Replay the selected authorized dead-letter event and append an audit record.
+      tags:
+        - telemetry
+      parameters:
+        - name: subId
+          in: path
+          description: Identifier for subId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event_id:
+                  type: string
+              required:
+                - event_id
+              additionalProperties: false
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+components:
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Bearer JWT for the telemetry audience.
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+      required:
+        - type
+        - title
+        - status
+      additionalProperties: false
+    Accepted:
+      type: object
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+      required:
+        - id
+        - state
+      additionalProperties: false
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        type:
+          type: string
+          minLength: 1
+        shard:
+          type: integer
+          minimum: 0
+          maximum: 15
+        from_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        to_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        data:
+          type: object
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - type
+        - shard
+        - from_system_id
+        - to_system_id
+        - data
+      additionalProperties: false
+    DecisionTrace:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^trc_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        from_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        to_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        candidates:
+          type: array
+          items:
+            type: object
+            properties:
+              system_id:
+                type: string
+                minLength: 1
+                pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+              score_micro:
+                type: integer
+              subscores:
+                type: object
+                additionalProperties:
+                  type: integer
+              rejection_reasons:
+                type: array
+                items:
+                  type: string
+                  minLength: 1
+            required:
+              - system_id
+              - score_micro
+              - subscores
+              - rejection_reasons
+            additionalProperties: false
+        tier_escalation:
+          type: boolean
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - job_id
+        - from_system_id
+        - to_system_id
+        - candidates
+        - tier_escalation
+      additionalProperties: false
+    Overview:
+      type: object
+      properties:
+        snapshot_cursor:
+          type: string
+        systems:
+          type: integer
+          minimum: 0
+        queued_jobs:
+          type: integer
+          minimum: 0
+      required:
+        - snapshot_cursor
+        - systems
+        - queued_jobs
+      additionalProperties: false
+    Ticket:
+      type: object
+      properties:
+        ticket:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+      required:
+        - ticket
+        - expires_at
+      additionalProperties: false
+    LogRecord:
+      type: object
+      properties:
+        offset:
+          type: integer
+          minimum: 0
+        message:
+          type: string
+      required:
+        - offset
+        - message
+      additionalProperties: false
+    LedgerRecord:
+      type: object
+      properties:
+        item_id:
+          type: string
+        budget_id:
+          type: string
+        units:
+          type: integer
+        occurred_at:
+          type: string
+          format: date-time
+      required:
+        - item_id
+        - budget_id
+        - units
+        - occurred_at
+      additionalProperties: false
+    AuditRecord:
+      type: object
+      properties:
+        action:
+          type: string
+        actor:
+          type: string
+        resource_id:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+      required:
+        - action
+        - actor
+        - resource_id
+        - occurred_at
+      additionalProperties: false
+  responses:
+    BadRequest:
+      description: Invalid request or missing idempotency key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: JWT invalid or expired.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Insufficient scope, trust or node admission.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnexpectedError:
+      description: Unexpected error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Idempotency, state or fencing conflict.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unprocessable:
+      description: Request does not satisfy the operation contract.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    IntrospectionUnavailable:
+      description: Configured token introspection unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

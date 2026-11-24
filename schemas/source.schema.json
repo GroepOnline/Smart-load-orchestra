@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.chefgroep.online/build-exec/v1/source.schema.json",
+  "title": "Source",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1,
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "trust_tier": {
+      "type": "string",
+      "minLength": 1
+    },
+    "secret_ref": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$"
+    },
+    "cron_priority_cap": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "label_mapping": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "required": [
+    "id",
+    "schema_version",
+    "revision",
+    "created_at",
+    "updated_at",
+    "trust_tier",
+    "secret_ref",
+    "cron_priority_cap",
+    "label_mapping"
+  ],
+  "additionalProperties": false
+}

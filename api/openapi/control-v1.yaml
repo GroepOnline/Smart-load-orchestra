@@ -1,0 +1,5583 @@
+openapi: 3.1.2
+info:
+  title: ChefGroep Control API
+  version: 1.0.0
+  description: Manage policy and ephemeral workload resources. JWTs are verified locally. When introspection
+    is configured, mutations require a successful introspection result; unavailable introspection returns 503.
+tags:
+  - name: control
+    description: control plane operations
+security:
+  - BearerJWT: []
+paths:
+  /v1/control/whoami:
+    get:
+      operationId: GetIdentity
+      summary: Get Identity
+      description: Get Identity.
+      tags:
+        - control
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/meta/capabilities:
+    get:
+      operationId: GetCapabilities
+      summary: Get Capabilities
+      description: Get Capabilities.
+      tags:
+        - control
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/policy:
+    get:
+      operationId: GetPlatformPolicy
+      summary: Get Platform Policy
+      description: Get Platform Policy.
+      tags:
+        - control
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformPolicy'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutPlatformPolicy
+      summary: Put Platform Policy
+      description: Put Platform Policy.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformPolicy'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformPolicy'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/schemas/{kind}:
+    get:
+      operationId: GetSchema
+      summary: Get Schema
+      description: Get Schema.
+      tags:
+        - control
+      parameters:
+        - name: kind
+          in: path
+          description: Identifier for kind.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutSchema
+      summary: Put Schema
+      description: >-
+        Register a new schema with If-None-Match set to '*' (201), or replace
+        a schema using its current revision in If-Match (200). Supply exactly
+        one precondition header. Neither header returns 428; both headers
+        return 400. A supplied precondition that is not met returns 412.
+      tags:
+        - control
+      parameters:
+        - name: kind
+          in: path
+          description: Identifier for kind.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag for replacement.
+          required: false
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+        - name: If-None-Match
+          in: header
+          description: Use '*' to register a schema only if the kind does not exist.
+          required: false
+          schema:
+            type: string
+            const: '*'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '201':
+          description: Schema registered.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteSchema
+      summary: Delete Schema
+      description: Delete Schema.
+      tags:
+        - control
+      parameters:
+        - name: kind
+          in: path
+          description: Identifier for kind.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/adapter-types/{type}:
+    get:
+      operationId: GetAdapterType
+      summary: Get Adapter Type
+      description: Get Adapter Type.
+      tags:
+        - control
+      parameters:
+        - name: type
+          in: path
+          description: Identifier for type.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdapterType'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/pools:
+    get:
+      operationId: ListPool
+      summary: List Pool
+      description: List Pool.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Pool'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreatePool
+      summary: Create Pool
+      description: Create Pool.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pool'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pool'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/pools/{id}:
+    get:
+      operationId: GetPool
+      summary: Get Pool
+      description: Get Pool.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pool'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutPool
+      summary: Put Pool
+      description: Put Pool.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pool'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pool'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeletePool
+      summary: Delete Pool
+      description: Delete Pool.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems:
+    get:
+      operationId: ListSystem
+      summary: List System
+      description: List System.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/System'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateSystem
+      summary: Create System
+      description: Create System.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/System'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/System'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems/{id}:
+    get:
+      operationId: GetSystem
+      summary: Get System
+      description: Get System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/System'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutSystem
+      summary: Put System
+      description: Put System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/System'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/System'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteSystem
+      summary: Delete System
+      description: Delete System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/profiles:
+    get:
+      operationId: ListExecutionProfile
+      summary: List Execution Profile
+      description: List Execution Profile.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExecutionProfile'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateExecutionProfile
+      summary: Create Execution Profile
+      description: Create Execution Profile.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionProfile'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/profiles/{id}:
+    get:
+      operationId: GetExecutionProfile
+      summary: Get Execution Profile
+      description: Get Execution Profile.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutExecutionProfile
+      summary: Put Execution Profile
+      description: Put Execution Profile.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecutionProfile'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionProfile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteExecutionProfile
+      summary: Delete Execution Profile
+      description: Delete Execution Profile.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/cache-stores:
+    get:
+      operationId: ListCacheStore
+      summary: List Cache Store
+      description: List Cache Store.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CacheStore'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateCacheStore
+      summary: Create Cache Store
+      description: Create Cache Store.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CacheStore'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CacheStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/cache-stores/{id}:
+    get:
+      operationId: GetCacheStore
+      summary: Get Cache Store
+      description: Get Cache Store.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CacheStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutCacheStore
+      summary: Put Cache Store
+      description: Put Cache Store.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CacheStore'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CacheStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteCacheStore
+      summary: Delete Cache Store
+      description: Delete Cache Store.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/secret-refs:
+    get:
+      operationId: ListSecretRef
+      summary: List Secret Ref
+      description: List Secret Ref.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SecretRef'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateSecretRef
+      summary: Create Secret Ref
+      description: Create Secret Ref.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretRef'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretRef'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/secret-refs/{id}:
+    get:
+      operationId: GetSecretRef
+      summary: Get Secret Ref
+      description: Get Secret Ref.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretRef'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutSecretRef
+      summary: Put Secret Ref
+      description: Put Secret Ref.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretRef'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretRef'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteSecretRef
+      summary: Delete Secret Ref
+      description: Delete Secret Ref.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/rules:
+    get:
+      operationId: ListRule
+      summary: List Rule
+      description: List Rule.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Rule'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateRule
+      summary: Create Rule
+      description: Create Rule.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rule'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/rules/{id}:
+    get:
+      operationId: GetRule
+      summary: Get Rule
+      description: Get Rule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutRule
+      summary: Put Rule
+      description: Put Rule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rule'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteRule
+      summary: Delete Rule
+      description: Delete Rule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs:
+    get:
+      operationId: ListJob
+      summary: List Job
+      description: List Job.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Job'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateJob
+      summary: Create Job
+      description: Create Job.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Job'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/jobs/{id}:
+    get:
+      operationId: GetJob
+      summary: Get Job
+      description: Get Job.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutJob
+      summary: Put Job
+      description: Put Job.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Job'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteJob
+      summary: Delete Job
+      description: Delete Job.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sources:
+    get:
+      operationId: ListSource
+      summary: List Source
+      description: List Source.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Source'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateSource
+      summary: Create Source
+      description: Create Source.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Source'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Source'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sources/{id}:
+    get:
+      operationId: GetSource
+      summary: Get Source
+      description: Get Source.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Source'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutSource
+      summary: Put Source
+      description: Put Source.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Source'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Source'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteSource
+      summary: Delete Source
+      description: Delete Source.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/budgets:
+    get:
+      operationId: ListBudget
+      summary: List Budget
+      description: List Budget.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Budget'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateBudget
+      summary: Create Budget
+      description: Create Budget.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Budget'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Budget'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/budgets/{id}:
+    get:
+      operationId: GetBudget
+      summary: Get Budget
+      description: Get Budget.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Budget'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutBudget
+      summary: Put Budget
+      description: Put Budget.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Budget'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Budget'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteBudget
+      summary: Delete Budget
+      description: Delete Budget.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/quotas:
+    get:
+      operationId: ListTenantQuota
+      summary: List Tenant Quota
+      description: List Tenant Quota.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TenantQuota'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateTenantQuota
+      summary: Create Tenant Quota
+      description: Create Tenant Quota.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantQuota'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantQuota'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/quotas/{id}:
+    get:
+      operationId: GetTenantQuota
+      summary: Get Tenant Quota
+      description: Get Tenant Quota.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantQuota'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutTenantQuota
+      summary: Put Tenant Quota
+      description: Put Tenant Quota.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantQuota'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantQuota'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteTenantQuota
+      summary: Delete Tenant Quota
+      description: Delete Tenant Quota.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/exclusive-leases:
+    get:
+      operationId: ListExclusiveLease
+      summary: List Exclusive Lease
+      description: List Exclusive Lease.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ExclusiveLease'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateExclusiveLease
+      summary: Create Exclusive Lease
+      description: Create Exclusive Lease.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExclusiveLease'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusiveLease'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/exclusive-leases/{id}:
+    get:
+      operationId: GetExclusiveLease
+      summary: Get Exclusive Lease
+      description: Get Exclusive Lease.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusiveLease'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutExclusiveLease
+      summary: Put Exclusive Lease
+      description: Put Exclusive Lease.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExclusiveLease'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusiveLease'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteExclusiveLease
+      summary: Delete Exclusive Lease
+      description: Delete Exclusive Lease.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/approvals:
+    get:
+      operationId: ListApproval
+      summary: List Approval
+      description: List Approval.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Approval'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateApproval
+      summary: Create Approval
+      description: Create Approval.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Approval'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/approvals/{id}:
+    get:
+      operationId: GetApproval
+      summary: Get Approval
+      description: Get Approval.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutApproval
+      summary: Put Approval
+      description: Put Approval.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Approval'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteApproval
+      summary: Delete Approval
+      description: Delete Approval.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/webhooks/out:
+    get:
+      operationId: ListWebhookDestination
+      summary: List Webhook Destination
+      description: List Webhook Destination.
+      tags:
+        - control
+      parameters:
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WebhookDestination'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    post:
+      operationId: CreateWebhookDestination
+      summary: Create Webhook Destination
+      description: Create Webhook Destination.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookDestination'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDestination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/webhooks/out/{id}:
+    get:
+      operationId: GetWebhookDestination
+      summary: Get Webhook Destination
+      description: Get Webhook Destination.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDestination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    put:
+      operationId: PutWebhookDestination
+      summary: Put Webhook Destination
+      description: Put Webhook Destination.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookDestination'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookDestination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      operationId: DeleteWebhookDestination
+      summary: Delete Webhook Destination
+      description: Delete Webhook Destination.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      responses:
+        '204':
+          description: Request completed without a response body.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems/{id}/pause:
+    post:
+      operationId: PauseSystem
+      summary: Pause System
+      description: Pause System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems/{id}/resume:
+    post:
+      operationId: ResumeSystem
+      summary: Resume System
+      description: Resume System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems/{id}/drain:
+    post:
+      operationId: DrainSystem
+      summary: Drain System
+      description: Drain System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems/{id}/test:
+    post:
+      operationId: TestSystem
+      summary: Test System
+      description: Test System.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/systems/{id}/pricing:
+    get:
+      operationId: GetSystemPricing
+      summary: Get System Pricing
+      description: Get System Pricing.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateCard'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/pricing/sync:
+    post:
+      operationId: SyncPricing
+      summary: Sync Pricing
+      description: Sync Pricing.
+      tags:
+        - control
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncProposal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sync-proposals/{id}:
+    get:
+      operationId: GetSyncProposal
+      summary: Get Sync Proposal
+      description: Get Sync Proposal.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncProposal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sync-proposals/{id}/approve:
+    post:
+      operationId: ApproveSyncProposal
+      summary: Approve Sync Proposal
+      description: Approve Sync Proposal.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncProposal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/sync-proposals/{id}/reject:
+    post:
+      operationId: RejectSyncProposal
+      summary: Reject Sync Proposal
+      description: Reject Sync Proposal.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncProposal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/rules/order:
+    put:
+      operationId: PutRuleOrder
+      summary: Put Rule Order
+      description: Put Rule Order.
+      tags:
+        - control
+      parameters:
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleOrder'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleOrder'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/rules/evaluate:
+    post:
+      operationId: EvaluateRule
+      summary: Evaluate Rule
+      description: Evaluate Rule.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Job'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionTrace'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/rules/{id}/versions:
+    get:
+      operationId: ListRuleVersions
+      summary: List Rule Versions
+      description: List Rule Versions.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Exclusive cursor from the previous page.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Rule'
+                  next_cursor:
+                    type: string
+                required:
+                  - items
+                additionalProperties: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/rules/{id}/rollback:
+    post:
+      operationId: RollbackRule
+      summary: Rollback Rule
+      description: Rollback Rule.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Identifier for id.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                  format: int64
+                  minimum: 1
+              required:
+                - revision
+              additionalProperties: false
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/webhooks/in/{sourceId}:
+    post:
+      operationId: ReceiveWebhook
+      summary: Receive Webhook
+      description: Receive Webhook.
+      tags:
+        - control
+      parameters:
+        - name: sourceId
+          in: path
+          description: Identifier for sourceId.
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/config/export:
+    get:
+      operationId: ExportConfig
+      summary: Export Config
+      description: Export Config.
+      tags:
+        - control
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigBundle'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/config/import:
+    put:
+      operationId: ImportConfig
+      summary: Import Config
+      description: Import Config.
+      tags:
+        - control
+      parameters:
+        - name: dry_run
+          in: query
+          description: Validate without persisting the operation.
+          required: false
+          schema:
+            type: boolean
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfigBundle'
+      responses:
+        '202':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Accepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+components:
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Bearer JWT for the control audience.
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+      required:
+        - type
+        - title
+        - status
+      additionalProperties: false
+    Accepted:
+      type: object
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+      required:
+        - id
+        - state
+      additionalProperties: false
+    Identity:
+      type: object
+      properties:
+        subject:
+          type: string
+        scopes:
+          type: array
+          items:
+            type: string
+      required:
+        - subject
+        - scopes
+      additionalProperties: false
+    Capabilities:
+      type: object
+      properties:
+        schema_count:
+          type: integer
+        planes:
+          type: array
+          items:
+            type: string
+      required:
+        - schema_count
+        - planes
+      additionalProperties: false
+    ConfigBundle:
+      type: object
+      properties:
+        resources:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+        - resources
+      additionalProperties: false
+    RuleOrder:
+      type: object
+      properties:
+        rule_ids:
+          type: array
+          items:
+            type: string
+      required:
+        - rule_ids
+      additionalProperties: false
+    SyncProposal:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          description: Identifier for looking up or deciding this proposal.
+        current_limit:
+          type: integer
+        proposed_limit:
+          type: integer
+        source:
+          type: string
+          format: uri
+        observed_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - current_limit
+        - proposed_limit
+        - source
+        - observed_at
+      additionalProperties: false
+    PlatformPolicy:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^pol_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        heartbeat_interval_ms:
+          type: integer
+          minimum: 1
+        accept_ttl_ms:
+          type: integer
+          minimum: 1
+        running_lease_ttl_ms:
+          type: integer
+          minimum: 1
+        reaper_interval_ms:
+          type: integer
+          minimum: 1
+        failover_budget_ms:
+          type: integer
+          minimum: 0
+        self_fence_margin_ms:
+          type: integer
+          minimum: 1
+        offline_log_buffer_bytes:
+          type: integer
+          minimum: 1
+        node_jwt_max_ttl_sec:
+          type: integer
+          minimum: 1
+        runner_image_max_age_days:
+          type: integer
+          minimum: 1
+        limits:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+                minLength: 1
+              value:
+                type: integer
+                minimum: 0
+              unit:
+                type: string
+                minLength: 1
+              sync_proposal:
+                type: object
+                properties:
+                  current_limit:
+                    type: integer
+                    minimum: 0
+                  proposed_limit:
+                    type: integer
+                    minimum: 0
+                  source:
+                    type: string
+                    minLength: 1
+                    format: uri
+                  observed_at:
+                    type: string
+                    minLength: 1
+                    format: date-time
+                    pattern: Z$
+                required:
+                  - current_limit
+                  - proposed_limit
+                  - source
+                  - observed_at
+                additionalProperties: false
+            required:
+              - name
+              - value
+              - unit
+            additionalProperties: false
+        control_endpoints:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            format: uri
+        dispatch_mode:
+          type: string
+          enum:
+            - shadow
+            - canary
+            - live
+        dedupe_policy:
+          type: string
+          enum:
+            - none
+            - supersede_queued
+            - drop_if_queued
+        max_burst_starts_per_minute:
+          type: integer
+          minimum: 0
+        burst_hold_sec:
+          type: integer
+          minimum: 0
+        burst_cooldown_sec:
+          type: integer
+          minimum: 0
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - heartbeat_interval_ms
+        - accept_ttl_ms
+        - running_lease_ttl_ms
+        - reaper_interval_ms
+        - failover_budget_ms
+        - self_fence_margin_ms
+        - offline_log_buffer_bytes
+        - node_jwt_max_ttl_sec
+        - runner_image_max_age_days
+        - limits
+        - control_endpoints
+        - dispatch_mode
+        - dedupe_policy
+        - max_burst_starts_per_minute
+        - burst_hold_sec
+        - burst_cooldown_sec
+      additionalProperties: false
+    AdapterType:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^adt_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        name:
+          type: string
+          enum:
+            - node-daemon
+            - moby-rootless
+            - linux-sandbox
+            - http-burst
+            - http-ci-trigger
+        config_schema:
+          type: object
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - name
+        - config_schema
+      additionalProperties: false
+    Pool:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        name:
+          type: string
+          minLength: 1
+        tiers:
+          type: array
+          items:
+            type: object
+            properties:
+              tier:
+                type: integer
+                minimum: 1
+              placement:
+                type: string
+                enum:
+                  - spread
+                  - binpack
+            required:
+              - tier
+              - placement
+            additionalProperties: false
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - name
+        - tiers
+      additionalProperties: false
+    System:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        adapter_type_id:
+          type: string
+          minLength: 1
+          pattern: ^adt_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        pool_id:
+          type: string
+          minLength: 1
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        tier:
+          type: integer
+          minimum: 1
+        resources:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        supported_isolation:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        handoff_modes:
+          type: array
+          items:
+            type: string
+            enum:
+              - jit_ephemeral
+              - external-ci
+              - http-burst
+              - cd
+        capabilities:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        labels:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        trust_policy:
+          type: string
+          minLength: 1
+        rate_card_ref:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^prc_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        budget_ref:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        max_concurrency:
+          type: integer
+          minimum: 1
+        secret_ref:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        status:
+          type: string
+          enum:
+            - pending
+            - online
+            - rejected
+            - paused
+            - unhealthy
+            - draining
+            - decommissioned
+        lease_ttl_override_ms:
+          type: integer
+          minimum: 1
+        max_burst_starts_per_minute:
+          type: integer
+          minimum: 0
+        burst_hold_sec:
+          type: integer
+          minimum: 0
+        burst_cooldown_sec:
+          type: integer
+          minimum: 0
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - adapter_type_id
+        - pool_id
+        - tier
+        - resources
+        - supported_isolation
+        - handoff_modes
+        - capabilities
+        - labels
+        - trust_policy
+        - max_concurrency
+        - status
+      additionalProperties: false
+    Registration:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^reg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+        resources:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        capabilities:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        system_id:
+          type: string
+          minLength: 1
+          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - status
+        - resources
+        - capabilities
+      additionalProperties: false
+    ExecutionProfile:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        preferred_isolation_order:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        specs_by_isolation:
+          type: object
+          additionalProperties:
+            type: object
+        default_resources:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        timeout_sec:
+          type: integer
+          minimum: 1
+        cache_policy:
+          type: string
+          minLength: 1
+        allowed_secret_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - preferred_isolation_order
+        - specs_by_isolation
+        - default_resources
+        - timeout_sec
+        - cache_policy
+        - allowed_secret_refs
+      additionalProperties: false
+    CacheStore:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^csh_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        endpoint:
+          type: string
+          minLength: 1
+          format: uri
+        bucket:
+          type: string
+          minLength: 1
+        secret_ref:
+          type: string
+          minLength: 1
+          pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        presign_ttl_sec:
+          type: integer
+          minimum: 1
+        part_size_bytes:
+          type: integer
+          minimum: 1
+        namespace_policy:
+          type: object
+          properties:
+            trusted:
+              type: string
+              minLength: 1
+            untrusted:
+              type: string
+              minLength: 1
+          required:
+            - trusted
+            - untrusted
+          additionalProperties: false
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - endpoint
+        - bucket
+        - secret_ref
+        - presign_ttl_sec
+        - part_size_bytes
+        - namespace_policy
+      additionalProperties: false
+    SecretRef:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        provider:
+          type: string
+          enum:
+            - env
+            - file
+            - vault
+            - kms_envelope
+        external_uri:
+          type: string
+          minLength: 1
+        rotation_version:
+          type: integer
+          minimum: 1
+        allowed_bindings:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - provider
+        - external_uri
+        - rotation_version
+        - allowed_bindings
+      additionalProperties: false
+    Source:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        trust_tier:
+          type: string
+          minLength: 1
+        secret_ref:
+          type: string
+          minLength: 1
+          pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        cron_priority_cap:
+          type: integer
+          minimum: 0
+        label_mapping:
+          type: object
+          additionalProperties:
+            type: string
+            minLength: 1
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - trust_tier
+        - secret_ref
+        - cron_priority_cap
+        - label_mapping
+      additionalProperties: false
+    Rule:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^rul_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        when:
+          type: object
+        then:
+          type: object
+        pool_id:
+          type: string
+          minLength: 1
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        apply_profile:
+          type: string
+          minLength: 1
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        allowed_isolation:
+          type: array
+          items:
+            type: string
+            minLength: 1
+        weights:
+          type: object
+          additionalProperties:
+            type: number
+            minimum: 0
+        psi_thresholds:
+          type: object
+          additionalProperties:
+            type: number
+            minimum: 0
+        tier_hysteresis:
+          type: number
+          minimum: 0
+        preemption:
+          type: boolean
+        burst_budget_ref:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - when
+        - then
+        - pool_id
+        - apply_profile
+        - allowed_isolation
+        - weights
+        - psi_thresholds
+        - tier_hysteresis
+        - preemption
+        - burst_budget_ref
+      additionalProperties: false
+    Job:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        tenant_id:
+          type: string
+          minLength: 1
+        pool_id:
+          type: string
+          minLength: 1
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        source_id:
+          type: string
+          minLength: 1
+          pattern: ^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        profile_id:
+          type: string
+          minLength: 1
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        priority:
+          type: integer
+        trust_tier:
+          type: string
+          minLength: 1
+        resources_override:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        idempotency_key:
+          type: string
+          minLength: 1
+        budget_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        state:
+          type: string
+          enum:
+            - queued
+            - dispatching
+            - running
+            - reconciling
+            - succeeded
+            - failed
+            - cancelled
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - tenant_id
+        - pool_id
+        - source_id
+        - profile_id
+        - priority
+        - trust_tier
+        - idempotency_key
+        - state
+      additionalProperties: false
+    Attempt:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        system_id:
+          type: string
+          minLength: 1
+          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        fence_token:
+          type: integer
+          minimum: 1
+        lease_expires_at_ms:
+          type: integer
+          minimum: 1
+        handoff_mode:
+          type: string
+          enum:
+            - jit_ephemeral
+            - external-ci
+            - http-burst
+            - cd
+        isolation_class:
+          type: string
+          minLength: 1
+        estimated_units:
+          type: integer
+          minimum: 1
+        measured_usage:
+          type: integer
+          minimum: 0
+        state:
+          type: string
+          enum:
+            - offered
+            - claimed
+            - running
+            - reconciling
+            - succeeded
+            - failed
+            - cancelled
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - job_id
+        - system_id
+        - fence_token
+        - lease_expires_at_ms
+        - handoff_mode
+        - isolation_class
+        - estimated_units
+        - state
+      additionalProperties: false
+    DecisionTrace:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^trc_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        from_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        to_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        candidates:
+          type: array
+          items:
+            type: object
+            properties:
+              system_id:
+                type: string
+                minLength: 1
+                pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+              score_micro:
+                type: integer
+              subscores:
+                type: object
+                additionalProperties:
+                  type: integer
+              rejection_reasons:
+                type: array
+                items:
+                  type: string
+                  minLength: 1
+            required:
+              - system_id
+              - score_micro
+              - subscores
+              - rejection_reasons
+            additionalProperties: false
+        tier_escalation:
+          type: boolean
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - job_id
+        - from_system_id
+        - to_system_id
+        - candidates
+        - tier_escalation
+      additionalProperties: false
+    Budget:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        unit:
+          type: string
+          enum:
+            - usd_micro
+            - minutes
+            - credits
+            - vcpu_seconds
+        window:
+          type: string
+          enum:
+            - rolling_24h
+            - monthly_calendar
+            - total
+        limit:
+          type: integer
+          minimum: 1
+        reserved:
+          type: integer
+          minimum: 0
+        spent:
+          type: integer
+          minimum: 0
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - unit
+        - window
+        - limit
+        - reserved
+        - spent
+      additionalProperties: false
+    RateCard:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^prc_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        unit:
+          type: string
+          enum:
+            - usd_micro
+            - minutes
+            - credits
+            - vcpu_seconds
+        unit_multiplier:
+          type: number
+          minimum: 0
+        free_allowance:
+          type: integer
+          minimum: 0
+        source:
+          type: string
+          enum:
+            - api
+            - docs
+            - headers
+            - manual
+        effective_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - unit
+        - unit_multiplier
+        - free_allowance
+        - source
+        - effective_at
+      additionalProperties: false
+    TenantQuota:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^qta_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        tenant_id:
+          type: string
+          minLength: 1
+        max_concurrent_jobs:
+          type: integer
+          minimum: 0
+        max_queued_jobs:
+          type: integer
+          minimum: 0
+        max_burst_spend_usd_24h:
+          type: number
+          minimum: 0
+        max_api_rps:
+          type: integer
+          minimum: 0
+        max_active_ws_streams:
+          type: integer
+          minimum: 0
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - tenant_id
+        - max_concurrent_jobs
+        - max_queued_jobs
+        - max_burst_spend_usd_24h
+        - max_api_rps
+        - max_active_ws_streams
+      additionalProperties: false
+    Approval:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^apr_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        action:
+          type: string
+          enum:
+            - systems:delete
+            - budgets:increase
+            - deploy:prod
+            - dlq:replay
+        resource_id:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+            - pending
+            - approved
+            - rejected
+        reviewer:
+          type: string
+          minLength: 1
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - action
+        - resource_id
+        - status
+      additionalProperties: false
+    ExclusiveLease:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^exl_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        key:
+          type: string
+          minLength: 1
+          pattern: ^deploy:[^:]+:[^:]+$
+        holder_id:
+          type: string
+          minLength: 1
+        fence_token:
+          type: integer
+          minimum: 1
+        expires_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - key
+        - holder_id
+        - fence_token
+        - expires_at
+      additionalProperties: false
+    WebhookDestination:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^sub_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        endpoint:
+          type: string
+          minLength: 1
+          format: uri
+        secret_refs:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            pattern: ^sec_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        event_types:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - endpoint
+        - secret_refs
+        - event_types
+      additionalProperties: false
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+          minLength: 1
+          pattern: ^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        schema_version:
+          const: '1.0'
+          type: string
+        revision:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        updated_at:
+          type: string
+          minLength: 1
+          format: date-time
+          pattern: Z$
+        type:
+          type: string
+          minLength: 1
+        shard:
+          type: integer
+          minimum: 0
+          maximum: 15
+        from_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        to_system_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        data:
+          type: object
+      required:
+        - id
+        - schema_version
+        - revision
+        - created_at
+        - updated_at
+        - type
+        - shard
+        - from_system_id
+        - to_system_id
+        - data
+      additionalProperties: false
+  responses:
+    BadRequest:
+      description: Invalid request or missing idempotency key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: JWT invalid or expired.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Insufficient scope, trust or node admission.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnexpectedError:
+      description: Unexpected error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PreconditionFailed:
+      description: Revision or existence precondition failed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PreconditionRequired:
+      description: Required revision precondition missing.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    IntrospectionUnavailable:
+      description: Configured token introspection unavailable.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Idempotency, state or fencing conflict.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unprocessable:
+      description: Request does not satisfy the operation contract.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
