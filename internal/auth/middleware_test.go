@@ -1,0 +1,190 @@
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/lestrrat-go/jwx/v4/jwa"
+)
+
+func serveAuthed(t *testing.T, a Authenticator, r *http.Request, onPrincipal func(*Principal)) *httptest.ResponseRecorder {
+	t.Helper()
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFromContext(r.Context())
+		if !ok {
+			t.Error("principal missing from context")
+		}
+		onPrincipal(p)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rec := httptest.NewRecorder()
+	RequireAuthentication(a, next).ServeHTTP(rec, r)
+	return rec
+}
+
+func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("problem body: %v (%s)", err, rec.Body.String())
+	}
+	return body
+}
+
+func TestMiddlewareRejects(t *testing.T) {
+	a := AuthenticatorFunc(func(_ context.Context, _ *http.Request, _ string) (*Principal, error) {
+		t.Error("authenticator must not run on malformed requests")
+		return nil, nil
+	})
+	cases := []struct {
+		name       string
+		header     string
+		wantStatus int
+		wantCode   string
+		wantAuth   string
+	}{
+		{"missing", "", http.StatusUnauthorized, "missing_token", `Bearer`},
+		{"not bearer", "Token abc", http.StatusUnauthorized, "malformed_token", `Bearer error="invalid_request"`},
+		{"empty bearer", "Bearer ", http.StatusUnauthorized, "malformed_token", `Bearer error="invalid_request"`},
+		{"bearer only", "Bearer", http.StatusUnauthorized, "malformed_token", `Bearer error="invalid_request"`},
+		{"double space", "Bearer  ", http.StatusUnauthorized, "malformed_token", `Bearer error="invalid_request"`},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/v1/node/sys_1/heartbeat", nil)
+		if tc.header != "" {
+			req.Header.Set("Authorization", tc.header)
+		}
+		rec := serveAuthed(t, a, req, func(*Principal) {})
+		if rec.Code != tc.wantStatus {
+			t.Errorf("%s: status = %d; want %d", tc.name, rec.Code, tc.wantStatus)
+		}
+		body := decodeProblem(t, rec)
+		if body["status"].(float64) != float64(tc.wantStatus) {
+			t.Errorf("%s: body status = %v", tc.name, body["status"])
+		}
+		if body["code"] != tc.wantCode {
+			t.Errorf("%s: code = %v; want %s", tc.name, body["code"], tc.wantCode)
+		}
+		if body["type"] != "about:blank" || body["title"] != "Unauthorized" {
+			t.Errorf("%s: problem shape = %v", tc.name, body)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+			t.Errorf("%s: content-type = %q", tc.name, ct)
+		}
+		if got := rec.Header().Get("WWW-Authenticate"); got != tc.wantAuth {
+			t.Errorf("%s: WWW-Authenticate = %q; want %q", tc.name, got, tc.wantAuth)
+		}
+	}
+}
+
+func TestMiddlewarePrincipalFlow(t *testing.T) {
+	a := AuthenticatorFunc(func(_ context.Context, _ *http.Request, token string) (*Principal, error) {
+		if token != "good" {
+			return nil, ErrToken
+		}
+		return &Principal{Subject: "sys_1", Method: MethodNodeJWT}, nil
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/node/sys_1/heartbeat", nil)
+	req.Header.Set("Authorization", "Bearer good")
+	var got *Principal
+	rec := serveAuthed(t, a, req, func(p *Principal) { got = p })
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d; want 204 (%s)", rec.Code, rec.Body.String())
+	}
+	if got == nil || got.Subject != "sys_1" {
+		t.Fatalf("principal = %+v", got)
+	}
+}
+
+func TestMiddlewareErrorStatuses(t *testing.T) {
+	for _, tc := range []struct {
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{ErrToken, 401, "unauthenticated"},
+		{ErrTokenExpired, 401, "token_expired"},
+		{ErrSubjectMismatch, 403, "subject_mismatch"},
+		{ErrJWKSUnavailable, 503, "jwks_unavailable"},
+		{ErrIntrospectionUnavailable, 503, "introspection_unavailable"},
+		{ErrTokenTTLExceeded, 401, "token_ttl_exceeded"},
+	} {
+		a := AuthenticatorFunc(func(_ context.Context, _ *http.Request, _ string) (*Principal, error) {
+			return nil, tc.err
+		})
+		req := httptest.NewRequest(http.MethodGet, "/v1/node/sys_1/heartbeat", nil)
+		req.Header.Set("Authorization", "Bearer x")
+		rec := serveAuthed(t, a, req, func(*Principal) {})
+		if rec.Code != tc.wantStatus {
+			t.Errorf("%v: status = %d; want %d", tc.err, rec.Code, tc.wantStatus)
+		}
+		body := decodeProblem(t, rec)
+		if body["code"] != tc.wantCode {
+			t.Errorf("%v: code = %v; want %s", tc.err, body["code"], tc.wantCode)
+		}
+		if detail, _ := body["detail"].(string); detail == "" {
+			t.Errorf("%v: missing safe detail", tc.err)
+		}
+		if rec.Code == 401 && rec.Header().Get("WWW-Authenticate") == "" {
+			t.Error("401 must carry WWW-Authenticate")
+		}
+	}
+}
+
+func TestNodeAuthenticatorSubjectBinding(t *testing.T) {
+	jwks := newJWKS(t, makeSet(t, testPublic, jwa.EdDSA(), testKID))
+	v := newTestVerifier(t, newSource(t, jwks.URL))
+	a, err := NewNodeAuthenticator(v, PathValueSubject("sysId"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/node/{sysId}/heartbeat", RequireAuthentication(a, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFromContext(r.Context())
+		if !ok || p.Subject != "sys_01JTEST" || p.Method != MethodNodeJWT {
+			t.Errorf("principal = %+v, %v", p, ok)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	token := signToken(t, validClaims())
+
+	for path, want := range map[string]int{
+		"/v1/node/sys_01JTEST/heartbeat": http.StatusNoContent,
+		"/v1/node/sys_WRONG/heartbeat":   http.StatusForbidden,
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s: status = %d; want %d", path, rec.Code, want)
+		}
+	}
+
+	// Authenticator without subject extractor skips the binding check.
+	anySubj, err := NewNodeAuthenticator(v, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := anySubj.Authenticate(t.Context(), httptest.NewRequest(http.MethodGet, "/v1/node/enroll", nil), token); err != nil {
+		t.Fatalf("unbound authenticate: %v", err)
+	}
+
+	// Extractor error surfaces as 401.
+	broken, err := NewNodeAuthenticator(v, func(*http.Request) (string, error) {
+		return "", errors.New("router exploded")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := broken.Authenticate(t.Context(), httptest.NewRequest(http.MethodGet, "/x", nil), token); !errors.Is(err, ErrToken) {
+		t.Fatalf("extractor err = %v; want ErrToken", err)
+	}
+	if _, err := NewNodeAuthenticator(nil, nil); err == nil {
+		t.Error("nil verifier accepted")
+	}
+}
