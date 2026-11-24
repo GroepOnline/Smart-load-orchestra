@@ -38,7 +38,7 @@ func (p Pin) validate() error {
 type DurabilityPin interface {
 	Run(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error)
 	// RangeByScore reads up to limit members of the zset at key scored at most
-	// maxScore, lowest first, from the node that owns key's slot.
+	// maxScore, lowest first, from the same server the pin runs key's scripts on.
 	RangeByScore(ctx context.Context, key string, maxScore int64, limit int) ([]string, error)
 }
 

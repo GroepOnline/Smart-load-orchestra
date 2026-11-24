@@ -66,14 +66,16 @@ func TestKeyBuilderValidation(t *testing.T) {
 	}
 }
 
+// The shard count is configured data, so the key builder must not reject an
+// index above any compiled-in bound; only a negative index is unroutable.
 func TestEventStreamKeyShardRange(t *testing.T) {
-	for _, n := range []int{0, 15} {
+	for _, n := range []int{0, 15, 16, 1 << 20} {
 		k, err := EventStreamKey(n)
 		if err != nil || HashTag(k) != "ev:"+strconv.Itoa(n) {
 			t.Fatalf("shard %d: key=%q err=%v", n, k, err)
 		}
 	}
-	for _, n := range []int{-1, 16, 1 << 20} {
+	for _, n := range []int{-1, -1 << 20} {
 		if _, err := EventStreamKey(n); !errors.Is(err, ErrKey) {
 			t.Fatalf("shard %d err=%v, want ErrKey", n, err)
 		}

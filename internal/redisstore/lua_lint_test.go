@@ -47,15 +47,19 @@ func luaCode(src string) string {
 }
 
 var (
-	redisCallKeyArg = regexp.MustCompile(`redis\.p?call\(\s*(?:'[^']*'|"[^"]*")\s*,\s*([^,)]*)`)
+	redisCallRef    = regexp.MustCompile(`\bredis\s*(?:\.\s*p?call\b|\[)`)
+	redisCallKeyArg = regexp.MustCompile(`\bredis\s*\.\s*p?call\s*\(\s*(?:'[^']*'|"[^"]*")\s*,\s*([^,)]*)`)
 	declaredKeyRef  = regexp.MustCompile(`^KEYS\[[^\]]+\]$`)
 )
 
 // luaKeyArgViolations returns every redis.call/pcall key argument that is not
 // a plain KEYS[...] reference. A key built in Lua (concatenation, or a local
 // holding one) is invisible to per-key ACLs and cluster key declaration.
+// This is a regex lint, not a Lua parser, so it fails closed: any reference
+// to redis.call/pcall (or redis[...]) whose shape it cannot parse — aliasing,
+// a computed command name, indexing — is reported instead of skipped.
 func luaKeyArgViolations(code string) []string {
-	calls := strings.Count(code, "redis.call(") + strings.Count(code, "redis.pcall(")
+	calls := len(redisCallRef.FindAllStringIndex(code, -1))
 	matches := redisCallKeyArg.FindAllStringSubmatch(code, -1)
 	var bad []string
 	if len(matches) != calls {
@@ -81,6 +85,10 @@ func TestLuaKeyArgumentsAreDeclared(t *testing.T) {
 		"redis.call('ZREM', KEYS[2] .. ':x', aid)",
 		"local k = KEYS[1]\nredis.call('HGET', k, 'state')",
 		"redis.pcall(\"HSET\", ARGV[1], 'f', 1)",
+		"redis.call ('HGET', base .. ':x', 'state')",
+		"local call = redis.call\ncall('HGET', base .. ':x', 'state')",
+		"redis.call(cmd, base .. ':x')",
+		"redis['call']('HGET', base .. ':x', 'state')",
 	} {
 		if len(luaKeyArgViolations(src)) == 0 {
 			t.Errorf("fixture not rejected: %q", src)

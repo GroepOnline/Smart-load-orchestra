@@ -285,16 +285,18 @@ func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, ba
 
 func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, err error) {
 	if ctr, err = PoolCtrKey(poolID); err != nil {
-		return
+		return "", "", "", "", err
 	}
 	if sys, err = PoolSystemKey(poolID, sysID); err != nil {
-		return
+		return "", "", "", "", err
 	}
 	if att, err = PoolAttemptKey(poolID, attemptID); err != nil {
-		return
+		return "", "", "", "", err
 	}
-	leases, err = PoolLeasesKey(poolID)
-	return
+	if leases, err = PoolLeasesKey(poolID); err != nil {
+		return "", "", "", "", err
+	}
+	return ctr, sys, att, leases, nil
 }
 
 func budgetKeys(budgetID string) ([4]string, error) {

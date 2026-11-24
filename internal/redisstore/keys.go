@@ -107,12 +107,12 @@ func BudgetSettledKey(budgetID string) (string, error) {
 // TenantKey returns the {tenant:<tid>} tenant slot base.
 func TenantKey(tenantID string) (string, error) { return tagged("tenant", tenantID) }
 
-// eventStreamShards bounds the {ev:0..15} shard range fixed by the keyspace spec.
-const eventStreamShards = 16
-
 // EventStreamKey returns the {ev:<n>} event-stream slot base for a shard.
+// The shard count is Class-C data (telemetry.Config.ShardCount) and the
+// Event schema caps the shard index, so the key builder only rejects indexes
+// that cannot name a shard at all; it must not pin a second, diverging bound.
 func EventStreamKey(shard int) (string, error) {
-	if shard < 0 || shard >= eventStreamShards {
+	if shard < 0 {
 		return "", fmt.Errorf("%w: event shard %d", errBadID, shard)
 	}
 	return "{ev:" + strconv.Itoa(shard) + "}", nil

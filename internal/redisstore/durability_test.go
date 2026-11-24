@@ -120,6 +120,52 @@ func TestPinValidation(t *testing.T) {
 	}
 }
 
+// WAITAOF numlocal above 1 can never be acknowledged, so such a pin must be
+// rejected before the script mutates anything on the server.
+func TestPinRejectsUnmeetableLocalBeforeWrite(t *testing.T) {
+	ctx := context.Background()
+	pin := Pin{Local: 2, Timeout: time.Second}
+
+	t.Run("standalone", func(t *testing.T) {
+		env := newEnv(t, nil)
+		env.seedSystem(t, "p1", "s1", "online")
+		env.seedAttempt(t, "p1", "a1", "offered", "cd")
+		writes := 0
+		env.fake.mu.Lock()
+		env.fake.onCommand = func(args []string) {
+			switch strings.ToUpper(args[0]) {
+			case "EVALSHA", "EVAL", "WAITAOF":
+				writes++
+			}
+		}
+		env.fake.mu.Unlock()
+		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, pin)
+		if !errors.Is(err, ErrPinConfig) {
+			t.Fatalf("err=%v, want ErrPinConfig", err)
+		}
+		env.fake.mu.Lock()
+		n := writes
+		env.fake.mu.Unlock()
+		if n != 0 {
+			t.Fatalf("%d script/WAITAOF commands reached the server", n)
+		}
+		if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "offered" {
+			t.Fatalf("state=%q, want offered", state)
+		}
+	})
+
+	t.Run("cluster", func(t *testing.T) {
+		r := &countingResolver{}
+		key, _ := PoolCtrKey("p1")
+		if _, err := (&ClusterPin{resolver: r}).Run(ctx, ClaimAttempt, []string{key}, nil, pin); !errors.Is(err, ErrPinConfig) {
+			t.Fatalf("err=%v, want ErrPinConfig", err)
+		}
+		if r.calls != 0 {
+			t.Fatalf("MasterForKey called %d times before pin validation", r.calls)
+		}
+	})
+}
+
 func TestClusterPin(t *testing.T) {
 	f := newFakeServer(t)
 	ctx := context.Background()
