@@ -1,0 +1,187 @@
+package domain
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// EntityKind names one of the 20 schema-bound domain kinds. The value equals
+// the schema file stem in schemas/<kind>.schema.json.
+type EntityKind string
+
+const (
+	KindAdapterType        EntityKind = "adapter-type"
+	KindApproval           EntityKind = "approval"
+	KindAttempt            EntityKind = "attempt"
+	KindBudget             EntityKind = "budget"
+	KindCacheStore         EntityKind = "cache-store"
+	KindDecisionTrace      EntityKind = "decision-trace"
+	KindEvent              EntityKind = "event"
+	KindExclusiveLease     EntityKind = "exclusive-lease"
+	KindExecutionProfile   EntityKind = "execution-profile"
+	KindJob                EntityKind = "job"
+	KindPlatformPolicy     EntityKind = "platform-policy"
+	KindPool               EntityKind = "pool"
+	KindRateCard           EntityKind = "rate-card"
+	KindRegistration       EntityKind = "registration"
+	KindRule               EntityKind = "rule"
+	KindSecretRef          EntityKind = "secret-ref"
+	KindSource             EntityKind = "source"
+	KindSystem             EntityKind = "system"
+	KindTenantQuota        EntityKind = "tenant-quota"
+	KindWebhookDestination EntityKind = "webhook-destination"
+)
+
+// kindPrefix maps each entity kind to its fixed ULID text prefix. The prefixes
+// mirror the ^<prefix>_[0-7][0-9A-HJKMNP-TV-Z]{25}$ patterns in the schemas.
+var kindPrefix = map[EntityKind]string{
+	KindAdapterType:        "adt",
+	KindApproval:           "apr",
+	KindAttempt:            "att",
+	KindBudget:             "bud",
+	KindCacheStore:         "csh",
+	KindDecisionTrace:      "trc",
+	KindEvent:              "evt",
+	KindExclusiveLease:     "exl",
+	KindExecutionProfile:   "prf",
+	KindJob:                "job",
+	KindPlatformPolicy:     "pol",
+	KindPool:               "polp",
+	KindRateCard:           "prc",
+	KindRegistration:       "reg",
+	KindRule:               "rul",
+	KindSecretRef:          "sec",
+	KindSource:             "src",
+	KindSystem:             "sys",
+	KindTenantQuota:        "qta",
+	KindWebhookDestination: "sub",
+}
+
+var prefixToKind = func() map[string]EntityKind {
+	m := make(map[string]EntityKind, len(kindPrefix))
+	for kind, prefix := range kindPrefix {
+		m[prefix] = kind
+	}
+	return m
+}()
+
+// EntityKinds returns all 20 kinds in schema-filename order.
+func EntityKinds() []EntityKind {
+	return []EntityKind{
+		KindAdapterType, KindApproval, KindAttempt, KindBudget, KindCacheStore,
+		KindDecisionTrace, KindEvent, KindExclusiveLease, KindExecutionProfile,
+		KindJob, KindPlatformPolicy, KindPool, KindRateCard, KindRegistration,
+		KindRule, KindSecretRef, KindSource, KindSystem, KindTenantQuota,
+		KindWebhookDestination,
+	}
+}
+
+// Valid reports whether kind is one of the 20 schema-bound kinds.
+func (k EntityKind) Valid() bool {
+	_, ok := kindPrefix[k]
+	return ok
+}
+
+// Prefix returns the fixed ULID text prefix of the kind (e.g. "polp" for Pool).
+func (k EntityKind) Prefix() string { return kindPrefix[k] }
+
+// SchemaName returns the schema file stem (identical to the kind value).
+func (k EntityKind) SchemaName() string { return string(k) }
+
+// KindForID derives the entity kind from an id's <prefix>_ segment.
+func KindForID(id string) (EntityKind, error) {
+	sep := strings.IndexByte(id, '_')
+	if sep <= 0 {
+		return "", fmt.Errorf("%w: %q has no prefix separator", ErrUnknownEntityKind, id)
+	}
+	kind, ok := prefixToKind[id[:sep]]
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrUnknownEntityKind, id)
+	}
+	return kind, nil
+}
+
+// KindForPrefix resolves an id prefix (without the underscore) to a kind.
+func KindForPrefix(prefix string) (EntityKind, error) {
+	kind, ok := prefixToKind[prefix]
+	if !ok {
+		return "", fmt.Errorf("%w: prefix %q", ErrUnknownEntityKind, prefix)
+	}
+	return kind, nil
+}
+
+// SchemaVersion is the semver string stored in every entity's schema_version.
+type SchemaVersion string
+
+// SchemaV1 is the only schema_version produced by this milestone.
+const SchemaV1 SchemaVersion = "1.0"
+
+// ETag renders the strong revision validator: rev-<n> inside HTTP quotes.
+func ETag(revision int64) string {
+	return `"rev-` + strconv.FormatInt(revision, 10) + `"`
+}
+
+// ParseETag accepts the strong quoted revision validator "rev-<n>".
+func ParseETag(etag string) (int64, error) {
+	if len(etag) < 2 || etag[0] != '"' || etag[len(etag)-1] != '"' {
+		return 0, fmt.Errorf("malformed revision ETag %q", etag)
+	}
+	raw := etag[1 : len(etag)-1]
+	rev, ok := strings.CutPrefix(raw, "rev-")
+	if !ok {
+		return 0, fmt.Errorf("malformed revision ETag %q", etag)
+	}
+	for _, digit := range rev {
+		if digit < '0' || digit > '9' {
+			return 0, fmt.Errorf("malformed revision ETag %q", etag)
+		}
+	}
+	n, err := strconv.ParseInt(rev, 10, 64)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("malformed revision ETag %q", etag)
+	}
+	return n, nil
+}
+
+// compareVersions orders two "x[.y]" schema versions; -1, 0 or +1.
+func compareVersions(a, b SchemaVersion) (int, error) {
+	pa, err := parseVersion(a)
+	if err != nil {
+		return 0, err
+	}
+	pb, err := parseVersion(b)
+	if err != nil {
+		return 0, err
+	}
+	return slices.Compare([]int64{pa.major, pa.minor}, []int64{pb.major, pb.minor}), nil
+}
+
+type versionPair struct{ major, minor int64 }
+
+func normalizeVersion(v SchemaVersion) (SchemaVersion, error) {
+	p, err := parseVersion(v)
+	if err != nil {
+		return "", err
+	}
+	return SchemaVersion(fmt.Sprintf("%d.%d", p.major, p.minor)), nil
+}
+
+func parseVersion(v SchemaVersion) (versionPair, error) {
+	parts := strings.Split(string(v), ".")
+	if len(parts) < 1 || len(parts) > 2 {
+		return versionPair{}, fmt.Errorf("%w %q", ErrSchemaVersion, v)
+	}
+	var p versionPair
+	var err error
+	if p.major, err = strconv.ParseInt(parts[0], 10, 64); err != nil || p.major < 0 {
+		return versionPair{}, fmt.Errorf("%w %q", ErrSchemaVersion, v)
+	}
+	if len(parts) == 2 {
+		if p.minor, err = strconv.ParseInt(parts[1], 10, 64); err != nil || p.minor < 0 {
+			return versionPair{}, fmt.Errorf("%w %q", ErrSchemaVersion, v)
+		}
+	}
+	return p, nil
+}

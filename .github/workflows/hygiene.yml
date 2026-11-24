@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,7 +39,28 @@ jobs:
           gitleaks version
 
       - name: Secret scanning (gitleaks)
-        run: gitleaks detect --source . --no-banner --redact
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # Only judge the commits this change adds. fetch-depth: 0 leaves every
+          # branch in the clone, and an unscoped scan fails a pull request for a
+          # secret that lives on an unrelated branch.
+          range=""
+          if [ -n "${BASE_REF}" ] && git rev-parse --verify --quiet "origin/${BASE_REF}" >/dev/null; then
+            range="origin/${BASE_REF}..HEAD"
+          elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] \
+            && git rev-parse --verify --quiet "${BEFORE_SHA}^{commit}" >/dev/null; then
+            range="${BEFORE_SHA}..HEAD"
+          fi
+          if [ -z "${range}" ]; then
+            echo "no comparable range; scanning full history"
+            gitleaks detect --source . --no-banner --redact
+          else
+            echo "scanning ${range}"
+            gitleaks detect --source . --no-banner --redact --log-opts="${range}"
+          fi
 
       - name: AGENTS.md contract
         run: tools/check-agents-md.sh

@@ -1,0 +1,800 @@
+package domain
+
+import (
+	"fmt"
+	"math"
+	"net/url"
+	"strings"
+	"time"
+)
+
+func (e *Envelope) validateKind(kind EntityKind) error {
+	if err := ValidateEntityID(kind, e.ID); err != nil {
+		return invalid(kind, "id", err.Error())
+	}
+	if e.SchemaVersion != SchemaV1 {
+		return invalid(kind, "schema_version", fmt.Sprintf("must be %q", SchemaV1))
+	}
+	if e.Revision < 1 {
+		return invalid(kind, "revision", "must be >= 1")
+	}
+	if err := checkUTC(e.CreatedAt); err != nil {
+		return invalid(kind, "created_at", err.Error())
+	}
+	if err := checkUTC(e.UpdatedAt); err != nil {
+		return invalid(kind, "updated_at", err.Error())
+	}
+	return nil
+}
+
+func checkUTC(t time.Time) error {
+	if t.IsZero() {
+		return fmt.Errorf("must be a non-zero RFC 3339 timestamp")
+	}
+	if _, offset := t.Zone(); offset != 0 {
+		return fmt.Errorf("must be UTC (Z suffix)")
+	}
+	return nil
+}
+
+func checkNonEmpty(kind EntityKind, field, v string) error {
+	if v == "" {
+		return invalid(kind, field, "must not be empty")
+	}
+	return nil
+}
+
+func checkPos(kind EntityKind, field string, v int64) error {
+	if v < 1 {
+		return invalid(kind, field, "must be >= 1")
+	}
+	return nil
+}
+
+func checkNonNeg(kind EntityKind, field string, v int64) error {
+	if v < 0 {
+		return invalid(kind, field, "must be >= 0")
+	}
+	return nil
+}
+
+func checkNonNegFloat(kind EntityKind, field string, v float64) error {
+	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return invalid(kind, field, "must be finite and >= 0")
+	}
+	return nil
+}
+
+func checkURI(kind EntityKind, field, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" {
+		return invalid(kind, field, "must be an absolute URI")
+	}
+	return nil
+}
+
+func checkRef(kind EntityKind, field, id string, target EntityKind) error {
+	if err := ValidateEntityID(target, id); err != nil {
+		return invalid(kind, field, err.Error())
+	}
+	return nil
+}
+
+func checkOptRef(kind EntityKind, field string, id *string, target EntityKind) error {
+	if id != nil {
+		return checkRef(kind, field, *id, target)
+	}
+	return nil
+}
+
+func checkStrings(kind EntityKind, field string, items []string) error {
+	if items == nil {
+		return invalid(kind, field, "must be present (array, possibly empty)")
+	}
+	for i, s := range items {
+		if s == "" {
+			return invalid(kind, fmt.Sprintf("%s[%d]", field, i), "must not be empty")
+		}
+	}
+	return nil
+}
+
+func checkIDSlice(kind EntityKind, field string, items []string, target EntityKind) error {
+	if items == nil {
+		return invalid(kind, field, "must be present (array, possibly empty)")
+	}
+	for i, s := range items {
+		if err := ValidateEntityID(target, s); err != nil {
+			return invalid(kind, fmt.Sprintf("%s[%d]", field, i), err.Error())
+		}
+	}
+	return nil
+}
+
+func checkEnums[T ~string](kind EntityKind, field string, items []T, ok func(T) bool) error {
+	if items == nil {
+		return invalid(kind, field, "must be present (array, possibly empty)")
+	}
+	for i, v := range items {
+		if !ok(v) {
+			return invalid(kind, fmt.Sprintf("%s[%d]", field, i), fmt.Sprintf("invalid value %q", v))
+		}
+	}
+	return nil
+}
+
+func checkResources(kind EntityKind, field string, r Resources) error {
+	if err := checkPos(kind, field+".cpu_millis", r.CPUMillis); err != nil {
+		return err
+	}
+	if err := checkPos(kind, field+".memory_bytes", r.MemoryBytes); err != nil {
+		return err
+	}
+	if r.DiskBytes != nil {
+		if err := checkNonNeg(kind, field+".disk_bytes", *r.DiskBytes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkMap[K comparable, V any](kind EntityKind, field string, m map[K]V) error {
+	if m == nil {
+		return invalid(kind, field, "must be present (object, possibly empty)")
+	}
+	return nil
+}
+
+// Validate mirrors platform-policy.schema.json including the policy invariant
+// running_lease_ttl_ms >= 3*heartbeat + failover and
+// accept_ttl_ms >= failover + heartbeat (overflow-safe comparisons).
+func (p *PlatformPolicy) Validate() error {
+	const kind = KindPlatformPolicy
+	if err := p.validateKind(kind); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{
+		{"heartbeat_interval_ms", p.HeartbeatIntervalMs},
+		{"accept_ttl_ms", p.AcceptTTLMs},
+		{"running_lease_ttl_ms", p.RunningLeaseTTLMs},
+		{"reaper_interval_ms", p.ReaperIntervalMs},
+		{"self_fence_margin_ms", p.SelfFenceMarginMs},
+		{"offline_log_buffer_bytes", p.OfflineLogBufferBytes},
+		{"node_jwt_max_ttl_sec", p.NodeJWTMaxTTLSec},
+		{"runner_image_max_age_days", p.RunnerImageMaxAgeDays},
+	} {
+		if err := checkPos(kind, f.name, f.v); err != nil {
+			return err
+		}
+	}
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{
+		{"failover_budget_ms", p.FailoverBudgetMs},
+		{"max_burst_starts_per_minute", p.MaxBurstStartsPerMinute},
+		{"burst_hold_sec", p.BurstHoldSec},
+		{"burst_cooldown_sec", p.BurstCooldownSec},
+	} {
+		if err := checkNonNeg(kind, f.name, f.v); err != nil {
+			return err
+		}
+	}
+	// Guard: accept_ttl >= failover + heartbeat (subtraction avoids overflow).
+	if p.AcceptTTLMs < p.FailoverBudgetMs || p.AcceptTTLMs-p.FailoverBudgetMs < p.HeartbeatIntervalMs {
+		return invalid(kind, "accept_ttl_ms", "must be >= failover_budget_ms + heartbeat_interval_ms")
+	}
+	// Guard: running_lease_ttl >= 3*heartbeat + failover.
+	if p.RunningLeaseTTLMs < p.FailoverBudgetMs || (p.RunningLeaseTTLMs-p.FailoverBudgetMs)/3 < p.HeartbeatIntervalMs {
+		return invalid(kind, "running_lease_ttl_ms", "must be >= 3*heartbeat_interval_ms + failover_budget_ms")
+	}
+	if p.Limits == nil {
+		return invalid(kind, "limits", "must be present")
+	}
+	for i, l := range p.Limits {
+		field := fmt.Sprintf("limits[%d]", i)
+		if err := checkNonEmpty(kind, field+".name", l.Name); err != nil {
+			return err
+		}
+		if err := checkNonNeg(kind, field+".value", l.Value); err != nil {
+			return err
+		}
+		if err := checkNonEmpty(kind, field+".unit", l.Unit); err != nil {
+			return err
+		}
+		if l.SyncProposal != nil {
+			sp := l.SyncProposal
+			if err := checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit); err != nil {
+				return err
+			}
+			if err := checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit); err != nil {
+				return err
+			}
+			if err := checkURI(kind, field+".sync_proposal.source", sp.Source); err != nil {
+				return err
+			}
+			if err := checkUTC(sp.ObservedAt); err != nil {
+				return invalid(kind, field+".sync_proposal.observed_at", err.Error())
+			}
+		}
+	}
+	if p.ControlEndpoints == nil {
+		return invalid(kind, "control_endpoints", "must be present")
+	}
+	for i, ep := range p.ControlEndpoints {
+		if err := checkURI(kind, fmt.Sprintf("control_endpoints[%d]", i), ep); err != nil {
+			return err
+		}
+	}
+	if !p.DispatchMode.Valid() {
+		return invalid(kind, "dispatch_mode", fmt.Sprintf("invalid value %q", p.DispatchMode))
+	}
+	if !p.DedupePolicy.Valid() {
+		return invalid(kind, "dedupe_policy", fmt.Sprintf("invalid value %q", p.DedupePolicy))
+	}
+	return nil
+}
+
+func (a *AdapterType) Validate() error {
+	const kind = KindAdapterType
+	if err := a.validateKind(kind); err != nil {
+		return err
+	}
+	if !a.Name.Valid() {
+		return invalid(kind, "name", fmt.Sprintf("invalid value %q", a.Name))
+	}
+	return checkMap(kind, "config_schema", a.ConfigSchema)
+}
+
+func (p *Pool) Validate() error {
+	const kind = KindPool
+	if err := p.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "name", p.Name); err != nil {
+		return err
+	}
+	if p.Tiers == nil {
+		return invalid(kind, "tiers", "must be present")
+	}
+	for i, t := range p.Tiers {
+		field := fmt.Sprintf("tiers[%d]", i)
+		if err := checkPos(kind, field+".tier", t.Tier); err != nil {
+			return err
+		}
+		if !t.Placement.Valid() {
+			return invalid(kind, field+".placement", fmt.Sprintf("invalid value %q", t.Placement))
+		}
+	}
+	return nil
+}
+
+func (s *System) Validate() error {
+	const kind = KindSystem
+	if err := s.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "pool_id", s.PoolID, KindPool); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "tier", s.Tier); err != nil {
+		return err
+	}
+	if err := checkResources(kind, "resources", s.Resources); err != nil {
+		return err
+	}
+	for field, items := range map[string][]string{
+		"supported_isolation": s.SupportedIsolation,
+		"capabilities":        s.Capabilities,
+		"labels":              s.Labels,
+	} {
+		if err := checkStrings(kind, field, items); err != nil {
+			return err
+		}
+	}
+	if err := checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "trust_policy", s.TrustPolicy); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "budget_ref", s.BudgetRef, KindBudget); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "secret_ref", s.SecretRef, KindSecretRef); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "max_concurrency", s.MaxConcurrency); err != nil {
+		return err
+	}
+	if !s.Status.Valid() {
+		return invalid(kind, "status", fmt.Sprintf("invalid value %q", s.Status))
+	}
+	if s.LeaseTTLOverrideMs != nil {
+		if err := checkPos(kind, "lease_ttl_override_ms", *s.LeaseTTLOverrideMs); err != nil {
+			return err
+		}
+	}
+	for _, opt := range []struct {
+		name string
+		v    *int64
+	}{
+		{"max_burst_starts_per_minute", s.MaxBurstStartsPerMinute},
+		{"burst_hold_sec", s.BurstHoldSec},
+		{"burst_cooldown_sec", s.BurstCooldownSec},
+	} {
+		if opt.v != nil {
+			if err := checkNonNeg(kind, opt.name, *opt.v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Registration) Validate() error {
+	const kind = KindRegistration
+	if err := r.validateKind(kind); err != nil {
+		return err
+	}
+	if !r.Status.Valid() {
+		return invalid(kind, "status", fmt.Sprintf("invalid value %q", r.Status))
+	}
+	if err := checkResources(kind, "resources", r.Resources); err != nil {
+		return err
+	}
+	if err := checkStrings(kind, "capabilities", r.Capabilities); err != nil {
+		return err
+	}
+	return checkOptRef(kind, "system_id", r.SystemID, KindSystem)
+}
+
+func (p *ExecutionProfile) Validate() error {
+	const kind = KindExecutionProfile
+	if err := p.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkStrings(kind, "preferred_isolation_order", p.PreferredIsolationOrder); err != nil {
+		return err
+	}
+	if p.SpecsByIsolation == nil {
+		return invalid(kind, "specs_by_isolation", "must be present")
+	}
+	for k, spec := range p.SpecsByIsolation {
+		if spec == nil {
+			return invalid(kind, "specs_by_isolation."+k, "must be an object")
+		}
+	}
+	if err := checkResources(kind, "default_resources", p.DefaultResources); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "timeout_sec", p.TimeoutSec); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "cache_policy", p.CachePolicy); err != nil {
+		return err
+	}
+	return checkIDSlice(kind, "allowed_secret_refs", p.AllowedSecretRefs, KindSecretRef)
+}
+
+func (c *CacheStore) Validate() error {
+	const kind = KindCacheStore
+	if err := c.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkURI(kind, "endpoint", c.Endpoint); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "bucket", c.Bucket); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "secret_ref", c.SecretRef, KindSecretRef); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "presign_ttl_sec", c.PresignTTLSec); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "part_size_bytes", c.PartSizeBytes); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "namespace_policy.trusted", c.NamespacePolicy.Trusted); err != nil {
+		return err
+	}
+	return checkNonEmpty(kind, "namespace_policy.untrusted", c.NamespacePolicy.Untrusted)
+}
+
+func (s *SecretRef) Validate() error {
+	const kind = KindSecretRef
+	if err := s.validateKind(kind); err != nil {
+		return err
+	}
+	if !s.Provider.Valid() {
+		return invalid(kind, "provider", fmt.Sprintf("invalid value %q", s.Provider))
+	}
+	if err := checkNonEmpty(kind, "external_uri", s.ExternalURI); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "rotation_version", s.RotationVersion); err != nil {
+		return err
+	}
+	return checkStrings(kind, "allowed_bindings", s.AllowedBindings)
+}
+
+func (s *Source) Validate() error {
+	const kind = KindSource
+	if err := s.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "trust_tier", s.TrustTier); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "secret_ref", s.SecretRef, KindSecretRef); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "cron_priority_cap", s.CronPriorityCap); err != nil {
+		return err
+	}
+	if s.LabelMapping == nil {
+		return invalid(kind, "label_mapping", "must be present")
+	}
+	for k, v := range s.LabelMapping {
+		if v == "" {
+			return invalid(kind, "label_mapping."+k, "must not be empty")
+		}
+	}
+	return nil
+}
+
+func (r *Rule) Validate() error {
+	const kind = KindRule
+	if err := r.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkMap(kind, "when", r.When); err != nil {
+		return err
+	}
+	if err := checkMap(kind, "then", r.Then); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "pool_id", r.PoolID, KindPool); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "apply_profile", r.ApplyProfile, KindExecutionProfile); err != nil {
+		return err
+	}
+	if err := checkStrings(kind, "allowed_isolation", r.AllowedIsolation); err != nil {
+		return err
+	}
+	for field, m := range map[string]map[string]float64{
+		"weights":        r.Weights,
+		"psi_thresholds": r.PsiThresholds,
+	} {
+		if m == nil {
+			return invalid(kind, field, "must be present")
+		}
+		for k, v := range m {
+			if err := checkNonNegFloat(kind, field+"."+k, v); err != nil {
+				return err
+			}
+		}
+	}
+	if err := checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis); err != nil {
+		return err
+	}
+	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
+}
+
+func (j *Job) Validate() error {
+	const kind = KindJob
+	if err := j.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "tenant_id", j.TenantID); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "pool_id", j.PoolID, KindPool); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "profile_id", j.ProfileID, KindExecutionProfile); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
+		return err
+	}
+	if j.ResourcesOverride != nil {
+		if err := checkResources(kind, "resources_override", *j.ResourcesOverride); err != nil {
+			return err
+		}
+	}
+	if err := checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "budget_id", j.BudgetID, KindBudget); err != nil {
+		return err
+	}
+	if !j.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", j.State))
+	}
+	return nil
+}
+
+func (a *Attempt) Validate() error {
+	const kind = KindAttempt
+	if err := a.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "job_id", a.JobID, KindJob); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "system_id", a.SystemID, KindSystem); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "fence_token", a.FenceToken); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "lease_expires_at_ms", a.LeaseExpiresAtMs); err != nil {
+		return err
+	}
+	if !a.HandoffMode.Valid() {
+		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", a.HandoffMode))
+	}
+	if err := checkNonEmpty(kind, "isolation_class", a.IsolationClass); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "estimated_units", a.EstimatedUnits); err != nil {
+		return err
+	}
+	if a.MeasuredUsage != nil {
+		if err := checkNonNeg(kind, "measured_usage", *a.MeasuredUsage); err != nil {
+			return err
+		}
+	}
+	if !a.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
+	}
+	return nil
+}
+
+func (t *DecisionTrace) Validate() error {
+	const kind = KindDecisionTrace
+	if err := t.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "job_id", t.JobID, KindJob); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "from_system_id", t.FromSystemID, KindSystem); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "to_system_id", t.ToSystemID, KindSystem); err != nil {
+		return err
+	}
+	if t.Candidates == nil {
+		return invalid(kind, "candidates", "must be present")
+	}
+	for i, c := range t.Candidates {
+		field := fmt.Sprintf("candidates[%d]", i)
+		if err := checkRef(kind, field+".system_id", c.SystemID, KindSystem); err != nil {
+			return err
+		}
+		if c.Subscores == nil {
+			return invalid(kind, field+".subscores", "must be present")
+		}
+		if err := checkStrings(kind, field+".rejection_reasons", c.RejectionReasons); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *Budget) Validate() error {
+	const kind = KindBudget
+	if err := b.validateKind(kind); err != nil {
+		return err
+	}
+	if !b.Unit.Valid() {
+		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", b.Unit))
+	}
+	if !b.Window.Valid() {
+		return invalid(kind, "window", fmt.Sprintf("invalid value %q", b.Window))
+	}
+	if err := checkPos(kind, "limit", b.Limit); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "reserved", b.Reserved); err != nil {
+		return err
+	}
+	return checkNonNeg(kind, "spent", b.Spent)
+}
+
+func (r *RateCard) Validate() error {
+	const kind = KindRateCard
+	if err := r.validateKind(kind); err != nil {
+		return err
+	}
+	if !r.Unit.Valid() {
+		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", r.Unit))
+	}
+	if err := checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "free_allowance", r.FreeAllowance); err != nil {
+		return err
+	}
+	if !r.Source.Valid() {
+		return invalid(kind, "source", fmt.Sprintf("invalid value %q", r.Source))
+	}
+	if err := checkUTC(r.EffectiveAt); err != nil {
+		return invalid(kind, "effective_at", err.Error())
+	}
+	return nil
+}
+
+func (q *TenantQuota) Validate() error {
+	const kind = KindTenantQuota
+	if err := q.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "tenant_id", q.TenantID); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "max_concurrent_jobs", q.MaxConcurrentJobs); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "max_queued_jobs", q.MaxQueuedJobs); err != nil {
+		return err
+	}
+	if err := checkNonNegFloat(kind, "max_burst_spend_usd_24h", q.MaxBurstSpendUSD24h); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "max_api_rps", q.MaxAPIRPS); err != nil {
+		return err
+	}
+	return checkNonNeg(kind, "max_active_ws_streams", q.MaxActiveWSStreams)
+}
+
+func (a *Approval) Validate() error {
+	const kind = KindApproval
+	if err := a.validateKind(kind); err != nil {
+		return err
+	}
+	if !a.Action.Valid() {
+		return invalid(kind, "action", fmt.Sprintf("invalid value %q", a.Action))
+	}
+	if err := checkNonEmpty(kind, "resource_id", a.ResourceID); err != nil {
+		return err
+	}
+	if !a.Status.Valid() {
+		return invalid(kind, "status", fmt.Sprintf("invalid value %q", a.Status))
+	}
+	if a.Reviewer != nil && *a.Reviewer == "" {
+		return invalid(kind, "reviewer", "must not be empty when present")
+	}
+	return nil
+}
+
+func (l *ExclusiveLease) Validate() error {
+	const kind = KindExclusiveLease
+	if err := l.validateKind(kind); err != nil {
+		return err
+	}
+	if !validDeployKey(l.Key) {
+		return invalid(kind, "key", "must match deploy:<env>:<service>")
+	}
+	if err := checkNonEmpty(kind, "holder_id", l.HolderID); err != nil {
+		return err
+	}
+	if err := checkPos(kind, "fence_token", l.FenceToken); err != nil {
+		return err
+	}
+	if err := checkUTC(l.ExpiresAt); err != nil {
+		return invalid(kind, "expires_at", err.Error())
+	}
+	return nil
+}
+
+func validDeployKey(key string) bool {
+	rest, ok := strings.CutPrefix(key, "deploy:")
+	if !ok {
+		return false
+	}
+	env, service, found := strings.Cut(rest, ":")
+	return found && env != "" && service != "" && !strings.Contains(service, ":")
+}
+
+func (w *WebhookDestination) Validate() error {
+	const kind = KindWebhookDestination
+	if err := w.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkURI(kind, "endpoint", w.Endpoint); err != nil {
+		return err
+	}
+	if err := checkIDSlice(kind, "secret_refs", w.SecretRefs, KindSecretRef); err != nil {
+		return err
+	}
+	return checkStrings(kind, "event_types", w.EventTypes)
+}
+
+func (e *Event) Validate() error {
+	const kind = KindEvent
+	if err := e.validateKind(kind); err != nil {
+		return err
+	}
+	if err := checkNonEmpty(kind, "type", e.Type); err != nil {
+		return err
+	}
+	if e.Shard < 0 || e.Shard > 15 {
+		return invalid(kind, "shard", "must be in [0, 15]")
+	}
+	if err := checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem); err != nil {
+		return err
+	}
+	if err := checkOptRef(kind, "to_system_id", e.ToSystemID, KindSystem); err != nil {
+		return err
+	}
+	return checkMap(kind, "data", e.Data)
+}
+
+func (p *SyncProposal) Validate() error {
+	const kind = KindPlatformPolicy
+	if err := checkNonEmpty(kind, "id", p.ID); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "current_limit", p.CurrentLimit); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, "proposed_limit", p.ProposedLimit); err != nil {
+		return err
+	}
+	if err := checkURI(kind, "source", p.Source); err != nil {
+		return err
+	}
+	if err := checkUTC(p.ObservedAt); err != nil {
+		return invalid(kind, "observed_at", err.Error())
+	}
+	if !p.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", p.State))
+	}
+	return nil
+}
+
+func (r *BudgetReservation) Validate() error {
+	const kind = KindBudget
+	if err := checkNonEmpty(kind, "id", r.ID); err != nil {
+		return err
+	}
+	if err := checkRef(kind, "budget_id", r.BudgetID, KindBudget); err != nil {
+		return err
+	}
+	if r.JobID != "" {
+		if err := checkRef(kind, "job_id", r.JobID, KindJob); err != nil {
+			return err
+		}
+	}
+	if r.EstimatedUnits < 1 {
+		return invalid(kind, "estimated_units", "must be > 0")
+	}
+	if r.ActualUnits != nil && *r.ActualUnits < 0 {
+		return invalid(kind, "actual_units", "must be >= 0")
+	}
+	if err := checkPos(kind, "expires_at_ms", r.ExpiresAtMs); err != nil {
+		return err
+	}
+	if !r.State.Valid() {
+		return invalid(kind, "state", fmt.Sprintf("invalid value %q", r.State))
+	}
+	return nil
+}

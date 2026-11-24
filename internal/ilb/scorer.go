@@ -1,0 +1,179 @@
+package ilb
+
+import (
+	"math"
+	"slices"
+)
+
+// clamp01 bounds a float factor into [0,1] with two comparisons; never NaN for
+// finite inputs produced inside this package.
+func clamp01(x float64) float64 {
+	if !(x >= 0) {
+		return 0
+	}
+	if x > 1 {
+		return 1
+	}
+	return x
+}
+
+func ratioBelow(value, limit int64) float64 {
+	if limit <= 0 {
+		return 0
+	}
+	return clamp01(float64(value) / float64(limit))
+}
+
+// fitScore measures how comfortably the job's demand fits inside the system's
+// capacity: it saturates at 1 once the smaller of the CPU and memory ratios
+// reaches FitSaturation times the requirement.
+func fitScore(sys SystemInput, job JobInput, fitSaturation float64) float64 {
+	if fitSaturation <= 0 {
+		return 1
+	}
+	var fits []float64
+	if job.Resources.CPUMillis > 0 {
+		fits = append(fits, float64(sys.Resources.CPUMillis)/(mul(fitSaturation, float64(job.Resources.CPUMillis))))
+	}
+	if job.Resources.MemoryBytes > 0 {
+		fits = append(fits, float64(sys.Resources.MemoryBytes)/(mul(fitSaturation, float64(job.Resources.MemoryBytes))))
+	}
+	if job.Resources.DiskBytes > 0 {
+		fits = append(fits, float64(sys.Resources.DiskBytes)/(mul(fitSaturation, float64(job.Resources.DiskBytes))))
+	}
+	if len(fits) == 0 {
+		return 1
+	}
+	return clamp01(slices.Min(fits))
+}
+
+// loadScore is the placement-direction utilization factor. Spread prefers
+// emptier systems, binpack prefers fuller ones; both use the same inflight
+// share so the scores are mirror images.
+func loadScore(sys SystemInput, placement string) float64 {
+	cap := sys.MaxConcurrency
+	if cap <= 0 {
+		cap = 1
+	}
+	util := clamp01(float64(sys.InFlight) / float64(cap))
+	if placement == PlacementBinpack {
+		return util
+	}
+	return float64(1) - util
+}
+
+// pressureScore is the headroom below the tightest PSI limit; rejected
+// systems never reach it because the filter runs first, so this only
+// differentiates among systems under every threshold.
+func pressureScore(psi PSI, limits PSILimits) float64 {
+	worst := ratioBelow(psi.CPUAvg10, limits.CPUAvg10)
+	if v := ratioBelow(psi.MemoryAvg10, limits.MemoryAvg10); v > worst {
+		worst = v
+	}
+	if v := ratioBelow(psi.IOAvg10, limits.IOAvg10); v > worst {
+		worst = v
+	}
+	return clamp01(float64(1) - worst)
+}
+
+// latencyScore normalizes the peak-EWMA latency tracker against the policy
+// saturation point. Cold trackers score optimistically so unexplored systems
+// are not pre-emptively starved — the UCB1 bonus then decides the order of
+// their first samples.
+func latencyScore(st LearnState, saturationMs int64) float64 {
+	if saturationMs <= 0 {
+		return 1
+	}
+	if !st.hasOutcome() {
+		return 1
+	}
+	return clamp01(float64(1) - Dequantize(st.LatencyPeakMicro)/float64(saturationMs))
+}
+
+// healthScore decays 1/(1+errStreak): one failure halves the factor, and the
+// filter independently rejects systems past MaxErrorStreak.
+func healthScore(st LearnState) float64 {
+	return float64(1) / (float64(max(0, st.ErrStreak)) + 1)
+}
+
+// costScore normalizes the cost EWMA against the policy saturation point;
+// cold trackers score optimistically for the same exploration reason as
+// latency.
+func costScore(st LearnState, saturationUnits float64) float64 {
+	if saturationUnits <= 0 || !st.hasOutcome() {
+		return 1
+	}
+	return clamp01(float64(1) - Dequantize(st.CostMicro)/saturationUnits)
+}
+
+// ScorePool evaluates one candidate system deterministically and returns its
+// quantized micro score plus the trace breakdown. Ineligible candidates are
+// returned with RejectionReasons set and ScoreMicro at the rejection floor so
+// ranking can never resurrect them.
+//
+// The float pipeline uses only correctly rounded IEEE-754 operations with an
+// explicit conversion guarding every product (FMA-safe); all transcendentals
+// in the exploration bonus are integer fixed-point. The same inputs therefore
+// always produce the same score_micro on amd64 and arm64.
+func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
+	out := ScoredCandidate{
+		SystemID:  c.System.ID,
+		BudgetRef: c.System.BudgetRef,
+		Tier:      c.System.Tier,
+		Subscores: map[string]int64{},
+	}
+	factors := map[string]float64{
+		"fit":      fitScore(c.System, c.Job, policy.FitSaturation),
+		"load":     loadScore(c.System, c.Placement),
+		"pressure": pressureScore(c.System.PSI, policy.PSILimits),
+		"latency":  latencyScore(c.System.Learn, policy.LatencySaturationMs),
+		"health":   healthScore(c.System.Learn),
+		"cost":     costScore(c.System.Learn, policy.CostSaturationUnits),
+	}
+	w := policy.Weights
+	// Rescale only when the sum could overflow; preserve ordinary rounding.
+	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost); largest > math.MaxFloat64/6 {
+		w = Weights{Fit: w.Fit / largest, Load: w.Load / largest, Pressure: w.Pressure / largest, Latency: w.Latency / largest, Health: w.Health / largest, Cost: w.Cost / largest}
+	}
+	numerator := mul(w.Fit, factors["fit"])
+	numerator += mul(w.Load, factors["load"])
+	numerator += mul(w.Pressure, factors["pressure"])
+	numerator += mul(w.Latency, factors["latency"])
+	numerator += mul(w.Health, factors["health"])
+	numerator += mul(w.Cost, factors["cost"])
+	denominator := w.Fit + w.Load + w.Pressure + w.Latency + w.Health + w.Cost
+	var base float64
+	if denominator > 0 {
+		base = numerator / denominator
+	}
+	bonus := ucb1BonusMicro(c.System.Learn.AssignmentsMicro, c.PoolTotalMicro, Quantize(policy.UCB1Mu))
+	penalty := mul(policy.TierHysteresis, float64(max(0, c.TierOffset)))
+	for name, value := range factors {
+		out.Subscores[name] = ScoreMicro(value)
+	}
+	out.Subscores["exploration"] = bonus
+	out.Subscores["tier_penalty"] = ScoreMicro(penalty)
+	out.Subscores["base"] = ScoreMicro(base)
+	if reasons := FilterReasons(c.System, c.Job, policy, nowMs); len(reasons) > 0 {
+		out.RejectionReasons = reasons
+		out.ScoreMicro = rejectedScoreMicro
+		return out
+	}
+	// Single rounding boundary (AGENTS.md §4.1): the final float score
+	// base+bonus-penalty is quantized exactly once. Bonus stays in the float
+	// pipeline as Dequantize(bonus) so no integer addition happens after
+	// rounding; Quantize clamps the saturated ±int64 edges.
+	score := ScoreMicro(base + Dequantize(bonus) - penalty)
+	out.ScoreMicro = max(rejectedScoreMicro+1, score)
+	return out
+}
+
+// lessRanked is the total order used for every ranked list: higher score
+// first, ties broken by ascending system ID — the deterministic tie-break the
+// spec requires so equal scores resolve identically everywhere.
+func lessRanked(a, b ScoredCandidate) bool {
+	if a.ScoreMicro != b.ScoreMicro {
+		return a.ScoreMicro > b.ScoreMicro
+	}
+	return a.SystemID < b.SystemID
+}

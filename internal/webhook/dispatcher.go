@@ -1,0 +1,273 @@
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+)
+
+// SecretResolver resolves SecretRef identifiers to current signing-secret
+// material. It is a port: production wires it to the secret store, tests stub
+// it. Resolved secrets are used for signing only and are never persisted.
+type SecretResolver func(ctx context.Context, refs []string) ([]string, error)
+
+// httpDoer is the subset of the HTTP client the dispatcher needs. The concrete
+// value always comes from httpclient.New so the User-Agent contract holds.
+type httpDoer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+// Delivery is one outbound webhook delivery attempt specification.
+type Delivery struct {
+	ID         string
+	Endpoint   string
+	EventType  string
+	Payload    []byte
+	SecretRefs []string
+}
+
+// Result reports the outcome of a delivery or replay. OK means the endpoint
+// accepted the payload (2xx). Retryable means the failure was recorded to the
+// dead-letter queue and may succeed on replay; permanent failures return
+// Retryable=false and are never queued. StatusCode is 0 when no HTTP response
+// was received.
+type Result struct {
+	DeliveryID string
+	StatusCode int
+	OK         bool
+	Retryable  bool
+	Err        error
+}
+
+// Dispatcher signs and delivers webhook events over the SSRF-safe transport and
+// records retryable failures for authorized replay.
+//
+// Delivery semantics: outbound webhook delivery is at-least-once, never
+// exactly-once. A transport-level or retryable failure is dead-lettered and
+// may be delivered again by Replay; receivers must deduplicate on the
+// webhook-id header, which Replay preserves while refreshing the signature
+// timestamp. Permanent failures (other 4xx, redirects, invalid or blocked
+// endpoints) are reported through Result and never queued.
+type Dispatcher struct {
+	client  httpDoer
+	resolve SecretResolver
+	dlq     DeadLetterQueue
+	now     func() time.Time
+
+	// gateMu guards replays, the per-ID in-flight gates that serialize
+	// concurrent Replay calls so a burst of replay requests can never
+	// multiply deliveries to the receiver.
+	gateMu  sync.Mutex
+	replays map[string]*replayCall
+}
+
+// replayCall is one in-flight Replay gate: concurrent callers wait on done
+// until the leader finishes, then either observe the entry removed (success)
+// or retry the delivery themselves (failure kept the entry).
+type replayCall struct {
+	done chan struct{}
+}
+
+// NewDispatcher builds a Dispatcher. version is the component version reported
+// in the mandated User-Agent header. timeout bounds the whole exchange
+// (connect, TLS, write, response headers) and must be positive. resolve and dlq
+// are required ports; nil values are rejected so failures can never be silently
+// dropped.
+func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, timeout time.Duration) (*Dispatcher, error) {
+	if timeout <= 0 {
+		return nil, fmt.Errorf("webhook: timeout must be positive")
+	}
+	if resolve == nil {
+		return nil, fmt.Errorf("webhook: secret resolver is required")
+	}
+	if dlq == nil {
+		return nil, fmt.Errorf("webhook: dead-letter queue is required")
+	}
+	client, err := httpclient.New("webhook", version)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: http client: %w", err)
+	}
+	client.Timeout = timeout
+	// Webhook endpoints must never be followed across redirects: a 3xx would
+	// re-send the signed body to an arbitrary host. 3xx is returned as-is and
+	// classified as a permanent delivery failure.
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	client.Transport = newSSRFTransport(ssrfConfig{
+		Timeout:   timeout,
+		UserAgent: "chefgroep-exec-webhook/" + version,
+	})
+	return &Dispatcher{
+		client:  client,
+		resolve: resolve,
+		dlq:     dlq,
+		now:     time.Now,
+		replays: make(map[string]*replayCall),
+	}, nil
+}
+
+// Deliver signs and POSTs one delivery. The outcome is always reported through
+// Result; transport-level and 5xx/429/408 failures are enqueued to the DLQ.
+func (d *Dispatcher) Deliver(ctx context.Context, del Delivery) Result {
+	return d.attempt(ctx, del, nil)
+}
+
+// Replay re-delivers a dead-lettered delivery by ID. It re-resolves secrets and
+// re-signs with a fresh timestamp, keeping the same webhook-id so receivers can
+// deduplicate: replay is idempotent by construction. On success the entry is
+// removed; on retryable failure the entry's attempt counters are updated.
+//
+// Concurrent Replay calls for the same ID are serialized behind an in-flight
+// gate: at most one outbound attempt per dead-lettered ID is in flight at any
+// time. Callers that wait out a successful leader observe the entry removed
+// (ErrNotFound); callers that wait out a failed leader retry the delivery.
+func (d *Dispatcher) Replay(ctx context.Context, id string) Result {
+	d.gateMu.Lock()
+	if d.replays == nil {
+		d.replays = make(map[string]*replayCall)
+	}
+	for {
+		call, busy := d.replays[id]
+		if !busy {
+			break
+		}
+		d.gateMu.Unlock()
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, ctx.Err())}
+		}
+		d.gateMu.Lock()
+	}
+	call := &replayCall{done: make(chan struct{})}
+	d.replays[id] = call
+	d.gateMu.Unlock()
+	defer func() {
+		d.gateMu.Lock()
+		delete(d.replays, id)
+		d.gateMu.Unlock()
+		close(call.done)
+	}()
+	// Re-fetch under the gate: a concurrent replay may have succeeded and
+	// removed the entry while this caller waited.
+	dl, err := d.dlq.Get(ctx, id)
+	if err != nil {
+		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
+	}
+	del := Delivery{
+		ID:         dl.ID,
+		Endpoint:   dl.Endpoint,
+		EventType:  dl.EventType,
+		Payload:    dl.Payload,
+		SecretRefs: dl.SecretRefs,
+	}
+	res := d.attempt(ctx, del, &dl)
+	if res.OK {
+		if err := d.dlq.Delete(ctx, id); err != nil {
+			res.Err = errors.Join(res.Err, fmt.Errorf("webhook: delete dead letter %q: %w", id, err))
+		}
+	}
+	return res
+}
+
+func (d *Dispatcher) attempt(ctx context.Context, del Delivery, prior *DeadLetter) Result {
+	res := Result{DeliveryID: del.ID}
+	fail := func(err error, retryable bool) Result {
+		res.Err = err
+		res.Retryable = retryable
+		if retryable {
+			if dlErr := d.recordDeadLetter(ctx, del, prior, res); dlErr != nil {
+				res.Err = errors.Join(res.Err, dlErr)
+			}
+		}
+		return res
+	}
+
+	u, err := url.Parse(del.Endpoint)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return fail(fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint), false)
+	}
+	secrets, err := d.resolve(ctx, del.SecretRefs)
+	if err != nil {
+		return fail(fmt.Errorf("webhook: resolve secrets for %q: %w", del.ID, err), true)
+	}
+	signer, err := NewSigner(secrets)
+	if err != nil {
+		return fail(fmt.Errorf("webhook: signer for %q: %w", del.ID, err), false)
+	}
+
+	now := d.now()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, del.Endpoint, bytes.NewReader(del.Payload))
+	if err != nil {
+		return fail(fmt.Errorf("webhook: build request %q: %w", del.ID, err), false)
+	}
+	req.Header.Set("Content-Type", eventJSONContentType)
+	if err := signer.ApplyHeaders(req.Header, del.ID, now, del.Payload); err != nil {
+		return fail(fmt.Errorf("webhook: sign %q: %w", del.ID, err), false)
+	}
+
+	resp, err := d.client.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint) {
+			return fail(fmt.Errorf("webhook: deliver %q: %w", del.ID, err), false)
+		}
+		return fail(fmt.Errorf("webhook: deliver %q: %w", del.ID, err), true)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	res.StatusCode = resp.StatusCode
+	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, deadLetterSnippetBytes))
+	resBody := string(snippet)
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		res.OK = true
+		return res
+	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return fail(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody), true)
+	default:
+		return fail(fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody), false)
+	}
+}
+
+// recordDeadLetter upserts the failure record. Replay attempts preserve the
+// original FirstFailedAt and increment Attempts.
+func (d *Dispatcher) recordDeadLetter(ctx context.Context, del Delivery, prior *DeadLetter, res Result) error {
+	now := d.now()
+	entry := DeadLetter{
+		ID:            del.ID,
+		Endpoint:      del.Endpoint,
+		EventType:     del.EventType,
+		Payload:       del.Payload,
+		SecretRefs:    del.SecretRefs,
+		StatusCode:    res.StatusCode,
+		LastError:     res.Err.Error(),
+		Attempts:      1,
+		FirstFailedAt: now,
+		LastFailedAt:  now,
+	}
+	if prior != nil {
+		entry.Attempts = prior.Attempts + 1
+		entry.FirstFailedAt = prior.FirstFailedAt
+	}
+	if err := d.dlq.Put(ctx, entry); err != nil {
+		return fmt.Errorf("webhook: store dead letter %q: %w", del.ID, err)
+	}
+	return nil
+}
+
+// deadLetterSnippetBytes bounds how much of a failed response body is retained
+// for dead-letter diagnostics.
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md (bounded diagnostics)
+// checked: 2026-11-24
+const deadLetterSnippetBytes int64 = 4096
