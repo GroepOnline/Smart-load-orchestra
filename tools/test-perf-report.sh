@@ -5,15 +5,16 @@
 # failure, so it doubles as the flaky-detection sweep's reporter.
 #
 # Usage: test-perf-report.sh [extra go test flags ...]
-set -uo pipefail
+set -euo pipefail
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 
-CGO_ENABLED=1 go test -race -count=1 -json "$@" ./... >"$tmp" 2>&1
-go_rc=$?
+go_rc=0
+CGO_ENABLED=1 go test -race -count=1 -json "$@" ./... >"$tmp" 2>&1 || go_rc=$?
 
-TEST_EVENTS="$tmp" python3 <<'PY'
+report_rc=0
+TEST_EVENTS="$tmp" GO_TEST_RC="$go_rc" python3 <<'PY' || report_rc=$?
 import json
 import os
 import sys
@@ -31,7 +32,9 @@ with open(os.environ["TEST_EVENTS"], encoding="utf-8", errors="replace") as fh:
         except ValueError:
             continue
         action = event.get("Action")
-        package = event.get("Package", "")
+        package = event.get("Package") or event.get("ImportPath")
+        if not package:
+            continue
         name = event.get("Test")
         elapsed = float(event.get("Elapsed") or 0.0)
         if name:
@@ -43,9 +46,9 @@ with open(os.environ["TEST_EVENTS"], encoding="utf-8", errors="replace") as fh:
                     t["failed"] = True
         else:
             p = packages.setdefault(package, {"total": 0.0, "failed": False})
-            if action in ("pass", "fail"):
+            if action in ("pass", "fail", "build-fail"):
                 p["total"] += elapsed
-                if action == "fail":
+                if action in ("fail", "build-fail"):
                     p["failed"] = True
 
 failed = any(t["failed"] for t in tests.values()) or any(
@@ -68,12 +71,25 @@ for (pkg, name), t in ranked:
     status = "FAIL" if t["failed"] else "ok"
     print(f"{name:<64} {pkg:<60} {t['total']:>9.3f} {t['runs']:>5}  {status}")
 
-if not tests:
-    print("warning: no test events captured; check the raw go test output", file=sys.stderr)
+if failed or int(os.environ["GO_TEST_RC"]):
+    print("=== Go test diagnostics ===", file=sys.stderr)
+    # Replay only on failure, in original order, without buffering the log
+    # in memory. Keep plain stderr alongside structured Go output.
+    with open(os.environ["TEST_EVENTS"], encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                sys.stderr.write(line)
+                continue
+            if event.get("Action") in ("output", "build-output"):
+                sys.stderr.write(event.get("Output", ""))
+else:
+    if not tests:
+        print("warning: no test events captured", file=sys.stderr)
 
 sys.exit(1 if failed else 0)
 PY
-report_rc=$?
 
 if (( go_rc != 0 )); then
   echo "FAIL: go test exited $go_rc" >&2

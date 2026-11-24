@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Unused-dependency gate: `go mod tidy -diff` must be a no-op so unused or
-# drifted requirements never linger in go.mod/go.sum. The check is read-only:
-# -diff prints the would-be changes and exits non-zero without mutating the
-# working tree.
+# Report proposed dependency changes without modifying go.mod or go.sum.
+# Intentional future-milestone pins can produce a non-zero result; see
+# docs/M0-VERIFICATION.md before acting on removals.
 #
 # Usage: check-unused-deps.sh
 set -euo pipefail
@@ -15,5 +14,5 @@ if (( rc == 0 )); then
 fi
 
 printf '%s\n' "$out" >&2
-echo "FAIL: 'go mod tidy -diff' exited $rc; run 'go mod tidy' and commit the result" >&2
+echo "FAIL: 'go mod tidy -diff' exited $rc. Review the output and preserve intentional milestone pins (docs/M0-VERIFICATION.md); do not apply the diff wholesale." >&2
 exit 1
