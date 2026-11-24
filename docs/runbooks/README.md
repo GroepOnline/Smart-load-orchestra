@@ -1,4 +1,8 @@
-# Operational runbooks (A7.1 / 1GR-122)
+# Operational runbooks (A7.1 · M7 · Acceptatie & Chaos, SPEC-BUILD-EXEC-01)
+
+Owner: Smart Workload Orchestrator project (Linear `P-1GR-36`). Wayfinder
+research `1GR-122` ("Geen productimplementatie") is input only, not the owner
+of this work.
 
 Operator-ready procedures for the Smart Workload Orchestrator, per `AGENTS.md`
 v2.4. All timing values are Class-C bootstrap data from
