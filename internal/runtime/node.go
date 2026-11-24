@@ -70,6 +70,9 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if cfg.MaxResponseBytes < 1 {
 		return nil, fmt.Errorf("runtime: node max response bytes must be >= 1 (got %d)", cfg.MaxResponseBytes)
 	}
+	// httpclient.New is the single User-Agent validator: it only accepts a
+	// Version matching ^[A-Za-z0-9][A-Za-z0-9._+-]*$, so CR/LF header injection
+	// is refused here (pinned by TestNodeClientConfigValidation).
 	hc, err := httpclient.New("runner", cfg.Version)
 	if err != nil {
 		return nil, err

@@ -75,7 +75,7 @@ type PSIReader struct {
 // defaultPSIRoot is the Linux kernel PSI procfs mount point.
 // source: https://docs.kernel.org/accounting/psi.html
 // checked: 2026-11-24
-var defaultPSIRoot = "/proc/pressure"
+const defaultPSIRoot = "/proc/pressure"
 
 // NewPSIReader returns a reader for root, or the live /proc/pressure tree when
 // root is empty.
