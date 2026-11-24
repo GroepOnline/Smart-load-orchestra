@@ -1,48 +1,104 @@
-#!/usr/bin/env sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 
 if [ "${SKIP_HOOKS:-0}" = "1" ]; then
   exit 0
 fi
 
+# Block direct commits to main
 branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
-if [ "$branch" = "main" ]; then
-  echo "BLOCKED: direct commits to main are forbidden; open a feature/fix branch." >&2
+if [ "${branch:-}" = "main" ]; then
+  echo "BLOCKED: direct commits to main are forbidden; use a feature/fix branch." >&2
   exit 1
 fi
 
+# AGENTS.md size gate (12 KiB) on the staged blob, i.e. what gets committed.
 if git cat-file -e :AGENTS.md 2>/dev/null; then
-  size="$(git show :AGENTS.md | wc -c | tr -d '[:space:]')"
+  size="$(git cat-file -s :AGENTS.md)"
   if [ "$size" -gt 12288 ]; then
-    echo "BLOCKED: AGENTS.md exceeds 12 KiB ($size bytes)." >&2
+    echo "BLOCKED: staged AGENTS.md is ${size} bytes (> 12 KiB)." >&2
     exit 1
   fi
 fi
 
-unformatted="$(
-  git diff --cached --name-only --diff-filter=ACM -- '*.go' | while IFS= read -r file; do
-    case "$file" in
-      ""|*_gen.go|*.gen.go) continue ;;
-    esac
-    if ! fmt_out="$(git show ":$file" | gofmt -l)"; then
-      printf '%s (gofmt error)\n' "$file"
-    elif [ -n "$fmt_out" ]; then
-      printf '%s\n' "$file"
-    fi
-  done
-)"
+# gofmt on the staged content of added/changed non-generated Go files, tests
+# included (same scope as the gofmt hook in .pre-commit-config.yaml). Fails
+# closed when gofmt is missing or cannot parse a file. A plain read loop keeps
+# this working on bash 3.2 (macOS), which has no `mapfile -d`.
+unformatted=""
+while IFS= read -r -d '' go_file; do
+  if ! command -v gofmt >/dev/null 2>&1; then
+    echo "BLOCKED: gofmt not found on PATH; cannot check staged Go files." >&2
+    exit 1
+  fi
+  if ! fmt_out="$(git show ":${go_file}" | gofmt -l 2>&1)"; then
+    echo "BLOCKED: gofmt failed on staged ${go_file}:" >&2
+    echo "$fmt_out" >&2
+    exit 1
+  fi
+  if [ -n "$fmt_out" ]; then
+    unformatted="${unformatted}${go_file}"$'\n'
+  fi
+done < <(git diff --cached -z --name-only --diff-filter=ACMR -- '*.go' ':!*.gen.go' ':!*_gen.go')
 if [ -n "$unformatted" ]; then
-  echo "BLOCKED: run gofmt on staged Go files:" >&2
-  printf '%s\n' "$unformatted" >&2
+  echo "BLOCKED: the following staged Go files are not gofmt'ed:" >&2
+  printf '%s' "$unformatted" >&2
   exit 1
 fi
 
-staged_diff="$(git diff --cached -U0 -- '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go' | grep '^+' | grep -v '^+++' || true)"
-if printf '%s\n' "$staged_diff" | grep -Eq 'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk'; then
-  echo "BLOCKED: banned import detected in staged Go diff." >&2
+# Print every added line of the staged diff for the given pathspecs.
+# File names never reach the parser as data: git C-quotes unusual names in the
+# headers, and the ---/+++ headers only appear between "diff --git" and the
+# first "@@", so resetting on "diff --git" keeps them out without dropping
+# added content that itself starts with "++". Binary files yield
+# "Binary files ... differ" instead of hunks and are therefore never scanned.
+staged_additions() {
+  git diff --cached --no-color --no-ext-diff --no-textconv \
+    --no-renames --no-relative -U0 -- "$@" \
+    | LC_ALL=C awk '
+      /^diff --git / { in_hunk = 0; next }
+      /^@@ / { in_hunk = 1; next }
+      in_hunk && /^\+/ { print substr($0, 2) }
+    '
+}
+
+# scan_additions <message> <ERE> <text>: block on a match, fail closed when
+# grep itself errors (exit > 1).
+scan_additions() {
+  local rc=0
+  LC_ALL=C grep -qE -e "$2" <<<"$3" || rc=$?
+  case "$rc" in
+    0)
+      echo "BLOCKED: $1" >&2
+      exit 1
+      ;;
+    1) ;;
+    *)
+      echo "BLOCKED: staged diff scanner failed (exit $rc)." >&2
+      exit 1
+      ;;
+  esac
+}
+
+if ! staged_diff="$(staged_additions '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go')"; then
+  echo "BLOCKED: could not read or filter staged Go additions." >&2
   exit 1
 fi
-if printf '%s\n' "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
-  echo "BLOCKED: bare //nolint without specific linter and explanation." >&2
+scan_additions "banned import detected in staged Go diff." \
+  'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk' "$staged_diff"
+scan_additions "bare //nolint without specific linter and explanation." \
+  '//nolint($|[[:space:]]*$)' "$staged_diff"
+
+# Secret scan over all staged additions (excluding the hook scripts themselves,
+# whose patterns would otherwise match; .githooks/README.md is still scanned).
+# GitHub token prefixes: ghp_ (classic PAT), gho_ (OAuth), ghu_
+# (user-to-server), ghs_ (server-to-server), ghr_ (refresh) and github_pat_
+# (fine-grained PAT). The PEM rule covers RSA/EC/DSA/OPENSSH/ENCRYPTED/PKCS#8
+# headers and the PGP "PRIVATE KEY BLOCK" armor. This is a fast local check;
+# gitleaks in the hygiene workflow remains the authoritative secret scan.
+if ! added_lines="$(staged_additions ':!.githooks/pre-commit' ':!.githooks/pre-push')"; then
+  echo "BLOCKED: could not read or filter staged additions for the secret scan." >&2
   exit 1
 fi
+scan_additions "potential hardcoded secret detected in staged diff." \
+  '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----' "$added_lines"
