@@ -46,3 +46,9 @@ if printf '%s\n' "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
   echo "BLOCKED: bare //nolint without specific linter and explanation." >&2
   exit 1
 fi
+
+all_added="$(git diff --cached -U0 -- ':!.githooks/*' | grep '^+' | grep -v '^+++' || true)"
+if printf '%s\n' "$all_added" | grep -Eq 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY'; then
+  echo "BLOCKED: potential hardcoded secret detected in staged diff." >&2
+  exit 1
+fi

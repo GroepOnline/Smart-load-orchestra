@@ -5,5 +5,12 @@ if [ "${SKIP_HOOKS:-0}" = "1" ]; then
   exit 0
 fi
 
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "${remote_ref:-}" = "refs/heads/main" ]; then
+    echo "BLOCKED: direct pushes to main are forbidden; open a PR from a feature/fix branch." >&2
+    exit 1
+  fi
+done
+
 go vet ./...
 CGO_ENABLED=1 go test -race -count=1 ./tests/...
