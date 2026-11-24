@@ -40,7 +40,7 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments — RFC 6890
 	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1 documentation — RFC 5737
 	netip.MustParsePrefix("192.31.196.0/24"), // AS112-v4 anycast — IANA special-purpose
-	netip.MustParsePrefix("192.52.193.0/24"), // AS112-v6 anycast — IANA special-purpose
+	netip.MustParsePrefix("192.52.193.0/24"), // direct assignment (RIPE NCC, K-root anycast node) — IANA special-purpose
 	netip.MustParsePrefix("192.88.99.0/24"),  // deprecated 6to4 relay anycast — RFC 7526
 	netip.MustParsePrefix("192.168.0.0/16"),  // private — RFC 1918
 	netip.MustParsePrefix("192.175.48.0/24"), // 6to4 relay anycast — RFC 7526
@@ -56,8 +56,9 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 well-known prefix — RFC 6052
 	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use — RFC 8215
 	netip.MustParsePrefix("100::/64"),       // discard-only — RFC 6666
-	netip.MustParsePrefix("2001::/32"),      // Teredo tunneling — RFC 4380
+	netip.MustParsePrefix("2001::/32"),      // Teredo tunneling — RFC 4380; IANA assigns only 2001::/23 from here, 2001::/32 is the narrower unallocated remainder today
 	netip.MustParsePrefix("2001:10::/28"),   // ORCHID — RFC 9060
+	netip.MustParsePrefix("2001:20::/28"),   // ORCHIDv2 — RFC 7343 (source: https://www.iana.org/assignments/iana-ipv6-special-registry/, checked: 2026-07-18)
 	netip.MustParsePrefix("2001:db8::/32"),  // documentation — RFC 3849
 	netip.MustParsePrefix("2002::/16"),      // 6to4 tunneling — RFC 3056
 	netip.MustParsePrefix("fc00::/7"),       // unique local — RFC 4193
