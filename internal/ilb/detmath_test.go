@@ -173,3 +173,28 @@ func TestDeterministicRepeat(t *testing.T) {
 		}
 	}
 }
+
+func TestDeterministicNumericBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		want  int64
+	}{{math.NaN(), 0}, {math.Inf(1), math.MaxInt64}, {math.Inf(-1), math.MinInt64}} {
+		if got := ScoreMicro(tc.value); got != tc.want {
+			t.Errorf("ScoreMicro(%v) = %d, want %d", tc.value, got, tc.want)
+		}
+	}
+	if got := DecayCounts(math.MaxInt64, 970_000); got != 8_946_670_875_749_132_532 {
+		t.Errorf("large discounted count = %d", got)
+	}
+	if got := mulMicro(math.MinInt64, microScale); got != math.MinInt64 {
+		t.Errorf("scaled minimum = %d", got)
+	}
+	if got := UpdateOnAssign(LearnState{AssignmentsMicro: math.MaxInt64}).AssignmentsMicro; got != math.MaxInt64 {
+		t.Errorf("saturated assignment count = %d", got)
+	}
+	first := UpdateOnOutcome(LearnState{}, 10, 0, false, 500_000, 500_000, 0)
+	second := UpdateOnOutcome(first, 20, 0, false, 500_000, 500_000, 1)
+	if second.LatencyMicro != 15*microScale {
+		t.Errorf("epoch outcome was discarded: EWMA = %d", second.LatencyMicro)
+	}
+}

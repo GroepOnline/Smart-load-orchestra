@@ -3,6 +3,7 @@ package ilb
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -118,23 +119,32 @@ type PolicyConfig struct {
 	MinEstimatedUnits int64
 }
 
+func nonnegativeFinite(values ...float64) bool {
+	for _, v := range values {
+		if !(v >= 0 && v <= math.MaxFloat64) {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate enforces the domain of every policy knob at the boundary, so the
 // scorer never runs on an undefined configuration.
 func (p PolicyConfig) Validate() error {
-	if p.EWMADecay <= 0 || p.EWMADecay >= 1 {
+	if !(p.EWMADecay > 0 && p.EWMADecay < 1) {
 		return fmt.Errorf("ewma_decay must be in (0,1), got %v", p.EWMADecay)
 	}
-	if p.PeakDecay <= 0 || p.PeakDecay >= 1 {
+	if !(p.PeakDecay > 0 && p.PeakDecay < 1) {
 		return fmt.Errorf("peak_decay must be in (0,1), got %v", p.PeakDecay)
 	}
-	if p.UCB1Mu < 0 {
+	if !nonnegativeFinite(p.UCB1Mu) {
 		return fmt.Errorf("ucb1_mu must be >= 0, got %v", p.UCB1Mu)
 	}
-	if p.DiscountGamma <= 0 || p.DiscountGamma >= 1 {
+	if !(p.DiscountGamma > 0 && p.DiscountGamma < 1) {
 		return fmt.Errorf("discount_gamma must be in (0,1), got %v", p.DiscountGamma)
 	}
 	w := p.Weights
-	if w.Fit < 0 || w.Load < 0 || w.Pressure < 0 || w.Latency < 0 || w.Health < 0 || w.Cost < 0 {
+	if !nonnegativeFinite(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost) {
 		return fmt.Errorf("weights must be >= 0, got %+v", w)
 	}
 	l := p.PSILimits
@@ -144,13 +154,13 @@ func (p PolicyConfig) Validate() error {
 	if p.LatencySaturationMs < 0 {
 		return fmt.Errorf("latency_saturation_ms must be >= 0, got %d", p.LatencySaturationMs)
 	}
-	if p.CostSaturationUnits < 0 {
+	if !nonnegativeFinite(p.CostSaturationUnits) {
 		return fmt.Errorf("cost_saturation_units must be >= 0, got %v", p.CostSaturationUnits)
 	}
-	if p.FitSaturation < 0 {
+	if !nonnegativeFinite(p.FitSaturation) {
 		return fmt.Errorf("fit_saturation must be >= 0, got %v", p.FitSaturation)
 	}
-	if p.TierHysteresis < 0 {
+	if !nonnegativeFinite(p.TierHysteresis) {
 		return fmt.Errorf("tier_hysteresis must be >= 0, got %v", p.TierHysteresis)
 	}
 	if p.TopKPerBudget < 0 {
@@ -188,10 +198,13 @@ type LearnState struct {
 	LatencyPeakMicro int64
 	// CostMicro is the EWMA of measured usage cost in micro billing units.
 	CostMicro int64
-	// LastOutcomeMs is the timestamp of the last applied outcome; zero means
-	// the tracker is cold and scores optimistically.
+	// HasOutcome distinguishes a sample at time zero from cold state.
+	HasOutcome bool
+	// LastOutcomeMs is the timestamp of the last applied outcome.
 	LastOutcomeMs int64
 }
+
+func (st LearnState) hasOutcome() bool { return st.HasOutcome || st.LastOutcomeMs != 0 }
 
 // SystemInput is the ILB view of one schedulable system with its live and
 // learned state attached.
@@ -247,6 +260,8 @@ type RuleInput struct {
 	PSIOverrides *PSILimits
 	// WeightOverrides, when non-nil, replaces the policy weights.
 	WeightOverrides *Weights
+	// TierHysteresis overrides the policy trace penalty per escalated tier.
+	TierHysteresis *float64
 }
 
 // ScheduleInput bundles one placement request.

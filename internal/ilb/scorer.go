@@ -1,11 +1,14 @@
 package ilb
 
-import "slices"
+import (
+	"math"
+	"slices"
+)
 
 // clamp01 bounds a float factor into [0,1] with two comparisons; never NaN for
 // finite inputs produced inside this package.
 func clamp01(x float64) float64 {
-	if x < 0 {
+	if !(x >= 0) {
 		return 0
 	}
 	if x > 1 {
@@ -81,7 +84,7 @@ func latencyScore(st LearnState, saturationMs int64) float64 {
 	if saturationMs <= 0 {
 		return 1
 	}
-	if st.LastOutcomeMs == 0 {
+	if !st.hasOutcome() {
 		return 1
 	}
 	return clamp01(float64(1) - Dequantize(st.LatencyPeakMicro)/float64(saturationMs))
@@ -90,14 +93,14 @@ func latencyScore(st LearnState, saturationMs int64) float64 {
 // healthScore decays 1/(1+errStreak): one failure halves the factor, and the
 // filter independently rejects systems past MaxErrorStreak.
 func healthScore(st LearnState) float64 {
-	return float64(1) / float64(st.ErrStreak+1)
+	return float64(1) / (float64(max(0, st.ErrStreak)) + 1)
 }
 
 // costScore normalizes the cost EWMA against the policy saturation point;
 // cold trackers score optimistically for the same exploration reason as
 // latency.
 func costScore(st LearnState, saturationUnits float64) float64 {
-	if saturationUnits <= 0 || st.LastOutcomeMs == 0 {
+	if saturationUnits <= 0 || !st.hasOutcome() {
 		return 1
 	}
 	return clamp01(float64(1) - Dequantize(st.CostMicro)/saturationUnits)
@@ -128,6 +131,10 @@ func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 		"cost":     costScore(c.System.Learn, policy.CostSaturationUnits),
 	}
 	w := policy.Weights
+	// Rescale only when the sum could overflow; preserve ordinary rounding.
+	if largest := max(w.Fit, w.Load, w.Pressure, w.Latency, w.Health, w.Cost); largest > math.MaxFloat64/6 {
+		w = Weights{Fit: w.Fit / largest, Load: w.Load / largest, Pressure: w.Pressure / largest, Latency: w.Latency / largest, Health: w.Health / largest, Cost: w.Cost / largest}
+	}
 	numerator := mul(w.Fit, factors["fit"])
 	numerator += mul(w.Load, factors["load"])
 	numerator += mul(w.Pressure, factors["pressure"])
@@ -140,19 +147,24 @@ func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 		base = numerator / denominator
 	}
 	bonus := ucb1BonusMicro(c.System.Learn.AssignmentsMicro, c.PoolTotalMicro, Quantize(policy.UCB1Mu))
-	penalty := mul(policy.TierHysteresis, float64(c.TierOffset))
+	penalty := mul(policy.TierHysteresis, float64(max(0, c.TierOffset)))
 	for name, value := range factors {
-		out.Subscores[name] = int64(value * float64(microScale))
+		out.Subscores[name] = ScoreMicro(value)
 	}
 	out.Subscores["exploration"] = bonus
-	out.Subscores["tier_penalty"] = int64(penalty * float64(microScale))
+	out.Subscores["tier_penalty"] = ScoreMicro(penalty)
+	out.Subscores["base"] = ScoreMicro(base)
 	if reasons := FilterReasons(c.System, c.Job, policy, nowMs); len(reasons) > 0 {
 		out.RejectionReasons = reasons
 		out.ScoreMicro = rejectedScoreMicro
 		return out
 	}
-	out.ScoreMicro = ScoreMicro(base + Dequantize(bonus) - penalty)
-	out.Subscores["base"] = int64(base * float64(microScale))
+	// Single rounding boundary (AGENTS.md §4.1): the final float score
+	// base+bonus-penalty is quantized exactly once. Bonus stays in the float
+	// pipeline as Dequantize(bonus) so no integer addition happens after
+	// rounding; Quantize clamps the saturated ±int64 edges.
+	score := ScoreMicro(base + Dequantize(bonus) - penalty)
+	out.ScoreMicro = max(rejectedScoreMicro+1, score)
 	return out
 }
 

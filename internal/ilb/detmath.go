@@ -1,6 +1,9 @@
 package ilb
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // microScale is the fixed-point resolution used throughout the ILB: every
 // score, weight, decay factor and bandit count is quantized to integer micro
@@ -17,7 +20,17 @@ const rejectedScoreMicro = math.MinInt64
 // Quantize converts a unitless coefficient into fixed-point micro units at an
 // explicit rounding boundary.
 func Quantize(x float64) int64 {
-	return int64(math.Round(float64(x * float64(microScale))))
+	v := math.Round(mul(x, float64(microScale)))
+	switch {
+	case math.IsNaN(v):
+		return 0
+	case v >= float64(math.MaxInt64):
+		return math.MaxInt64
+	case v <= float64(math.MinInt64):
+		return math.MinInt64
+	default:
+		return int64(v)
+	}
 }
 
 // Dequantize converts fixed-point micro units back to float64. The division
@@ -30,7 +43,7 @@ func Dequantize(micro int64) float64 {
 // the single rounding boundary between the float scoring pipeline and the
 // integer world the rest of the system compares and ranks on.
 func ScoreMicro(score float64) int64 {
-	return int64(math.Round(float64(score * float64(microScale))))
+	return Quantize(score)
 }
 
 // mul returns a*b. The explicit float64 conversion forces the product to be
@@ -44,7 +57,27 @@ func mul(a, b float64) float64 {
 // mulMicro multiplies two fixed-point quantities: (a*b)/microScale. Pure
 // integer math, deterministic by construction.
 func mulMicro(a, b int64) int64 {
-	return a * b / microScale
+	negative := (a < 0) != (b < 0)
+	magnitude := func(v int64) uint64 {
+		if v < 0 {
+			return uint64(-(v + 1)) + 1
+		}
+		return uint64(v)
+	}
+	hi, lo := bits.Mul64(magnitude(a), magnitude(b))
+	limit := uint64(math.MaxInt64)
+	if negative {
+		limit++
+	}
+	q := limit
+	if hi < uint64(microScale) {
+		value, _ := bits.Div64(hi, lo, uint64(microScale))
+		q = min(value, limit)
+	}
+	if negative {
+		return -int64(q)
+	}
+	return int64(q)
 }
 
 // UpdateEWMA computes next = gamma*prev + (1-gamma)*sample with gamma already
@@ -54,7 +87,7 @@ func UpdateEWMA(prevMicro, sampleMicro, gammaMicro int64) int64 {
 	gamma := Dequantize(gammaMicro)
 	decayed := mul(gamma, Dequantize(prevMicro))
 	innovation := mul(float64(1)-gamma, Dequantize(sampleMicro))
-	return int64(math.Round(mul(decayed+innovation, float64(microScale))))
+	return Quantize(decayed + innovation)
 }
 
 // UpdatePeakEWMA is the peak-holding EWMA variant: it attacks upward jumps

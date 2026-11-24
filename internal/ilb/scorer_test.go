@@ -1,6 +1,9 @@
 package ilb
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func testPolicy() PolicyConfig {
 	return PolicyConfig{
@@ -238,5 +241,53 @@ func TestSubscoreHelpers(t *testing.T) {
 	}
 	if got := costScore(LearnState{CostMicro: 1, LastOutcomeMs: 1}, 0); got != 1 {
 		t.Fatalf("disabled cost = %v", got)
+	}
+}
+
+// TestScorePoolSingleRoundingBoundary pins the AGENTS.md §4.1 rounding
+// contract: score_micro = int64(math.Round(score * 1_000_000)) over the final
+// float score base+bonus-penalty, rounded exactly once. The regressed form
+// rounded base-penalty first and then added the integer bonus, which at the
+// int64 floor lifted a saturated score back out by the bonus (MinInt64+bonus
+// instead of MinInt64+1).
+func TestScorePoolSingleRoundingBoundary(t *testing.T) {
+	policy := testPolicy()
+	policy.Weights = Weights{}   // base = 0
+	policy.TierHysteresis = 1e13 // pushes base-penalty past the int64 floor
+	policy.UCB1Mu = 1e-6
+	cand := testCandidate(testSystem("sys_a1"), policy)
+	cand.TierOffset = 1
+	cand.System.Learn.AssignmentsMicro = 1
+	cand.PoolTotalMicro = 2 * microScale
+	out := ScorePool(cand, policy, 10_000)
+	if len(out.RejectionReasons) != 0 {
+		t.Fatalf("unexpected rejections: %v", out.RejectionReasons)
+	}
+	if out.ScoreMicro != rejectedScoreMicro+1 {
+		t.Fatalf("saturated score = %d, want scored floor %d", out.ScoreMicro, rejectedScoreMicro+1)
+	}
+	// The regressed integer-addition-after-rounding form returns
+	// rejectedScoreMicro + exploration bonus at this exact boundary.
+	if regressed := rejectedScoreMicro + out.Subscores["exploration"]; out.ScoreMicro == regressed {
+		t.Fatalf("score %d still comes from integer addition after rounding", out.ScoreMicro)
+	}
+}
+
+// TestScorePoolSaturatedBonus pins the retained upper range protection: a
+// bonus at the top of the micro range saturates the final score at MaxInt64
+// through the same single rounding boundary.
+func TestScorePoolSaturatedBonus(t *testing.T) {
+	policy := testPolicy()
+	policy.Weights = Weights{}
+	policy.UCB1Mu = 1e12
+	cand := testCandidate(testSystem("sys_a1"), policy)
+	cand.System.Learn.AssignmentsMicro = 1
+	cand.PoolTotalMicro = 2 * microScale
+	out := ScorePool(cand, policy, 10_000)
+	if len(out.RejectionReasons) != 0 {
+		t.Fatalf("unexpected rejections: %v", out.RejectionReasons)
+	}
+	if out.ScoreMicro != math.MaxInt64 {
+		t.Fatalf("saturated bonus score = %d, want MaxInt64", out.ScoreMicro)
 	}
 }
