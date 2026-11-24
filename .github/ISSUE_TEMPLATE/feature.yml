@@ -1,0 +1,71 @@
+name: Feature request
+description: Propose a change within SPEC v2.4 scope — headless, 100% API-first orchestrator for ephemeral workloads.
+title: "[FEAT] "
+labels: ["type:feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Per `AGENTS.md` §1, **Linear project `P-1GR-36` is leading** for issues and planning, and **Notion `SPEC-BUILD-EXEC-01` (v2.4)** is the spec — v2.4 wins over any older v2.2/v2.3 text.
+
+        Before proposing: check `REVIEW.md` §4 for known pitfalls, and confirm the idea fits the 17 domain entities / 20 JSON Schemas under `schemas/`. Ideas outside v1 scope will be redirected to the post-v1 backlog.
+  - type: textarea
+    id: problem-statement
+    attributes:
+      label: Problem Statement
+      description: What problem does this solve, and for whom? Why can't existing entities/endpoints cover it?
+      placeholder: "e.g. Burst submissions from `http-burst` sources need X because ..."
+      render: markdown
+    validations:
+      required: true
+  - type: input
+    id: spec-linear-ref
+    attributes:
+      label: "SPEC v2.4 / Linear `P-1GR-36` Reference"
+      description: "Link the Linear issue (`1GR-XXXX`), the Notion spec section, or the milestone this belongs to. Work without a Linear anchor does not enter the queue."
+      placeholder: "1GR-1234 · SPEC-BUILD-EXEC-01 §X.Y · milestone M1"
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-impact
+    attributes:
+      label: Proposed API / Schema / Plane Impact
+      description: "Which plane(s) (`control`, `node`, `telemetry`), OpenAPI paths, JSON Schemas (`schemas/`), Lua scripts, or binaries (`cmd/chef-*`) does this touch? New entities need a schema; new endpoints need OpenAPI + `oapi-codegen` regen."
+      placeholder: |
+        - Plane(s): control + node
+        - New/changed schema(s): ...
+        - OpenAPI paths: ...
+        - Lua: ... (or "none — stays in Go")
+      render: markdown
+    validations:
+      required: true
+  - type: checkboxes
+    id: out-of-scope-confirmation
+    attributes:
+      label: Out-of-Scope v1 Confirmation
+      description: "Per `AGENTS.md` §1, v1 is **headless, 100% API-first**, for **ephemeral workloads** only. Explicitly confirm the proposal does NOT add:"
+      options:
+        - label: "UI code (`chefgroep-status`), `POST /mcp` / `modelcontextprotocol/go-sdk` / any MCP surface, `Agent`/`Experiment` entities (`/agents`, `/experiments`, `origin_chain`, `llm_tokens`), long-running services (`chefgroep-fleet`), `PLT-AUT-01` Automations, or external decision-models as a v1 dependency."
+          required: true
+        - label: "Any new policy value, timer, threshold, or limit is treated as Klasse C data (config / `configs/bootstrap/`), never a hardcoded constant; any protocol/RFC constant lands in `internal/{runtime,github,storage,webhook}` with `source:` + `checked:` annotations."
+          required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance Criteria
+      description: "How will we know this is done? Reference the `make verify` phases that must stay green (`verify-openapi`, `verify-lint`, `verify-unit-pbt-cov`, `verify-cluster`, `verify-security`), coverage thresholds (≥85% `domain`/`ilb`/`redisstore`, ≥80% rest), and any determinism requirements (`amd64`/`arm64` bit-identical `score_micro`)."
+      placeholder: |
+        - [ ] `make verify` all 5 phases exit 0
+        - [ ] New schema validates against JSON Schema Draft 2020-12
+        - [ ] Lua script covered by integration test under `-tags=integration`
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: "Optional — other approaches evaluated and why they were rejected (e.g. new entity vs extending `PlatformPolicy`)."
+      render: markdown
+    validations:
+      required: false
