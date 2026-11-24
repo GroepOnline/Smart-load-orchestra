@@ -65,15 +65,14 @@ type PSISnapshot struct {
 }
 
 // PSIReader reads Linux PSI pressure files. root may point at a fixture
-// directory for tests; the zero value reads the live procfs.
+// directory for tests; the zero value reads the live procfs on the build
+// target's OS.
 type PSIReader struct {
 	root string
+	goos string
 }
 
-var (
-	defaultPSIRoot = "/proc/pressure"
-	hostOS         = goruntime.GOOS
-)
+var defaultPSIRoot = "/proc/pressure"
 
 // NewPSIReader returns a reader for root, or the live /proc/pressure tree when
 // root is empty.
@@ -81,14 +80,21 @@ func NewPSIReader(root string) *PSIReader {
 	if root == "" {
 		root = defaultPSIRoot
 	}
-	return &PSIReader{root: root}
+	return &PSIReader{root: root, goos: goruntime.GOOS}
 }
 
 // ReadResource parses one pressure resource.
 func (r *PSIReader) ReadResource(res PSIResource) (PSIStats, error) {
-	path := filepath.Join(r.root, string(res))
-	if hostOS != "linux" {
-		return PSIStats{}, fmt.Errorf("%w: %s is not Linux", ErrPSIUnavailable, hostOS)
+	root, goos := r.root, r.goos
+	if root == "" {
+		root = defaultPSIRoot
+	}
+	if goos == "" {
+		goos = goruntime.GOOS
+	}
+	path := filepath.Join(root, string(res))
+	if goos != "linux" {
+		return PSIStats{}, fmt.Errorf("%w: %s is not Linux", ErrPSIUnavailable, goos)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

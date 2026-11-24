@@ -131,14 +131,30 @@ func TestPSIReaderMalformed(t *testing.T) {
 }
 
 func TestPSIReaderNonLinux(t *testing.T) {
-	old := hostOS
-	hostOS = "darwin"
-	defer func() { hostOS = old }()
+	t.Parallel()
 	dir := t.TempDir()
 	writePSIFixture(t, dir, cpuFixture, memFixture, memFixture)
-	_, err := NewPSIReader(dir).Read()
+	r := NewPSIReader(dir)
+	r.goos = "darwin"
+	_, err := r.Read()
 	if !errors.Is(err, ErrPSIUnavailable) {
 		t.Fatalf("err = %v; want ErrPSIUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "darwin") {
+		t.Fatalf("err = %v; want the injected OS named", err)
+	}
+}
+
+func TestPSIReaderZeroValueDefaults(t *testing.T) {
+	t.Parallel()
+	_, err := (&PSIReader{goos: "plan9"}).Read()
+	if !errors.Is(err, ErrPSIUnavailable) {
+		t.Fatalf("err = %v; want ErrPSIUnavailable", err)
+	}
+	var zero PSIReader
+	if _, err := zero.ReadResource(PSIResourceCPU); err != nil &&
+		!errors.Is(err, ErrPSIUnavailable) && !strings.Contains(err.Error(), defaultPSIRoot) {
+		t.Fatalf("zero-value reader did not read %s: %v", defaultPSIRoot, err)
 	}
 }
 
