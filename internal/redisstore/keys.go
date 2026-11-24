@@ -1,0 +1,164 @@
+package redisstore
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// Key builders for the single-slot keyspace. Every key carries a {tag} so a
+// script call never leaves its cluster slot; ids are validated so an id can
+// never break the tag or collide with another key family.
+
+var errBadID = fmt.Errorf("%w: identifier must be non-empty and exclude '{' or '}'", ErrKey)
+
+func checkID(kind, id string) error {
+	if id == "" || strings.ContainsAny(id, "{}") {
+		return fmt.Errorf("%w: %s %q", errBadID, kind, id)
+	}
+	return nil
+}
+
+func tagged(kind, id string) (string, error) {
+	if err := checkID(kind, id); err != nil {
+		return "", err
+	}
+	return "{" + kind + ":" + id + "}", nil
+}
+
+// PoolBase returns the slot base "{pool:<pid>}" every pool key derives from.
+func PoolBase(poolID string) (string, error) { return tagged("pool", poolID) }
+
+// PoolCtrKey holds pool counters: seq (fence generation) and inflight.
+func PoolCtrKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":ctr", nil
+}
+
+// PoolSystemKey is the {pool:<pid>}:sys:<sid> hash for a registered system.
+func PoolSystemKey(poolID, sysID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("system", sysID); err != nil {
+		return "", err
+	}
+	return base + ":sys:" + sysID, nil
+}
+
+// PoolAttemptKey is the {pool:<pid>}:att:<aid> hash for an attempt.
+func PoolAttemptKey(poolID, attemptID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return "", err
+	}
+	return base + ":att:" + attemptID, nil
+}
+
+// PoolLeasesKey is the {pool:<pid>}:leases zset (attempt_id -> lease expiry).
+func PoolLeasesKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":leases", nil
+}
+
+// BudgetBase returns the slot base "{bud:<bid>}" every budget key derives from.
+func BudgetBase(budgetID string) (string, error) { return tagged("bud", budgetID) }
+
+// BudgetKey is the {bud:<bid>} hash holding limit, spent and reserved units.
+func BudgetKey(budgetID string) (string, error) { return BudgetBase(budgetID) }
+
+// BudgetReservationsKey is the {bud:<bid>}:resv hash (reservation -> estimate).
+func BudgetReservationsKey(budgetID string) (string, error) {
+	base, err := BudgetBase(budgetID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":resv", nil
+}
+
+// BudgetReservationExpiryKey is the {bud:<bid>}:resv_exp zset (id -> expiry).
+func BudgetReservationExpiryKey(budgetID string) (string, error) {
+	base, err := BudgetBase(budgetID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":resv_exp", nil
+}
+
+// BudgetSettledKey is the {bud:<bid>}:settled hash making settles idempotent.
+func BudgetSettledKey(budgetID string) (string, error) {
+	base, err := BudgetBase(budgetID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":settled", nil
+}
+
+// TenantKey returns the {tenant:<tid>} tenant slot base.
+func TenantKey(tenantID string) (string, error) { return tagged("tenant", tenantID) }
+
+// EventStreamKey returns the {ev:<n>} event-stream slot base for a shard.
+func EventStreamKey(shard int) (string, error) {
+	if shard < 0 {
+		return "", fmt.Errorf("%w: event shard %d", errBadID, shard)
+	}
+	return "{ev:" + strconv.Itoa(shard) + "}", nil
+}
+
+// LogKey returns the {log:<id>} log slot base.
+func LogKey(logID string) (string, error) { return tagged("log", logID) }
+
+// HashTag extracts the {tag} a key is routed on: the substring between the
+// first '{' and the first '}' after it, when non-empty; otherwise the key.
+func HashTag(key string) string {
+	open := strings.IndexByte(key, '{')
+	if open < 0 {
+		return key
+	}
+	close := strings.IndexByte(key[open+1:], '}')
+	if close <= 0 {
+		return key
+	}
+	return key[open+1 : open+1+close]
+}
+
+var crc16tab [256]uint16
+
+func init() {
+	for i := range crc16tab {
+		sum := uint16(i) << 8
+		for range 8 {
+			if sum&0x8000 != 0 {
+				sum = sum<<1 ^ 0x1021
+			} else {
+				sum <<= 1
+			}
+		}
+		crc16tab[i] = sum
+	}
+}
+
+func crc16(key string) uint16 {
+	var sum uint16
+	for i := 0; i < len(key); i++ {
+		sum = sum<<8 ^ crc16tab[(sum>>8)^uint16(key[i])&0x00ff]
+	}
+	return sum
+}
+
+// Slot maps a key onto the cluster slot space. The modulus derives the slot
+// count at compile time instead of pinning a protocol literal.
+func Slot(key string) uint16 { return crc16(HashTag(key)) % (1 << 14) }
+
+// SameSlot reports whether two keys land in the same cluster slot.
+func SameSlot(a, b string) bool { return Slot(a) == Slot(b) }

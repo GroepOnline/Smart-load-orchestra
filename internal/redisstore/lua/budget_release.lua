@@ -1,0 +1,25 @@
+-- budget_release.lua — idempotently release a held reservation.
+--
+-- Single slot: every key shares the {bud:<bid>} hash tag.
+-- KEYS[1] = {bud:<bid>}           hash: limit, spent, reserved
+-- KEYS[2] = {bud:<bid>}:resv      hash: reservation_id -> est
+-- KEYS[3] = {bud:<bid>}:resv_exp  zset: reservation_id -> expiry_ms
+-- ARGV[1] = resv_id       reservation identifier
+-- Returns 1 when a reservation was released, 0 when it did not exist.
+
+local rid = ARGV[1]
+
+local est = tonumber(redis.call('HGET', KEYS[2], rid))
+if est == nil then
+  return 0
+end
+
+local reserved = tonumber(redis.call('HGET', KEYS[1], 'reserved')) or 0
+reserved = reserved - est
+if reserved < 0 then
+  reserved = 0
+end
+redis.call('HSET', KEYS[1], 'reserved', reserved)
+redis.call('HDEL', KEYS[2], rid)
+redis.call('ZREM', KEYS[3], rid)
+return 1
