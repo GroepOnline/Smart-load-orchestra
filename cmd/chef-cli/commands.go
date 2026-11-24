@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -105,7 +106,7 @@ func whoamiCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	res, err := apiDo(ctx, http.MethodGet, ep+whoamiPath, nil, nil)
+	res, err := apiDo(ctx, http.MethodGet, ep+whoamiPath, nil, nil, false)
 	if err != nil {
 		return err
 	}
@@ -144,6 +145,20 @@ func cleanResourcePath(path string) (string, error) {
 	return path, nil
 }
 
+// dryRunPUTPaths mirrors the PUT operations declaring dry_run in control-v1.yaml.
+var dryRunPUTPaths = regexp.MustCompile(`^/v1/control/(policy|config/import|` +
+	`(pools|systems|profiles|cache-stores|secret-refs|rules|jobs|sources|budgets|quotas|exclusive-leases|approvals|webhooks/out)/[A-Za-z0-9_-]+)$`)
+
+func supportsDryRunPUT(path string) bool {
+	// Literal routes shadow the rule ID template; neither supports a dry-run PUT.
+	switch path {
+	case "/v1/control/rules/order", "/v1/control/rules/evaluate":
+		return false
+	default:
+		return dryRunPUTPaths.MatchString(path)
+	}
+}
+
 func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := pflag.NewFlagSet("apply", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -151,7 +166,7 @@ func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	file := fs.String("file", "", "JSON document path, or - for stdin (required)")
 	createOnly := fs.Bool("create-only", false, "send If-None-Match: * (create only when absent)")
 	ifMatch := fs.String("if-match", "", "revision precondition, e.g. rev-3")
-	dryRun := fs.Bool("dry-run", false, "send dry_run=true to validate without persisting")
+	dryRun := fs.Bool("dry-run", false, "validate a supported control PUT without persisting")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -164,6 +179,12 @@ func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	path, err := cleanResourcePath(fs.Arg(0))
 	if err != nil {
 		return err
+	}
+	if *dryRun && !supportsDryRunPUT(path) {
+		return fmt.Errorf("dry-run is not supported for this PUT path")
+	}
+	if *dryRun && (*createOnly || *ifMatch == "") {
+		return fmt.Errorf("dry-run PUT requires --if-match, not --create-only")
 	}
 	if *file == "" {
 		return fmt.Errorf("--file is required (use - for stdin)")
@@ -196,9 +217,13 @@ func applyCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	}
 	rawurl := ep + path
 	if *dryRun {
+		base, err := url.Parse(ep)
+		if err != nil || base.Path != "" || base.RawQuery != "" || base.ForceQuery || strings.Contains(ep, "#") {
+			return fmt.Errorf("dry-run requires a control endpoint without a path, query, or fragment")
+		}
 		rawurl += "?dry_run=true"
 	}
-	res, err := apiDo(ctx, http.MethodPut, rawurl, raw, hdr)
+	res, err := apiDo(ctx, http.MethodPut, rawurl, raw, hdr, *dryRun)
 	if err != nil {
 		return err
 	}

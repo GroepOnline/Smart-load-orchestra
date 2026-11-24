@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -124,10 +125,13 @@ func resolveEndpoint(flagValue string) (string, error) {
 // apiDo performs one control-plane request through the User-Agent-enforcing
 // transport. The CHEF_AUTH_TOKEN bearer credential is attached when set and
 // is never included in errors or output.
-func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Header) (*http.Response, error) {
+func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Header, dryRun bool) (*http.Response, error) {
 	client, err := httpclient.New("cli", cliVersion())
 	if err != nil {
 		return nil, fmt.Errorf("init http client: %w", err)
+	}
+	if dryRun {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	var rdr io.Reader
 	if len(body) > 0 {
@@ -140,7 +144,7 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if token := strings.TrimSpace(os.Getenv(envAuthToken)); token != "" {
+	if token := authToken(); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	for name, values := range hdr {
@@ -148,7 +152,25 @@ func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Hea
 			req.Header.Set(name, value)
 		}
 	}
-	return client.Do(req)
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s request failed: %s", method, redactCredential(err.Error()))
+	}
+	return res, nil
+}
+
+func authToken() string {
+	return strings.TrimSpace(os.Getenv(envAuthToken))
+}
+
+func redactCredential(value string) string {
+	token := authToken()
+	if token == "" {
+		return value
+	}
+	encoded, _ := json.Marshal(token)
+	escaped := string(encoded[1 : len(encoded)-1])
+	return strings.NewReplacer(token, "[REDACTED]", escaped, "[REDACTED]").Replace(value)
 }
 
 // readBody drains a response body, always closing it, with a size cap so a
@@ -157,18 +179,18 @@ func readBody(res *http.Response) ([]byte, error) {
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
+		return nil, fmt.Errorf("read response body: %s", redactCredential(err.Error()))
 	}
 	if len(body) > maxResponseBytes {
 		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)
 	}
-	return body, nil
+	return []byte(redactCredential(string(body))), nil
 }
 
 // responseError builds the diagnostic returned for a non-2xx control-plane
 // response: status line plus a bounded snippet of the problem body.
 func responseError(method, path string, res *http.Response, body []byte) error {
-	msg := fmt.Sprintf("%s %s failed: %s", method, path, res.Status)
+	msg := fmt.Sprintf("%s %s failed: %s", method, path, redactCredential(res.Status))
 	if snippet := strings.TrimSpace(string(body)); snippet != "" {
 		if len(snippet) > 512 {
 			snippet = snippet[:512] + "..."

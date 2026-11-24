@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 func runCLI(t *testing.T, args []string, stdin string) (stdout, stderr string, err error) {
@@ -355,12 +357,88 @@ func TestApplyDryRun(t *testing.T) {
 	doc := writeTempJSON(t, `{"a":1}`)
 	if _, _, err := runCLI(t, []string{
 		"apply", "/v1/control/policy", "--file", doc,
-		"--endpoint", server.URL, "--create-only", "--dry-run",
+		"--endpoint", server.URL, "--if-match", "rev-1", "--dry-run",
 	}, ""); err != nil {
 		t.Fatal(err)
 	}
+	if got.ifMatch != `"rev-1"` || got.ifNoneMatch != "" {
+		t.Error("dry-run PUT did not send only the revision precondition")
+	}
 	if got.query != "dry_run=true" {
 		t.Errorf("query = %q; want dry_run=true", got.query)
+	}
+}
+
+func TestDryRunPUTMatchesOpenAPI(t *testing.T) {
+	for _, plane := range []string{"control", "node", "telemetry"} {
+		loader := openapi3.NewLoader()
+		doc, err := loader.LoadFromFile(filepath.Join("..", "..", "api", "openapi", plane+"-v1.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for template, item := range doc.Paths.Map() {
+			path := strings.ReplaceAll(template, "{id}", "example_01")
+			want := false
+			if item.Put != nil {
+				for _, param := range item.Put.Parameters {
+					if param.Value != nil && param.Value.In == "query" && param.Value.Name == "dry_run" {
+						want = true
+					}
+				}
+			}
+			if got := supportsDryRunPUT(path); got != want {
+				t.Errorf("dry-run PUT support for %s = %t; OpenAPI declares %t", template, got, want)
+			}
+		}
+	}
+}
+
+func TestApplyDryRunRefusesUnsupportedRequests(t *testing.T) {
+	isolateEnv(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("refused dry-run unexpectedly reached transport")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	for _, tc := range []struct{ path, endpoint, flag, want string }{
+		{"/v1/control/pools", server.URL, "--if-match=1", "not supported"},
+		{"/v1/control/rules/evaluate", server.URL, "--if-match=1", "not supported"},
+		{"/v1/control/policy", server.URL, "--create-only", "requires --if-match"},
+		{"/v1/control/policy", server.URL + "?mode=test", "--if-match=1", "without a path"},
+	} {
+		_, _, err := runCLI(t, []string{"apply", tc.path, "--file=-", "--endpoint", tc.endpoint, tc.flag, "--dry-run"}, "{}")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v; want %q", tc.path, err, tc.want)
+		}
+	}
+}
+
+func TestResponseRedactsCredential(t *testing.T) {
+	isolateEnv(t)
+	const token = "synthetic-contract-token"
+	t.Setenv(envAuthToken, token)
+	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"detail":"request context: `+token+`"}`)
+		}))
+		for _, args := range [][]string{
+			{"whoami", "--endpoint", server.URL},
+			{"apply", "/v1/control/policy", "--endpoint", server.URL, "--file=-", "--if-match=1"},
+		} {
+			out, stderr, err := runCLI(t, args, "{}")
+			if (err != nil) != (status != http.StatusOK) {
+				t.Errorf("%s: unexpected error presence for HTTP %d", args[0], status)
+			}
+			diagnostic := out + stderr
+			if err != nil {
+				diagnostic += err.Error()
+			}
+			if strings.Contains(diagnostic, token) || !strings.Contains(diagnostic, "request context: [REDACTED]") {
+				t.Errorf("%s: HTTP %d did not safely preserve response context", args[0], status)
+			}
+		}
+		server.Close()
 	}
 }
 
