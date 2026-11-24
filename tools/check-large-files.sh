@@ -7,9 +7,11 @@
 #   --max-bytes N   threshold in bytes (default: 524288 = 512 KiB)
 #   [file ...]      explicit paths to check (default: `git ls-files`)
 #
-# Allowlist: intentionally EMPTY. If a tracked file ever legitimately needs to
-# exceed the limit (e.g. a generated lockfile like go.sum), add it to the
-# is_allowlisted() case below with a justification comment.
+# Allowlist: strictly limited to oapi-codegen generated server stubs
+# (`internal/httpapi/*/server.gen.go`, generated from `api/openapi/*-v1.yaml`
+# and marked `linguist-generated=true` in `.gitattributes`). All hand-written
+# files remain strictly subject to the 524,288-byte limit; any future entry in
+# `is_allowlisted()` requires a justification comment.
 set -euo pipefail
 
 max_bytes=524288
@@ -54,6 +56,12 @@ if (( ${#files[@]} == 0 )); then
 fi
 
 is_allowlisted() {
+  # oapi-codegen generated server stubs from api/openapi/*-v1.yaml
+  # (marked linguist-generated=true in .gitattributes; regenerated via go generate).
+  # Single package-segment match mirrors .pre-commit-config.yaml exclude regex.
+  if [[ "$1" =~ ^internal/httpapi/[^/]+/server\.gen\.go$ ]]; then
+    return 0
+  fi
   case "$1" in
     # go.sum) return 0 ;;  # generated lockfile — uncomment only if it ever exceeds the limit
     *) return 1 ;;
