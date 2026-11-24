@@ -296,7 +296,7 @@ func TestSecretRedaction(t *testing.T) {
 	s := Secret{value: []byte("ultra-secret-value")}
 	for _, rendered := range []string{
 		s.String(),
-		s.String(),
+		string(fmt.Appendf(nil, "%s", s)),
 		fmt.Sprintf("%v", s),
 		fmt.Sprintf("%#v", s),
 	} {

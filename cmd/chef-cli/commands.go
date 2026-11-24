@@ -239,11 +239,7 @@ func parseApplyRequest(args []string, stderr io.Writer) (applyInvocation, error)
 	if err != nil {
 		return applyInvocation{}, err
 	}
-	ep, err := resolveEndpoint(*endpoint)
-	if err != nil {
-		return applyInvocation{}, err
-	}
-	return applyInvocation{path: path, file: *file, endpoint: ep, hdr: hdr, dryRun: *dryRun}, nil
+	return applyInvocation{path: path, file: *file, endpoint: *endpoint, hdr: hdr, dryRun: *dryRun}, nil
 }
 
 // preconditionHeader maps the create-only/if-match flags onto exactly one
@@ -267,8 +263,12 @@ func preconditionHeader(createOnly bool, ifMatch string) (http.Header, error) {
 	return hdr, nil
 }
 
-// applyURL joins the endpoint and resource path, adding the dry-run query.
-func applyURL(endpoint, path string, dryRun bool) (string, error) {
+// applyURL resolves the endpoint and joins it with the resource path.
+func applyURL(endpointFlag, path string, dryRun bool) (string, error) {
+	endpoint, err := resolveEndpoint(endpointFlag)
+	if err != nil {
+		return "", err
+	}
 	if !dryRun {
 		return endpoint + path, nil
 	}

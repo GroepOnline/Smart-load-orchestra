@@ -172,7 +172,7 @@ func isNilPointer(v any) bool {
 }
 
 func scrubAny(v any) (any, bool) {
-	if v == nil {
+	if isNilPointer(v) {
 		return nil, false
 	}
 	switch typed := v.(type) {
@@ -193,14 +193,11 @@ func scrubAny(v any) (any, bool) {
 	case []any:
 		return scrubAnySlice(typed), true
 	case slog.LogValuer:
-		if isNilPointer(v) {
-			return nil, false
-		}
 		return slogValueToAny(typed.LogValue()), true
 	case error:
-		return scrubNilableText(v, typed.Error())
+		return scrubString(typed.Error())
 	case fmt.Stringer:
-		return scrubNilableText(v, typed.String())
+		return scrubString(typed.String())
 	}
 	return scrubReflected(v)
 }
@@ -211,15 +208,6 @@ func scrubString(s string) (any, bool) {
 		return scrubbed, true
 	}
 	return nil, false
-}
-
-// scrubNilableText scrubs the text of an error or Stringer, treating a typed
-// nil pointer as absent.
-func scrubNilableText(v any, text string) (any, bool) {
-	if isNilPointer(v) {
-		return nil, false
-	}
-	return scrubString(text)
 }
 
 func scrubAnyMap(in map[string]any) map[string]any {
