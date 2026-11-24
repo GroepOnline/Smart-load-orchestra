@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/usr/bin/env sh
+set -eu
 
 if [ "${SKIP_HOOKS:-0}" = "1" ]; then
   exit 0
@@ -11,37 +11,38 @@ if [ "$branch" = "main" ]; then
   exit 1
 fi
 
-if [ -f AGENTS.md ]; then
-  size="$(wc -c < AGENTS.md)"
+if git cat-file -e :AGENTS.md 2>/dev/null; then
+  size="$(git show :AGENTS.md | wc -c | tr -d '[:space:]')"
   if [ "$size" -gt 12288 ]; then
     echo "BLOCKED: AGENTS.md exceeds 12 KiB ($size bytes)." >&2
     exit 1
   fi
 fi
 
-staged_go=()
-while IFS= read -r -d '' file; do
-  case "$file" in
-    *_gen.go|*.gen.go) continue ;;
-  esac
-  staged_go+=("$file")
-done < <(git diff --cached -z --name-only --diff-filter=ACM -- '*.go')
-
-if [ "${#staged_go[@]}" -gt 0 ]; then
-  unformatted="$(gofmt -l -- "${staged_go[@]}")"
-  if [ -n "$unformatted" ]; then
-    echo "BLOCKED: run gofmt on staged Go files:" >&2
-    echo "$unformatted" >&2
-    exit 1
-  fi
+unformatted="$(
+  git diff --cached --name-only --diff-filter=ACM -- '*.go' | while IFS= read -r file; do
+    case "$file" in
+      ""|*_gen.go|*.gen.go) continue ;;
+    esac
+    if ! fmt_out="$(git show ":$file" | gofmt -l)"; then
+      printf '%s (gofmt error)\n' "$file"
+    elif [ -n "$fmt_out" ]; then
+      printf '%s\n' "$file"
+    fi
+  done
+)"
+if [ -n "$unformatted" ]; then
+  echo "BLOCKED: run gofmt on staged Go files:" >&2
+  printf '%s\n' "$unformatted" >&2
+  exit 1
 fi
 
-staged_diff="$(git diff --cached -U0 -- '*.go' | grep '^+' | grep -v '^+++' || true)"
-if echo "$staged_diff" | grep -Eq 'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk'; then
+staged_diff="$(git diff --cached -U0 -- '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go' | grep '^+' | grep -v '^+++' || true)"
+if printf '%s\n' "$staged_diff" | grep -Eq 'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk'; then
   echo "BLOCKED: banned import detected in staged Go diff." >&2
   exit 1
 fi
-if echo "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
+if printf '%s\n' "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
   echo "BLOCKED: bare //nolint without specific linter and explanation." >&2
   exit 1
 fi

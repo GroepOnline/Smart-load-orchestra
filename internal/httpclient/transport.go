@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"time"
 
 	"github.com/coder/websocket"
 )
-
-const defaultClientTimeout = 30 * time.Second
 
 var token = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
@@ -34,7 +31,6 @@ func New(component, version string) (*http.Client, error) {
 		base = std.Clone()
 	}
 	return &http.Client{
-		Timeout: defaultClientTimeout,
 		Transport: agentTransport{
 			base:  base,
 			agent: "chefgroep-exec-" + component + "/" + version,

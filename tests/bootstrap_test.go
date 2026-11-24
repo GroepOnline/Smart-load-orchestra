@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,7 +138,7 @@ func (p leaseTimers) validate() error {
 	if p.Accept < p.Failover || p.Accept-p.Failover < p.Heartbeat {
 		return fmt.Errorf("accept_ttl_ms must cover failover_budget_ms + heartbeat_interval_ms")
 	}
-	if p.Running < p.Failover || p.Running-p.Failover < 3*p.Heartbeat {
+	if p.Running < p.Failover || (p.Running-p.Failover)/3 < p.Heartbeat {
 		return fmt.Errorf("running_lease_ttl_ms must cover failover_budget_ms + 3 * heartbeat_interval_ms")
 	}
 	return nil
@@ -152,6 +153,15 @@ func TestLeaseTimerBoundaries(t *testing.T) {
 		{leaseTimers{5000, 20000, 30000, 15000}, false},
 		{leaseTimers{5000, 19999, 30000, 15000}, true},
 		{leaseTimers{5000, 20000, 29999, 15000}, true},
+		{leaseTimers{1, 1, 3, 0}, false},
+		{leaseTimers{1, 1, 2, 0}, true},
+		{leaseTimers{2, 3, 7, 1}, false},
+		{leaseTimers{2, 3, 6, 1}, true},
+		{leaseTimers{0, 20000, 45000, 15000}, true},
+		{leaseTimers{5000, 20000, 45000, -1}, true},
+		{leaseTimers{math.MaxInt64/3 + 1, math.MaxInt64/3 + 1, 1, 0}, true},
+		{leaseTimers{math.MaxInt64/3 + 1, math.MaxInt64/3 + 1, math.MaxInt64, 0}, true},
+		{leaseTimers{math.MaxInt64, math.MaxInt64, math.MaxInt64, 1}, true},
 	} {
 		if err := tt.timers.validate(); (err != nil) != tt.wantError {
 			t.Errorf("%+v: %v, want error %v", tt.timers, err, tt.wantError)
