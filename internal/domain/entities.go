@@ -1,0 +1,309 @@
+package domain
+
+import "time"
+
+// Envelope carries the five fields every schema-bound entity shares. Timestamps
+// are RFC 3339 UTC ("Z" suffix), revision renders as ETag "rev-<n>".
+type Envelope struct {
+	ID            string        `json:"id"`
+	SchemaVersion SchemaVersion `json:"schema_version"`
+	Revision      int64         `json:"revision"`
+	CreatedAt     time.Time     `json:"created_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
+}
+
+// Resources is the shared cpu_millis/memory_bytes[/disk_bytes] shape used by
+// System, Registration, ExecutionProfile and Job.
+type Resources struct {
+	CPUMillis   int64  `json:"cpu_millis"`
+	MemoryBytes int64  `json:"memory_bytes"`
+	DiskBytes   *int64 `json:"disk_bytes,omitempty"`
+}
+
+// LimitSyncProposal mirrors the inline sync_proposal object inside a
+// PlatformPolicy limit entry.
+type LimitSyncProposal struct {
+	CurrentLimit  int64     `json:"current_limit"`
+	ProposedLimit int64     `json:"proposed_limit"`
+	Source        string    `json:"source"`
+	ObservedAt    time.Time `json:"observed_at"`
+}
+
+// Limit is one governed limit entry of a PlatformPolicy.
+type Limit struct {
+	Name         string             `json:"name"`
+	Value        int64              `json:"value"`
+	Unit         string             `json:"unit"`
+	SyncProposal *LimitSyncProposal `json:"sync_proposal,omitempty"`
+}
+
+// PlatformPolicy carries every Class-C tunable (pol_).
+type PlatformPolicy struct {
+	Envelope
+	HeartbeatIntervalMs     int64        `json:"heartbeat_interval_ms"`
+	AcceptTTLMs             int64        `json:"accept_ttl_ms"`
+	RunningLeaseTTLMs       int64        `json:"running_lease_ttl_ms"`
+	ReaperIntervalMs        int64        `json:"reaper_interval_ms"`
+	FailoverBudgetMs        int64        `json:"failover_budget_ms"`
+	SelfFenceMarginMs       int64        `json:"self_fence_margin_ms"`
+	OfflineLogBufferBytes   int64        `json:"offline_log_buffer_bytes"`
+	NodeJWTMaxTTLSec        int64        `json:"node_jwt_max_ttl_sec"`
+	RunnerImageMaxAgeDays   int64        `json:"runner_image_max_age_days"`
+	Limits                  []Limit      `json:"limits"`
+	ControlEndpoints        []string     `json:"control_endpoints"`
+	DispatchMode            DispatchMode `json:"dispatch_mode"`
+	DedupePolicy            DedupePolicy `json:"dedupe_policy"`
+	MaxBurstStartsPerMinute int64        `json:"max_burst_starts_per_minute"`
+	BurstHoldSec            int64        `json:"burst_hold_sec"`
+	BurstCooldownSec        int64        `json:"burst_cooldown_sec"`
+}
+
+// AdapterType describes a runner adapter and its config schema (adt_).
+type AdapterType struct {
+	Envelope
+	Name         AdapterName    `json:"name"`
+	ConfigSchema map[string]any `json:"config_schema"`
+}
+
+// PoolTier assigns a placement strategy to one pool tier.
+type PoolTier struct {
+	Tier      int64     `json:"tier"`
+	Placement Placement `json:"placement"`
+}
+
+// Pool groups systems into tiered capacity (polp_).
+type Pool struct {
+	Envelope
+	Name  string     `json:"name"`
+	Tiers []PoolTier `json:"tiers"`
+}
+
+// System is a registered execution system (sys_). Status "online" is canonical.
+type System struct {
+	Envelope
+	AdapterTypeID           string        `json:"adapter_type_id"`
+	PoolID                  string        `json:"pool_id"`
+	Tier                    int64         `json:"tier"`
+	Resources               Resources     `json:"resources"`
+	SupportedIsolation      []string      `json:"supported_isolation"`
+	HandoffModes            []HandoffMode `json:"handoff_modes"`
+	Capabilities            []string      `json:"capabilities"`
+	Labels                  []string      `json:"labels"`
+	TrustPolicy             string        `json:"trust_policy"`
+	RateCardRef             *string       `json:"rate_card_ref,omitempty"`
+	BudgetRef               *string       `json:"budget_ref,omitempty"`
+	MaxConcurrency          int64         `json:"max_concurrency"`
+	SecretRef               *string       `json:"secret_ref,omitempty"`
+	Status                  SystemStatus  `json:"status"`
+	LeaseTTLOverrideMs      *int64        `json:"lease_ttl_override_ms,omitempty"`
+	MaxBurstStartsPerMinute *int64        `json:"max_burst_starts_per_minute,omitempty"`
+	BurstHoldSec            *int64        `json:"burst_hold_sec,omitempty"`
+	BurstCooldownSec        *int64        `json:"burst_cooldown_sec,omitempty"`
+}
+
+// Registration is a pending system enrolment (reg_).
+type Registration struct {
+	Envelope
+	Status       RegistrationStatus `json:"status"`
+	Resources    Resources          `json:"resources"`
+	Capabilities []string           `json:"capabilities"`
+	SystemID     *string            `json:"system_id,omitempty"`
+}
+
+// ExecutionProfile declares how a job wants to run (prf_).
+type ExecutionProfile struct {
+	Envelope
+	PreferredIsolationOrder []string                  `json:"preferred_isolation_order"`
+	SpecsByIsolation        map[string]map[string]any `json:"specs_by_isolation"`
+	DefaultResources        Resources                 `json:"default_resources"`
+	TimeoutSec              int64                     `json:"timeout_sec"`
+	CachePolicy             string                    `json:"cache_policy"`
+	AllowedSecretRefs       []string                  `json:"allowed_secret_refs"`
+}
+
+// NamespacePolicy separates trusted from untrusted cache namespaces.
+type NamespacePolicy struct {
+	Trusted   string `json:"trusted"`
+	Untrusted string `json:"untrusted"`
+}
+
+// CacheStore describes an object cache endpoint (csh_).
+type CacheStore struct {
+	Envelope
+	Endpoint        string          `json:"endpoint"`
+	Bucket          string          `json:"bucket"`
+	SecretRef       string          `json:"secret_ref"`
+	PresignTTLSec   int64           `json:"presign_ttl_sec"`
+	PartSizeBytes   int64           `json:"part_size_bytes"`
+	NamespacePolicy NamespacePolicy `json:"namespace_policy"`
+}
+
+// SecretRef points at an externally managed secret (sec_); never at material.
+type SecretRef struct {
+	Envelope
+	Provider        SecretProvider `json:"provider"`
+	ExternalURI     string         `json:"external_uri"`
+	RotationVersion int64          `json:"rotation_version"`
+	AllowedBindings []string       `json:"allowed_bindings"`
+}
+
+// Source is a trusted job producer (src_).
+type Source struct {
+	Envelope
+	TrustTier       string            `json:"trust_tier"`
+	SecretRef       string            `json:"secret_ref"`
+	CronPriorityCap int64             `json:"cron_priority_cap"`
+	LabelMapping    map[string]string `json:"label_mapping"`
+}
+
+// Rule binds matching jobs to a pool/profile with scoring weights (rul_).
+type Rule struct {
+	Envelope
+	When             map[string]any     `json:"when"`
+	Then             map[string]any     `json:"then"`
+	PoolID           string             `json:"pool_id"`
+	ApplyProfile     string             `json:"apply_profile"`
+	AllowedIsolation []string           `json:"allowed_isolation"`
+	Weights          map[string]float64 `json:"weights"`
+	PsiThresholds    map[string]float64 `json:"psi_thresholds"`
+	TierHysteresis   float64            `json:"tier_hysteresis"`
+	Preemption       bool               `json:"preemption"`
+	BurstBudgetRef   *string            `json:"burst_budget_ref"` // required, nullable
+}
+
+// Job is a unit of ephemeral work (job_).
+type Job struct {
+	Envelope
+	TenantID          string     `json:"tenant_id"`
+	PoolID            string     `json:"pool_id"`
+	SourceID          string     `json:"source_id"`
+	ProfileID         string     `json:"profile_id"`
+	Priority          int64      `json:"priority"`
+	TrustTier         string     `json:"trust_tier"`
+	ResourcesOverride *Resources `json:"resources_override,omitempty"`
+	IdempotencyKey    string     `json:"idempotency_key"`
+	BudgetID          *string    `json:"budget_id,omitempty"`
+	State             JobState   `json:"state"`
+}
+
+// Attempt is one dispatch try of a Job on a System (att_).
+type Attempt struct {
+	Envelope
+	JobID            string       `json:"job_id"`
+	SystemID         string       `json:"system_id"`
+	FenceToken       int64        `json:"fence_token"`
+	LeaseExpiresAtMs int64        `json:"lease_expires_at_ms"`
+	HandoffMode      HandoffMode  `json:"handoff_mode"`
+	IsolationClass   string       `json:"isolation_class"`
+	EstimatedUnits   int64        `json:"estimated_units"`
+	MeasuredUsage    *int64       `json:"measured_usage,omitempty"`
+	State            AttemptState `json:"state"`
+}
+
+// TraceCandidate records one scored candidate in a DecisionTrace.
+type TraceCandidate struct {
+	SystemID         string           `json:"system_id"`
+	ScoreMicro       int64            `json:"score_micro"`
+	Subscores        map[string]int64 `json:"subscores"`
+	RejectionReasons []string         `json:"rejection_reasons"`
+}
+
+// DecisionTrace is the deterministic dispatch audit record (trc_).
+type DecisionTrace struct {
+	Envelope
+	JobID          string           `json:"job_id"`
+	FromSystemID   *string          `json:"from_system_id"` // required, nullable
+	ToSystemID     *string          `json:"to_system_id"`   // required, nullable
+	Candidates     []TraceCandidate `json:"candidates"`
+	TierEscalation bool             `json:"tier_escalation"`
+}
+
+// Budget is a spend envelope (bud_).
+type Budget struct {
+	Envelope
+	Unit     Unit         `json:"unit"`
+	Window   BudgetWindow `json:"window"`
+	Limit    int64        `json:"limit"`
+	Reserved int64        `json:"reserved"`
+	Spent    int64        `json:"spent"`
+}
+
+// RateCard prices one unit of a system or adapter (prc_).
+type RateCard struct {
+	Envelope
+	Unit           Unit           `json:"unit"`
+	UnitMultiplier float64        `json:"unit_multiplier"`
+	FreeAllowance  int64          `json:"free_allowance"`
+	Source         RateCardSource `json:"source"`
+	EffectiveAt    time.Time      `json:"effective_at"`
+}
+
+// TenantQuota bounds one tenant's footprint (qta_).
+type TenantQuota struct {
+	Envelope
+	TenantID            string  `json:"tenant_id"`
+	MaxConcurrentJobs   int64   `json:"max_concurrent_jobs"`
+	MaxQueuedJobs       int64   `json:"max_queued_jobs"`
+	MaxBurstSpendUSD24h float64 `json:"max_burst_spend_usd_24h"`
+	MaxAPIRPS           int64   `json:"max_api_rps"`
+	MaxActiveWSStreams  int64   `json:"max_active_ws_streams"`
+}
+
+// Approval is a guarded human decision (apr_).
+type Approval struct {
+	Envelope
+	Action     ApprovalAction `json:"action"`
+	ResourceID string         `json:"resource_id"`
+	Status     ApprovalStatus `json:"status"`
+	Reviewer   *string        `json:"reviewer,omitempty"`
+}
+
+// ExclusiveLease serializes deploy:<env>:<service> mutations (exl_).
+type ExclusiveLease struct {
+	Envelope
+	Key        string    `json:"key"`
+	HolderID   string    `json:"holder_id"`
+	FenceToken int64     `json:"fence_token"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// WebhookDestination subscribes to event types (sub_).
+type WebhookDestination struct {
+	Envelope
+	Endpoint   string   `json:"endpoint"`
+	SecretRefs []string `json:"secret_refs"`
+	EventTypes []string `json:"event_types"`
+}
+
+// Event is a shard-routed outbox record (evt_).
+type Event struct {
+	Envelope
+	Type         string         `json:"type"`
+	Shard        int64          `json:"shard"`
+	FromSystemID *string        `json:"from_system_id"` // required, nullable
+	ToSystemID   *string        `json:"to_system_id"`   // required, nullable
+	Data         map[string]any `json:"data"`
+}
+
+// SyncProposal is the pending limit change returned by pricing sync and
+// resolved by the approve/reject endpoints.
+type SyncProposal struct {
+	ID            string        `json:"id"`
+	CurrentLimit  int64         `json:"current_limit"`
+	ProposedLimit int64         `json:"proposed_limit"`
+	Source        string        `json:"source"`
+	ObservedAt    time.Time     `json:"observed_at"`
+	State         ProposalState `json:"-"` // Internal FSM state; not part of the control API proposal.
+}
+
+// BudgetReservation holds estimated units against a Budget until it settles,
+// is released, or expires via the resv_exp index.
+type BudgetReservation struct {
+	ID             string           `json:"id"`
+	BudgetID       string           `json:"budget_id"`
+	JobID          string           `json:"job_id,omitempty"`
+	EstimatedUnits int64            `json:"estimated_units"`
+	ActualUnits    *int64           `json:"actual_units,omitempty"`
+	ExpiresAtMs    int64            `json:"expires_at_ms"`
+	State          ReservationState `json:"state"`
+}
