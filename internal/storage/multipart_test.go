@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -107,9 +108,87 @@ func (p *patternReader) Read(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// stuckReader always returns (0, nil): a reader that never makes progress.
+type stuckReader struct{}
+
+func (stuckReader) Read([]byte) (int, error) { return 0, nil }
+
 type errReader struct{ err error }
 
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+// partialErrReader returns a few bytes first, then fails: io.ReadFull would
+// mask this failure as ErrUnexpectedEOF, the real error must survive.
+type partialErrReader struct {
+	n       int
+	err     error
+	deliver bool
+}
+
+func (r *partialErrReader) Read(b []byte) (int, error) {
+	if !r.deliver {
+		r.deliver = true
+		if len(b) > r.n {
+			b = b[:r.n]
+		}
+		return r.n, nil
+	}
+	return 0, r.err
+}
+
+// blockingAbortAPI blocks in AbortMultipartUpload until its context expires.
+type blockingAbortAPI struct {
+	fakeAPI
+}
+
+func (b *blockingAbortAPI) AbortMultipartUpload(ctx context.Context, in *s3.AbortMultipartUploadInput, _ ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error) {
+	<-ctx.Done()
+	b.aborted = append(b.aborted, in)
+	return nil, ctx.Err()
+}
+
+func TestUploadReaderErrorPreservedAfterPartialRead(t *testing.T) {
+	realErr := errors.New("disk exploded")
+	api := &fakeAPI{}
+	store := newTestStore(t, api)
+	_, err := store.Upload(t.Context(), ScopeTrusted, "t1", "k.bin", ObjectAttrs{},
+		&partialErrReader{n: 3, err: realErr}, -1)
+	if !errors.Is(err, realErr) {
+		t.Fatalf("err = %v; want the reader's own error", err)
+	}
+	if len(api.aborted) != 1 {
+		t.Fatalf("aborts = %d; want 1", len(api.aborted))
+	}
+}
+
+func TestUploadAbortContextBounded(t *testing.T) {
+	api := &blockingAbortAPI{fakeAPI: fakeAPI{partErrAt: 1, partErr: errors.New("part fail")}}
+	cfg := testConfig()
+	cfg.AbortTimeout = 50 * time.Millisecond
+	store, err := newWithAPI(api, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = store.Upload(t.Context(), ScopeTrusted, "t1", "k.bin", ObjectAttrs{},
+		strings.NewReader("hello world"), -1)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v; want deadline exceeded joined into the failure", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("abort took %v; cleanup was not bounded", elapsed)
+	}
+	if len(api.aborted) != 1 {
+		t.Fatalf("aborts = %d; want 1", len(api.aborted))
+	}
+}
+
+func TestPartChunkerNoProgress(t *testing.T) {
+	chunker := newPartChunker(stuckReader{}, 4)
+	if _, _, err := chunker.next(); !errors.Is(err, io.ErrNoProgress) {
+		t.Fatalf("err = %v; want io.ErrNoProgress", err)
+	}
+}
 
 func newTestStore(t *testing.T, api MultipartAPI) *Store {
 	t.Helper()

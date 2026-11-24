@@ -3,20 +3,22 @@ package storage
 import (
 	"fmt"
 	"net/url"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // Config is the Layer-1 object storage configuration. Every operational
-// value comes from CacheStore entity data (endpoint, bucket, part_size_bytes,
-// namespace_policy); the package applies no operational defaults of its own.
+// values are supplied by the caller; the package applies no operational defaults.
 type Config struct {
-	Endpoint     string
-	Bucket       string
-	Region       string
-	Credentials  aws.CredentialsProvider
-	Namespaces   NamespacePolicy
-	PartSize     int64
+	Endpoint    string
+	Bucket      string
+	Region      string
+	Credentials aws.CredentialsProvider
+	Namespaces  NamespacePolicy
+	PartSize    int64
+	// AbortTimeout bounds cleanup independently of the upload deadline.
+	AbortTimeout time.Duration
 	UsePathStyle bool
 	Version      string
 }
@@ -40,6 +42,9 @@ func (c Config) validate() error {
 	}
 	if c.PartSize < MinMultipartPartBytes || c.PartSize > MaxMultipartPartBytes {
 		return fmt.Errorf("storage part size %d is outside [%d, %d] bytes", c.PartSize, MinMultipartPartBytes, MaxMultipartPartBytes)
+	}
+	if c.AbortTimeout <= 0 {
+		return fmt.Errorf("storage abort timeout must be positive")
 	}
 	return nil
 }

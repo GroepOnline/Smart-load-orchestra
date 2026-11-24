@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
@@ -22,6 +23,7 @@ func testConfig() Config {
 		Credentials:  testCredentials(),
 		Namespaces:   NamespacePolicy{Trusted: "cache/trusted", Untrusted: "cache/untrusted"},
 		PartSize:     MinMultipartPartBytes,
+		AbortTimeout: time.Second,
 		UsePathStyle: true,
 		Version:      "test-1.0.0",
 	}
@@ -53,6 +55,8 @@ func TestConfigValidateRejects(t *testing.T) {
 		{"empty version", func(c *Config) { c.Version = "" }, "version is empty"},
 		{"part below minimum", func(c *Config) { c.PartSize = MinMultipartPartBytes - 1 }, "outside"},
 		{"part above maximum", func(c *Config) { c.PartSize = MaxMultipartPartBytes + 1 }, "outside"},
+		{"zero abort timeout", func(c *Config) { c.AbortTimeout = 0 }, "abort timeout"},
+		{"negative abort timeout", func(c *Config) { c.AbortTimeout = -time.Second }, "abort timeout"},
 		{"zero part", func(c *Config) { c.PartSize = 0 }, "outside"},
 		{"overlapping namespaces", func(c *Config) {
 			c.Namespaces = NamespacePolicy{Trusted: "cache", Untrusted: "cache/untrusted"}

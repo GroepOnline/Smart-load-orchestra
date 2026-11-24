@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -25,11 +26,12 @@ type MultipartAPI interface {
 // Store uploads cache objects through S3-compatible multipart uploads and
 // enforces trusted/untrusted key isolation on every operation.
 type Store struct {
-	api      MultipartAPI
-	guard    *Guard
-	bucket   string
-	partSize int64
-	maxParts int
+	api          MultipartAPI
+	guard        *Guard
+	bucket       string
+	partSize     int64
+	maxParts     int
+	abortTimeout time.Duration
 }
 
 // New builds a Store backed by a real S3 client. Request and response
@@ -75,11 +77,12 @@ func prepare(cfg Config) (*Guard, error) {
 
 func (c Config) newStore(api MultipartAPI, guard *Guard) *Store {
 	return &Store{
-		api:      api,
-		guard:    guard,
-		bucket:   c.Bucket,
-		partSize: c.PartSize,
-		maxParts: MaxMultipartParts,
+		api:          api,
+		guard:        guard,
+		bucket:       c.Bucket,
+		partSize:     c.PartSize,
+		maxParts:     MaxMultipartParts,
+		abortTimeout: c.AbortTimeout,
 	}
 }
 
@@ -172,7 +175,9 @@ func (s *Store) uploadMultipart(ctx context.Context, key string, attrs ObjectAtt
 		err = s.completeUpload(ctx, key, uploadID, parts)
 	}
 	if err != nil {
-		if abortErr := s.abortUpload(context.WithoutCancel(ctx), key, uploadID); abortErr != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.abortTimeout)
+		defer cancel()
+		if abortErr := s.abortUpload(cleanupCtx, key, uploadID); abortErr != nil {
 			err = errors.Join(err, abortErr)
 		}
 		return UploadResult{}, err
@@ -258,6 +263,7 @@ type partChunker struct {
 	partSize int64
 	carry    byte
 	hasCarry bool
+	eof      bool
 }
 
 func newPartChunker(r io.Reader, partSize int64) *partChunker {
@@ -277,21 +283,25 @@ func (c *partChunker) next() ([]byte, bool, error) {
 		c.hasCarry = false
 		start = 1
 	}
-	m, err := io.ReadFull(c.r, c.buf[start:c.partSize+1])
-	n := start + int64(m)
-	switch {
-	case err == nil:
-		c.carry = c.buf[c.partSize]
-		c.hasCarry = true
-		return c.buf[:c.partSize], false, nil
-	case n == 0:
-		if errors.Is(err, io.EOF) {
-			return nil, true, nil
+	for n := start; ; {
+		if c.eof {
+			return c.buf[:n], true, nil
 		}
-		return nil, false, err
-	case errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF):
-		return c.buf[:n], true, nil
-	default:
-		return nil, false, err
+		m, err := c.r.Read(c.buf[n:])
+		n += int64(m)
+		// Only an actual EOF is a clean end. ReadFull would synthesize
+		// ErrUnexpectedEOF for a short final part and discard errors on a full read.
+		if err == nil && m == 0 {
+			return nil, false, io.ErrNoProgress
+		}
+		if err != nil && err != io.EOF {
+			return nil, false, err
+		}
+		c.eof = err == io.EOF
+		if n > c.partSize {
+			c.carry = c.buf[c.partSize]
+			c.hasCarry = true
+			return c.buf[:c.partSize], false, nil
+		}
 	}
 }
