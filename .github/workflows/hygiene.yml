@@ -1,0 +1,60 @@
+name: Hygiene Gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  hygiene:
+    name: Structural hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          version="8.30.1"
+          sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o "${tmpdir}/gitleaks.tar.gz"
+          echo "${sha256}  ${tmpdir}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "${tmpdir}/gitleaks.tar.gz" -C "${tmpdir}" gitleaks
+          sudo install -m 0755 "${tmpdir}/gitleaks" /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Secret scanning (gitleaks)
+        run: gitleaks detect --source . --no-banner --redact
+
+      - name: AGENTS.md contract
+        run: tools/check-agents-md.sh
+
+      - name: Large files
+        run: tools/check-large-files.sh
+
+      - name: Tech-debt markers
+        run: tools/check-todo-debt.sh
+
+      - name: Validate YAML configs
+        run: |
+          python3 -c '
+          import yaml
+          for path in (".pre-commit-config.yaml", ".github/workflows/hygiene.yml"):
+              with open(path, encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+          print("YAML OK")
+          '

@@ -1,0 +1,41 @@
+# Structural hygiene pre-commit gates (mirrored by .github/workflows/hygiene.yml).
+# Install: pipx install pre-commit && pre-commit install
+# Run all: pre-commit run --all-files
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: check-agents-md
+        name: AGENTS.md <= 12 KiB with required sections
+        entry: tools/check-agents-md.sh
+        language: system
+        pass_filenames: false
+      - id: check-large-files
+        name: No tracked file over 512 KiB
+        entry: tools/check-large-files.sh
+        language: system
+        pass_filenames: false
+      - id: check-todo-debt
+        name: Debt markers must reference an issue (1GR-NNN)
+        entry: tools/check-todo-debt.sh
+        language: system
+        pass_filenames: false
+      - id: gofmt
+        name: gofmt staged Go files
+        entry: gofmt -l -w
+        language: system
+        types: [go]
