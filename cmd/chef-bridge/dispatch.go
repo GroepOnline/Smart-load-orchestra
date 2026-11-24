@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,7 +36,11 @@ type dispatchBody struct {
 	Decision      routeDecision `json:"decision"`
 }
 
-// dispatchReport is the JSON result of dispatch-dryrun.
+// dispatchReport is the JSON result of dispatch-dryrun. Dispatched means
+// "a dry-run request attempt was initiated" (set just before the HTTP
+// round trip); a failed request still reports dispatched=true with a
+// non-2xx HTTPStatus omitted and the error on stderr, so consumers must
+// treat dispatched as "attempted", never "delivered".
 type dispatchReport struct {
 	Dispatched        bool          `json:"dispatched"`
 	DryRun            bool          `json:"dry_run"`
@@ -54,9 +59,22 @@ func dispatchSkipReason(d routeDecision, mode dispatchMode) string {
 	return d.Reason
 }
 
-// redact removes the bearer token from any text bound for output or
-// logs; upstream error bodies must never echo credentials back.
+// urlUserInfoRe matches scheme://user:password@ (any non-empty userinfo
+// before the last @ of the authority) so that error strings produced by
+// net/http and url.Parse never echo embedded credentials.
+var urlUserInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^@/\s]*@`)
+
+// redactUserInfo strips URL userinfo (user:pass@host) from operator- and
+// net/http-supplied error text.
+func redactUserInfo(text string) string {
+	return urlUserInfoRe.ReplaceAllString(text, "${1}[redacted]@")
+}
+
+// redact removes the bearer token and any URL userinfo (user:pass@host)
+// from text bound for output or logs; upstream error bodies and net/http
+// error strings must never echo credentials back.
 func redact(text, token string) string {
+	text = redactUserInfo(text)
 	if token == "" {
 		return text
 	}
@@ -93,7 +111,7 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	target, err := dispatchURL(endpoint)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
+		fmt.Fprintf(stderr, "chef-bridge dispatch-dryrun: %v\n", redactUserInfo(err.Error()))
 		return 1
 	}
 	policy, err := loadCanaryPolicy(*policyPath)

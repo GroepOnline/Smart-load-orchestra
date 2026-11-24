@@ -705,6 +705,25 @@ func TestRedact(t *testing.T) {
 	if got := redact("token=abc123 end", "abc123"); got != "token=[redacted] end" {
 		t.Fatalf("got %q", got)
 	}
+	for _, tt := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"http error form", `Post "https://user:secret@endpoint.example/v1/dispatch": dial tcp`, `Post "https://[redacted]@endpoint.example/v1/dispatch": dial tcp`},
+		{"bare userinfo", "https://user:secret@host/path", "https://[redacted]@host/path"},
+		{"no userinfo untouched", "https://endpoint.example/v1/dispatch", "https://endpoint.example/v1/dispatch"},
+		{"token-only userinfo", "https://token@endpoint.example", "https://[redacted]@endpoint.example"},
+		{"userinfo without password", "http://user@host/x", "http://[redacted]@host/x"},
+		{"empty token still scrubs", "https://u:p@host", "https://[redacted]@host"},
+	} {
+		if got := redact(tt.in, ""); got != tt.want {
+			t.Errorf("%s: got %q want %q", tt.name, got, tt.want)
+		}
+		if got := redactUserInfo(tt.in); got != tt.want {
+			t.Errorf("%s (redactUserInfo): got %q want %q", tt.name, got, tt.want)
+		}
+	}
 }
 
 func TestSplitLabels(t *testing.T) {
