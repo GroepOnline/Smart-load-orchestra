@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,6 +62,8 @@ func (s *testServer) handler(t *testing.T) http.Handler {
 	})
 }
 
+const testNodeResponseBytes = 1 << 16
+
 func newTestClient(t *testing.T, srv *httptest.Server) *NodeClient {
 	t.Helper()
 	c, err := NewNodeClient(NodeClientConfig{
@@ -68,6 +71,8 @@ func newTestClient(t *testing.T, srv *httptest.Server) *NodeClient {
 		SystemID: "sys_01",
 		Token:    "node-jwt-token",
 		Version:  "9.9.9-test",
+
+		MaxResponseBytes: testNodeResponseBytes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +91,10 @@ func lastRequest(t *testing.T, s *testServer) capturedRequest {
 }
 
 func TestNodeClientConfigValidation(t *testing.T) {
-	base := NodeClientConfig{BaseURL: "https://cp.example", SystemID: "sys_01", Token: "tok", Version: "1.0.0"}
+	base := NodeClientConfig{BaseURL: "https://cp.example", SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes}
+	if _, err := NewNodeClient(base); err != nil {
+		t.Fatalf("base config rejected: %v", err)
+	}
 	for _, mutate := range []func(*NodeClientConfig){
 		func(c *NodeClientConfig) { c.BaseURL = "not a url" },
 		func(c *NodeClientConfig) { c.BaseURL = "ftp://x" },
@@ -98,6 +106,8 @@ func TestNodeClientConfigValidation(t *testing.T) {
 		func(c *NodeClientConfig) { c.SystemID = "sys?01" },
 		func(c *NodeClientConfig) { c.Token = "" },
 		func(c *NodeClientConfig) { c.Version = "bad\nversion" },
+		func(c *NodeClientConfig) { c.MaxResponseBytes = 0 },
+		func(c *NodeClientConfig) { c.MaxResponseBytes = -1 },
 	} {
 		cfg := base
 		mutate(&cfg)
@@ -277,12 +287,44 @@ func TestNodeClientTransportError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
 	srv.Close()
-	c, err := NewNodeClient(NodeClientConfig{BaseURL: url, SystemID: "sys_01", Token: "t", Version: "1.0.0"})
+	c, err := NewNodeClient(NodeClientConfig{BaseURL: url, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Heartbeat(context.Background(), Heartbeat{}); err == nil {
 		t.Fatal("expected transport error")
+	}
+}
+
+func TestNodeClientResponseLimit(t *testing.T) {
+	ts := &testServer{status: http.StatusOK}
+	srv := httptest.NewServer(ts.handler(t))
+	defer srv.Close()
+	for _, tt := range []struct {
+		name    string
+		limit   int64
+		wantErr bool
+	}{
+		{"configured bound enforced", 16, true},
+		{"generous bound", testNodeResponseBytes, false},
+		{"max int64 bound does not wrap", math.MaxInt64, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := NewNodeClient(NodeClientConfig{BaseURL: srv.URL, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: tt.limit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			att, err := c.ClaimLease(context.Background(), "att_01")
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "exceeds 16 bytes") {
+					t.Fatalf("err = %v; want response-size error", err)
+				}
+				return
+			}
+			if err != nil || att.ID != "att_01" {
+				t.Fatalf("claim = %+v, %v; want decoded attempt", att, err)
+			}
+		})
 	}
 }
 

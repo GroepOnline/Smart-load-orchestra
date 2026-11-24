@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,13 +17,6 @@ import (
 	"unicode"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
-)
-
-// Node API wire limits.
-// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/api/openapi/node-v1.yaml
-// checked: 2026-11-24
-const (
-	maxNodeResponseBytes = 4 << 20
 )
 
 // doer is satisfied by the *http.Client returned by httpclient.New; keeping it
@@ -39,6 +33,11 @@ type NodeClientConfig struct {
 	SystemID string
 	Token    string
 	Version  string
+	// MaxResponseBytes bounds every node-plane response body the client
+	// reads. node-v1.yaml defines no response-size limit, so the bound is
+	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
+	// supplied by the caller.
+	MaxResponseBytes int64
 }
 
 // NodeClient calls the /v1/node/* plane. Every request carries
@@ -47,11 +46,12 @@ type NodeClientConfig struct {
 // decoding. Redirects are never followed so the bearer token cannot leak to a
 // different origin.
 type NodeClient struct {
-	baseURL string
-	sysID   string
-	token   string
-	client  doer
-	idem    func() (string, error)
+	baseURL     string
+	sysID       string
+	token       string
+	maxResponse int64
+	client      doer
+	idem        func() (string, error)
 }
 
 // NewNodeClient validates cfg and builds the client.
@@ -67,6 +67,9 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	if cfg.Token == "" {
 		return nil, errors.New("runtime: node token is required")
 	}
+	if cfg.MaxResponseBytes < 1 {
+		return nil, fmt.Errorf("runtime: node max response bytes must be >= 1 (got %d)", cfg.MaxResponseBytes)
+	}
 	hc, err := httpclient.New("runner", cfg.Version)
 	if err != nil {
 		return nil, err
@@ -75,11 +78,12 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 		return http.ErrUseLastResponse
 	}
 	return &NodeClient{
-		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		sysID:   cfg.SystemID,
-		token:   cfg.Token,
-		client:  hc,
-		idem:    randomIdemKey,
+		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
+		sysID:       cfg.SystemID,
+		token:       cfg.Token,
+		maxResponse: cfg.MaxResponseBytes,
+		client:      hc,
+		idem:        randomIdemKey,
 	}, nil
 }
 
@@ -233,11 +237,17 @@ func (c *NodeClient) do(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return fmt.Errorf("runtime: %s %s: %w", method, path, err)
 	}
-	return decodeNodeResponse(res, method, path, out, wantStatus)
+	return decodeNodeResponse(res, method, path, out, wantStatus, c.maxResponse)
 }
 
-func decodeNodeResponse(res *http.Response, method, path string, out any, wantStatus int) error {
-	respBody, readErr := io.ReadAll(io.LimitReader(res.Body, maxNodeResponseBytes+1))
+func decodeNodeResponse(res *http.Response, method, path string, out any, wantStatus int, maxBytes int64) error {
+	// Read one byte past the bound so an oversized body is detected rather
+	// than silently truncated; at MaxInt64 the +1 would wrap negative.
+	readCap := maxBytes
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	respBody, readErr := io.ReadAll(io.LimitReader(res.Body, readCap))
 	closeErr := res.Body.Close()
 	if readErr != nil {
 		return fmt.Errorf("runtime: read %s %s: %w", method, path, readErr)
@@ -245,8 +255,8 @@ func decodeNodeResponse(res *http.Response, method, path string, out any, wantSt
 	if closeErr != nil {
 		return fmt.Errorf("runtime: close %s %s: %w", method, path, closeErr)
 	}
-	if int64(len(respBody)) > maxNodeResponseBytes {
-		return fmt.Errorf("runtime: %s %s: response exceeds %d bytes", method, path, maxNodeResponseBytes)
+	if int64(len(respBody)) > maxBytes {
+		return fmt.Errorf("runtime: %s %s: response exceeds %d bytes", method, path, maxBytes)
 	}
 	if res.StatusCode != wantStatus {
 		var prob Problem
