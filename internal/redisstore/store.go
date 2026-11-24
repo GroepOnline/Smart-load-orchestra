@@ -13,6 +13,9 @@ import (
 // Outcome is the terminal state an attempt settles into.
 type Outcome string
 
+// Class A: terminal outcome values for attempt settlement.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md
+// checked: 2026-11-24
 const (
 	OutcomeSucceeded Outcome = "succeeded"
 	OutcomeFailed    Outcome = "failed"

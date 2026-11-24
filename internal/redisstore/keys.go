@@ -108,6 +108,8 @@ func BudgetSettledKey(budgetID string) (string, error) {
 func TenantKey(tenantID string) (string, error) { return tagged("tenant", tenantID) }
 
 // eventStreamShards bounds the {ev:0..15} shard range fixed by the keyspace spec.
+// source: https://app.notion.com/p/SPEC-BUILD-EXEC-01
+// checked: 2026-11-24
 const eventStreamShards = 16
 
 // EventStreamKey returns the {ev:<n>} event-stream slot base for a shard.

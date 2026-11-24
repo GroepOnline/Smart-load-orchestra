@@ -116,7 +116,7 @@ func zeroHardcode(path string, file *ast.File) []string {
 }
 
 func classAPath(path string) bool {
-	for _, pkg := range []string{"runtime", "github", "storage", "webhook"} {
+	for _, pkg := range []string{"runtime", "github", "storage", "redisstore", "webhook"} {
 		if strings.Contains(path, "/internal/"+pkg+"/") {
 			return true
 		}
