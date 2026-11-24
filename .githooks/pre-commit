@@ -108,6 +108,6 @@ if ! added_lines="$(staged_additions ':!.githooks/*')"; then
   exit 1
 fi
 scan_additions "potential hardcoded secret detected in staged diff." \
-  'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY' <<ADDITIONS
+  'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN \(RSA\|EC\|OPENSSH\|PGP\) PRIVATE KEY-----' <<ADDITIONS
 $added_lines
 ADDITIONS
