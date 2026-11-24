@@ -37,43 +37,77 @@ if [ -n "$unformatted" ]; then
   exit 1
 fi
 
-staged_diff="$(git diff --cached -U0 -- '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go' | grep '^+' | grep -v '^+++' || true)"
-if printf '%s\n' "$staged_diff" | grep -Eq 'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk'; then
-  echo "BLOCKED: banned import detected in staged Go diff." >&2
-  exit 1
-fi
-if printf '%s\n' "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
-  echo "BLOCKED: bare //nolint without specific linter and explanation." >&2
-  exit 1
-fi
-
-# Secret scan over all staged additions (excluding .githooks/ itself).
-# Fail closed: an unreadable staged diff or a failing scanner must block the
-# commit instead of silently passing an empty scan.
-staged_secret_diff=''
-if ! staged_secret_diff="$(git diff --cached -U0 -- ':!.githooks/*')"; then
-  echo "BLOCKED: could not read the staged diff for the secret scan." >&2
-  exit 1
-fi
-
-added_lines="$(printf '%s\n' "$staged_secret_diff" | awk '/^\+\+\+/ { next } /^\+/ { print }')" || {
-  echo "BLOCKED: could not filter staged additions for the secret scan." >&2
-  exit 1
+# Count hunk records so file headers and added content cannot be confused.
+staged_additions() {
+  patch="$(git diff --cached --patch --no-color --no-ext-diff --no-textconv \
+    --no-renames --no-relative --output-indicator-new=+ \
+    --output-indicator-old=- --output-indicator-context=" " -U0 -- "$@")" || return 1
+  LC_ALL=C awk '
+    function count(range, parts) {
+      return split(range, parts, ",") == 2 ? parts[2] + 0 : 1
+    }
+    /^\\ No newline at end of file$/ { next }
+    old || new {
+      kind = substr($0, 1, 1)
+      if (kind == "+" && new > 0) {
+        new--
+        print substr($0, 2)
+      } else if (kind == "-" && old > 0) {
+        old--
+      } else if (kind == " " && old > 0 && new > 0) {
+        old--
+        new--
+      } else {
+        exit 1
+      }
+      next
+    }
+    /^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@($| )/ {
+      old = count($2)
+      new = count($3)
+      next
+    }
+    /^@@|^\+/ {
+      if ($0 !~ /^\+\+\+ /) exit 1
+    }
+    END { if (old || new) exit 1 }
+  ' <<PATCH
+$patch
+PATCH
 }
 
-set +e
-printf '%s\n' "$added_lines" | grep -Eq 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY'
-scan_rc=$?
-set -e
-case "$scan_rc" in
-  0)
-    echo "BLOCKED: potential hardcoded secret detected in staged diff." >&2
+scan_additions() {
+  if grep -aE "$2" >/dev/null; then
+    echo "BLOCKED: $1" >&2
     exit 1
-    ;;
-  1)
-    ;; # no match: clean
-  *)
-    echo "BLOCKED: secret scanner failed (exit $scan_rc)." >&2
-    exit 1
-    ;;
-esac
+  else
+    scan_rc=$?
+    if [ "$scan_rc" -ne 1 ]; then
+      echo "BLOCKED: staged diff scanner failed (exit $scan_rc)." >&2
+      exit 1
+    fi
+  fi
+}
+
+if ! staged_diff="$(staged_additions '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go')"; then
+  echo "BLOCKED: could not read or filter staged Go additions." >&2
+  exit 1
+fi
+scan_additions "banned import detected in staged Go diff." \
+  'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk' <<ADDITIONS
+$staged_diff
+ADDITIONS
+scan_additions "bare //nolint without specific linter and explanation." \
+  '//nolint($|[[:space:]]*$)' <<ADDITIONS
+$staged_diff
+ADDITIONS
+
+# Secret scan over all staged additions (excluding .githooks/ itself).
+if ! added_lines="$(staged_additions ':!.githooks/*')"; then
+  echo "BLOCKED: could not read or filter staged additions for the secret scan." >&2
+  exit 1
+fi
+scan_additions "potential hardcoded secret detected in staged diff." \
+  'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN (RSA|EC|OPENSSH|PGP) PRIVATE KEY' <<ADDITIONS
+$added_lines
+ADDITIONS
