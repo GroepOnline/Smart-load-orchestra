@@ -1,0 +1,303 @@
+package redisstore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// Outcome is the terminal state an attempt settles into.
+type Outcome string
+
+const (
+	OutcomeSucceeded Outcome = "succeeded"
+	OutcomeFailed    Outcome = "failed"
+	OutcomeCancelled Outcome = "cancelled"
+)
+
+// Store is the typed single-slot API on top of DurabilityPin. All timing is
+// derived from the injected clock — never wall-clock inside scripts.
+type Store struct {
+	pin   DurabilityPin
+	clock domain.Clock
+}
+
+// NewStore wires a DurabilityPin and clock into the typed store API.
+func NewStore(pin DurabilityPin, clock domain.Clock) (*Store, error) {
+	if pin == nil {
+		return nil, errors.New("redisstore: nil DurabilityPin")
+	}
+	if clock == nil {
+		return nil, errors.New("redisstore: nil Clock")
+	}
+	return &Store{pin: pin, clock: clock}, nil
+}
+
+func (s *Store) nowMs() int64 { return s.clock.Now().UnixMilli() }
+
+func int64At(reply any, i int) (int64, error) {
+	items, ok := reply.([]interface{})
+	if !ok || i >= len(items) {
+		return 0, fmt.Errorf("redisstore: malformed reply %T %v", reply, reply)
+	}
+	switch v := items[i].(type) {
+	case int64:
+		return v, nil
+	case string:
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("redisstore: non-numeric reply %q", v)
+		}
+		return n, nil
+	default:
+		return 0, fmt.Errorf("redisstore: non-numeric reply %T %v", items[i], items[i])
+	}
+}
+
+func int64Reply(reply any) (int64, error) {
+	switch v := reply.(type) {
+	case int64:
+		return v, nil
+	case string:
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("redisstore: non-numeric reply %q", v)
+		}
+		return n, nil
+	default:
+		return 0, fmt.Errorf("redisstore: non-numeric reply %T %v", reply, reply)
+	}
+}
+
+// ClaimAttempt leases an offered attempt to an online system and
+// returns its fence token and lease expiry (ms).
+func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
+	if leaseTTL < time.Millisecond {
+		return 0, 0, ErrBadInput
+	}
+	ctr, sys, att, leases, base, err := poolKeys(poolID, sysID, attemptID)
+	if err != nil {
+		return 0, 0, err
+	}
+	reply, err := s.pin.Run(ctx, ClaimAttempt,
+		[]string{ctr, sys, att, leases},
+		[]any{s.nowMs(), leaseTTL.Milliseconds(), sysID, attemptID},
+		pin)
+	if err != nil {
+		return 0, 0, err
+	}
+	_ = base
+	fence, err := int64At(reply, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	exp, err := int64At(reply, 1)
+	if err != nil {
+		return 0, 0, err
+	}
+	return fence, exp, nil
+}
+
+// RenewLease extends a held lease (fence-checked, online system) and marks the
+// attempt running; returns the new lease expiry (ms).
+func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string, fence int64, leaseTTL time.Duration, pin Pin) (int64, error) {
+	if leaseTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
+	_, sys, att, leases, _, err := poolKeys(poolID, sysID, attemptID)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, RenewLease,
+		[]string{sys, att, leases},
+		[]any{s.nowMs(), leaseTTL.Milliseconds(), fence, sysID, attemptID},
+		pin)
+	if err != nil {
+		return 0, err
+	}
+	return int64At(reply, 0)
+}
+
+// CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
+	ctr, sys, att, leases, _, err := poolKeys(poolID, sysID, attemptID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, CompleteAttempt,
+		[]string{ctr, att, leases, sys},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason},
+		pin)
+	return err
+}
+
+// ReapExpiredLeases fences off leases expired at the clock's now and returns
+// the reconciled attempt ids.
+func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int, pin Pin) ([]string, error) {
+	if batch < 1 {
+		return nil, ErrBadInput
+	}
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	leases, err := PoolLeasesKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := s.pin.Run(ctx, ReapExpiredLeases,
+		[]string{ctr, leases},
+		[]any{s.nowMs(), base, batch},
+		pin)
+	if err != nil {
+		return nil, err
+	}
+	items, ok := reply.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("redisstore: malformed reap reply %T", reply)
+	}
+	reaped := make([]string, 0, len(items))
+	for _, item := range items {
+		aid, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("redisstore: non-string attempt id %T", item)
+		}
+		reaped = append(reaped, aid)
+	}
+	return reaped, nil
+}
+
+// BudgetReserve reserves est units for resvID, returning the new reserved
+// total and the remaining spendable units.
+func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est int64, resvTTL time.Duration, pin Pin) (int64, int64, error) {
+	if est < 1 || est > 1<<53-1 {
+		return 0, 0, ErrBadEstimate
+	}
+	if resvID == "" || resvTTL < time.Millisecond {
+		return 0, 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return 0, 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetReserve,
+		keys[:],
+		[]any{s.nowMs(), resvTTL.Milliseconds(), resvID, est},
+		pin)
+	if err != nil {
+		return 0, 0, err
+	}
+	reserved, err := int64At(reply, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	remaining, err := int64At(reply, 1)
+	if err != nil {
+		return 0, 0, err
+	}
+	return reserved, remaining, nil
+}
+
+// BudgetRelease idempotently releases a reservation; reports whether one was
+// actually released.
+func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin Pin) (bool, error) {
+	if resvID == "" {
+		return false, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return false, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:3], []any{resvID}, pin)
+	if err != nil {
+		return false, err
+	}
+	released, err := int64Reply(reply)
+	return released == 1, err
+}
+
+// BudgetSettle settles resvID at actual cost. applied is false when the settle
+// was already recorded (idempotent replay); spent carries the new total.
+func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actual int64, pin Pin) (bool, int64, error) {
+	if actual < 0 || actual > 1<<53-1 {
+		return false, 0, ErrBadActual
+	}
+	if resvID == "" {
+		return false, 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return false, 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:4], []any{resvID, actual}, pin)
+	if err != nil {
+		return false, 0, err
+	}
+	applied, err := int64At(reply, 0)
+	if err != nil {
+		return false, 0, err
+	}
+	spent, err := int64At(reply, 2)
+	if err != nil {
+		return false, 0, err
+	}
+	return applied == 1, spent, nil
+}
+
+// ReapExpiredReservations releases reservations expired at the clock's now and
+// returns how many were released.
+func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, batch int, pin Pin) (int64, error) {
+	if batch < 1 {
+		return 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ReapExpiredReservations, keys[:3], []any{s.nowMs(), batch}, pin)
+	if err != nil {
+		return 0, err
+	}
+	return int64Reply(reply)
+}
+
+func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases, base string, err error) {
+	if ctr, err = PoolCtrKey(poolID); err != nil {
+		return
+	}
+	if sys, err = PoolSystemKey(poolID, sysID); err != nil {
+		return
+	}
+	if att, err = PoolAttemptKey(poolID, attemptID); err != nil {
+		return
+	}
+	if leases, err = PoolLeasesKey(poolID); err != nil {
+		return
+	}
+	base, err = PoolBase(poolID)
+	return
+}
+
+func budgetKeys(budgetID string) ([4]string, error) {
+	var keys [4]string
+	var err error
+	if keys[0], err = BudgetKey(budgetID); err != nil {
+		return keys, err
+	}
+	if keys[1], err = BudgetReservationsKey(budgetID); err != nil {
+		return keys, err
+	}
+	if keys[2], err = BudgetReservationExpiryKey(budgetID); err != nil {
+		return keys, err
+	}
+	keys[3], err = BudgetSettledKey(budgetID)
+	return keys, err
+}

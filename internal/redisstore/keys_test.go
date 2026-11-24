@@ -1,0 +1,97 @@
+package redisstore
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestKeyBuildersSingleSlot(t *testing.T) {
+	keys := []string{}
+	var err error
+	add := func(k string, e error) {
+		if e != nil {
+			t.Fatal(e)
+		}
+		keys = append(keys, k)
+	}
+	add(PoolBase("p1"))
+	add(PoolCtrKey("p1"))
+	add(PoolSystemKey("p1", "s1"))
+	add(PoolAttemptKey("p1", "a1"))
+	add(PoolLeasesKey("p1"))
+	add(BudgetBase("b1"))
+	add(BudgetKey("b1"))
+	add(BudgetReservationsKey("b1"))
+	add(BudgetReservationExpiryKey("b1"))
+	add(BudgetSettledKey("b1"))
+	add(TenantKey("t1"))
+	add(EventStreamKey(7))
+	add(LogKey("l1"))
+	_ = err
+
+	poolKeys := keys[:5]
+	for _, k := range poolKeys {
+		if HashTag(k) != "pool:p1" {
+			t.Fatalf("%s tag=%q", k, HashTag(k))
+		}
+		if !SameSlot(k, keys[0]) {
+			t.Fatalf("%s not in pool slot", k)
+		}
+	}
+	for _, k := range keys[5:10] {
+		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[5]) {
+			t.Fatalf("%s not in bud slot", k)
+		}
+	}
+	if HashTag("{ev:7}:x") != "ev:7" {
+		t.Fatalf("ev tag=%q", HashTag("{ev:7}:x"))
+	}
+}
+
+func TestKeyBuilderValidation(t *testing.T) {
+	for _, id := range []string{"", "a{b", "a}b"} {
+		if _, err := PoolBase(id); !errors.Is(err, ErrKey) {
+			t.Fatalf("id=%q err=%v, want ErrKey", id, err)
+		}
+		if _, err := PoolSystemKey("p", id); !errors.Is(err, ErrKey) {
+			t.Fatalf("sys id=%q err=%v", id, err)
+		}
+		if _, err := TenantKey(id); !errors.Is(err, ErrKey) {
+			t.Fatalf("tenant id=%q err=%v", id, err)
+		}
+	}
+	if _, err := EventStreamKey(-1); !errors.Is(err, ErrKey) {
+		t.Fatalf("shard -1 err=%v", err)
+	}
+}
+
+func TestHashTag(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":           "plain",
+		"{pool:p1}:att:a": "pool:p1",
+		"{pool:p1}":       "pool:p1",
+		"{}:x":            "{}:x",
+		"{a":              "{a",
+		"pre{tag}post":    "tag",
+		"{a}x{b}":         "a",
+	} {
+		if got := HashTag(in); got != want {
+			t.Fatalf("HashTag(%q)=%q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSlotKAT(t *testing.T) {
+	// crc16/XMODEM("123456789") = 0x31C3 = 12739; slot is crc mod 16384.
+	if got := Slot("123456789"); got != 12739 {
+		t.Fatalf("Slot(123456789)=%d, want 12739", got)
+	}
+	a := Slot("{pool:p1}:att:a")
+	b := Slot("{pool:p1}:ctr")
+	if a != b {
+		t.Fatalf("same-tag slots differ: %d vs %d", a, b)
+	}
+	if Slot("{a}x") != Slot("{a}y") {
+		t.Fatal("same tag different slot")
+	}
+}

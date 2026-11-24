@@ -1,0 +1,491 @@
+package redisstore
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+func newClient(t *testing.T, addr string) *redis.Client {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+func TestClaimAttemptLifecycle(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "jit_ephemeral")
+
+	fence, exp, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", 20*time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExp := env.clock.Now().UnixMilli() + 20_000
+	if fence != 1 || exp != wantExp {
+		t.Fatalf("fence=%d exp=%d, want fence=1 exp=%d", fence, exp, wantExp)
+	}
+	if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "claimed" {
+		t.Fatalf("state=%q, want claimed", state)
+	}
+	ctr, _ := PoolCtrKey("p1")
+	if got := env.hashField(t, ctr, "inflight"); got != "1" {
+		t.Fatalf("inflight=%q, want 1", got)
+	}
+}
+
+func TestClaimAttemptRejects(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+
+	t.Run("system offline", func(t *testing.T) {
+		env.seedSystem(t, "p1", "s1", "draining")
+		env.seedAttempt(t, "p1", "a1", "offered", "cd")
+		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+		if !errors.Is(err, ErrSystemNotOnline) {
+			t.Fatalf("err=%v, want ErrSystemNotOnline", err)
+		}
+	})
+
+	t.Run("system missing", func(t *testing.T) {
+		env.seedAttempt(t, "p2", "a1", "offered", "cd")
+		_, _, err := env.store.ClaimAttempt(ctx, "p2", "ghost", "a1", time.Second, Pin{})
+		if !errors.Is(err, ErrSystemNotOnline) {
+			t.Fatalf("err=%v, want ErrSystemNotOnline", err)
+		}
+	})
+
+	t.Run("attempt missing", func(t *testing.T) {
+		env.seedSystem(t, "p3", "s1", "online")
+		_, _, err := env.store.ClaimAttempt(ctx, "p3", "s1", "gone", time.Second, Pin{})
+		if !errors.Is(err, ErrNoAttempt) {
+			t.Fatalf("err=%v, want ErrNoAttempt", err)
+		}
+	})
+
+	t.Run("attempt not claimable", func(t *testing.T) {
+		env.seedSystem(t, "p4", "s1", "online")
+		env.seedAttempt(t, "p4", "a1", "succeeded", "cd")
+		_, _, err := env.store.ClaimAttempt(ctx, "p4", "s1", "a1", time.Second, Pin{})
+		if !errors.Is(err, ErrAttemptNotClaimable) {
+			t.Fatalf("err=%v, want ErrAttemptNotClaimable", err)
+		}
+	})
+}
+
+func TestRenewLeaseFencing(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "http-burst")
+
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("renew transitions to running", func(t *testing.T) {
+		exp, err := env.store.RenewLease(ctx, "p1", "s1", "a1", fence, 45*time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := env.clock.Now().UnixMilli() + 45_000
+		if exp != want {
+			t.Fatalf("exp=%d, want %d", exp, want)
+		}
+		if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "running" {
+			t.Fatalf("state=%q, want running", state)
+		}
+	})
+
+	t.Run("fence mismatch", func(t *testing.T) {
+		_, err := env.store.RenewLease(ctx, "p1", "s1", "a1", fence+99, time.Second, Pin{})
+		if !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("err=%v, want ErrFenceMismatch", err)
+		}
+	})
+
+	t.Run("nil fence", func(t *testing.T) {
+		env.seedAttempt(t, "p1", "a2", "offered", "cd")
+		_, err := env.store.RenewLease(ctx, "p1", "s1", "a2", 7, time.Second, Pin{})
+		if !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("err=%v, want ErrFenceMismatch", err)
+		}
+	})
+
+	t.Run("wrong holder", func(t *testing.T) {
+		env.seedSystem(t, "p1", "s2", "online")
+		_, err := env.store.RenewLease(ctx, "p1", "s2", "a1", fence, time.Second, Pin{})
+		if !errors.Is(err, ErrNotHolder) {
+			t.Fatalf("err=%v, want ErrNotHolder", err)
+		}
+	})
+
+	t.Run("system offline", func(t *testing.T) {
+		env.seedSystem(t, "p1", "s3", "offline")
+		env.seedAttempt(t, "p1", "a3", "offered", "cd")
+		f3, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a3", time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.fake.mu.Lock()
+		k, _ := PoolSystemKey("p1", "s1")
+		env.fake.hash(k)["status"] = "offline"
+		env.fake.mu.Unlock()
+		_, err = env.store.RenewLease(ctx, "p1", "s1", "a3", f3, time.Second, Pin{})
+		if !errors.Is(err, ErrSystemNotOnline) {
+			t.Fatalf("err=%v, want ErrSystemNotOnline", err)
+		}
+	})
+}
+
+func TestCompleteAttempt(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "external-ci")
+	env.seedAttempt(t, "p1", "a2", "offered", "external-ci")
+
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence2, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctr, _ := PoolCtrKey("p1")
+	if got := env.hashField(t, ctr, "inflight"); got != "2" {
+		t.Fatalf("inflight=%q, want 2", got)
+	}
+
+	t.Run("succeeded clears lease and streak", func(t *testing.T) {
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "succeeded" {
+			t.Fatalf("state=%q", state)
+		}
+		if got, _ := env.attemptField(t, "p1", "a1", "fence"); got != itoa(fence) {
+			t.Fatalf("completion lost fence: %q", got)
+		}
+		if got := env.hashField(t, ctr, "inflight"); got != "1" {
+			t.Fatalf("inflight=%q, want 1", got)
+		}
+		sys, _ := PoolSystemKey("p1", "s1")
+		if got := env.hashField(t, sys, "err_streak"); got != "0" {
+			t.Fatalf("err_streak=%q, want 0", got)
+		}
+	})
+
+	t.Run("failed bumps streak", func(t *testing.T) {
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, "oom", Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sys, _ := PoolSystemKey("p1", "s1")
+		if got := env.hashField(t, sys, "err_streak"); got != "1" {
+			t.Fatalf("err_streak=%q, want 1", got)
+		}
+	})
+
+	t.Run("fence mismatch", func(t *testing.T) {
+		env.seedAttempt(t, "p1", "a3", "offered", "cd")
+		f3, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a3", time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, "", Pin{})
+		if !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("err=%v, want ErrFenceMismatch", err)
+		}
+	})
+
+	t.Run("nil fence", func(t *testing.T) {
+		env.seedAttempt(t, "p1", "a4", "offered", "cd")
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, "", Pin{})
+		if !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("err=%v, want ErrFenceMismatch", err)
+		}
+	})
+
+	t.Run("bad outcome", func(t *testing.T) {
+		env.seedAttempt(t, "p1", "a5", "offered", "cd")
+		f5, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a5", time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), "", Pin{})
+		if !errors.Is(err, ErrBadOutcome) {
+			t.Fatalf("err=%v, want ErrBadOutcome", err)
+		}
+	})
+
+	t.Run("second complete rejects terminal state", func(t *testing.T) {
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", Pin{})
+		if !errors.Is(err, ErrAttemptState) {
+			t.Fatalf("err=%v, want ErrAttemptState", err)
+		}
+	})
+}
+
+func TestReapExpiredLeases(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	for _, kind := range []string{"jit_ephemeral", "external-ci", "http-burst", "cd"} {
+		env.seedAttempt(t, "p1", "a-"+kind, "offered", kind)
+	}
+
+	fences := map[string]int64{}
+	for _, kind := range []string{"jit_ephemeral", "external-ci", "http-burst", "cd"} {
+		f, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a-"+kind, time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fences[kind] = f
+	}
+
+	env.clock.Advance(2 * time.Second)
+	reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 4, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reaped) != 4 {
+		t.Fatalf("reaped=%v, want 4", reaped)
+	}
+
+	for _, kind := range []string{"jit_ephemeral", "external-ci", "http-burst", "cd"} {
+		state, _ := env.attemptField(t, "p1", "a-"+kind, "state")
+		if state != "reconciling" {
+			t.Fatalf("%s state=%q, want reconciling", kind, state)
+		}
+		fence, _ := env.attemptField(t, "p1", "a-"+kind, "fence")
+		if fence == "" || fence == itoa(fences[kind]) {
+			t.Fatalf("%s fence not rotated: %q", kind, fence)
+		}
+		_, err := env.store.RenewLease(ctx, "p1", "s1", "a-"+kind, fences[kind], time.Second, Pin{})
+		if !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("%s stale renew err=%v, want ErrFenceMismatch", kind, err)
+		}
+	}
+	ctr, _ := PoolCtrKey("p1")
+	if got := env.hashField(t, ctr, "inflight"); got != "0" {
+		t.Fatalf("inflight=%q, want 0", got)
+	}
+
+	t.Run("reconciling cannot be claimed", func(t *testing.T) {
+		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a-cd", time.Second, Pin{})
+		if !errors.Is(err, ErrAttemptNotClaimable) {
+			t.Fatalf("claim: %v", err)
+		}
+	})
+
+	t.Run("idempotent", func(t *testing.T) {
+		reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 4, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(reaped) != 0 {
+			t.Fatalf("reaped=%v, want none ", reaped)
+		}
+	})
+}
+
+func TestBudgetReserveReleaseSettle(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedBudget(t, "b1", 100)
+
+	reserved, remaining, err := env.store.BudgetReserve(ctx, "b1", "r1", 30, time.Minute, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 30 || remaining != 70 {
+		t.Fatalf("reserved=%d remaining=%d, want 30/70", reserved, remaining)
+	}
+
+	t.Run("dup reservation", func(t *testing.T) {
+		_, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 10, time.Minute, Pin{})
+		if !errors.Is(err, ErrDupReservation) {
+			t.Fatalf("err=%v, want ErrDupReservation", err)
+		}
+	})
+
+	t.Run("exceeded", func(t *testing.T) {
+		_, _, err := env.store.BudgetReserve(ctx, "b1", "r2", 80, time.Minute, Pin{})
+		if !errors.Is(err, ErrBudgetExceeded) {
+			t.Fatalf("err=%v, want ErrBudgetExceeded", err)
+		}
+	})
+
+	t.Run("bad est", func(t *testing.T) {
+		for _, est := range []int64{0, -5} {
+			_, _, err := env.store.BudgetReserve(ctx, "b1", "rx", est, time.Minute, Pin{})
+			if !errors.Is(err, ErrBadEstimate) {
+				t.Fatalf("est=%d err=%v, want ErrBadEstimate", est, err)
+			}
+		}
+	})
+
+	t.Run("settle reconciles delta", func(t *testing.T) {
+		applied, spent, err := env.store.BudgetSettle(ctx, "b1", "r1", 25, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !applied || spent != 25 {
+			t.Fatalf("applied=%v spent=%d, want true/25", applied, spent)
+		}
+		bud, _ := BudgetKey("b1")
+		if got := env.hashField(t, bud, "reserved"); got != "0" {
+			t.Fatalf("reserved=%q, want 0", got)
+		}
+	})
+
+	t.Run("settle idempotent", func(t *testing.T) {
+		applied, spent, err := env.store.BudgetSettle(ctx, "b1", "r1", 25, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if applied || spent != 25 {
+			t.Fatalf("applied=%v spent=%d, want false/25", applied, spent)
+		}
+	})
+
+	t.Run("settle no reservation", func(t *testing.T) {
+		_, _, err := env.store.BudgetSettle(ctx, "b1", "ghost", 10, Pin{})
+		if !errors.Is(err, ErrNoReservation) {
+			t.Fatalf("err=%v, want ErrNoReservation", err)
+		}
+	})
+
+	t.Run("release idempotent", func(t *testing.T) {
+		if _, _, err := env.store.BudgetReserve(ctx, "b1", "r3", 40, time.Minute, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		released, err := env.store.BudgetRelease(ctx, "b1", "r3", Pin{})
+		if err != nil || !released {
+			t.Fatalf("released=%v err=%v", released, err)
+		}
+		bud, _ := BudgetKey("b1")
+		if got := env.hashField(t, bud, "reserved"); got != "0" {
+			t.Fatalf("reserved=%q, want 0", got)
+		}
+		released, err = env.store.BudgetRelease(ctx, "b1", "r3", Pin{})
+		if err != nil || released {
+			t.Fatalf("second release=%v err=%v, want false", released, err)
+		}
+	})
+
+	t.Run("settle after release is no reservation", func(t *testing.T) {
+		_, _, err := env.store.BudgetSettle(ctx, "b1", "r3", 10, Pin{})
+		if !errors.Is(err, ErrNoReservation) {
+			t.Fatalf("err=%v, want ErrNoReservation", err)
+		}
+	})
+
+	t.Run("bad actual", func(t *testing.T) {
+		if _, _, err := env.store.BudgetReserve(ctx, "b1", "r4", 10, time.Minute, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := env.store.BudgetSettle(ctx, "b1", "r4", -1, Pin{})
+		if !errors.Is(err, ErrBadActual) {
+			t.Fatalf("err=%v, want ErrBadActual", err)
+		}
+	})
+}
+
+func TestReapExpiredReservations(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedBudget(t, "b1", 100)
+
+	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 30, 10*time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r2", 40, time.Hour, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(11 * time.Second)
+
+	n, err := env.store.ReapExpiredReservations(ctx, "b1", 1, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("reaped=%d, want 1", n)
+	}
+	bud, _ := BudgetKey("b1")
+	if got := env.hashField(t, bud, "reserved"); got != "40" {
+		t.Fatalf("reserved=%q, want 40", got)
+	}
+	n, err = env.store.ReapExpiredReservations(ctx, "b1", 1, Pin{})
+	if err != nil || n != 0 {
+		t.Fatalf("second reap=%d err=%v, want 0", n, err)
+	}
+	_, _, err = env.store.BudgetSettle(ctx, "b1", "r1", 10, Pin{})
+	if !errors.Is(err, ErrNoReservation) {
+		t.Fatalf("settle reaped err=%v, want ErrNoReservation", err)
+	}
+}
+
+func itoa(n int64) string {
+	return strconv.FormatInt(n, 10)
+}
+
+func TestStoreInputContracts(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := t.Context()
+	s := env.store
+	_, _, claim := s.ClaimAttempt(ctx, "p", "s", "a", time.Microsecond, Pin{})
+	_, renew := s.RenewLease(ctx, "p", "s", "a", 1, 0, Pin{})
+	_, leases := s.ReapExpiredLeases(ctx, "p", 0, Pin{})
+	_, reservations := s.ReapExpiredReservations(ctx, "b", 0, Pin{})
+	_, _, reserve := s.BudgetReserve(ctx, "b", "", 1, time.Second, Pin{})
+	_, release := s.BudgetRelease(ctx, "b", "", Pin{})
+	_, _, settle := s.BudgetSettle(ctx, "b", "", 0, Pin{})
+	for _, err := range []error{claim, renew, leases, reservations, reserve, release, settle} {
+		if !errors.Is(err, ErrBadInput) {
+			t.Fatalf("want ErrBadInput, got %v", err)
+		}
+	}
+	for _, pin := range []Pin{{Local: 1, Timeout: time.Microsecond}, {Local: 2, Timeout: time.Second}} {
+		if err := pin.validate(); !errors.Is(err, ErrPinConfig) {
+			t.Fatalf("pin: %v", err)
+		}
+	}
+}
+
+func TestLeaseBatchAndExpiryBoundary(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := t.Context()
+	env.seedSystem(t, "p", "s", "online")
+	var fence int64
+	for _, id := range []string{"a", "b"} {
+		env.seedAttempt(t, "p", id, "offered", "cd")
+		f, _, err := env.store.ClaimAttempt(ctx, "p", "s", id, time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == "a" {
+			fence = f
+		}
+	}
+	env.clock.Advance(time.Second)
+	if _, err := env.store.RenewLease(ctx, "p", "s", "a", fence, time.Second, Pin{}); !errors.Is(err, ErrNoLease) {
+		t.Fatalf("renew at expiry: %v", err)
+	}
+	for _, id := range []string{"a", "b"} {
+		reaped, err := env.store.ReapExpiredLeases(ctx, "p", 1, Pin{})
+		if err != nil || len(reaped) != 1 || reaped[0] != id {
+			t.Fatalf("reaped %v: %v", reaped, err)
+		}
+	}
+}
