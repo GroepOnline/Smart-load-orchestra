@@ -14,7 +14,7 @@ The four `cmd/` entrypoints: `chef-server` validates the `--planes` flag and exi
 
 - A developer or agent in the repo root runs `make build` (compile check) or `CGO_ENABLED=0 go build -o "$BIN_DIR" ./cmd/...` (real binaries).
 - CI `.github/workflows/verify.yml` runs `make build` on `ubuntu-24.04` (amd64) and `ubuntu-24.04-arm` (arm64) before `VERIFY_PROFILE=m0 make verify`.
-- A user invokes `./chef-server --planes=control,node` (or `-planes`, or `--planes a,b`) to select planes; the other three binaries currently do nothing and exit.
+- A user invokes `./chef-server --planes=control,node` (or `-planes`, or `--planes a,b`) to select planes; `chef-runner` currently does nothing and exits 0, while `chef-bridge` and `chef-cli` need a subcommand and print their usage block when run bare.
 
 ## Driving it with shell
 
@@ -39,5 +39,5 @@ For the `chef-server` smoke examples that expect exit 0, leave `CHEF_LISTEN_ADDR
 - zsh does not word-split unquoted variables: `"$BIN_DIR/chef-server" $ARGS` passes `$ARGS` as ONE argv element. Pass flags literally or use an array (`"${(@s:,:)ARGS}")` is fragile — just write the flags out).
 - Plane values are exact lowercase and untrimmed: `--planes="control, node"` fails with `unknown plane " node"`; `--planes=CONTROL` fails; `--planes=` and `--planes control,,node` fail with `unknown plane ""`.
 - Repeating the flag is silently last-wins: `--planes control --planes node` validates only `node` and exits 0 if no listen address is configured. Do not treat it as an error.
-- The three stubs exiting 0 silently is the contract, not a broken build — there is no `--version` or `--help` output to check.
+- `chef-runner` exiting 0 silently is the contract, not a broken build — it has no `--version` or `--help` output to check. Likewise, `chef-bridge` and `chef-cli` exiting 1 with usage on stderr when called without a subcommand is the contract, not a crash.
 - `go run ./cmd/chef-server --planes=bogus` works for quick checks but rebuilds each time; prefer the isolated `$BIN_DIR` binaries for proof runs.
