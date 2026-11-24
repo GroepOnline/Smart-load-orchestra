@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,6 +85,30 @@ func TestCheckPSI(t *testing.T) {
 	}
 	if !report.Available || report.CPU.Some.Avg10 != 1.0 || report.Memory.Full == nil {
 		t.Fatalf("report = %+v", report)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+// Encode failures must reach the injected stderr, not the process's.
+func TestReportEncodeFailureUsesInjectedStderr(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"psi", []string{"--check-psi", "--psi-root", psiFixtureDir(t)}, "encode psi report: stdout closed"},
+		{"timers", validTimerArgs(), "encode timers report: stdout closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var errOut bytes.Buffer
+			code := run(tc.args, strings.NewReader(""), failingWriter{}, &errOut)
+			if code != 1 || !strings.Contains(errOut.String(), tc.want) {
+				t.Fatalf("code=%d stderr=%q, want 1 and %q", code, errOut.String(), tc.want)
+			}
+		})
 	}
 }
 

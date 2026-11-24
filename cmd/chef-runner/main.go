@@ -72,7 +72,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		report(stdout, "chef-runner %s\n", version)
 		return 0
 	case *checkPSI:
-		return checkPSIAction(*psiRoot, stdout)
+		return checkPSIAction(*psiRoot, stdout, stderr)
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes,
@@ -80,7 +80,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func checkPSIAction(root string, stdout io.Writer) int {
+func checkPSIAction(root string, stdout, stderr io.Writer) int {
 	snap, err := runtime.NewPSIReader(root).Read()
 	result := struct {
 		Available bool              `json:"available"`
@@ -99,7 +99,7 @@ func checkPSIAction(root string, stdout io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if encErr := enc.Encode(result); encErr != nil {
-		report(os.Stderr, "chef-runner: encode psi report: %v\n", encErr)
+		report(stderr, "chef-runner: encode psi report: %v\n", encErr)
 		return 1
 	}
 	if err != nil {
@@ -135,7 +135,7 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if encErr := enc.Encode(result); encErr != nil {
-		report(os.Stderr, "chef-runner: encode timers report: %v\n", encErr)
+		report(stderr, "chef-runner: encode timers report: %v\n", encErr)
 		return 1
 	}
 	if verr != nil {
