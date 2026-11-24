@@ -137,7 +137,7 @@ func (p leaseTimers) validate() error {
 	if p.Accept < p.Failover || p.Accept-p.Failover < p.Heartbeat {
 		return fmt.Errorf("accept_ttl_ms must cover failover_budget_ms + heartbeat_interval_ms")
 	}
-	if p.Running < p.Failover || (p.Running-p.Failover)/3 < p.Heartbeat {
+	if p.Running < p.Failover || p.Running-p.Failover < 3*p.Heartbeat {
 		return fmt.Errorf("running_lease_ttl_ms must cover failover_budget_ms + 3 * heartbeat_interval_ms")
 	}
 	return nil
