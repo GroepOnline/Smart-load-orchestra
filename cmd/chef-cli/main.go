@@ -1,4 +1,202 @@
-// Command chef-cli reserves the chef-cli entrypoint for the next milestone.
+// Command chef-cli is the headless, API-first control client for the
+// Smart Workload Orchestrator (SPEC v2.4 A6.2). Every outbound request goes
+// through internal/httpclient so the mandatory User-Agent header is always
+// present, and mutations use the contract ETag preconditions.
 package main
 
-func main() {}
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"regexp"
+	"runtime/debug"
+	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+)
+
+// version is the binary version reported to the control plane. Release
+// builds override it with -ldflags "-X main.version=<semver>".
+var version = "dev"
+
+const (
+	envControlEndpoint = "CHEF_CONTROL_ENDPOINT"
+	envAuthToken       = "CHEF_AUTH_TOKEN"
+	whoamiPath         = "/v1/control/whoami"
+	componentName      = "chef-cli"
+	maxResponseBytes   = 8 << 20
+)
+
+// versionToken mirrors the User-Agent token rule enforced by
+// internal/httpclient.New; cliVersion only returns values that satisfy it.
+var versionToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error
+
+var commands = map[string]commandFunc{
+	"version":  versionCmd,
+	"whoami":   whoamiCmd,
+	"apply":    applyCmd,
+	"validate": validateCmd,
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "chef-cli:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		usage(stderr)
+		return fmt.Errorf("missing command")
+	}
+	name := args[0]
+	if name == "help" || name == "-h" || name == "--help" {
+		usage(stdout)
+		return nil
+	}
+	cmd, ok := commands[name]
+	if !ok {
+		usage(stderr)
+		return fmt.Errorf("unknown command %q", name)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return cmd(ctx, args[1:], stdin, stdout, stderr)
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `chef-cli — headless control client for the Smart Workload Orchestrator
+
+Usage:
+  chef-cli <command> [arguments]
+
+Commands:
+  version    Print binary version and build information
+  whoami     Call GET `+whoamiPath+` on the control plane
+  apply      PUT a JSON document with ETag preconditions
+  validate   Validate a JSON document against a JSON schema
+  help       Show this help
+
+Environment:
+  CHEF_CONTROL_ENDPOINT  Default control plane base URL (--endpoint flag wins)
+  CHEF_AUTH_TOKEN        Optional bearer token; never printed
+`)
+}
+
+// cliVersion returns a User-Agent-safe version string: an ldflags-injected
+// version when valid, else the module version from build info, else "dev".
+func cliVersion() string {
+	if version != "dev" && versionToken.MatchString(version) {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && versionToken.MatchString(info.Main.Version) {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
+// resolveEndpoint returns the trimmed control-plane base URL. The endpoint
+// comes from the --endpoint flag or CHEF_CONTROL_ENDPOINT (Class B config);
+// it must be an absolute http(s) URL without embedded credentials.
+func resolveEndpoint(flagValue string) (string, error) {
+	endpoint := flagValue
+	if endpoint == "" {
+		endpoint = os.Getenv(envControlEndpoint)
+	}
+	if endpoint == "" {
+		return "", fmt.Errorf("no control endpoint: pass --endpoint or set %s", envControlEndpoint)
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("invalid control endpoint: want an absolute http(s) URL without credentials")
+	}
+	return strings.TrimRight(endpoint, "/"), nil
+}
+
+// apiDo performs one control-plane request through the User-Agent-enforcing
+// transport. The CHEF_AUTH_TOKEN bearer credential is attached when set and
+// is never included in errors or output.
+func apiDo(ctx context.Context, method, rawurl string, body []byte, hdr http.Header) (*http.Response, error) {
+	client, err := httpclient.New("cli", cliVersion())
+	if err != nil {
+		return nil, fmt.Errorf("init http client: %w", err)
+	}
+	var rdr io.Reader
+	if len(body) > 0 {
+		rdr = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawurl, rdr)
+	if err != nil {
+		return nil, fmt.Errorf("build %s %s request: %w", method, rawurl, err)
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token := strings.TrimSpace(os.Getenv(envAuthToken)); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for name, values := range hdr {
+		for _, value := range values {
+			req.Header.Set(name, value)
+		}
+	}
+	return client.Do(req)
+}
+
+// readBody drains a response body, always closing it, with a size cap so a
+// misbehaving endpoint cannot exhaust memory.
+func readBody(res *http.Response) ([]byte, error) {
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read response body: %w", err)
+	}
+	if len(body) > maxResponseBytes {
+		return nil, fmt.Errorf("response body exceeds %d bytes", maxResponseBytes)
+	}
+	return body, nil
+}
+
+// responseError builds the diagnostic returned for a non-2xx control-plane
+// response: status line plus a bounded snippet of the problem body.
+func responseError(method, path string, res *http.Response, body []byte) error {
+	msg := fmt.Sprintf("%s %s failed: %s", method, path, res.Status)
+	if snippet := strings.TrimSpace(string(body)); snippet != "" {
+		if len(snippet) > 512 {
+			snippet = snippet[:512] + "..."
+		}
+		msg += ": " + snippet
+	}
+	return fmt.Errorf("%s", msg)
+}
+
+// readInput loads a JSON document from a file path, or stdin when path is "-".
+func readInput(path string, stdin io.Reader) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(stdin)
+	}
+	return os.ReadFile(path)
+}
+
+// writeBody copies a response body to stdout, ensuring a trailing newline.
+func writeBody(w io.Writer, body []byte) error {
+	if len(body) == 0 {
+		return nil
+	}
+	if _, err := w.Write(body); err != nil {
+		return err
+	}
+	if !bytes.HasSuffix(body, []byte("\n")) {
+		_, err := fmt.Fprintln(w)
+		return err
+	}
+	return nil
+}
