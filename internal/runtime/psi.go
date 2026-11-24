@@ -181,17 +181,8 @@ func parsePSIFields(fields []string, w *PSIWindow) error {
 		seen[key] = true
 		switch key {
 		case "avg10", "avg60", "avg300":
-			v, err := strconv.ParseFloat(value, 64)
-			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
-				return fmt.Errorf("invalid %s value %q", key, value)
-			}
-			switch key {
-			case "avg10":
-				w.Avg10 = v
-			case "avg60":
-				w.Avg60 = v
-			case "avg300":
-				w.Avg300 = v
+			if err := parsePSIAverage(key, value, w); err != nil {
+				return err
 			}
 		case "total":
 			v, err := strconv.ParseUint(value, 10, 64)
@@ -207,6 +198,22 @@ func parsePSIFields(fields []string, w *PSIWindow) error {
 		if !seen[key] {
 			return fmt.Errorf("missing field %q", key)
 		}
+	}
+	return nil
+}
+
+func parsePSIAverage(key, value string, w *PSIWindow) error {
+	v, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+		return fmt.Errorf("invalid %s value %q", key, value)
+	}
+	switch key {
+	case "avg10":
+		w.Avg10 = v
+	case "avg60":
+		w.Avg60 = v
+	case "avg300":
+		w.Avg300 = v
 	}
 	return nil
 }

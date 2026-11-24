@@ -233,6 +233,10 @@ func (c *NodeClient) do(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return fmt.Errorf("runtime: %s %s: %w", method, path, err)
 	}
+	return decodeNodeResponse(res, method, path, out, wantStatus)
+}
+
+func decodeNodeResponse(res *http.Response, method, path string, out any, wantStatus int) error {
 	respBody, readErr := io.ReadAll(io.LimitReader(res.Body, maxNodeResponseBytes+1))
 	closeErr := res.Body.Close()
 	if readErr != nil {
