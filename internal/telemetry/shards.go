@@ -48,8 +48,8 @@ func (c Config) validate() error {
 		return fmt.Errorf("telemetry: read batch %d out of range", c.ReadBatch)
 	case c.RingCapacity < 1:
 		return fmt.Errorf("telemetry: ring capacity %d out of range", c.RingCapacity)
-	case c.RetryDelay < 0:
-		return fmt.Errorf("telemetry: negative retry delay %s", c.RetryDelay)
+	case c.RetryDelay != 0 && c.RetryDelay < time.Millisecond:
+		return fmt.Errorf("telemetry: retry delay must be zero or at least one millisecond, got %s", c.RetryDelay)
 	}
 	return nil
 }
@@ -95,8 +95,8 @@ type Router struct {
 
 func NewRouter(cfg Config) (*Router, error) {
 	cfg = cfg.normalized()
-	if cfg.ShardCount < 1 || cfg.ShardCount > 16 {
-		return nil, fmt.Errorf("telemetry: shard count %d out of range [1,16]", cfg.ShardCount)
+	if err := cfg.validate(); err != nil {
+		return nil, err
 	}
 	return &Router{count: cfg.ShardCount}, nil
 }
@@ -151,7 +151,14 @@ func (c Cursor) Encode() string {
 }
 
 func ParseCursor(raw string, shards int) (Cursor, error) {
-	payload, err := base64.RawURLEncoding.DecodeString(raw)
+	if shards < 1 || shards > 16 {
+		return Cursor{}, fmt.Errorf("telemetry: shard count %d out of range [1,16]", shards)
+	}
+	maxLen := base64.RawURLEncoding.EncodedLen(2 + shards*2*binary.MaxVarintLen64)
+	if len(raw) == 0 || len(raw) > maxLen || strings.ContainsAny(raw, "\r\n") {
+		return Cursor{}, fmt.Errorf("telemetry: invalid cursor encoding")
+	}
+	payload, err := base64.RawURLEncoding.Strict().DecodeString(raw)
 	if err != nil {
 		return Cursor{}, fmt.Errorf("telemetry: corrupt cursor: %w", err)
 	}

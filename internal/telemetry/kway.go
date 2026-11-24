@@ -84,6 +84,7 @@ func (s *MemoryShardStore) Append(ctx context.Context, ev StreamEvent) (StreamID
 	ev.ID.Seq = seq
 	s.started[ev.Shard] = true
 	s.last[ev.Shard] = ev.ID
+	ev.Data = slices.Clone(ev.Data)
 	ring := append(s.rings[ev.Shard], ev)
 	if len(ring) > s.capacity {
 		ring = slices.Delete(ring, 0, len(ring)-s.capacity)
@@ -117,7 +118,11 @@ func (s *MemoryShardStore) ReadAfter(ctx context.Context, shard int, after Strea
 	if limit < 1 {
 		return nil, nil
 	}
-	return slices.Clone(ring[start : start+limit]), nil
+	events := slices.Clone(ring[start : start+limit])
+	for i := range events {
+		events[i].Data = slices.Clone(events[i].Data)
+	}
+	return events, nil
 }
 
 // Tails snapshots the newest watermark of every shard, the resume point for a
@@ -147,6 +152,7 @@ type ReplayPage struct {
 // (timestamp_ms, shard_id, sequence_id), bit-identical on amd64 and arm64.
 type Merger struct {
 	reader ShardReader
+	shards int
 	page   int
 	batch  int
 }
@@ -159,21 +165,25 @@ func NewMerger(reader ShardReader, cfg Config) (*Merger, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	return &Merger{reader: reader, page: cfg.PageSize, batch: cfg.ReadBatch}, nil
+	return &Merger{reader: reader, shards: cfg.ShardCount, page: cfg.PageSize, batch: cfg.ReadBatch}, nil
 }
 
 func (m *Merger) Merge(ctx context.Context, after Cursor, limit int) (ReplayPage, error) {
 	if limit <= 0 || limit > m.page {
 		limit = m.page
 	}
-	shards := after.ShardCount()
-	if shards < 1 {
-		return ReplayPage{}, fmt.Errorf("telemetry: cursor with no shards")
+	shards := m.shards
+	if after.ShardCount() != shards {
+		return ReplayPage{}, fmt.Errorf("telemetry: cursor shard count %d, want %d", after.ShardCount(), shards)
 	}
 	feeds := make([]*shardFeed, shards)
 	h := &mergeHeap{}
 	for i := range feeds {
-		feeds[i] = &shardFeed{shard: i, after: after.At(i)}
+		mark := after.At(i)
+		if mark.MS < 0 || mark.Seq < 0 {
+			return ReplayPage{}, fmt.Errorf("telemetry: invalid cursor watermark on shard %d", i)
+		}
+		feeds[i] = &shardFeed{shard: i, after: mark}
 		if err := feeds[i].fill(ctx, m.reader, m.batch); err != nil {
 			return ReplayPage{}, err
 		}
@@ -191,6 +201,7 @@ func (m *Merger) Merge(ctx context.Context, after Cursor, limit int) (ReplayPage
 		ev := feed.pending[0]
 		feed.pending = feed.pending[1:]
 		feed.after = ev.ID
+		ev.Shard = feed.shard
 		events = append(events, ev)
 		marks := make([]StreamID, shards)
 		for i, other := range feeds {
@@ -230,6 +241,16 @@ func (f *shardFeed) fill(ctx context.Context, reader ShardReader, batch int) err
 		f.drained = true
 		return nil
 	}
+	if len(events) > batch {
+		return fmt.Errorf("telemetry: reader exceeded batch limit on shard %d", f.shard)
+	}
+	prev := f.after
+	for _, ev := range events {
+		if ev.ID.MS < 0 || ev.ID.Seq < 0 || ev.ID.Compare(prev) <= 0 {
+			return fmt.Errorf("telemetry: invalid or non-increasing reader ID on shard %d", f.shard)
+		}
+		prev = ev.ID
+	}
 	f.pending = events
 	return nil
 }
@@ -245,8 +266,8 @@ func (h mergeHeap) Less(i, j int) bool {
 	if a.ID.MS != b.ID.MS {
 		return a.ID.MS < b.ID.MS
 	}
-	if a.Shard != b.Shard {
-		return a.Shard < b.Shard
+	if h[i].shard != h[j].shard {
+		return h[i].shard < h[j].shard
 	}
 	return a.ID.Seq < b.ID.Seq
 }

@@ -197,3 +197,18 @@ func TestConfigValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorConfiguredBounds(t *testing.T) {
+	raw := NewCursor(16).Encode()
+	if _, err := ParseCursor(raw, 16); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []int{0, 15, 17} {
+		if _, err := ParseCursor(raw, count); err == nil {
+			t.Errorf("accepted cursor for %d shards", count)
+		}
+	}
+	if _, err := NewRouter(Config{PageSize: -1}); err == nil {
+		t.Fatal("accepted invalid configuration")
+	}
+}

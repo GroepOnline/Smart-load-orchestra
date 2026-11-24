@@ -150,3 +150,20 @@ func TestWritePageEmitsResumeCursors(t *testing.T) {
 		t.Error("WritePage should propagate writer errors")
 	}
 }
+
+func TestSSEReplayContracts(t *testing.T) {
+	f := newFormatter(t, Config{})
+	var out bytes.Buffer
+	if err := f.WriteRetry(&out); err != nil || out.Len() != 0 {
+		t.Fatalf("unconfigured retry wrote %q: %v", out.String(), err)
+	}
+	if _, err := NewSSEFormatter(Config{RetryDelay: time.Microsecond}); err == nil {
+		t.Error("accepted sub-millisecond retry")
+	}
+	if err := f.WriteFrame(&out, Frame{ID: "invalid\x00id"}); err == nil {
+		t.Error("accepted unusable event ID")
+	}
+	if err := f.WritePage(&out, ReplayPage{Events: []StreamEvent{{}}}); err == nil || out.Len() != 0 {
+		t.Fatalf("invalid page wrote %q: %v", out.String(), err)
+	}
+}

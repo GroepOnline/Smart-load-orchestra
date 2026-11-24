@@ -28,6 +28,9 @@ func NewSSEFormatter(cfg Config) (*SSEFormatter, error) {
 }
 
 func (f *SSEFormatter) WriteRetry(w io.Writer) error {
+	if f.retry == 0 {
+		return nil
+	}
 	_, err := fmt.Fprintf(w, "retry: %d\n\n", f.retry)
 	return err
 }
@@ -50,8 +53,8 @@ func (f *SSEFormatter) WriteFrame(w io.Writer, frame Frame) error {
 }
 
 func (f *SSEFormatter) AppendFrame(dst []byte, frame Frame) ([]byte, error) {
-	if strings.ContainsAny(frame.ID, "\r\n") {
-		return nil, fmt.Errorf("telemetry: SSE id field contains a newline")
+	if strings.ContainsAny(frame.ID, "\r\n\x00") {
+		return nil, fmt.Errorf("telemetry: SSE id field contains a newline or NUL")
 	}
 	if strings.ContainsAny(frame.Event, "\r\n") {
 		return nil, fmt.Errorf("telemetry: SSE event field contains a newline")
@@ -77,6 +80,9 @@ func (f *SSEFormatter) AppendFrame(dst []byte, frame Frame) ([]byte, error) {
 // WritePage emits every merged event; each frame's id is the encoded resume
 // cursor so a reconnecting client resumes exactly after the last seen event.
 func (f *SSEFormatter) WritePage(w io.Writer, page ReplayPage) error {
+	if len(page.Resume) != len(page.Events) {
+		return fmt.Errorf("telemetry: expected one resume cursor per event")
+	}
 	for i, ev := range page.Events {
 		frame := Frame{ID: page.Resume[i].Encode(), Event: ev.Type, Data: ev.Data}
 		if err := f.WriteFrame(w, frame); err != nil {

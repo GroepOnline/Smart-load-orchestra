@@ -381,3 +381,55 @@ func TestStoreConcurrentAccess(t *testing.T) {
 		t.Fatalf("merged %d events, want 640", len(page.Events))
 	}
 }
+
+type telemetryReaderFunc func(context.Context, int, StreamID, int) ([]StreamEvent, error)
+
+func (f telemetryReaderFunc) ReadAfter(ctx context.Context, shard int, after StreamID, limit int) ([]StreamEvent, error) {
+	return f(ctx, shard, after, limit)
+}
+
+func TestMergeUsesFeedShard(t *testing.T) {
+	reader := telemetryReaderFunc(func(_ context.Context, shard int, after StreamID, _ int) ([]StreamEvent, error) {
+		if after != (StreamID{}) {
+			return nil, nil
+		}
+		return []StreamEvent{{ID: StreamID{MS: 1, Seq: int64(2 - shard)}}}, nil
+	})
+	m := newMerger(t, reader, Config{ShardCount: 2})
+	for _, count := range []int{1, 3} {
+		if _, err := m.Merge(context.Background(), NewCursor(count), 0); err == nil {
+			t.Errorf("accepted %d-shard cursor", count)
+		}
+	}
+	page, err := m.Merge(context.Background(), NewCursor(2), 0)
+	if err != nil || len(page.Events) != 2 || page.Events[0].Shard != 0 || page.Events[1].Shard != 1 {
+		t.Fatalf("unexpected merge: %+v, %v", page, err)
+	}
+}
+
+func TestMergeRejectsRegressingBatch(t *testing.T) {
+	reader := telemetryReaderFunc(func(context.Context, int, StreamID, int) ([]StreamEvent, error) {
+		return []StreamEvent{{ID: StreamID{MS: 2}}, {ID: StreamID{MS: 1}}}, nil
+	})
+	m := newMerger(t, reader, Config{ShardCount: 1})
+	if _, err := m.Merge(context.Background(), NewCursor(1), 1); err == nil {
+		t.Fatal("accepted out-of-order reader batch")
+	}
+}
+
+func TestStoreOwnsPayload(t *testing.T) {
+	ctx := context.Background()
+	store := newStore(t, Config{ShardCount: 1})
+	payload := []byte("original")
+	if _, err := store.Append(ctx, StreamEvent{Data: payload}); err != nil {
+		t.Fatal(err)
+	}
+	payload[0] = 'X'
+	for range 2 {
+		events, err := store.ReadAfter(ctx, 0, StreamID{}, 1)
+		if err != nil || len(events) != 1 || string(events[0].Data) != "original" {
+			t.Fatalf("payload changed: %+v, %v", events, err)
+		}
+		events[0].Data[0] = 'Y'
+	}
+}
