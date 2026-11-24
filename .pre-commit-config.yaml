@@ -12,6 +12,7 @@ repos:
     hooks:
       - id: check-added-large-files
         args: ["--maxkb=512"]
+        exclude: ^internal/httpapi/[^/]+/server\.gen\.go$
       - id: check-merge-conflict
       - id: check-yaml
       - id: end-of-file-fixer

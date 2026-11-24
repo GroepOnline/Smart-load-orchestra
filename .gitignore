@@ -1,2 +1,16 @@
 /.bin/
 /coverage.out
+
+# Local environment files (never commit real secrets; .env.example is the template)
+.env
+.env.*
+!.env.example
+
+# Local runtime state, concurrent worktrees and agent tooling scratch space
+/runtime/
+/worktrees/
+/.kater/
+
+# Build/test artifacts and OS noise
+*.out
+.DS_Store
