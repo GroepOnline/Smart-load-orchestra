@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+go vet ./...
+CGO_ENABLED=1 go test -race -count=1 ./tests/...

@@ -45,8 +45,20 @@ Geef als review-agent altijd één strak verdict:
 - **[Baseline v2.3]** `If-None-Match: *` geldt voor create-only `PUT` (`412` als al bestaat); `If-Match: "rev-<n>"` voor updates/deletes (`428`/`412`).
 - **[Baseline v2.3]** Gebruik `claimed` uit v2.2 (geen extra `assigned`-staat); `renew_lease.lua` zet `claimed → running`.
 
+- **[Les uit PR #4]** Controleer altijd of `api/vacuum-ruleset.yaml` niet op `extends: []` staat (anders geeft Vacuum 100/100 zonder standaard OAS-regels).
+- **[Les uit PR #4]** Elke `const` in Klasse-A pakketten (`internal/{runtime,github,storage,webhook}`) moet verplicht `source:` + `checked:` hebben — ook zonder `"class a"` in het commentaar.
+- **[Les uit PR #4]** Zet op elke `http.Client` een expliciete `Timeout` en gebruik `DefaultTransport.Clone()`.
+
+### Continual-Learn Wave 2 Findings
+
+- **Vacuum ruleset-naam:** `vacuum` gebruikt `spectral:oas` (niet `vacuum:oas`) voor ingebouwde OpenAPI-regels; controleer altijd lokaal of `extends: [[spectral:oas, recommended]]` groen blijft met de `GNUmakefile`-flags (`vacuum lint -d -e`) voordat de ruleset wordt aangescherpt.
+- **Ongequote YAML-regexen:** Ongequote YAML-scalars (`pattern: ^"rev-[0-9]+"$`) interpreteren backslashes letterlijk; gebruik nooit letterlijke `\"` escapes in ongequote regex-patterns.
+- **CODEOWNERS-dekking:** Neem `/.githooks/`, `/go.mod` en `/go.sum` altijd op in `.github/CODEOWNERS` zodat lokale Git-hooks en dependency-pins niet ongezien gewijzigd worden.
+- **Veilige bestandsnaam-handling in Git hooks:** Quote staged bestandsnamen altijd veilig (bijv. via `git diff --cached -z` met `while IFS= read -r -d ''` en `"${staged_go[@]}"` of `xargs -0`) zodat spaties en speciale tekens veilig werken.
+
 ## 5. Review Log (Chronologisch)
 
 | Datum (UTC) | PR | Linear Issue | Reviewer / Model | Verdict | Kernles / Open Actie |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 2026-11-24 | — | `P-1GR-36` | Init | `BASELINE` | Protocol ingericht vóór Wave-0 (`M0`: `1GR-1078`, `1GR-1080`, `1GR-1079`, `1GR-1077`). |
+| 2026-11-24 | #4 / #5 | `1GR-1078..1080` | Deep Review | `REQUEST_CHANGES` -> PR #5 | Class-A AST-gat, `httpclient` timeout/clone, lease-wiskunde, `CODEOWNERS`, CI `concurrency` & `.githooks/` toegevoegd via PR #5. |

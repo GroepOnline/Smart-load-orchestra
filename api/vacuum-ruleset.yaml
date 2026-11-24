@@ -1,4 +1,6 @@
-extends: []
+extends:
+  - - spectral:oas
+    - recommended
 rules:
   openapi-version:
     description: Specify OpenAPI 3.1.2.

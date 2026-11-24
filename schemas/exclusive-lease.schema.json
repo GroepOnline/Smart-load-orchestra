@@ -45,7 +45,8 @@
     "expires_at": {
       "type": "string",
       "minLength": 1,
-      "format": "date-time"
+      "format": "date-time",
+      "pattern": "Z$"
     }
   },
   "required": [

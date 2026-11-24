@@ -1,0 +1,48 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "${SKIP_HOOKS:-0}" = "1" ]; then
+  exit 0
+fi
+
+branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+if [ "$branch" = "main" ]; then
+  echo "BLOCKED: direct commits to main are forbidden; open a feature/fix branch." >&2
+  exit 1
+fi
+
+if git cat-file -e :AGENTS.md 2>/dev/null; then
+  size="$(git show :AGENTS.md | wc -c | tr -d '[:space:]')"
+  if [ "$size" -gt 12288 ]; then
+    echo "BLOCKED: AGENTS.md exceeds 12 KiB ($size bytes)." >&2
+    exit 1
+  fi
+fi
+
+unformatted="$(
+  git diff --cached --name-only --diff-filter=ACM -- '*.go' | while IFS= read -r file; do
+    case "$file" in
+      ""|*_gen.go|*.gen.go) continue ;;
+    esac
+    if ! fmt_out="$(git show ":$file" | gofmt -l)"; then
+      printf '%s (gofmt error)\n' "$file"
+    elif [ -n "$fmt_out" ]; then
+      printf '%s\n' "$file"
+    fi
+  done
+)"
+if [ -n "$unformatted" ]; then
+  echo "BLOCKED: run gofmt on staged Go files:" >&2
+  printf '%s\n' "$unformatted" >&2
+  exit 1
+fi
+
+staged_diff="$(git diff --cached -U0 -- '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go' | grep '^+' | grep -v '^+++' || true)"
+if printf '%s\n' "$staged_diff" | grep -Eq 'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk'; then
+  echo "BLOCKED: banned import detected in staged Go diff." >&2
+  exit 1
+fi
+if printf '%s\n' "$staged_diff" | grep -Eq '//nolint($|[[:space:]]*$)'; then
+  echo "BLOCKED: bare //nolint without specific linter and explanation." >&2
+  exit 1
+fi

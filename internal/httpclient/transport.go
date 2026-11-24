@@ -26,10 +26,16 @@ func New(component, version string) (*http.Client, error) {
 	if !token.MatchString(component) || !token.MatchString(version) {
 		return nil, fmt.Errorf("invalid User-Agent component or version")
 	}
-	return &http.Client{Transport: agentTransport{
-		base:  http.DefaultTransport,
-		agent: "chefgroep-exec-" + component + "/" + version,
-	}}, nil
+	base := http.DefaultTransport
+	if std, ok := base.(*http.Transport); ok {
+		base = std.Clone()
+	}
+	return &http.Client{
+		Transport: agentTransport{
+			base:  base,
+			agent: "chefgroep-exec-" + component + "/" + version,
+		},
+	}, nil
 }
 
 func Dial(ctx context.Context, endpoint, component, version string) (*websocket.Conn, *http.Response, error) {

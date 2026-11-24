@@ -240,7 +240,7 @@ paths:
               description: Strong resource revision.
               schema:
                 type: string
-                pattern: ^\"rev-[0-9]+\"$
+                pattern: ^"rev-[0-9]+"$
           content:
             application/json:
               schema:
@@ -4218,6 +4218,7 @@ components:
                     type: string
                     minLength: 1
                     format: date-time
+                    pattern: Z$
                 required:
                   - current_limit
                   - proposed_limit
@@ -5247,6 +5248,7 @@ components:
           type: string
           minLength: 1
           format: date-time
+          pattern: Z$
       required:
         - id
         - schema_version
@@ -5402,6 +5404,7 @@ components:
           type: string
           minLength: 1
           format: date-time
+          pattern: Z$
       required:
         - id
         - schema_version

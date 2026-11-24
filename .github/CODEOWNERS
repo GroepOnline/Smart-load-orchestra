@@ -2,7 +2,7 @@
 # Vereist GitHub Branch Protection op `main` met "Require review from Code Owners" + verplichte check `verify`.
 
 /AGENTS.md                      @MisterWanted @ChefGroep
-/SPEC.md                        @MisterWanted
+/SPEC.md                        @MisterWanted @ChefGroep
 /REVIEW.md                      @MisterWanted @ChefGroep
 /.golangci.yml                  @MisterWanted @ChefGroep
 /revive.toml                    @MisterWanted @ChefGroep
@@ -12,4 +12,10 @@
 /internal/ilb/*sim*             @MisterWanted @ChefGroep
 /tools/check-coverage*          @MisterWanted @ChefGroep
 /api/vacuum-ruleset.yaml        @MisterWanted @ChefGroep
-/configs/bootstrap/             @MisterWanted
+/configs/bootstrap/             @MisterWanted @ChefGroep
+/.githooks/                     @MisterWanted @ChefGroep
+/.coderabbit.yaml               @MisterWanted @ChefGroep
+/go.mod                         @MisterWanted @ChefGroep
+/go.sum                         @MisterWanted @ChefGroep
+/internal/httpclient/           @MisterWanted @ChefGroep
+/tests/integration/             @MisterWanted @ChefGroep
