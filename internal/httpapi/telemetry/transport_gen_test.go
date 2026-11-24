@@ -450,7 +450,12 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 			req.Header.Set("X-Fence-Token", "1")
 			req.Header.Set("Content-Type", "application/json")
 			if tc.duplicate != "" {
-				req.Header.Add(tc.duplicate, req.Header.Get(tc.duplicate))
+				value := req.Header.Get(tc.duplicate)
+				if value == "" {
+					value = "m0-fixture"
+				}
+				req.Header.Set(tc.duplicate, value)
+				req.Header.Add(tc.duplicate, value)
 			}
 			if tc.missing != "" {
 				req.Header.Del(tc.missing)

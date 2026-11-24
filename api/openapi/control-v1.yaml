@@ -184,7 +184,11 @@ paths:
     put:
       operationId: PutSchema
       summary: Put Schema
-      description: Put Schema.
+      description: >-
+        Register a new schema with If-None-Match set to '*' (201), or replace
+        a schema using its current revision in If-Match (200). Supply exactly
+        one precondition header. Neither header returns 428; both headers
+        return 400. A supplied precondition that is not met returns 412.
       tags:
         - control
       parameters:
@@ -196,11 +200,18 @@ paths:
             type: string
         - name: If-Match
           in: header
-          description: Strong revision ETag.
-          required: true
+          description: Strong revision ETag for replacement.
+          required: false
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: If-None-Match
+          in: header
+          description: Use '*' to register a schema only if the kind does not exist.
+          required: false
+          schema:
+            type: string
+            const: '*'
       requestBody:
         required: true
         content:
@@ -217,6 +228,19 @@ paths:
               schema:
                 type: string
                 pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '201':
+          description: Schema registered.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^\"rev-[0-9]+\"$
           content:
             application/json:
               schema:
@@ -4092,6 +4116,10 @@ components:
     SyncProposal:
       type: object
       properties:
+        id:
+          type: string
+          minLength: 1
+          description: Identifier for looking up or deciding this proposal.
         current_limit:
           type: integer
         proposed_limit:
@@ -4103,6 +4131,7 @@ components:
           type: string
           format: date-time
       required:
+        - id
         - current_limit
         - proposed_limit
         - source

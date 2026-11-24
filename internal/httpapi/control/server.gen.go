@@ -611,6 +611,21 @@ func (e WebhookDestinationSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for PutSchemaParamsIfNoneMatch.
+const (
+	Asterisk PutSchemaParamsIfNoneMatch = "*"
+)
+
+// Valid indicates whether the value is a known member of the PutSchemaParamsIfNoneMatch enum.
+func (e PutSchemaParamsIfNoneMatch) Valid() bool {
+	switch e {
+	case Asterisk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Accepted defines model for Accepted.
 type Accepted struct {
 	Id    string `json:"id"`
@@ -967,7 +982,10 @@ type SourceSchemaVersion string
 
 // SyncProposal defines model for SyncProposal.
 type SyncProposal struct {
-	CurrentLimit  int       `json:"current_limit"`
+	CurrentLimit int `json:"current_limit"`
+
+	// Id Identifier for looking up or deciding this proposal.
+	Id            string    `json:"id"`
 	ObservedAt    time.Time `json:"observed_at"`
 	ProposedLimit int       `json:"proposed_limit"`
 	Source        string    `json:"source"`
@@ -1413,9 +1431,15 @@ type PutSchemaJSONBody map[string]interface{}
 
 // PutSchemaParams defines parameters for PutSchema.
 type PutSchemaParams struct {
-	// IfMatch Strong revision ETag.
-	IfMatch string `json:"If-Match"`
+	// IfMatch Strong revision ETag for replacement.
+	IfMatch *string `json:"If-Match,omitempty"`
+
+	// IfNoneMatch Use '*' to register a schema only if the kind does not exist.
+	IfNoneMatch *PutSchemaParamsIfNoneMatch `json:"If-None-Match,omitempty"`
 }
+
+// PutSchemaParamsIfNoneMatch defines parameters for PutSchema.
+type PutSchemaParamsIfNoneMatch string
 
 // ListSecretRefParams defines parameters for ListSecretRef.
 type ListSecretRefParams struct {
@@ -4631,7 +4655,7 @@ func (siw *ServerInterfaceWrapper) PutSchema(w http.ResponseWriter, r *http.Requ
 
 	headers := r.Header
 
-	// ------------- Required header parameter "If-Match" -------------
+	// ------------- Optional header parameter "If-Match" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
 		var IfMatch string
 		n := len(valueList)
@@ -4640,18 +4664,33 @@ func (siw *ServerInterfaceWrapper) PutSchema(w http.ResponseWriter, r *http.Requ
 			return
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
 		if err != nil {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
 			return
 		}
 
-		params.IfMatch = IfMatch
+		params.IfMatch = &IfMatch
 
-	} else {
-		err := fmt.Errorf("Header parameter If-Match is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
-		return
+	}
+
+	// ------------- Optional header parameter "If-None-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-None-Match")]; found {
+		var IfNoneMatch PutSchemaParamsIfNoneMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-None-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-None-Match", valueList[0], &IfNoneMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-None-Match", Err: err})
+			return
+		}
+
+		params.IfNoneMatch = &IfNoneMatch
+
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -14241,6 +14280,30 @@ func (response PutSchema200JSONResponse) VisitPutSchemaResponse(w http.ResponseW
 		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
 	}
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutSchema201ResponseHeaders struct {
+	ETag *string
+}
+
+type PutSchema201JSONResponse struct {
+	Body    map[string]interface{}
+	Headers PutSchema201ResponseHeaders
+}
+
+func (response PutSchema201JSONResponse) VisitPutSchemaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
+	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
 }

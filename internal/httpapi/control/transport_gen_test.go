@@ -2541,6 +2541,11 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutSchema200JSONResponse{}, nil
 			}
 		}},
+		{"PUT", "/v1/control/schemas/m0", "PutSchema", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return PutSchema201JSONResponse{}, nil
+			}
+		}},
 		{"PUT", "/v1/control/schemas/m0", "PutSchema", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutSchema400ApplicationProblemPlusJSONResponse{}, nil
@@ -3829,7 +3834,7 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"DeleteSchema/missing_If-Match", "DELETE", "/v1/control/schemas/m0", "{}", "", "If-Match"},
 		{"PutSchema/malformed_json", "PUT", "/v1/control/schemas/m0", "{", "", ""},
 		{"PutSchema/duplicate_If-Match", "PUT", "/v1/control/schemas/m0", "{}", "If-Match", ""},
-		{"PutSchema/missing_If-Match", "PUT", "/v1/control/schemas/m0", "{}", "", "If-Match"},
+		{"PutSchema/duplicate_If-None-Match", "PUT", "/v1/control/schemas/m0", "{}", "If-None-Match", ""},
 		{"CreatePool/malformed_json", "POST", "/v1/control/pools", "{", "", ""},
 		{"CreatePool/duplicate_Idempotency-Key", "POST", "/v1/control/pools", "{}", "Idempotency-Key", ""},
 		{"CreatePool/missing_Idempotency-Key", "POST", "/v1/control/pools", "{}", "", "Idempotency-Key"},
@@ -3972,7 +3977,12 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 			req.Header.Set("X-Fence-Token", "1")
 			req.Header.Set("Content-Type", "application/json")
 			if tc.duplicate != "" {
-				req.Header.Add(tc.duplicate, req.Header.Get(tc.duplicate))
+				value := req.Header.Get(tc.duplicate)
+				if value == "" {
+					value = "m0-fixture"
+				}
+				req.Header.Set(tc.duplicate, value)
+				req.Header.Add(tc.duplicate, value)
 			}
 			if tc.missing != "" {
 				req.Header.Del(tc.missing)

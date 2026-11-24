@@ -13,7 +13,9 @@
   "offline_log_buffer_bytes": 1048576,
   "node_jwt_max_ttl_sec": 600,
   "runner_image_max_age_days": 63,
-  "limits": [],
+  "limits": [
+    {"name": "burst_body", "value": 104857600, "unit": "bytes"}
+  ],
   "control_endpoints": [],
   "dispatch_mode": "shadow",
   "dedupe_policy": "none",
