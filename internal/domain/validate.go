@@ -219,7 +219,7 @@ func (p *PlatformPolicy) validateLimits(kind EntityKind) error {
 	return nil
 }
 
-func validateSyncProposal(kind EntityKind, field string, sp *SyncProposal) error {
+func validateSyncProposal(kind EntityKind, field string, sp *LimitSyncProposal) error {
 	if sp == nil {
 		return nil
 	}
