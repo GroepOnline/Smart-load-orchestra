@@ -1,0 +1,30 @@
+{
+  "verdict": "BLOCK_SCOPE_DRIFT",
+  "summary": "Two BLOCKERS: (1) Meta step missing 'id: meta' — report step references steps.meta.outcome/conclusion but the step has no explicit ID, so these resolve to empty strings breaking the reconciliation logic. (2) Required 'verify' CI checks failing on both arm64 and amd64 (exit code != 0). Per Layer C, failing required gates are BLOCKERS. Job timeout budget (6 min) is also extremely tight vs step timeouts (linear 2 + notion 2 + report 1 + meta unknown = 5+ min).",
+  "findings": [
+    {
+      "severity": "BLOCKER",
+      "path": ".github/workflows/sync-linear-notion.yml",
+      "line": 130,
+      "message": "Report step references ${{ steps.meta.outcome }} and ${{ steps.meta.conclusion }}, but the meta step (Extract Linear issue IDs from PR) has no 'id: meta' field. Without an explicit step ID, steps.meta is undefined and these resolve to empty strings, breaking the reconciliation logic in the report step. Fix: add 'id: meta' to the meta step."
+    },
+    {
+      "severity": "BLOCKER",
+      "path": ".github/workflows/sync-linear-notion.yml",
+      "line": 0,
+      "message": "Required 'verify' CI check (make verify) failing on both arm64 and amd64 runners. Per REVIEW.md Layer C: 'If a required check is missing, skipped or failing, that is a BLOCKER, not a nit.' The PR cannot be approved until verify passes."
+    },
+    {
+      "severity": "SHOULD_FIX",
+      "path": ".github/workflows/sync-linear-notion.yml",
+      "line": 18,
+      "message": "Job timeout-minutes: 6 is dangerously tight. Step timeouts sum to 5 min (linear 2 + notion 2 + report 1) plus meta step (no timeout) plus job overhead. If any step runs near its limit, the job will timeout before the report step completes, losing partial results. Increase to at least 8-10 minutes or reduce step timeouts."
+    },
+    {
+      "severity": "NIT",
+      "path": ".github/workflows/sync-linear-notion.yml",
+      "line": 110,
+      "message": "User-Agent inconsistency: Linear step uses 'chefgroep-exec-sync/1.0' while Notion step uses 'chefgroep-exec-sync/1.1'. Use a consistent version or component suffix (e.g., 'chefgroep-exec-sync-linear/1.0' and 'chefgroep-exec-sync-notion/1.0')."
+    }
+  ]
+}
