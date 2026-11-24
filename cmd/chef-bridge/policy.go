@@ -98,34 +98,41 @@ func (p *canaryPolicy) validate() error {
 	}
 	seen := make(map[string]bool, len(p.Selectors))
 	for i := range p.Selectors {
-		s := &p.Selectors[i]
-		s.Name = strings.TrimSpace(s.Name)
-		if s.Name == "" {
-			return fmt.Errorf("selectors[%d].name must be non-empty", i)
-		}
-		if seen[s.Name] {
-			return fmt.Errorf("selectors[%d].name %q duplicates an earlier selector", i, s.Name)
-		}
-		seen[s.Name] = true
-		switch s.LabelMode {
-		case "", "all", "any":
-		default:
-			return fmt.Errorf("selectors[%d].label_mode %q is not one of all, any", i, s.LabelMode)
-		}
-		for _, repo := range s.Repos {
-			if strings.TrimSpace(repo) == "" {
-				return fmt.Errorf("selectors[%d].repos contains an empty entry", i)
-			}
-		}
-		for _, label := range s.Labels {
-			if strings.TrimSpace(label) == "" {
-				return fmt.Errorf("selectors[%d].labels contains an empty entry", i)
-			}
+		if err := p.validateSelector(i, &p.Selectors[i], seen); err != nil {
+			return err
 		}
 	}
 	first, second := bucketFor("probe", "determinism-check"), bucketFor("probe", "determinism-check")
 	if first != second || first < 0 || first >= 100 {
 		return fmt.Errorf("hash bucketing is not deterministic: %d vs %d", first, second)
+	}
+	return nil
+}
+
+// validateSelector normalises one selector and rejects duplicates or empties.
+func (p *canaryPolicy) validateSelector(i int, s *canarySelector, seen map[string]bool) error {
+	s.Name = strings.TrimSpace(s.Name)
+	if s.Name == "" {
+		return fmt.Errorf("selectors[%d].name must be non-empty", i)
+	}
+	if seen[s.Name] {
+		return fmt.Errorf("selectors[%d].name %q duplicates an earlier selector", i, s.Name)
+	}
+	seen[s.Name] = true
+	switch s.LabelMode {
+	case "", "all", "any":
+	default:
+		return fmt.Errorf("selectors[%d].label_mode %q is not one of all, any", i, s.LabelMode)
+	}
+	for _, repo := range s.Repos {
+		if strings.TrimSpace(repo) == "" {
+			return fmt.Errorf("selectors[%d].repos contains an empty entry", i)
+		}
+	}
+	for _, label := range s.Labels {
+		if strings.TrimSpace(label) == "" {
+			return fmt.Errorf("selectors[%d].labels contains an empty entry", i)
+		}
 	}
 	return nil
 }

@@ -229,17 +229,24 @@ func conformingUserAgent(ua string) bool {
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return false
 	}
-	for _, p := range parts {
-		for i := 0; i < len(p); i++ {
-			c := p[i]
-			ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-				c == '.' || c == '_' || c == '+' || c == '-'
-			if !ok || (i == 0 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')) {
-				return false
-			}
+	return validUserAgentPart(parts[0]) && validUserAgentPart(parts[1])
+}
+
+func validUserAgentPart(part string) bool {
+	for i := 0; i < len(part); i++ {
+		c := part[i]
+		if asciiAlphanumeric(c) {
+			continue
+		}
+		if i == 0 || !strings.ContainsRune("._+-", rune(c)) {
+			return false
 		}
 	}
 	return true
+}
+
+func asciiAlphanumeric(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -747,16 +754,8 @@ func (m *mockState) attemptMutation(w http.ResponseWriter, r *http.Request, para
 	if !m.fenceToken(w, r, fence) {
 		return
 	}
-	var obj map[string]any
-	if len(strings.TrimSpace(string(raw))) > 0 && string(raw) != "null" {
-		var status int
-		obj, status = jsonObject(raw)
-		if status != 0 || (valid != nil && !valid(obj)) {
-			rejectBody(w, statusOr(status, http.StatusUnprocessableEntity))
-			return
-		}
-	} else if valid != nil {
-		rejectBody(w, http.StatusUnprocessableEntity)
+	obj, ok := parseAttemptBody(w, raw, valid)
+	if !ok {
 		return
 	}
 	m.mu.Lock()
@@ -774,6 +773,22 @@ func (m *mockState) attemptMutation(w http.ResponseWriter, r *http.Request, para
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(rawOut)
+}
+
+func parseAttemptBody(w http.ResponseWriter, raw []byte, valid func(map[string]any) bool) (map[string]any, bool) {
+	var obj map[string]any
+	if len(strings.TrimSpace(string(raw))) > 0 && string(raw) != "null" {
+		var status int
+		obj, status = jsonObject(raw)
+		if status != 0 || (valid != nil && !valid(obj)) {
+			rejectBody(w, statusOr(status, http.StatusUnprocessableEntity))
+			return nil, false
+		}
+	} else if valid != nil {
+		rejectBody(w, http.StatusUnprocessableEntity)
+		return nil, false
+	}
+	return obj, true
 }
 
 // runAttemptOp applies mutable-state guards then the operation. Caller holds mu.
@@ -870,7 +885,7 @@ func (m *mockState) hChannel(w http.ResponseWriter, r *http.Request, params map[
 		writeProblem(w, http.StatusNotFound, CodeNotFound, "not found", "unknown system")
 		return
 	}
-	if r.Header.Get("Upgrade") != "websocket" || r.Header.Get("Sec-WebSocket-Key") == "" || r.Header.Get("Sec-WebSocket-Version") != "13" {
+	if !validWebSocketUpgrade(r.Header) {
 		writeProblem(w, http.StatusBadRequest, CodeBadRequest, "bad request", "not a valid WebSocket upgrade")
 		return
 	}
@@ -913,6 +928,12 @@ func (m *mockState) hChannel(w http.ResponseWriter, r *http.Request, params map[
 			return
 		}
 	}
+}
+
+func validWebSocketUpgrade(headers http.Header) bool {
+	return headers.Get("Upgrade") == "websocket" &&
+		headers.Get("Sec-WebSocket-Key") != "" &&
+		headers.Get("Sec-WebSocket-Version") == "13"
 }
 
 func validFrameType(t string) bool {

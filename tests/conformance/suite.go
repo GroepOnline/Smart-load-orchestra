@@ -218,41 +218,7 @@ func (s *Suite) do(t TB, method, path string, opts reqOpts) *resp {
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
-	ua := opts.ua
-	if ua == "" {
-		ua = userAgent
-	}
-	if ua != "OMIT" {
-		req.Header.Set("User-Agent", ua)
-	}
-	if opts.noAuth {
-		req.Header["Authorization"] = nil
-	} else {
-		tok := opts.token
-		if tok == "" && opts.tokenKind != "" {
-			sysID := opts.sysID
-			if sysID == "" {
-				sysID = s.fixture(t, "sys.online")
-			}
-			tok = s.token(t, opts.tokenKind, sysID)
-		}
-		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
-		}
-	}
-	if opts.idem == "AUTO" {
-		req.Header.Set("Idempotency-Key", fmt.Sprintf("idem-%06d", s.idemSeq.Add(1)))
-	} else if opts.idem != "" && opts.idem != "OMIT" {
-		req.Header.Set("Idempotency-Key", opts.idem)
-	}
-	if opts.fence == "OMIT" {
-		// leave unset
-	} else if opts.fence != "" {
-		req.Header.Set("X-Fence-Token", opts.fence)
-	}
-	for k, v := range opts.headers {
-		req.Header.Set(k, v)
-	}
+	s.setRequestHeaders(t, req, opts)
 	res, err := s.hc.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
@@ -271,6 +237,50 @@ func (s *Suite) do(t TB, method, path string, opts reqOpts) *resp {
 		_ = json.Unmarshal(body, &out.obj)
 	}
 	return out
+}
+
+func (s *Suite) setRequestHeaders(t TB, req *http.Request, opts reqOpts) {
+	t.Helper()
+	ua := opts.ua
+	if ua == "" {
+		ua = userAgent
+	}
+	if ua != "OMIT" {
+		req.Header.Set("User-Agent", ua)
+	}
+	s.setAuthorization(t, req, opts)
+	if opts.idem == "AUTO" {
+		req.Header.Set("Idempotency-Key", fmt.Sprintf("idem-%06d", s.idemSeq.Add(1)))
+	} else if opts.idem != "" && opts.idem != "OMIT" {
+		req.Header.Set("Idempotency-Key", opts.idem)
+	}
+	if opts.fence == "OMIT" {
+		// leave unset
+	} else if opts.fence != "" {
+		req.Header.Set("X-Fence-Token", opts.fence)
+	}
+	for k, v := range opts.headers {
+		req.Header.Set(k, v)
+	}
+}
+
+func (s *Suite) setAuthorization(t TB, req *http.Request, opts reqOpts) {
+	t.Helper()
+	if opts.noAuth {
+		req.Header["Authorization"] = nil
+	} else {
+		tok := opts.token
+		if tok == "" && opts.tokenKind != "" {
+			sysID := opts.sysID
+			if sysID == "" {
+				sysID = s.fixture(t, "sys.online")
+			}
+			tok = s.token(t, opts.tokenKind, sysID)
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
 }
 
 // ---- assertions ----
@@ -306,18 +316,6 @@ func expectProblem(t TB, r *resp, want int) {
 		default:
 			t.Fatalf("problem has unexpected field %q (additionalProperties: false)", k)
 		}
-	}
-}
-
-func expectJSON(t TB, r *resp, want int) {
-	t.Helper()
-	expectStatus(t, r, want)
-	ct := r.header.Get("Content-Type")
-	if !strings.HasPrefix(ct, "application/json") || strings.HasPrefix(ct, "application/problem+json") {
-		t.Fatalf("Content-Type = %q; want application/json", ct)
-	}
-	if r.obj == nil {
-		t.Fatalf("response is not a JSON object: %s", truncate(r.body))
 	}
 }
 

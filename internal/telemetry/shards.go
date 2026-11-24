@@ -168,25 +168,35 @@ func ParseCursor(raw string, shards int) (Cursor, error) {
 	if int(payload[1]) != shards {
 		return Cursor{}, fmt.Errorf("telemetry: cursor shard count %d, want %d", payload[1], shards)
 	}
-	marks := make([]StreamID, shards)
-	rest := payload[2:]
-	for i := range marks {
-		ms, n := binary.Uvarint(rest)
-		if n <= 0 || ms > uint64(math.MaxInt64) {
-			return Cursor{}, fmt.Errorf("telemetry: corrupt cursor timestamp")
-		}
-		rest = rest[n:]
-		seq, n := binary.Uvarint(rest)
-		if n <= 0 || seq > uint64(math.MaxInt64) {
-			return Cursor{}, fmt.Errorf("telemetry: corrupt cursor sequence")
-		}
-		rest = rest[n:]
-		marks[i] = StreamID{MS: int64(ms), Seq: int64(seq)}
+	marks, rest, err := decodeMarks(payload[2:], shards)
+	if err != nil {
+		return Cursor{}, err
 	}
 	if len(rest) != 0 {
 		return Cursor{}, fmt.Errorf("telemetry: corrupt cursor trailing bytes")
 	}
 	return Cursor{marks: marks}, nil
+}
+
+// decodeMarks reads one timestamp/sequence pair per shard and returns the
+// unconsumed tail so the caller can reject trailing bytes.
+func decodeMarks(payload []byte, shards int) ([]StreamID, []byte, error) {
+	marks := make([]StreamID, shards)
+	rest := payload
+	for i := range marks {
+		ms, n := binary.Uvarint(rest)
+		if n <= 0 || ms > uint64(math.MaxInt64) {
+			return nil, nil, fmt.Errorf("telemetry: corrupt cursor timestamp")
+		}
+		rest = rest[n:]
+		seq, n := binary.Uvarint(rest)
+		if n <= 0 || seq > uint64(math.MaxInt64) {
+			return nil, nil, fmt.Errorf("telemetry: corrupt cursor sequence")
+		}
+		rest = rest[n:]
+		marks[i] = StreamID{MS: int64(ms), Seq: int64(seq)}
+	}
+	return marks, rest, nil
 }
 
 func cursorVersion() byte {
