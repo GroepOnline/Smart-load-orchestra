@@ -23,7 +23,7 @@ var (
 	maxErrorBodyBytes    = 4 << 10
 )
 
-var errChecksBaseRequired = errors.New("checks client base URL is required")
+var errChecksBaseRequired = errors.New("checks client requires a valid HTTP(S) base URL")
 
 // doer is the outbound HTTP port satisfied by *http.Client; it exists so
 // tests can substitute a stub without touching the User-Agent transport.
@@ -55,15 +55,21 @@ type ChecksClient struct {
 
 // NewChecksClient builds a client whose outbound requests carry
 // User-Agent "chefgroep-exec-bridge/<version>" via internal/httpclient.
-func NewChecksClient(baseURL, token, version string) (*ChecksClient, error) {
+func NewChecksClient(baseURL, token, version string, timeout time.Duration) (*ChecksClient, error) {
 	hc, err := httpclient.New("bridge", version)
 	if err != nil {
 		return nil, err
 	}
 	base := strings.TrimSuffix(baseURL, "/")
-	if base == "" {
+	parsed, parseErr := url.Parse(base)
+	if parseErr != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(base, "#") {
 		return nil, errChecksBaseRequired
 	}
+	if timeout <= 0 {
+		return nil, errors.New("checks client timeout must be positive")
+	}
+	hc.Timeout = timeout
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &ChecksClient{client: hc, base: base, token: token}, nil
 }
 
@@ -82,7 +88,7 @@ type CheckRunAnnotation struct {
 }
 
 // CheckRunOutput is the output object of a check run. Title and summary
-// are required whenever output is sent; text is truncated to
+// are required whenever output is sent; summary and text are truncated to
 // MaxCheckRunTextBytes and annotations are split into batches of at most
 // MaxAnnotationsPerRequest.
 type CheckRunOutput struct {
@@ -114,8 +120,13 @@ type UpdateCheckRunInput struct {
 	Output      *CheckRunOutput `json:"output,omitempty"`
 }
 
-func (c *ChecksClient) repoPath(owner, repo string) string {
-	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+func repoPath(owner, repo string) (string, error) {
+	for _, part := range []string{owner, repo} {
+		if part == "" || part == "." || part == ".." || strings.TrimSpace(part) != part || strings.ContainsAny(part, "/\\") {
+			return "", errors.New("checks client requires valid owner and repository names")
+		}
+	}
+	return "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo), nil
 }
 
 // CreateCheckRun creates a check run and returns its ID. When Output
@@ -123,7 +134,14 @@ func (c *ChecksClient) repoPath(owner, repo string) string {
 // rides the create request and the remainder are appended through update
 // calls.
 func (c *ChecksClient) CreateCheckRun(ctx context.Context, owner, repo string, in CreateCheckRunInput) (int64, error) {
-	apiPath := c.repoPath(owner, repo) + "/check-runs"
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.HeadSHA) == "" {
+		return 0, errors.New("check run requires name and head SHA")
+	}
+	apiPath := path + "/check-runs"
 	var rest []CheckRunAnnotation
 	if in.Output != nil {
 		first, remaining, err := prepareOutput(in.Output)
@@ -139,8 +157,11 @@ func (c *ChecksClient) CreateCheckRun(ctx context.Context, owner, repo string, i
 	if err := c.do(ctx, http.MethodPost, apiPath, in, &out); err != nil {
 		return 0, err
 	}
+	if out.ID <= 0 {
+		return 0, errors.New("checks API returned no positive check run ID")
+	}
 	if len(rest) > 0 {
-		checkPath := fmt.Sprintf("%s/check-runs/%d", c.repoPath(owner, repo), out.ID)
+		checkPath := fmt.Sprintf("%s/%d", apiPath, out.ID)
 		for len(rest) > 0 {
 			batch, remaining := nextAnnotationBatch(rest)
 			rest = remaining
@@ -157,7 +178,14 @@ func (c *ChecksClient) CreateCheckRun(ctx context.Context, owner, repo string, i
 // truncated text plus the first batch and each subsequent PATCH appends
 // the next annotation batch (the API appends annotations per request).
 func (c *ChecksClient) UpdateCheckRun(ctx context.Context, owner, repo string, checkRunID int64, in UpdateCheckRunInput) error {
-	apiPath := fmt.Sprintf("%s/check-runs/%d", c.repoPath(owner, repo), checkRunID)
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return err
+	}
+	if checkRunID <= 0 {
+		return errors.New("check run ID must be positive")
+	}
+	apiPath := fmt.Sprintf("%s/check-runs/%d", path, checkRunID)
 	if in.Output == nil {
 		return c.do(ctx, http.MethodPatch, apiPath, in, nil)
 	}
@@ -193,7 +221,7 @@ func (c *ChecksClient) patchAnnotations(ctx context.Context, apiPath string, bas
 	return c.do(ctx, http.MethodPatch, apiPath, payload, nil)
 }
 
-// prepareOutput validates output, truncates text to MaxCheckRunTextBytes
+// prepareOutput validates output, truncates summary and text to MaxCheckRunTextBytes
 // on a rune boundary and splits annotations into the first batch plus the
 // remainder for subsequent requests.
 func prepareOutput(out *CheckRunOutput) (*CheckRunOutput, []CheckRunAnnotation, error) {
@@ -201,6 +229,7 @@ func prepareOutput(out *CheckRunOutput) (*CheckRunOutput, []CheckRunAnnotation, 
 		return nil, nil, errors.New("check run output requires non-empty title and summary")
 	}
 	cp := *out
+	cp.Summary = truncateRunes(cp.Summary, MaxCheckRunTextBytes)
 	cp.Text = truncateRunes(cp.Text, MaxCheckRunTextBytes)
 	var rest []CheckRunAnnotation
 	if len(cp.Annotations) > MaxAnnotationsPerRequest {
@@ -217,6 +246,9 @@ func nextAnnotationBatch(annotations []CheckRunAnnotation) ([]CheckRunAnnotation
 
 // truncateRunes bounds s to maxBytes without splitting a UTF-8 rune.
 func truncateRunes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
 	if len(s) <= maxBytes {
 		return s
 	}

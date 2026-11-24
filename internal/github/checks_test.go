@@ -80,7 +80,7 @@ func newTestClient(t *testing.T, handler http.HandlerFunc, token string) (*Check
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	c, err := NewChecksClient(server.URL, token, "test-version")
+	c, err := NewChecksClient(server.URL, token, "test-version", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestUpdateCheckRunBatchesAnnotations(t *testing.T) {
 		Name: "build",
 		Output: &CheckRunOutput{
 			Title:       "title",
-			Summary:     "summary",
+			Summary:     strings.Repeat("a", MaxCheckRunTextBytes-1) + "€",
 			Text:        "details",
 			Annotations: annotations(MaxAnnotationsPerRequest*2 + 25),
 		},
@@ -164,7 +164,7 @@ func TestUpdateCheckRunBatchesAnnotations(t *testing.T) {
 	if _, hasText := out["text"]; hasText {
 		t.Error("second batch must not resend output.text")
 	}
-	if out["title"] != "title" || out["summary"] != "summary" {
+	if out["title"] != "title" || out["summary"] != strings.Repeat("a", MaxCheckRunTextBytes-1) {
 		t.Error("annotation batches must repeat title and summary")
 	}
 }
@@ -345,7 +345,7 @@ func TestChecksClientTransportError(t *testing.T) {
 	url := server.URL
 	server.Close()
 
-	c, err := NewChecksClient(url, "", "test-version")
+	c, err := NewChecksClient(url, "", "test-version", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,13 +363,13 @@ func TestChecksClientDecodeError(t *testing.T) {
 }
 
 func TestNewChecksClientValidation(t *testing.T) {
-	if _, err := NewChecksClient("", "", "v"); err == nil {
+	if _, err := NewChecksClient("", "", "v", time.Second); err == nil {
 		t.Error("empty base URL accepted")
 	}
-	if _, err := NewChecksClient("https://api.github.com/", "", "bad version!"); err == nil {
+	if _, err := NewChecksClient("https://api.github.com/", "", "bad version!", time.Second); err == nil {
 		t.Error("invalid version accepted")
 	}
-	c, err := NewChecksClient("https://api.github.com/", "", "v1")
+	c, err := NewChecksClient("https://api.github.com/", "", "v1", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestAnnotationBatchesSequentialFailure(t *testing.T) {
 	}))
 	defer server.Close()
 
-	c, err := NewChecksClient(server.URL, "", "test-version")
+	c, err := NewChecksClient(server.URL, "", "test-version", time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,5 +438,48 @@ func TestCompletedAtSerialization(t *testing.T) {
 	}
 	if !strings.Contains(string(calls[0].body), "2026-11-24T10:00:00Z") {
 		t.Errorf("completed_at missing from body: %s", calls[0].body)
+	}
+}
+
+func TestChecksTimeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer server.Close()
+	defer close(release)
+	if _, err := NewChecksClient(server.URL, "", "v1", 0); err == nil {
+		t.Fatal("zero timeout accepted")
+	}
+	c, err := NewChecksClient(server.URL, "", "v1", 25*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var timeout interface{ Timeout() bool }
+	err = c.UpdateCheckRun(ctx, "acme", "widgets", 1, UpdateCheckRunInput{})
+	if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+		t.Fatalf("want HTTP client timeout before context: %v", err)
+	}
+}
+
+func TestChecksInputContracts(t *testing.T) {
+	rec := &callRecorder{}
+	c, _ := newTestClient(t, rec.handler(http.StatusCreated, `{}`), "")
+	ctx := context.Background()
+	if err := c.UpdateCheckRun(ctx, "acme", "widgets", 0, UpdateCheckRunInput{}); err == nil {
+		t.Error("zero ID accepted")
+	}
+	if _, err := c.CreateCheckRun(ctx, "", "widgets", CreateCheckRunInput{Name: "build", HeadSHA: "abc"}); err == nil {
+		t.Error("empty owner accepted")
+	}
+	if len(rec.snapshot()) != 0 {
+		t.Fatal("invalid inputs triggered a request")
+	}
+	in := CreateCheckRunInput{Name: "build", HeadSHA: "abc", Output: &CheckRunOutput{Title: "t", Summary: "s", Annotations: annotations(51)}}
+	if _, err := c.CreateCheckRun(ctx, "acme", "widgets", in); err == nil {
+		t.Error("missing response ID accepted")
+	}
+	if len(rec.snapshot()) != 1 {
+		t.Fatal("missing response ID must not trigger annotation PATCH")
 	}
 }

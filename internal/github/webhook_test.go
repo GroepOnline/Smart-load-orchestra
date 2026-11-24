@@ -85,12 +85,12 @@ func TestVerifyRequest(t *testing.T) {
 }
 
 func TestMemoryDeduper(t *testing.T) {
-	if _, err := NewMemoryDeduper(time.Hour, nil); err == nil {
+	if _, err := NewMemoryDeduper(time.Hour, 2, nil); err == nil {
 		t.Fatal("nil clock accepted")
 	}
 
 	clock := &fakeClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
-	d, err := NewMemoryDeduper(time.Hour, clock)
+	d, err := NewMemoryDeduper(time.Hour, 2, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,17 +115,19 @@ func TestMemoryDeduper(t *testing.T) {
 		t.Error("expired entry still reported duplicate")
 	}
 
-	forever, err := NewMemoryDeduper(0, clock)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := NewMemoryDeduper(0, 2, clock); err == nil {
+		t.Error("zero TTL accepted")
 	}
-	if forever.Claim("x") || !forever.Claim("x") {
-		t.Error("non-positive TTL must keep IDs for the process lifetime")
+	if _, err := NewMemoryDeduper(time.Hour, 0, clock); err == nil {
+		t.Error("zero capacity accepted")
+	}
+	if d.Claim("d-2") || d.Claim("d-3") || len(d.seen) != 2 || !d.Claim("d-2") || d.Claim("d-1") {
+		t.Fatal("capacity should evict the oldest claim and retain newer claims")
 	}
 }
 
 func TestMemoryDeduperConcurrent(t *testing.T) {
-	d, err := NewMemoryDeduper(time.Hour, &fakeClock{now: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)})
+	d, err := NewMemoryDeduper(time.Hour, 2, &fakeClock{now: time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}

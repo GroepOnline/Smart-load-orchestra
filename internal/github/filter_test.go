@@ -27,6 +27,9 @@ func makeWorkflowJob(t *testing.T, action string, id int64, labels []string, con
 
 func newTestFilter(t *testing.T, cfg JobFilterConfig) *JobFilter {
 	t.Helper()
+	if cfg.MaxTrackedJobs == 0 {
+		cfg.MaxTrackedJobs = 10
+	}
 	f, err := NewJobFilter(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -35,10 +38,10 @@ func newTestFilter(t *testing.T, cfg JobFilterConfig) *JobFilter {
 }
 
 func TestNewJobFilterValidation(t *testing.T) {
-	if _, err := NewJobFilter(JobFilterConfig{AcceptedActions: []string{""}}); err == nil {
+	if _, err := NewJobFilter(JobFilterConfig{MaxTrackedJobs: 1, AcceptedActions: []string{""}}); err == nil {
 		t.Error("empty accepted action accepted")
 	}
-	if _, err := NewJobFilter(JobFilterConfig{LabelSelectors: [][]string{{}}}); err == nil {
+	if _, err := NewJobFilter(JobFilterConfig{MaxTrackedJobs: 1, LabelSelectors: [][]string{{}}}); err == nil {
 		t.Error("empty selector group accepted")
 	}
 }
@@ -79,15 +82,15 @@ func TestJobFilterLabelSelectors(t *testing.T) {
 		labels []string
 		want   bool
 	}{
-		{"all labels of first group", []string{"self-hosted", "linux", "x64"}, true},
+		{"all labels of first group", []string{"Self-Hosted", "Linux", "x64"}, true},
 		{"second group alone", []string{"gpu"}, true},
 		{"partial first group", []string{"self-hosted"}, false},
 		{"no labels", nil, false},
 		{"empty labels", []string{}, false},
 	}
-	for _, tt := range cases {
+	for i, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			payload := makeWorkflowJob(t, ActionQueued, 10, tt.labels, nil, nil)
+			payload := makeWorkflowJob(t, ActionQueued, int64(i+1), tt.labels, nil, nil)
 			d, err := f.Evaluate(EventWorkflowJob, payload)
 			if err != nil {
 				t.Fatal(err)
@@ -168,9 +171,8 @@ func TestJobFilterARC2118Noise(t *testing.T) {
 	}
 }
 
-func TestJobFilterRunnerIDZeroIsNotNil(t *testing.T) {
-	// ARC distinguishes runner_id absent (check-run noise) from runner_id 0
-	// (cancelled before assignment): only the absent case is filtered.
+func TestJobFilterSuccessfulCompletionRequiresPositiveRunnerID(t *testing.T) {
+	// A zero runner ID does not identify a runner.
 	f := newTestFilter(t, JobFilterConfig{LabelSelectors: [][]string{{"self-hosted"}}})
 
 	queued := makeWorkflowJob(t, ActionQueued, 8, []string{"self-hosted"}, nil, nil)
@@ -179,8 +181,8 @@ func TestJobFilterRunnerIDZeroIsNotNil(t *testing.T) {
 	}
 	completed := makeWorkflowJob(t, ActionCompleted, 8, []string{"self-hosted"}, strPtr(CheckRunConclusionSuccess), i64Ptr(0))
 	d, err := f.Evaluate(EventWorkflowJob, completed)
-	if err != nil || !d.Keep {
-		t.Fatalf("runner_id=0 completion = %+v, %v; want keep", d, err)
+	if err != nil || d.Keep {
+		t.Fatalf("runner_id=0 completion = %+v, %v; want drop", d, err)
 	}
 }
 
@@ -214,5 +216,26 @@ func TestJobFilterAcceptedActionsAndPendingBound(t *testing.T) {
 	kept := makeWorkflowJob(t, ActionCompleted, 2, []string{"self-hosted"}, strPtr(CheckRunConclusionFailure), i64Ptr(1))
 	if d, err := bounded.Evaluate(EventWorkflowJob, kept); err != nil || !d.Keep {
 		t.Fatalf("tracked completion = %+v, %v; want keep", d, err)
+	}
+}
+
+func TestJobFilterDuplicatePreservesFIFO(t *testing.T) {
+	f := newTestFilter(t, JobFilterConfig{MaxTrackedJobs: 2, LabelSelectors: [][]string{{"linux"}}})
+	evaluate := func(action string, id int64) Decision {
+		t.Helper()
+		d, err := f.Evaluate(EventWorkflowJob, makeWorkflowJob(t, action, id, []string{"linux"}, strPtr("cancelled"), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if !evaluate(ActionQueued, 1).Keep || !evaluate(ActionQueued, 2).Keep || evaluate(ActionQueued, 2).Keep {
+		t.Fatal("duplicate queued event must be dropped")
+	}
+	if len(f.pending) != 2 || !evaluate(ActionQueued, 3).Keep || evaluate(ActionCompleted, 1).Keep || !evaluate(ActionCompleted, 2).Keep || !evaluate(ActionCompleted, 3).Keep {
+		t.Fatal("expected FIFO eviction and cancellation of both remaining jobs")
+	}
+	if _, err := f.Evaluate(EventWorkflowJob, makeWorkflowJob(t, ActionQueued, 0, []string{"linux"}, nil, nil)); err == nil {
+		t.Fatal("missing ID accepted")
 	}
 }

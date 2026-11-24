@@ -1,16 +1,14 @@
 package github
 
 import (
+	"container/list"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 )
-
-// defaultMaxTrackedJobs bounds the queued-job ledger when
-// JobFilterConfig.MaxTrackedJobs is not set.
-var defaultMaxTrackedJobs = 4096
 
 // JobFilterConfig carries the Class-C selector configuration for the
 // workflow_job filter. Runner labels are deployment data and must arrive
@@ -28,8 +26,7 @@ type JobFilterConfig struct {
 
 	// MaxTrackedJobs bounds the queued-job ledger used to suppress
 	// completed deliveries that have no matching queued delivery. When the
-	// ledger is full the oldest-tracked entry is evicted on a best-effort
-	// basis. Non-positive values use defaultMaxTrackedJobs.
+	// ledger is full the oldest-tracked entry is evicted. The capacity must be positive.
 	MaxTrackedJobs int
 }
 
@@ -70,7 +67,8 @@ type JobFilter struct {
 	mu         sync.Mutex
 	selectors  [][]string
 	actions    map[string]struct{}
-	pending    map[string]struct{}
+	pending    map[string]*list.Element
+	order      list.List
 	maxPending int
 }
 
@@ -92,16 +90,20 @@ func NewJobFilter(cfg JobFilterConfig) (*JobFilter, error) {
 		if len(group) == 0 {
 			return nil, errors.New("label selector group must not be empty")
 		}
-		selectors = append(selectors, append([]string(nil), group...))
+		normalized := make([]string, len(group))
+		for i, label := range group {
+			normalized[i] = strings.ToLower(label)
+		}
+		selectors = append(selectors, normalized)
 	}
 	maxPending := cfg.MaxTrackedJobs
 	if maxPending <= 0 {
-		maxPending = defaultMaxTrackedJobs
+		return nil, errors.New("job filter capacity must be positive")
 	}
 	return &JobFilter{
 		selectors:  selectors,
 		actions:    actionSet,
-		pending:    make(map[string]struct{}),
+		pending:    make(map[string]*list.Element),
 		maxPending: maxPending,
 	}, nil
 }
@@ -121,12 +123,17 @@ func (f *JobFilter) Evaluate(eventType string, payload []byte) (Decision, error)
 	if _, ok := f.actions[ev.Action]; !ok {
 		return Decision{Reason: "action not accepted: " + ev.Action}, nil
 	}
+	if ev.WorkflowJob.ID <= 0 || strings.TrimSpace(ev.Repository.FullName) == "" {
+		return Decision{}, errors.New("workflow_job requires a positive job ID and repository full name")
+	}
 	if !matchAnySelector(f.selectors, ev.WorkflowJob.Labels) {
 		return Decision{Reason: "runner labels do not match selectors"}, nil
 	}
 	switch ev.Action {
 	case ActionQueued:
-		f.trackQueued(ev)
+		if !f.trackQueued(ev) {
+			return Decision{Reason: "job already queued"}, nil
+		}
 		return Decision{Keep: true}, nil
 	case ActionCompleted:
 		return f.evaluateCompleted(ev), nil
@@ -143,33 +150,40 @@ func (f *JobFilter) evaluateCompleted(ev workflowJobPayload) Decision {
 	if ev.WorkflowJob.Conclusion != nil {
 		conclusion = *ev.WorkflowJob.Conclusion
 	}
+	key := ev.jobKey()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	entry, tracked := f.pending[key]
+	if tracked {
+		delete(f.pending, key)
+		f.order.Remove(entry)
+	}
 	if conclusion == CheckRunConclusionSkipped {
 		return Decision{Reason: "conclusion skipped"}
 	}
-	if conclusion == CheckRunConclusionSuccess && ev.WorkflowJob.RunnerID == nil {
+	if conclusion == CheckRunConclusionSuccess && (ev.WorkflowJob.RunnerID == nil || *ev.WorkflowJob.RunnerID <= 0) {
 		return Decision{Reason: "check-run completion without runner"}
 	}
-	key := ev.jobKey()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.pending[key]; !ok {
+	if !tracked {
 		return Decision{Reason: "completed without queued"}
 	}
-	delete(f.pending, key)
 	return Decision{Keep: true}
 }
 
-func (f *JobFilter) trackQueued(ev workflowJobPayload) {
+func (f *JobFilter) trackQueued(ev workflowJobPayload) bool {
 	key := ev.jobKey()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.pending) >= f.maxPending && f.maxPending > 0 {
-		for id := range f.pending {
-			delete(f.pending, id)
-			break
-		}
+	if _, tracked := f.pending[key]; tracked {
+		return false
 	}
-	f.pending[key] = struct{}{}
+	if len(f.pending) == f.maxPending {
+		entry := f.order.Front()
+		delete(f.pending, entry.Value.(string))
+		f.order.Remove(entry)
+	}
+	f.pending[key] = f.order.PushBack(key)
+	return true
 }
 
 // matchAnySelector reports whether labels satisfy at least one selector
@@ -180,7 +194,7 @@ func matchAnySelector(selectors [][]string, labels []string) bool {
 	}
 	set := make(map[string]struct{}, len(labels))
 	for _, label := range labels {
-		set[label] = struct{}{}
+		set[strings.ToLower(label)] = struct{}{}
 	}
 	for _, group := range selectors {
 		match := true

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"container/list"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -87,26 +88,32 @@ type DeliveryDeduper interface {
 }
 
 // MemoryDeduper is a thread-safe in-memory DeliveryDeduper. Entries expire
-// ttl after their first claim; a non-positive ttl keeps IDs for the
-// process lifetime. It suits single-node deployments and tests; clustered
+// ttl after their first claim. At capacity the oldest claim is evicted.
+// It suits single-node deployments and tests; clustered
 // deployments should back the port with the shared store.
 type MemoryDeduper struct {
-	ttl  time.Duration
-	now  func() time.Time
-	mu   sync.Mutex
-	seen map[string]time.Time
+	ttl        time.Duration
+	now        func() time.Time
+	mu         sync.Mutex
+	seen       map[string]time.Time
+	order      list.List
+	maxEntries int
 }
 
 // NewMemoryDeduper returns a deduper that expires entries ttl after their
 // first claim. clock supplies the current time and must be non-nil.
-func NewMemoryDeduper(ttl time.Duration, clock domain.Clock) (*MemoryDeduper, error) {
+func NewMemoryDeduper(ttl time.Duration, maxEntries int, clock domain.Clock) (*MemoryDeduper, error) {
+	if ttl <= 0 || maxEntries <= 0 {
+		return nil, errors.New("deduper TTL and capacity must be positive")
+	}
 	if clock == nil {
 		return nil, errors.New("deduper clock is required")
 	}
 	return &MemoryDeduper{
-		ttl:  ttl,
-		now:  clock.Now,
-		seen: make(map[string]time.Time),
+		ttl:        ttl,
+		maxEntries: maxEntries,
+		now:        clock.Now,
+		seen:       make(map[string]time.Time),
 	}, nil
 }
 
@@ -119,18 +126,23 @@ func (d *MemoryDeduper) Claim(deliveryID string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := d.now()
-	if exp, ok := d.seen[deliveryID]; ok && (exp.IsZero() || now.Before(exp)) {
+	for entry := d.order.Front(); entry != nil; entry = d.order.Front() {
+		id := entry.Value.(string)
+		if now.Before(d.seen[id]) {
+			break
+		}
+		delete(d.seen, id)
+		d.order.Remove(entry)
+	}
+	if _, ok := d.seen[deliveryID]; ok {
 		return true
 	}
-	if d.ttl > 0 {
-		d.seen[deliveryID] = now.Add(d.ttl)
-	} else {
-		d.seen[deliveryID] = time.Time{}
+	if len(d.seen) == d.maxEntries {
+		entry := d.order.Front()
+		delete(d.seen, entry.Value.(string))
+		d.order.Remove(entry)
 	}
-	for id, exp := range d.seen {
-		if !exp.IsZero() && !now.Before(exp) {
-			delete(d.seen, id)
-		}
-	}
+	d.seen[deliveryID] = now.Add(d.ttl)
+	d.order.PushBack(deliveryID)
 	return false
 }
