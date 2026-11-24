@@ -9,6 +9,7 @@
 /GNUmakefile                    @MisterWanted @ChefGroep
 /.github/                       @MisterWanted @ChefGroep
 /tests/architecture_test.go     @MisterWanted @ChefGroep
+/tests/bootstrap_test.go        @MisterWanted @ChefGroep
 /internal/ilb/*sim*             @MisterWanted @ChefGroep
 /tools/check-coverage*          @MisterWanted @ChefGroep
 /api/vacuum-ruleset.yaml        @MisterWanted @ChefGroep
