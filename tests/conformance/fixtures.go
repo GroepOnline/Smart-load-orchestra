@@ -1,7 +1,6 @@
 package conformance
 
 import (
-	"strings"
 	"time"
 )
 
@@ -103,21 +102,3 @@ const (
 // userAgent is the mandatory outbound identity every suite request carries:
 // chefgroep-exec-<component>/<version> per AGENTS.md §4.
 const userAgent = "chefgroep-exec-conformance/1.0.0"
-
-// validULIDTail reports whether s is a 26-char Crockford base32 tail whose
-// first character is in [0-7], i.e. the shape after "<prefix>_".
-func validULIDTail(s string) bool {
-	if len(s) != 26 || s[0] > '7' {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if (c < '0' || c > '9') && (c < 'A' || c > 'Z') {
-			return false
-		}
-		if strings.ContainsRune("ILOU", rune(c)) {
-			return false
-		}
-	}
-	return true
-}
