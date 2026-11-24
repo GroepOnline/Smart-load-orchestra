@@ -1,0 +1,19 @@
+.coderabbit.yaml
+  s_ec762ae4eace8d::t_373fc206737da8 1-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "458a00cd26bc1ab6b2138aded8eea85d7cc7be15",
+  "prompts": {},
+  "sessions": {
+    "s_ec762ae4eace8d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a20b16-f355-7500-aa09-804e0389d476",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
