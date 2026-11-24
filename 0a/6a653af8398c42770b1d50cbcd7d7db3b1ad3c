@@ -1,0 +1,19 @@
+.github/workflows/pr-review-agent.yml
+  s_ec762ae4eace8d::t_c681c5c954ccf8 5-6,36-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0a6a653af8398c42770b1d50cbcd7d7db3b1ad3c",
+  "prompts": {},
+  "sessions": {
+    "s_ec762ae4eace8d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a20b16-f355-7500-aa09-804e0389d476",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
