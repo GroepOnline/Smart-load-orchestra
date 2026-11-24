@@ -132,3 +132,31 @@ func TestUpgraderErrorPaths(t *testing.T) {
 		t.Fatalf("cycle: %v", err)
 	}
 }
+
+func TestUpgradeVersionAliasesAndRawValues(t *testing.T) {
+	u := NewEntityUpgrader()
+	calls := 0
+	transform := func(p json.RawMessage) (json.RawMessage, error) { calls++; return p, nil }
+	if err := u.Register(KindJob, "1", "2", transform); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.Register(KindJob, "1.0", "3", transform); err == nil {
+		t.Fatal("duplicate alias accepted")
+	}
+	in := json.RawMessage(`{"schema_version":"1.0","n":9223372036854775807}`)
+	if _, err := u.Upgrade(KindJob, "1.1", in); !errors.Is(err, ErrNoUpgradePath) || calls != 0 {
+		t.Fatalf("overshooting edge: calls=%d err=%v", calls, err)
+	}
+	out, err := u.Upgrade(KindJob, "2.0", in)
+	if err != nil || string(out) != `{"n":9223372036854775807,"schema_version":"2.0"}` {
+		t.Fatalf("upgrade: %s %v", out, err)
+	}
+	if err := u.Register(KindJob, "2.0", "3.0", func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage("null"), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Upgrade(KindJob, "3", in); err == nil {
+		t.Fatal("null transform accepted")
+	}
+}

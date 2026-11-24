@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -53,6 +54,13 @@ func checkPos(kind EntityKind, field string, v int64) error {
 func checkNonNeg(kind EntityKind, field string, v int64) error {
 	if v < 0 {
 		return invalid(kind, field, "must be >= 0")
+	}
+	return nil
+}
+
+func checkNonNegFloat(kind EntityKind, field string, v float64) error {
+	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return invalid(kind, field, "must be finite and >= 0")
 	}
 	return nil
 }
@@ -474,13 +482,13 @@ func (r *Rule) Validate() error {
 			return invalid(kind, field, "must be present")
 		}
 		for k, v := range m {
-			if v < 0 {
-				return invalid(kind, field+"."+k, "must be >= 0")
+			if err := checkNonNegFloat(kind, field+"."+k, v); err != nil {
+				return err
 			}
 		}
 	}
-	if r.TierHysteresis < 0 {
-		return invalid(kind, "tier_hysteresis", "must be >= 0")
+	if err := checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis); err != nil {
+		return err
 	}
 	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
 }
@@ -619,8 +627,8 @@ func (r *RateCard) Validate() error {
 	if !r.Unit.Valid() {
 		return invalid(kind, "unit", fmt.Sprintf("invalid value %q", r.Unit))
 	}
-	if r.UnitMultiplier < 0 {
-		return invalid(kind, "unit_multiplier", "must be >= 0")
+	if err := checkNonNegFloat(kind, "unit_multiplier", r.UnitMultiplier); err != nil {
+		return err
 	}
 	if err := checkNonNeg(kind, "free_allowance", r.FreeAllowance); err != nil {
 		return err
@@ -648,8 +656,8 @@ func (q *TenantQuota) Validate() error {
 	if err := checkNonNeg(kind, "max_queued_jobs", q.MaxQueuedJobs); err != nil {
 		return err
 	}
-	if q.MaxBurstSpendUSD24h < 0 {
-		return invalid(kind, "max_burst_spend_usd_24h", "must be >= 0")
+	if err := checkNonNegFloat(kind, "max_burst_spend_usd_24h", q.MaxBurstSpendUSD24h); err != nil {
+		return err
 	}
 	if err := checkNonNeg(kind, "max_api_rps", q.MaxAPIRPS); err != nil {
 		return err
@@ -770,6 +778,11 @@ func (r *BudgetReservation) Validate() error {
 	}
 	if err := checkRef(kind, "budget_id", r.BudgetID, KindBudget); err != nil {
 		return err
+	}
+	if r.JobID != "" {
+		if err := checkRef(kind, "job_id", r.JobID, KindJob); err != nil {
+			return err
+		}
 	}
 	if r.EstimatedUnits < 1 {
 		return invalid(kind, "estimated_units", "must be > 0")

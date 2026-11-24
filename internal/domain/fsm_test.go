@@ -287,10 +287,10 @@ func TestExclusiveLeaseFSM(t *testing.T) {
 }
 
 func TestBudgetReservationFSM(t *testing.T) {
-	if _, err := NewBudgetReservation("r1", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "j1", 0, 100); !errors.Is(err, ErrValidation) {
+	if _, err := NewBudgetReservation("r1", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", 0, 100); !errors.Is(err, ErrValidation) {
 		t.Fatalf("zero est: %v", err)
 	}
-	r, err := NewBudgetReservation("r1", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "j1", 10, 100)
+	r, err := NewBudgetReservation("r1", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", 10, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestBudgetReservationFSM(t *testing.T) {
 	}
 	// Expire guards the clock.
 	r3, _ := NewBudgetReservation("r3", "bud_01ARZ3NDEKTSV4RRFFQ69G5FAV", "", 5, 100)
-	if err := r3.Expire(99); !errors.Is(err, ErrLeaseExpired) {
+	if err := r3.Expire(99); !errors.Is(err, ErrValidation) {
 		t.Fatalf("premature expire: %v", err)
 	}
 	if err := r3.Expire(100); err != nil || r3.State != ReservationExpired {
@@ -389,5 +389,31 @@ func TestEnumValidity(t *testing.T) {
 		if !v.Valid() {
 			t.Fatalf("good enum %d invalid", i)
 		}
+	}
+}
+
+func TestRenewStartsClaimedAttempt(t *testing.T) {
+	a := Attempt{State: AttemptClaimed, LeaseExpiresAtMs: 100, FenceToken: 7}
+	if err := a.Renew(7, 100, 99); !errors.Is(err, ErrValidation) || a.State != AttemptClaimed {
+		t.Fatalf("rejected renewal mutated state: %+v, %v", a, err)
+	}
+	if err := a.Renew(7, 200, 99); err != nil || a.State != AttemptRunning || a.LeaseExpiresAtMs != 200 {
+		t.Fatalf("renewal: %+v, %v", a, err)
+	}
+}
+
+func TestExpiredCompletionRejectsInvalidOutcome(t *testing.T) {
+	a := Attempt{State: AttemptRunning, HandoffMode: HandoffExternalCI, LeaseExpiresAtMs: 100, FenceToken: 7}
+	if err := a.Complete(7, AttemptCancelled, 1, 100); !errors.Is(err, ErrValidation) || a.State != AttemptRunning || a.MeasuredUsage != nil {
+		t.Fatalf("invalid completion mutated attempt: %+v, %v", a, err)
+	}
+}
+
+func TestLeaseRenewalRejectsNonUTC(t *testing.T) {
+	now := time.Unix(0, 0).UTC()
+	l := ExclusiveLease{FenceToken: 1, ExpiresAt: now.Add(time.Second)}
+	next := now.Add(time.Minute).In(time.FixedZone("east", 3600))
+	if err := l.Renew(1, next, now); !errors.Is(err, ErrValidation) || l.ExpiresAt != now.Add(time.Second) {
+		t.Fatalf("renewal: %+v, %v", l, err)
 	}
 }

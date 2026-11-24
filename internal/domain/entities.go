@@ -293,7 +293,7 @@ type SyncProposal struct {
 	ProposedLimit int64         `json:"proposed_limit"`
 	Source        string        `json:"source"`
 	ObservedAt    time.Time     `json:"observed_at"`
-	State         ProposalState `json:"state"`
+	State         ProposalState `json:"-"` // Internal FSM state; not part of the control API proposal.
 }
 
 // BudgetReservation holds estimated units against a Budget until it settles,

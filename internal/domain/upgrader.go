@@ -36,6 +36,14 @@ func (u *EntityUpgrader) Register(kind EntityKind, from, to SchemaVersion, fn Up
 	if fn == nil {
 		return fmt.Errorf("upgrade %s %s -> %s: nil transform", kind, from, to)
 	}
+	from, err := normalizeVersion(from)
+	if err != nil {
+		return err
+	}
+	to, err = normalizeVersion(to)
+	if err != nil {
+		return err
+	}
 	cmp, err := compareVersions(from, to)
 	if err != nil {
 		return err
@@ -78,6 +86,14 @@ func (u *EntityUpgrader) Upgrade(kind EntityKind, target SchemaVersion, payload 
 	if cmp > 0 {
 		return nil, fmt.Errorf("%w: %s %s -> %s", ErrDowngrade, kind, current, target)
 	}
+	current, err = normalizeVersion(current)
+	if err != nil {
+		return nil, err
+	}
+	target, err = normalizeVersion(target)
+	if err != nil {
+		return nil, err
+	}
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 	visited := map[SchemaVersion]bool{current: true}
@@ -86,6 +102,13 @@ func (u *EntityUpgrader) Upgrade(kind EntityKind, target SchemaVersion, payload 
 		step, ok := edges[current]
 		if !ok {
 			return nil, fmt.Errorf("%w: %s %s -> %s", ErrNoUpgradePath, kind, current, target)
+		}
+		cmp, err = compareVersions(step.to, target)
+		if err != nil {
+			return nil, err
+		}
+		if cmp > 0 {
+			return nil, fmt.Errorf("%w: %s %s -> %s overshoots %s", ErrNoUpgradePath, kind, current, step.to, target)
 		}
 		if visited[step.to] {
 			return nil, fmt.Errorf("%w: %s at %s", ErrUpgradeCycle, kind, step.to)
@@ -121,11 +144,18 @@ func schemaVersionOf(payload json.RawMessage) (SchemaVersion, error) {
 }
 
 func stampVersion(payload json.RawMessage, v SchemaVersion) (json.RawMessage, error) {
-	var doc map[string]any
+	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &doc); err != nil {
 		return nil, fmt.Errorf("upgrade produced invalid JSON: %w", err)
 	}
-	doc["schema_version"] = string(v)
+	if doc == nil {
+		return nil, fmt.Errorf("upgrade produced non-object JSON")
+	}
+	version, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("encode schema version: %w", err)
+	}
+	doc["schema_version"] = version
 	out, err := json.Marshal(doc)
 	if err != nil {
 		return nil, fmt.Errorf("upgrade re-encode: %w", err)

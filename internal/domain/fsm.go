@@ -194,7 +194,7 @@ func (a *Attempt) CheckFence(fenceToken int64) error {
 	return nil
 }
 
-// Renew extends the lease under a valid fence; the attempt must be live.
+// Renew extends a live lease under its fence and starts a claimed attempt.
 func (a *Attempt) Renew(fenceToken, leaseExpiresAtMs, nowMs int64) error {
 	if err := a.CheckFence(fenceToken); err != nil {
 		return err
@@ -208,21 +208,23 @@ func (a *Attempt) Renew(fenceToken, leaseExpiresAtMs, nowMs int64) error {
 	if leaseExpiresAtMs <= a.LeaseExpiresAtMs {
 		return invalid(KindAttempt, "lease_expires_at_ms", "renewal must extend the lease")
 	}
+	if a.State == AttemptClaimed {
+		if err := a.Apply(AttemptStart, nowMs); err != nil {
+			return err
+		}
+	}
 	a.LeaseExpiresAtMs = leaseExpiresAtMs
 	return nil
 }
 
 // Complete settles a live attempt under its fence into succeeded or failed.
-// An expired lease routes to reconciling instead of a terminal state.
+// A valid completion on an expired lease routes to reconciling without recording usage.
 func (a *Attempt) Complete(fenceToken int64, outcome AttemptState, measuredUsage, nowMs int64) error {
 	if err := a.CheckFence(fenceToken); err != nil {
 		return err
 	}
 	if measuredUsage < 0 {
 		return invalid(KindAttempt, "measured_usage", "must be >= 0")
-	}
-	if (a.State == AttemptClaimed || a.State == AttemptRunning) && nowMs >= a.LeaseExpiresAtMs {
-		return a.Apply(AttemptExpire, nowMs)
 	}
 	var event AttemptEvent
 	switch outcome {
@@ -232,6 +234,9 @@ func (a *Attempt) Complete(fenceToken int64, outcome AttemptState, measuredUsage
 		event = AttemptFail
 	default:
 		return invalid(KindAttempt, "state", fmt.Sprintf("outcome %q is not terminal", outcome))
+	}
+	if (a.State == AttemptClaimed || a.State == AttemptRunning) && nowMs >= a.LeaseExpiresAtMs {
+		return a.Apply(AttemptExpire, nowMs)
 	}
 	if err := a.Apply(event, nowMs); err != nil {
 		return err
@@ -306,6 +311,9 @@ func (l *ExclusiveLease) Renew(fenceToken int64, expiresAt, now time.Time) error
 	}
 	if !expiresAt.After(l.ExpiresAt) {
 		return invalid(KindExclusiveLease, "expires_at", "renewal must extend the lease")
+	}
+	if err := checkUTC(expiresAt); err != nil {
+		return invalid(KindExclusiveLease, "expires_at", err.Error())
 	}
 	l.ExpiresAt = expiresAt
 	return nil
@@ -382,7 +390,7 @@ func (r *BudgetReservation) Release() error { return r.Apply(ReservationRelease)
 // Expire reaps the reservation once expires_at_ms has passed at nowMs.
 func (r *BudgetReservation) Expire(nowMs int64) error {
 	if r.State == ReservationReserved && nowMs < r.ExpiresAtMs {
-		return fmt.Errorf("%w: reservation expires at %d (now %d)", ErrLeaseExpired, r.ExpiresAtMs, nowMs)
+		return fmt.Errorf("%w: reservation expires at %d (now %d)", ErrValidation, r.ExpiresAtMs, nowMs)
 	}
 	return r.Apply(ReservationExpire)
 }

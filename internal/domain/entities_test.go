@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1043,5 +1044,37 @@ func TestRequiredNullableSerializesNull(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"schema_version":"1.0"`) {
 		t.Fatalf("schema_version missing: %s", raw)
+	}
+}
+
+func TestNonFiniteDomainNumbers(t *testing.T) {
+	for _, val := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if err := checkNonNegFloat(KindRule, "weights.x", val); !errors.Is(err, ErrValidation) {
+			t.Errorf("accepted non-finite value %v: %v", val, err)
+		}
+	}
+}
+
+func TestPolicyTimerOverflow(t *testing.T) {
+	p := validPolicy()
+	p.HeartbeatIntervalMs = math.MaxInt64/3 + 1
+	p.RunningLeaseTTLMs = math.MaxInt64
+	p.AcceptTTLMs = math.MaxInt64
+	if err := p.Validate(); !errors.Is(err, ErrValidation) {
+		t.Fatalf("accepted overflowing timer requirement: %v", err)
+	}
+}
+
+func TestProposalStateIsInternal(t *testing.T) {
+	data, err := json.Marshal(SyncProposal{State: ProposalState("pending")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["state"]; ok {
+		t.Fatalf("internal state leaked onto the wire: %s", data)
 	}
 }

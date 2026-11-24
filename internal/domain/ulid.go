@@ -147,12 +147,12 @@ func NewULIDGenerator(clock Clock, entropy io.Reader) (*ULIDGenerator, error) {
 
 // New mints the next monotonic ULID.
 func (g *ULIDGenerator) New() (ULID, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	ms := g.clock.Now().UnixMilli()
 	if ms < 0 || ms > ulidMaxTimeMs {
 		return ULID{}, fmt.Errorf("%w: clock timestamp %d out of range", ErrInvalidULID, ms)
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.hasLast && ms <= g.lastMs {
 		ms = g.lastMs
 		var entropy [ulidEntropyLen]byte
@@ -217,11 +217,11 @@ func increment(b []byte) bool {
 
 // validULIDText reports whether s is a 26-char ULID body (first char [0-7]).
 func validULIDText(s string) bool {
-	if len(s) != ulidTextLen || ulidDecode[s[0]] >= 8 {
+	if len(s) != ulidTextLen || s[0] < '0' || s[0] > '7' {
 		return false
 	}
 	for i := 0; i < ulidTextLen; i++ {
-		if ulidDecode[s[i]] == 0xFF {
+		if !strings.ContainsRune(ulidAlphabet, rune(s[i])) {
 			return false
 		}
 	}

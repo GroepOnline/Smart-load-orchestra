@@ -123,12 +123,20 @@ func ETag(revision int64) string {
 	return `"rev-` + strconv.FormatInt(revision, 10) + `"`
 }
 
-// ParseETag accepts both the quoted header form "rev-<n>" and bare rev-<n>.
+// ParseETag accepts the strong quoted revision validator "rev-<n>".
 func ParseETag(etag string) (int64, error) {
-	raw := strings.Trim(etag, `"`)
+	if len(etag) < 2 || etag[0] != '"' || etag[len(etag)-1] != '"' {
+		return 0, fmt.Errorf("malformed revision ETag %q", etag)
+	}
+	raw := etag[1 : len(etag)-1]
 	rev, ok := strings.CutPrefix(raw, "rev-")
 	if !ok {
 		return 0, fmt.Errorf("malformed revision ETag %q", etag)
+	}
+	for _, digit := range rev {
+		if digit < '0' || digit > '9' {
+			return 0, fmt.Errorf("malformed revision ETag %q", etag)
+		}
 	}
 	n, err := strconv.ParseInt(rev, 10, 64)
 	if err != nil || n < 1 {
@@ -151,6 +159,14 @@ func compareVersions(a, b SchemaVersion) (int, error) {
 }
 
 type versionPair struct{ major, minor int64 }
+
+func normalizeVersion(v SchemaVersion) (SchemaVersion, error) {
+	p, err := parseVersion(v)
+	if err != nil {
+		return "", err
+	}
+	return SchemaVersion(fmt.Sprintf("%d.%d", p.major, p.minor)), nil
+}
 
 func parseVersion(v SchemaVersion) (versionPair, error) {
 	parts := strings.Split(string(v), ".")

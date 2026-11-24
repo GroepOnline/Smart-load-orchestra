@@ -264,3 +264,41 @@ func TestParseULIDKnownVector(t *testing.T) {
 		t.Fatalf("got %s", u.String())
 	}
 }
+
+func TestCanonicalEntityID(t *testing.T) {
+	for _, body := range []string{"01arz3ndektsv4rrffq69g5fav", "O1ARZ3NDEKTSV4RRFFQ69G5FAV", "01IRZ3NDEKTSV4RRFFQ69G5FAV", "01LRZ3NDEKTSV4RRFFQ69G5FAV", "01URZ3NDEKTSV4RRFFQ69G5FAV"} {
+		if err := ValidateEntityID(KindSystem, "sys_"+body); !errors.Is(err, ErrInvalidULID) {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
+type advancingClock struct{ ms int64 }
+
+func (c *advancingClock) Now() time.Time { c.ms++; return time.UnixMilli(c.ms) }
+
+func TestULIDGeneratorConcurrentClock(t *testing.T) {
+	g, err := NewULIDGenerator(&advancingClock{}, ffReader{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workers = 16
+	results := make(chan ULID, workers)
+	for range workers {
+		go func() {
+			id, err := g.New()
+			if err != nil {
+				t.Error(err)
+			}
+			results <- id
+		}()
+	}
+	seen := make(map[ULID]bool)
+	for range workers {
+		id := <-results
+		if seen[id] {
+			t.Errorf("duplicate ID %s", id)
+		}
+		seen[id] = true
+	}
+}

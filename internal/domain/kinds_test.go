@@ -50,12 +50,12 @@ func TestETag(t *testing.T) {
 	if got := ETag(42); got != `"rev-42"` {
 		t.Fatalf("ETag = %s", got)
 	}
-	for _, in := range []string{`"rev-42"`, "rev-42"} {
+	for _, in := range []string{`"rev-42"`, `"rev-042"`} {
 		if n, err := ParseETag(in); err != nil || n != 42 {
 			t.Fatalf("ParseETag(%q) = %d, %v", in, n, err)
 		}
 	}
-	for _, in := range []string{"", "x-42", "rev-", "rev-0", "rev-abc", `"rev-"`} {
+	for _, in := range []string{"", "rev-42", `"rev-1`, `rev-1"`, `"""rev-1"""`, `"rev-+1"`, "x-42", "rev-", "rev-0", "rev-abc", `"rev-"`} {
 		if _, err := ParseETag(in); err == nil {
 			t.Errorf("ParseETag(%q) accepted", in)
 		}
