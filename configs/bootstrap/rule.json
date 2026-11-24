@@ -1,0 +1,53 @@
+{
+  "id": "rul_01KE5Q86003S34M1GH9EXCQY7G",
+  "schema_version": "1.0",
+  "revision": 1,
+  "created_at": "2026-01-05T00:00:00Z",
+  "updated_at": "2026-01-05T00:00:00Z",
+  "when": {
+    "labels": [
+      "example-oci-b"
+    ],
+    "pool_metadata": {},
+    "repositories": [
+      "example-org/app-one",
+      "example-org/app-two",
+      "example-org/app-three",
+      "example-org/app-four",
+      "example-org/app-five",
+      "example-org/app-six",
+      "example-org/app-seven",
+      "example-org/app-eight",
+      "example-org/app-nine",
+      "example-org/app-ten"
+    ],
+    "route_extras": {},
+    "route_id": "route-live-shared",
+    "runner_group": "example-ephemeral-b",
+    "trust_class": "untrusted_ephemeral_ci"
+  },
+  "then": {
+    "dispatch_mode": "live",
+    "plane_id": "example-plane-isolated",
+    "pool": "oci_arc_generic",
+    "profile": "medium",
+    "route_status": "active_proven"
+  },
+  "pool_id": "polp_01KE5Q86002G7PT7N53C4F5A0S",
+  "apply_profile": "prf_01KE5Q8600YP1F1M7WM20HANKA",
+  "allowed_isolation": [
+    "oci_arc_partial_pod",
+    "github_hosted_shared"
+  ],
+  "weights": {
+    "capacity_fit": 0.4,
+    "freshness": 0.3,
+    "locality": 0.3
+  },
+  "psi_thresholds": {
+    "score_drift": 0.25
+  },
+  "tier_hysteresis": 0.1,
+  "preemption": false,
+  "burst_budget_ref": null
+}

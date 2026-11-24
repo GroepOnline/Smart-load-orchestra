@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "purpose": "DRY_RUN_CAPACITY_PLACEMENT_ONLY",
+  "as_of_utc": "2026-01-01T00:00:00Z",
+  "admission_rule": "EXACT_JOB_PROVEN_AND_FRESH_SNAPSHOT",
+  "snapshot_max_age_seconds": 120,
+  "reserve_policy": {
+    "source": "NODE_ALLOCATABLE_MINUS_EXISTING_REQUESTS_AND_PLATFORM_RESERVE",
+    "system_reserve_fraction": 0.2,
+    "used_only_in_capture_not_double_counted_by_planner": true
+  },
+  "profiles": {
+    "rust-heavy": {
+      "cpu_m": 4000,
+      "memory_mib": 8192,
+      "ephemeral_disk_mib": 20480,
+      "slots": 1,
+      "notes": "4-vCPU native build process is indivisible; requires four allocatable vCPUs; parallel builds are distinct jobs"
+    },
+    "medium": {
+      "cpu_m": 2000,
+      "memory_mib": 4096,
+      "ephemeral_disk_mib": 8192,
+      "slots": 1
+    },
+    "light": {
+      "cpu_m": 500,
+      "memory_mib": 1024,
+      "ephemeral_disk_mib": 2048,
+      "slots": 1
+    },
+    "experiment": {
+      "cpu_m": 2000,
+      "memory_mib": 4096,
+      "ephemeral_disk_mib": 8192,
+      "slots": 1,
+      "required_capabilities": [
+        "actions-runner>=2.300.0",
+        "example-agent-label"
+      ],
+      "persistent_host_forbidden": true,
+      "notes": "Agentic workload lanes select a self-hosted runner plus an agent label. Dry-run only. A lane must report a numeric runner version at or above this pin, advertise example-agent-label, and set persistent_host to false. A capability string alone is not a version. Personal devices and unrelated listeners are ineligible. This does not add the agent label to a persistent host."
+    }
+  },
+  "trust_policy": {
+    "UNTRUSTED_GENERIC": [
+      "oci_arc_generic",
+      "oci_arm_repo",
+      "github_hosted"
+    ],
+    "UNTRUSTED_APP": [
+      "oci_arc_app",
+      "github_hosted"
+    ],
+    "PUBLIC_UNTRUSTED": [
+      "github_hosted",
+      "oci_arc_generic"
+    ],
+    "TRUSTED_PUBLISH": []
+  },
+  "route_definitions": [
+    {
+      "kind": "oci_arc_generic",
+      "group": "example-ephemeral-b",
+      "labels": [
+        "example-oci-b"
+      ],
+      "role": "default_private",
+      "authority": "PER_JOB_PROVEN",
+      "selection": "existing_selected_group_only"
+    },
+    {
+      "kind": "oci_arc_app",
+      "group": "example-ephemeral-a",
+      "labels": [
+        "example-oci-a"
+      ],
+      "role": "isolated_app_ci",
+      "authority": "HISTORIC_EXACT_JOBS",
+      "selection": "existing_selected_group_only"
+    },
+    {
+      "kind": "oci_arc_native",
+      "group": "example-ephemeral-b",
+      "labels": [
+        "example-native"
+      ],
+      "role": "proposed_native_rust_x64",
+      "authority": "NOT_ADMITTED_UNTIL_EXACT_HEAD_RUNTIME_JOB_CANARY",
+      "selection": "DISABLED_NO_PUBLISHED_PINNED_IMAGE_NO_LIVE_POOL",
+      "resource_profile": "rust-heavy",
+      "architecture": "amd64",
+      "trust_class": "UNTRUSTED_GENERIC",
+      "source": "scripts/render_example_scaleset.py"
+    },
+    {
+      "kind": "oci_arm_repo",
+      "group": "repository_scoped_app-one",
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "ARM64",
+        "example-heavy",
+        "example-short"
+      ],
+      "role": "candidate_static_arch_arm64",
+      "authority": "ONLINE_REGISTRATION_ONLY",
+      "selection": "NO_NEW_SELECTOR_WITHOUT_JOB_CANARY"
+    },
+    {
+      "kind": "gcp_repo_x64",
+      "group": "repository_scoped_app-one",
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "example-heavy",
+        "example-short",
+        "example-burst"
+      ],
+      "role": "stopped_static_arch_amd64_retained_for_recovery_only",
+      "authority": "STATIC_HOST_TERMINATED_GITHUB_OFFLINE",
+      "selection": "DISABLED_NO_NEW_JOBS_UNTIL_EXPLICIT_REACTIVATION"
+    },
+    {
+      "kind": "github_hosted",
+      "group": "GitHub Actions",
+      "labels": [
+        "ubuntu-24.04",
+        "ubuntu-latest"
+      ],
+      "role": "bounded_light_or_explicit_size_matched_exception",
+      "authority": "PER_JOB_PROVEN",
+      "selection": "RUNS_ON_CANNOT_BE_CHANGED_ONCE_QUEUED"
+    },
+    {
+      "kind": "external",
+      "group": "none",
+      "labels": [],
+      "role": "research_not_fallback",
+      "authority": "NOT_ADMITTED",
+      "selection": "REQUIRES_PAIRED_CANARY_BILLING_AND_TRUST_REVIEW"
+    }
+  ],
+  "autoscaling": {
+    "arc_runner_pods": {
+      "mode": "EVENT_DRIVEN_LISTENER",
+      "min_runners": 0,
+      "max_runners": "PER_WORKLOAD_QUOTA_SUBJECT_TO_VERIFIED_NODE_CAPACITY",
+      "ephemeral_one_runner_per_job": true
+    },
+    "nodes": {
+      "mode": "NO_AUTOCREATE_UNTIL_PROVIDER_AUTOSCALER_AND_QUOTA_RECEIPTS",
+      "idle_scale_down_minutes": 15,
+      "consider_spot_only_with_fallback_and_retries": true
+    },
+    "preflight": {
+      "mode": "EXISTING_WORKFLOW_EVENT_TIME_REUSABLE_STEP",
+      "read_only_first": true,
+      "dispatch_before_runs_on": true,
+      "fail_closed_after_queue": false
+    },
+    "no_new_scheduler": true,
+    "no_permanent_worker": true,
+    "no_laptop_runner": true
+  },
+  "fail_closed_guards": [
+    "never route trusted release to generic CI",
+    "no admission promotion from online runner registration or green inventory validation",
+    "no job splitting without independent sharding contract",
+    "no assumption that static runners are part of the ARC Kubernetes node pool",
+    "do not fall back from queued runs by changing runs-on retroactively",
+    "ARC runtime security only PARTIAL; no claim of complete pod isolation",
+    "protect personal devices from CI workloads"
+  ],
+  "acceptance": {
+    "synthetic_capacity_scenarios": [
+      "three_concurrent_rust_heavy",
+      "six_to_twelve_light",
+      "architecture_mismatch",
+      "stale_fleet",
+      "unproved_static_and_external",
+      "trusted_publisher_block"
+    ],
+    "evidence_chain": [
+      "repo_and_exact_head_sha",
+      "workflow_run_id_and_job_id",
+      "runner_name_group_and_labels",
+      "runtime_architecture_and_node_allocatable",
+      "pod_teardown_and_network_privilege_tests",
+      "cost_budget_and_provider_actual_receipts"
+    ],
+    "performance_targets_proposed_not_measured": {
+      "light_p95_pickup_seconds": 90,
+      "heavy_p95_pickup_seconds": 300,
+      "arc_runner_teardown_seconds": 120,
+      "scale_to_zero_idle_minutes": 15,
+      "benchmark_repeats_per_arm": 7
+    }
+  },
+  "suspended_route_kinds": [
+    "gcp_repo_x64"
+  ]
+}
