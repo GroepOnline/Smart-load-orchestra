@@ -128,10 +128,11 @@ type partialErrReader struct {
 func (r *partialErrReader) Read(b []byte) (int, error) {
 	if !r.deliver {
 		r.deliver = true
-		if len(b) > r.n {
-			b = b[:r.n]
+		n := min(r.n, len(b))
+		for i := range b[:n] {
+			b[i] = 'x'
 		}
-		return r.n, nil
+		return n, nil
 	}
 	return 0, r.err
 }
