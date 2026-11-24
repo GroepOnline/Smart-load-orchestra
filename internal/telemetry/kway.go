@@ -176,20 +176,9 @@ func (m *Merger) Merge(ctx context.Context, after Cursor, limit int) (ReplayPage
 	if after.ShardCount() != shards {
 		return ReplayPage{}, fmt.Errorf("telemetry: cursor shard count %d, want %d", after.ShardCount(), shards)
 	}
-	feeds := make([]*shardFeed, shards)
-	h := &mergeHeap{}
-	for i := range feeds {
-		mark := after.At(i)
-		if mark.MS < 0 || mark.Seq < 0 {
-			return ReplayPage{}, fmt.Errorf("telemetry: invalid cursor watermark on shard %d", i)
-		}
-		feeds[i] = &shardFeed{shard: i, after: mark}
-		if err := feeds[i].fill(ctx, m.reader, m.batch); err != nil {
-			return ReplayPage{}, err
-		}
-		if len(feeds[i].pending) > 0 {
-			heap.Push(h, feeds[i])
-		}
+	feeds, h, err := m.openFeeds(ctx, after, shards)
+	if err != nil {
+		return ReplayPage{}, err
 	}
 	var events []StreamEvent
 	var resume []Cursor
@@ -227,6 +216,26 @@ type shardFeed struct {
 	after   StreamID
 	pending []StreamEvent
 	drained bool
+}
+
+// openFeeds primes one feed per shard and pushes the non-empty ones onto the heap.
+func (m *Merger) openFeeds(ctx context.Context, after Cursor, shards int) ([]*shardFeed, *mergeHeap, error) {
+	feeds := make([]*shardFeed, shards)
+	h := &mergeHeap{}
+	for i := range feeds {
+		mark := after.At(i)
+		if mark.MS < 0 || mark.Seq < 0 {
+			return nil, nil, fmt.Errorf("telemetry: invalid cursor watermark on shard %d", i)
+		}
+		feeds[i] = &shardFeed{shard: i, after: mark}
+		if err := feeds[i].fill(ctx, m.reader, m.batch); err != nil {
+			return nil, nil, err
+		}
+		if len(feeds[i].pending) > 0 {
+			heap.Push(h, feeds[i])
+		}
+	}
+	return feeds, h, nil
 }
 
 func (f *shardFeed) fill(ctx context.Context, reader ShardReader, batch int) error {

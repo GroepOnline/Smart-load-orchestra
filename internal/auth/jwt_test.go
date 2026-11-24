@@ -73,7 +73,7 @@ func newJWKS(t *testing.T, set jwk.Set) *jwksServer {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(data)
 	}))
-	t.Cleanup(s.Server.Close)
+	t.Cleanup(s.Close)
 	return s
 }
 

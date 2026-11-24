@@ -46,14 +46,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		usage(stdout)
 		return 0
 	default:
-		fmt.Fprintf(stderr, "chef-bridge: unknown command %q\n", args[0])
+		warn(stderr, "chef-bridge: unknown command %q\n", args[0])
 		usage(stderr)
 		return 1
 	}
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `chef-bridge — headless GitHub canary bridge
+	warn(w, `chef-bridge — headless GitHub canary bridge
 
 Usage:
   chef-bridge version [--json]
@@ -129,18 +129,18 @@ func cmdVersion(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(stderr, "chef-bridge version: unexpected arguments: %v\n", fs.Args())
+		warn(stderr, "chef-bridge version: unexpected arguments: %v\n", fs.Args())
 		return 1
 	}
 	info := buildInfo()
 	if *asJSON {
 		if err := printJSON(stdout, info); err != nil {
-			fmt.Fprintf(stderr, "chef-bridge version: %v\n", err)
+			warn(stderr, "chef-bridge version: %v\n", err)
 			return 1
 		}
 		return 0
 	}
-	fmt.Fprintf(stdout, "chef-bridge %s commit=%s built=%s\n",
+	warn(stdout, "chef-bridge %s commit=%s built=%s\n",
 		info.Version, info.Commit, info.BuildDate)
 	return 0
 }
@@ -152,19 +152,19 @@ func cmdValidateCanary(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(stderr, "chef-bridge validate-canary: unexpected arguments: %v\n", fs.Args())
+		warn(stderr, "chef-bridge validate-canary: unexpected arguments: %v\n", fs.Args())
 		return 1
 	}
 	if *policyPath == "" {
-		fmt.Fprintln(stderr, "chef-bridge validate-canary: --policy is required")
+		warn(stderr, "chef-bridge validate-canary: --policy is required"+"\n")
 		return 1
 	}
 	policy, err := loadCanaryPolicy(*policyPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge validate-canary: %v\n", err)
+		warn(stderr, "chef-bridge validate-canary: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "valid canary policy %s: dispatch_mode=%s canary_percent=%d selectors=%d\n",
+	warn(stdout, "valid canary policy %s: dispatch_mode=%s canary_percent=%d selectors=%d\n",
 		*policyPath, policy.DispatchMode, policy.CanaryPercent, len(policy.Selectors))
 	return 0
 }
@@ -190,21 +190,21 @@ func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		return code
 	}
 	if fs.NArg() != 0 {
-		fmt.Fprintf(stderr, "chef-bridge route-check: unexpected arguments: %v\n", fs.Args())
+		warn(stderr, "chef-bridge route-check: unexpected arguments: %v\n", fs.Args())
 		return 1
 	}
 	if *policyPath == "" {
-		fmt.Fprintln(stderr, "chef-bridge route-check: --policy is required")
+		warn(stderr, "chef-bridge route-check: --policy is required"+"\n")
 		return 1
 	}
 	policy, err := loadCanaryPolicy(*policyPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge route-check: %v\n", err)
+		warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
 	job, err := resolveJob(fs, *payloadPath, repo, labels, deliveryID, stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "chef-bridge route-check: %v\n", err)
+		warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
 	decision := policy.decide(job)
@@ -218,8 +218,13 @@ func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		Reason:     decision.Reason,
 	}
 	if err := printJSON(stdout, result); err != nil {
-		fmt.Fprintf(stderr, "chef-bridge route-check: %v\n", err)
+		warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// warn writes diagnostics to w. A failed write must not change the exit path.
+func warn(w io.Writer, format string, a ...any) {
+	_, _ = fmt.Fprintf(w, format, a...)
 }

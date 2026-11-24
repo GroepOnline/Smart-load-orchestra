@@ -123,24 +123,15 @@ func ParseTraceparent(header string) (SpanContext, bool) {
 		return out, false
 	}
 	version, traceID, spanID, flags := parts[0], parts[1], parts[2], parts[3]
-	switch {
-	case len(version) != 2 || !isLowerHex(version) || version == "ff":
-		return out, false
-	case version == "00" && len(parts) != 4:
-		return out, false
-	case len(traceID) != 32 || !isLowerHex(traceID):
-		return out, false
-	case len(spanID) != 16 || !isLowerHex(spanID):
-		return out, false
-	case len(flags) != 2 || !isLowerHex(flags):
+	if !validTraceparentFields(version, traceID, spanID, flags, len(parts)) {
 		return out, false
 	}
-	rawTrace, err := hex.DecodeString(traceID)
-	if err != nil || isZero(rawTrace) {
+	rawTrace, ok := decodeNonZeroHex(traceID)
+	if !ok {
 		return out, false
 	}
-	rawSpan, err := hex.DecodeString(spanID)
-	if err != nil || isZero(rawSpan) {
+	rawSpan, ok := decodeNonZeroHex(spanID)
+	if !ok {
 		return out, false
 	}
 	rawFlags, err := strconv.ParseUint(flags, 16, 8)
@@ -152,6 +143,32 @@ func ParseTraceparent(header string) (SpanContext, bool) {
 	out.Flags = byte(rawFlags)
 	out.HasParent = true
 	return out, true
+}
+
+// validTraceparentFields checks the textual shape of a traceparent header.
+func validTraceparentFields(version, traceID, spanID, flags string, partCount int) bool {
+	switch {
+	case len(version) != 2 || !isLowerHex(version) || version == "ff":
+		return false
+	case version == "00" && partCount != 4:
+		return false
+	case len(traceID) != 32 || !isLowerHex(traceID):
+		return false
+	case len(spanID) != 16 || !isLowerHex(spanID):
+		return false
+	case len(flags) != 2 || !isLowerHex(flags):
+		return false
+	}
+	return true
+}
+
+// decodeNonZeroHex decodes hex and rejects the all-zero id.
+func decodeNonZeroHex(text string) ([]byte, bool) {
+	raw, err := hex.DecodeString(text)
+	if err != nil || isZero(raw) {
+		return nil, false
+	}
+	return raw, true
 }
 
 func isZero(b []byte) bool {
@@ -193,34 +210,30 @@ func isTracestateKeyChar(b byte) bool {
 }
 
 func isValidTracestateKey(k string) bool {
-	if tenant, system, multi := strings.Cut(k, "@"); multi {
-		if len(tenant) == 0 || len(tenant) > maxTracestateTenantBytes ||
-			len(system) == 0 || len(system) > maxTracestateSystemBytes {
+	tenant, system, multi := strings.Cut(k, "@")
+	if !multi {
+		if len(k) == 0 || len(k) > maxTracestateKeyBytes || !isLowerAlpha(k[0]) {
 			return false
 		}
-		if !isLowerAlpha(tenant[0]) && !isDigit(tenant[0]) {
-			return false
-		}
-		for i := 1; i < len(tenant); i++ {
-			if !isTracestateKeyChar(tenant[i]) {
-				return false
-			}
-		}
-		if !isLowerAlpha(system[0]) {
-			return false
-		}
-		for i := 1; i < len(system); i++ {
-			if !isTracestateKeyChar(system[i]) {
-				return false
-			}
-		}
-		return true
+		return allTracestateKeyChars(k[1:])
 	}
-	if len(k) == 0 || len(k) > maxTracestateKeyBytes || !isLowerAlpha(k[0]) {
+	if len(tenant) == 0 || len(tenant) > maxTracestateTenantBytes ||
+		len(system) == 0 || len(system) > maxTracestateSystemBytes {
 		return false
 	}
-	for i := 1; i < len(k); i++ {
-		if !isTracestateKeyChar(k[i]) {
+	if !isLowerAlpha(tenant[0]) && !isDigit(tenant[0]) {
+		return false
+	}
+	if !isLowerAlpha(system[0]) {
+		return false
+	}
+	return allTracestateKeyChars(tenant[1:]) && allTracestateKeyChars(system[1:])
+}
+
+// allTracestateKeyChars reports whether every byte is a valid key character.
+func allTracestateKeyChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !isTracestateKeyChar(s[i]) {
 			return false
 		}
 	}

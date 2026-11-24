@@ -76,8 +76,7 @@ func NewChecksClient(baseURL, token, version string, timeout time.Duration, opts
 		return nil, err
 	}
 	base := strings.TrimSuffix(baseURL, "/")
-	parsed, parseErr := url.Parse(base)
-	if parseErr != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(base, "#") {
+	if !validChecksBase(base) {
 		return nil, errChecksBaseRequired
 	}
 	if timeout <= 0 {
@@ -101,6 +100,20 @@ func NewChecksClient(baseURL, token, version string, timeout time.Duration, opts
 		return nil, errors.New("checks client body limits must be positive")
 	}
 	return c, nil
+}
+
+// validChecksBase requires an absolute http(s) URL with no userinfo, query or
+// fragment: the client appends paths by string concatenation.
+func validChecksBase(base string) bool {
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	if parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return false
+	}
+	return parsed.User == nil && parsed.RawQuery == "" && !parsed.ForceQuery &&
+		parsed.Fragment == "" && !strings.Contains(base, "#")
 }
 
 // CheckRunAnnotation is one Checks API annotation. Columns only apply

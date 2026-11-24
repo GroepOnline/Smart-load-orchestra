@@ -180,8 +180,19 @@ func verifyMockJWT(raw string, now time.Time) (jwtClaims, bool) {
 	if !ok || sub == "" {
 		return jwtClaims{}, false
 	}
+	if !hasMockAudience(claims.Aud) || !validMockTokenTiming(claims.Iat, claims.Exp, now) {
+		return jwtClaims{}, false
+	}
+	return jwtClaims{Subject: sub, Expires: claims.Exp, Issued: claims.Iat, AudOK: true}, true
+}
+
+func validMockTokenTiming(issued, expires int64, now time.Time) bool {
+	return expires > now.Unix() && expires-issued <= mockMaxTokenTTL && expires > issued
+}
+
+func hasMockAudience(value any) bool {
 	audOK := false
-	switch aud := claims.Aud.(type) {
+	switch aud := value.(type) {
 	case string:
 		audOK = aud == mockAudience
 	case []any:
@@ -191,10 +202,7 @@ func verifyMockJWT(raw string, now time.Time) (jwtClaims, bool) {
 			}
 		}
 	}
-	if !audOK || claims.Exp <= now.Unix() || claims.Exp-claims.Iat > mockMaxTokenTTL || claims.Exp <= claims.Iat {
-		return jwtClaims{}, false
-	}
-	return jwtClaims{Subject: sub, Expires: claims.Exp, Issued: claims.Iat, AudOK: true}, true
+	return audOK
 }
 
 // EnvTokenProvider resolves live-run tokens from CHEF_CONFORMANCE_* variables,
