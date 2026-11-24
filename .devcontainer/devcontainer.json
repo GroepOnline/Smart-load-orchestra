@@ -1,0 +1,35 @@
+{
+  "name": "smart-load-orchestra",
+  "image": "mcr.microsoft.com/devcontainers/go:1",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers-contrib/features/gitleaks:2": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "redhat.vscode-yaml",
+        "42crunch.vscode-openapi"
+      ],
+      "settings": {
+        "go.useLanguageServer": true,
+        "go.testEnvVars": {
+          "CGO_ENABLED": "1"
+        },
+        "editor.formatOnSave": true
+      }
+    }
+  },
+  "forwardPorts": [
+    6379
+  ],
+  "portsAttributes": {
+    "6379": {
+      "label": "Valkey 9.0",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "go mod download && go version && gitleaks version && make --version | head -n 1 && docker compose version",
+  "remoteUser": "vscode"
+}

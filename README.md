@@ -1,2 +1,116 @@
 # Smart-load-orchestra
-ChefGroep Smart Workload Orchestrator (SPEC-BUILD-EXEC-01 v2.3) — Go 1.27 + Valkey 9.0/9.1 self-learning load balancer &amp; ephemeral workload orchestrator
+
+ChefGroep Smart Workload Orchestrator — a headless, 100% API-first, zero-hardcode
+orchestrator for **ephemeral workloads** (CI, build, test, controlled CD). This is
+Layer 1 of the ChefGroep platform, governed by `AGENTS.md` (SPEC-BUILD-EXEC-01
+v2.4; v2.4 wins on any conflict with older spec text).
+
+Binaries:
+
+| Binary | Role |
+| --- | --- |
+| `cmd/chef-server` | Server binary; selects planes via `--planes=control,node,telemetry` |
+| `cmd/chef-runner` | Job runner (entrypoint reserved for a later milestone) |
+| `cmd/chef-bridge` | Bridge adapter (entrypoint reserved) |
+| `cmd/chef-cli` | Operator CLI (entrypoint reserved) |
+
+Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
+EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);
+protocol constants carry `source:`/`checked:` citations (Class A); only the trust
+roots in `.env.example` are process-start configuration (Class B).
+
+## Prerequisites
+
+- Go 1.27.x (`go.mod` pins `go 1.27.4`)
+- GCC / CGO toolchain — `go test -race`, golangci-lint and revive all run with
+  `CGO_ENABLED=1`; only release builds use `CGO_ENABLED=0`
+- GNU Make and curl (the Makefile downloads a checksum-verified golangci-lint
+  into `.bin/`)
+- Docker or Podman with Compose v2 — needed for the local Valkey service and for
+  the testcontainers-based `verify-cluster` suite
+- Optional: VS Code / devcontainer flow via `.devcontainer/` (Go toolchain +
+  docker-in-docker + gitleaks)
+
+## Quick start
+
+```bash
+git clone git@github.com:GroepOnline/Smart-load-orchestra.git
+cd Smart-load-orchestra
+cp .env.example .env          # Class B trust roots; safe defaults, zero secrets
+docker compose up -d valkey   # Valkey 9.0 on 127.0.0.1:6379 with AOF persistence
+CGO_ENABLED=0 go build ./cmd/...
+make verify                   # all five gates must exit 0
+```
+
+## Verification — `make verify`
+
+Every phase must exit 0 before any PR (never add unexplained `//nolint`):
+
+| Phase | What it runs |
+| --- | --- |
+| `verify-openapi` | `go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml` on each `api/openapi/*-v1.yaml`, then `go generate ./internal/httpapi/...`; the generated tree must stay diff-clean |
+| `verify-lint` | pinned, checksum-verified `golangci-lint` (`.bin/`, `CGO_ENABLED=1`, incl. `--build-tags integration`) plus `go tool revive -config revive.toml -set_exit_status ./...` |
+| `verify-unit-pbt-cov` | `CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...`, then `tools/check-coverage` (>=85% for `domain`/`ilb`/`redisstore`, >=80% elsewhere); architecture AST scanners live in `tests/architecture_test.go` |
+| `verify-cluster` | `CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...` — spins up a pinned Valkey cluster via testcontainers; `VERIFY_PROFILE=m0` is the only implemented profile |
+| `verify-security` | `go tool govulncheck ./...` |
+
+`make build` is `CGO_ENABLED=0 go build ./cmd/...` (static release binaries).
+
+## Interactive QA path
+
+What M0 serves today: `chef-server` parses and validates `--planes`, then exits —
+no HTTP listener is bound yet. The HTTP surface is specified in
+`api/openapi/*-v1.yaml` and lands with the M1 listener. The sequence below
+verifies exactly what exists, honestly.
+
+```bash
+# 1. Start the local store and prove it answers.
+docker compose up -d valkey
+docker compose exec valkey valkey-cli ping        # -> PONG
+
+# 2. Load the Class B environment roots.
+set -a; . ./.env; set +a
+
+# 3. Build and run the server binary.
+CGO_ENABLED=0 go build -o /tmp/chef-server ./cmd/chef-server
+/tmp/chef-server --planes control,node,telemetry  # exit 0, no output
+
+# 4. Exercise the flag contract (expected failures).
+/tmp/chef-server --planes bogus            # stderr: unknown plane "bogus"; exit 1
+/tmp/chef-server --planes control,control  # stderr: duplicate plane "control"; exit 1
+
+# 5. HTTP check: on M0 the listener is not bound, so connection refused is the
+#    correct behavior. Once the M1 listener lands, the first smoke target is
+#    GetIdentity:
+curl -sS http://127.0.0.1:8080/v1/control/whoami
+# -> curl: (7) Failed to connect ... (expected on M0)
+
+# 6. Teardown.
+docker compose down       # add -v to also drop the valkey-data volume
+```
+
+API surface under contract (JWT-protected; see `api/openapi/`):
+
+- `control-v1.yaml` — `/v1/control/*`: identity, capabilities, policy, schemas,
+  pools, systems, profiles, cache stores, secret refs, rules, jobs, sources,
+  budgets, quotas, exclusive leases, approvals, webhooks, config import/export
+- `node-v1.yaml` — `/v1/node/*`: enroll, ws-ticket, channel, heartbeat, lease
+  claim/renew, credentials, artifact presign, logs, attempt complete
+- `telemetry-v1.yaml` — `/v1/telemetry/*`: overview, events
+
+## Configuration
+
+`.env.example` lists every Class B trust root read at process start:
+`CHEF_BOOTSTRAP_OIDC_ISSUER`, `CHEF_BOOTSTRAP_OIDC_JWKS_URL`,
+`CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR`,
+`CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD` and
+`CHEF_KEK_FILE`. Everything else is Class C data, seeded from
+`configs/bootstrap/` and stored in Valkey.
+
+## Governance
+
+- `AGENTS.md` — binding engineering rules: scope, zero-hardcode classes, the
+  Lua/Go single-slot split, fencing and offline contracts, `make verify` gates
+- `REVIEW.md` — model-agnostic code review, context and learning protocol
+- Linear `P-1GR-36` — issues and planning (leading)
+- Notion `SPEC-BUILD-EXEC-01` — the spec (v2.4 is authoritative)
