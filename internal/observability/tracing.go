@@ -31,9 +31,13 @@ const (
 	// otlpStatusOK / otlpStatusError are OTLP status enum values.
 	otlpStatusOK    = 1
 	otlpStatusError = 2
-	// W3C Trace Context tracestate bounds (section 3.3.1).
-	maxTracestateBytes   = 512
-	maxTracestateMembers = 32
+	// W3C Trace Context tracestate grammar limits and combined header size cap.
+	maxTracestateBytes       = 512
+	maxTracestateMembers     = 32
+	maxTracestateKeyBytes    = 256
+	maxTracestateTenantBytes = 241
+	maxTracestateSystemBytes = 14
+	maxTracestateValueBytes  = 256
 	// Cap drained OTLP response bodies so a misbehaving collector cannot force
 	// unbounded reads on the export worker.
 	maxExportResponseBytes = 64 * 1024
@@ -176,50 +180,114 @@ func newSpanContext(parent SpanContext) SpanContext {
 	return out
 }
 
-// sanitizeTracestate validates and bounds incoming W3C tracestate headers per
-// W3C Trace Context section 3.3.1 (max 512 bytes, max 32 list-members,
-// printable ASCII 0x20..0x7E, each non-empty member shaped as key=value).
-// Invalid values are dropped (returning "") without invalidating traceparent.
+func isLowerAlpha(b byte) bool {
+	return b >= 'a' && b <= 'z'
+}
+
+func isDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func isTracestateKeyChar(b byte) bool {
+	return isLowerAlpha(b) || isDigit(b) || b == '_' || b == '-' || b == '*' || b == '/'
+}
+
+func isValidTracestateKey(k string) bool {
+	if tenant, system, multi := strings.Cut(k, "@"); multi {
+		if len(tenant) == 0 || len(tenant) > maxTracestateTenantBytes ||
+			len(system) == 0 || len(system) > maxTracestateSystemBytes {
+			return false
+		}
+		if !isLowerAlpha(tenant[0]) && !isDigit(tenant[0]) {
+			return false
+		}
+		for i := 1; i < len(tenant); i++ {
+			if !isTracestateKeyChar(tenant[i]) {
+				return false
+			}
+		}
+		if !isLowerAlpha(system[0]) {
+			return false
+		}
+		for i := 1; i < len(system); i++ {
+			if !isTracestateKeyChar(system[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	if len(k) == 0 || len(k) > maxTracestateKeyBytes || !isLowerAlpha(k[0]) {
+		return false
+	}
+	for i := 1; i < len(k); i++ {
+		if !isTracestateKeyChar(k[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidTracestateValue(v string) bool {
+	if len(v) == 0 || len(v) > maxTracestateValueBytes {
+		return false
+	}
+	for i := range len(v) {
+		b := v[i]
+		if b < 0x20 || b > 0x7e || b == ',' || b == '=' {
+			return false
+		}
+	}
+	return v[len(v)-1] != 0x20
+}
+
+// sanitizeTracestate validates incoming tracestate headers against the W3C
+// Trace Context section 3.3.1 key/value/list grammar (simple and multi-tenant
+// keys, printable ASCII values without trailing space, unique keys, at most 32
+// list-members) and enforces a 512-byte combined size cap. Invalid or
+// oversized tracestate headers are dropped (returning "") without invalidating
+// traceparent.
 func sanitizeTracestate(values []string) string {
 	var nonEmpty []string
+	total := 0
 	for _, v := range values {
-		v = strings.TrimSpace(v)
-		if v != "" {
-			nonEmpty = append(nonEmpty, v)
+		v = strings.Trim(v, " \t")
+		if v == "" {
+			continue
 		}
+		if len(nonEmpty) > 0 {
+			total++
+		}
+		total += len(v)
+		if total > maxTracestateBytes {
+			return ""
+		}
+		nonEmpty = append(nonEmpty, v)
 	}
 	if len(nonEmpty) == 0 {
 		return ""
 	}
 	combined := strings.Join(nonEmpty, ",")
-	if len(combined) > maxTracestateBytes {
-		return ""
-	}
-	for i := range len(combined) {
-		b := combined[i]
-		if b < 0x20 || b > 0x7e {
-			return ""
-		}
-	}
-	members := 0
+	seen := make(map[string]bool)
+	var valid []string
 	for _, rawMember := range strings.Split(combined, ",") {
-		member := strings.TrimSpace(rawMember)
+		member := strings.Trim(rawMember, " \t")
 		if member == "" {
 			continue
 		}
-		members++
-		if members > maxTracestateMembers {
+		if len(valid) >= maxTracestateMembers {
 			return ""
 		}
 		k, v, ok := strings.Cut(member, "=")
-		if !ok || k == "" || strings.Contains(v, "=") {
+		if !ok || !isValidTracestateKey(k) || !isValidTracestateValue(v) || seen[k] {
 			return ""
 		}
+		seen[k] = true
+		valid = append(valid, member)
 	}
-	if members == 0 {
+	if len(valid) == 0 {
 		return ""
 	}
-	return combined
+	return strings.Join(valid, ",")
 }
 
 // Trace returns middleware implementing W3C Trace Context: it accepts a single
@@ -266,9 +334,9 @@ type Doer interface {
 
 // ExporterConfig wires the optional OTLP/HTTP export. Endpoint comes from the
 // OTEL_EXPORTER_OTLP_ENDPOINT Class-B env var read in cmd/chef-server; the
-// payload is posted to <endpoint>/v1/traces. ExportTimeout (when positive)
-// bounds each outbound export request so a stalled collector cannot wedge the
-// drain worker.
+// payload is posted to <endpoint>/v1/traces. ExportTimeout must be positive
+// and bounds each outbound export request so a stalled collector cannot wedge
+// the sole drain worker.
 type ExporterConfig struct {
 	Endpoint       string
 	Client         Doer
@@ -306,7 +374,8 @@ type exportSpan struct {
 	end          time.Time
 }
 
-// NewExporter validates the endpoint and starts the drain worker.
+// NewExporter validates the endpoint and export timeout, then starts the drain
+// worker.
 func NewExporter(cfg ExporterConfig) (*Exporter, error) {
 	if cfg.Client == nil {
 		return nil, fmt.Errorf("observability: OTLP exporter requires an HTTP client")
@@ -314,6 +383,9 @@ func NewExporter(cfg ExporterConfig) (*Exporter, error) {
 	parsed, err := url.Parse(cfg.Endpoint)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("observability: invalid OTLP endpoint %q", cfg.Endpoint)
+	}
+	if cfg.ExportTimeout <= 0 {
+		return nil, fmt.Errorf("observability: OTLP exporter requires a positive ExportTimeout")
 	}
 	buffer := cfg.Buffer
 	if buffer <= 0 {
@@ -413,11 +485,7 @@ func (e *Exporter) deliver(record exportSpan) {
 	if err != nil {
 		return
 	}
-	ctx := e.ctx
-	cancel := func() {}
-	if e.cfg.ExportTimeout > 0 {
-		ctx, cancel = context.WithTimeout(e.ctx, e.cfg.ExportTimeout)
-	}
+	ctx, cancel := context.WithTimeout(e.ctx, e.cfg.ExportTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(payload))
 	if err != nil {

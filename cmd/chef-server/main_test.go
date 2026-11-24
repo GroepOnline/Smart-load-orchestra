@@ -238,6 +238,9 @@ func TestRunInvalidEnvSingle(t *testing.T) {
 	} {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
 			t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
+			if tc.name == "OTEL_EXPORTER_OTLP_ENDPOINT" {
+				t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "2000")
+			}
 			t.Setenv(tc.name, tc.value)
 			if err := run(context.Background(), nil); err == nil {
 				t.Errorf("run with %s=%q = nil; want error", tc.name, tc.value)
@@ -280,6 +283,55 @@ func TestEnvBucketsRejectsNonFinite(t *testing.T) {
 	}
 }
 
+func TestRunOTLPRequiresPositiveExportTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout string
+	}{
+		{"unset", ""},
+		{"zero", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+			if tc.timeout != "" {
+				t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", tc.timeout)
+			}
+			if err := run(context.Background(), nil); err == nil {
+				t.Fatalf("run with OTLP enabled and timeout %q = nil; want error", tc.timeout)
+			}
+		})
+	}
+
+	// Direct serve() with OTLP enabled and zero timeout is also rejected by NewExporter.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	if err := serve(context.Background(), ln, serverConfig{
+		planes: []string{"control"},
+		level:  slog.LevelInfo,
+		otlp:   "http://127.0.0.1:4318",
+	}); err == nil {
+		t.Fatal("serve with OTLP enabled and zero otlpTimeout = nil; want error")
+	}
+
+	// Disabled OTLP with zero/unset CHEF_OTLP_EXPORT_TIMEOUT_MS remains valid.
+	addr := freePort(t)
+	t.Setenv("CHEF_LISTEN_ADDR", addr)
+	t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "0")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, nil) }()
+	res := waitForHTTP(t, "http://"+addr+"/healthz")
+	_ = res.Body.Close()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run with OTLP disabled and zero timeout returned %v; want nil", err)
+	}
+}
+
 func TestRunOTLPExport(t *testing.T) {
 	var spans atomic.Int64
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +350,7 @@ func TestRunOTLPExport(t *testing.T) {
 	addr := freePort(t)
 	t.Setenv("CHEF_LISTEN_ADDR", addr)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "2000")
 	t.Setenv("CHEF_HTTP_SHUTDOWN_TIMEOUT_MS", "2000")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

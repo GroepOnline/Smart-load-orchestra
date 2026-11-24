@@ -70,9 +70,13 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	otlp := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 	otlpTimeout, err := envMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
 	if err != nil {
 		return err
+	}
+	if otlp != "" && otlpTimeout <= 0 {
+		return fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
 	}
 
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
@@ -87,7 +91,7 @@ func run(ctx context.Context, args []string) error {
 		buckets:     buckets,
 		timeouts:    timeouts,
 		shutdown:    shutdown,
-		otlp:        os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+		otlp:        otlp,
 		otlpTimeout: otlpTimeout,
 	})
 }

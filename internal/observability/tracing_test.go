@@ -152,15 +152,20 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestNewExporterValidation(t *testing.T) {
-	if _, err := NewExporter(ExporterConfig{Endpoint: "http://x", Client: nil}); err == nil {
+	if _, err := NewExporter(ExporterConfig{Endpoint: "http://x", Client: nil, ExportTimeout: time.Second}); err == nil {
 		t.Error("nil client accepted")
 	}
 	client := roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("unused")
 	})
 	for _, endpoint := range []string{"", "notaurl", "ftp://x", "http://"} {
-		if _, err := NewExporter(ExporterConfig{Endpoint: endpoint, Client: client}); err == nil {
+		if _, err := NewExporter(ExporterConfig{Endpoint: endpoint, Client: client, ExportTimeout: time.Second}); err == nil {
 			t.Errorf("endpoint %q accepted; want error", endpoint)
+		}
+	}
+	for _, timeout := range []time.Duration{0, -time.Millisecond} {
+		if _, err := NewExporter(ExporterConfig{Endpoint: "http://collector.invalid", Client: client, ExportTimeout: timeout}); err == nil {
+			t.Errorf("ExportTimeout %v accepted; want error", timeout)
 		}
 	}
 }
@@ -202,6 +207,7 @@ func TestExporterDeliversSpan(t *testing.T) {
 		Client:         collector.Client(),
 		ServiceName:    "chef-server",
 		ServiceVersion: "9.9.9",
+		ExportTimeout:  2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -291,6 +297,7 @@ func TestExporterErrorStatus(t *testing.T) {
 	exporter, err := NewExporter(ExporterConfig{
 		Endpoint: collector.URL, Client: collector.Client(),
 		ServiceName: "chef-server", ServiceVersion: "dev",
+		ExportTimeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +323,7 @@ func TestExporterDropsOnFullQueue(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
 	})
 	exporter, err := NewExporter(ExporterConfig{
-		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1,
+		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1, ExportTimeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +353,7 @@ func TestExporterShutdownTimeout(t *testing.T) {
 		return nil, req.Context().Err()
 	})
 	exporter, err := NewExporter(ExporterConfig{
-		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1,
+		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1, ExportTimeout: 5 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -376,7 +383,7 @@ func TestExporterConcurrentExportAndDropped(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}}, nil
 	})
 	exporter, err := NewExporter(ExporterConfig{
-		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1,
+		Endpoint: "http://collector.invalid", Client: blocking, Buffer: 1, ExportTimeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -466,6 +473,10 @@ func TestTraceMiddlewareTracestateValidation(t *testing.T) {
 		tooMany[i] = "k" + strconv.Itoa(i) + "=v"
 	}
 	tooLong := "vendor=" + strings.Repeat("a", maxTracestateBytes)
+	longSimpleKey := "a" + strings.Repeat("b", maxTracestateKeyBytes) + "=v"
+	longTenantKey := "1" + strings.Repeat("a", maxTracestateTenantBytes) + "@sys=v"
+	longSystemKey := "t@a" + strings.Repeat("b", maxTracestateSystemBytes) + "=v"
+	longValue := "vendor=" + strings.Repeat("v", maxTracestateValueBytes+1)
 
 	for _, tc := range []struct {
 		name   string
@@ -473,15 +484,34 @@ func TestTraceMiddlewareTracestateValidation(t *testing.T) {
 		want   string
 	}{
 		{"valid single", []string{"vendor=xyz"}, "vendor=xyz"},
-		{"valid multiple combined", []string{"a=1", "b=2"}, "a=1,b=2"},
-		{"oversized dropped", []string{tooLong}, ""},
+		{"valid multi-tenant digit tenant", []string{"1tenant_a-b*c/d@sys_1-2=val ue"}, "1tenant_a-b*c/d@sys_1-2=val ue"},
+		{"valid multiple combined with OWS", []string{" a=1 ", " , b=2\t"}, "a=1,b=2"},
+		{"oversized combined dropped", []string{tooLong}, ""},
 		{"control char dropped", []string{"vendor=abc\r\ndef"}, ""},
+		{"trailing crlf dropped", []string{"vendor=abc\r\n"}, ""},
+		{"tab inside value dropped", []string{"vendor=a\tb"}, ""},
 		{"non-ascii dropped", []string{"vendor=abc\xff"}, ""},
 		{"too many members dropped", []string{strings.Join(tooMany, ",")}, ""},
 		{"missing equals dropped", []string{"vendoronly"}, ""},
 		{"empty key dropped", []string{"=val"}, ""},
+		{"empty value dropped", []string{"vendor="}, ""},
 		{"extra equals dropped", []string{"k=a=b"}, ""},
+		{"uppercase simple key dropped", []string{"Vendor=xyz"}, ""},
+		{"digit-leading simple key dropped", []string{"1vendor=xyz"}, ""},
+		{"space in key dropped", []string{"ven dor=xyz"}, ""},
+		{"invalid char in key dropped", []string{"ven$dor=xyz"}, ""},
+		{"digit-leading system id dropped", []string{"tenant@1sys=xyz"}, ""},
+		{"empty tenant dropped", []string{"@sys=xyz"}, ""},
+		{"empty system dropped", []string{"tenant@=xyz"}, ""},
+		{"multiple at-signs dropped", []string{"a@b@c=xyz"}, ""},
+		{"duplicate keys dropped", []string{"vendor=1,vendor=2"}, ""},
+		{"duplicate keys across headers dropped", []string{"vendor=1", "vendor=2"}, ""},
+		{"simple key over 256 dropped", []string{longSimpleKey}, ""},
+		{"tenant over 241 dropped", []string{longTenantKey}, ""},
+		{"system over 14 dropped", []string{longSystemKey}, ""},
+		{"value over 256 dropped", []string{longValue}, ""},
 		{"only commas dropped", []string{", ,"}, ""},
+		{"only whitespace dropped", []string{" \t "}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var inside SpanContext
@@ -574,9 +604,10 @@ func TestExporterCapsResponseBodyDrain(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: body, Header: http.Header{}}, nil
 	})
 	exporter, err := NewExporter(ExporterConfig{
-		Endpoint: "http://collector.invalid",
-		Client:   client,
-		Buffer:   2,
+		Endpoint:      "http://collector.invalid",
+		Client:        client,
+		Buffer:        2,
+		ExportTimeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -602,7 +633,7 @@ func TestExporterNilSpanAndClientError(t *testing.T) {
 		return nil, errors.New("connection refused")
 	})
 	exporter, err := NewExporter(ExporterConfig{
-		Endpoint: "http://collector.invalid", Client: failing,
+		Endpoint: "http://collector.invalid", Client: failing, ExportTimeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
