@@ -178,7 +178,7 @@ func TestStoreBadReplies(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedSystem(t, "p1", "s1", "online")
-	env.seedAttempt(t, "p1", "a1", "queued", "cd")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	env.fake.mu.Lock()
 	orig := env.fake.scripts[ClaimAttempt.SHA]

@@ -9,18 +9,30 @@
 -- KEYS[2] = {pool:<pid>}:leases  zset: attempt_id -> lease_exp_ms
 -- ARGV[1] = now_ms
 -- ARGV[2] = slot base '{pool:<pid>}'
+-- ARGV[3] = maximum entries to process
 -- Returns array of reaped attempt ids.
 
 local now_ms = tonumber(ARGV[1])
+if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 local base = ARGV[2]
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' or KEYS[2] ~= base .. ':leases' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 
-local expired = redis.call('ZRANGEBYSCORE', KEYS[2], 0, now_ms)
+local batch = tonumber(ARGV[3])
+if not batch or batch < 1 or batch % 1 ~= 0 or batch > 9007199254740991 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now_ms, 'LIMIT', 0, batch)
 local reaped = {}
 for _, aid in ipairs(expired) do
   local att_key = base .. ':att:' .. aid
   local state = redis.call('HGET', att_key, 'state')
   if state == 'claimed' or state == 'running' then
-    local fence = redis.call('HINCRBY', KEYS[1], 'seq', 1)
+    redis.call('HINCRBY', KEYS[1], 'seq', 1)
+    local fence = redis.call('HGET', KEYS[1], 'seq')
     redis.call('HSET', att_key,
       'state', 'reconciling',
       'fence', fence,

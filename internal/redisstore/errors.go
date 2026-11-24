@@ -10,6 +10,7 @@ import (
 // Store call failures. Script-side error replies (ERR_*) map onto these
 // sentinels so callers can branch with errors.Is.
 var (
+	ErrBadInput            = errors.New("redisstore: invalid script input")
 	ErrKey                 = errors.New("redisstore: bad key identifier")
 	ErrPinConfig           = errors.New("redisstore: invalid durability pin")
 	ErrDurabilityNotMet    = errors.New("redisstore: durability target not met")
@@ -32,6 +33,7 @@ var scriptErrorSentinels = []struct {
 	prefix   string
 	sentinel error
 }{
+	{"ERR_BAD_INPUT", ErrBadInput},
 	{"ERR_SYSTEM_NOT_ONLINE", ErrSystemNotOnline},
 	{"ERR_NO_ATTEMPT", ErrNoAttempt},
 	{"ERR_ATTEMPT_NOT_CLAIMABLE", ErrAttemptNotClaimable},

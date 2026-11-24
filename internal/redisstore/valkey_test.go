@@ -41,6 +41,7 @@ func TestRealValkey(t *testing.T) {
 	portStr := strconv.Itoa(port)
 	cmd := exec.CommandContext(t.Context(), bin,
 		"--port", portStr,
+		"--bind", "127.0.0.1",
 		"--save", "",
 		"--appendonly", "yes",
 		"--appendfsync", "always",
@@ -85,7 +86,7 @@ func TestRealValkey(t *testing.T) {
 	if err := client.HSet(ctx, sysKey, "status", "online").Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.HSet(ctx, attKey, "state", "queued", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, attKey, "state", "offered", "kind", "cd").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.HSet(ctx, budKey, "limit", 100).Err(); err != nil {
@@ -132,10 +133,28 @@ func TestRealValkey(t *testing.T) {
 		t.Fatal(err)
 	}
 	att2, _ := PoolAttemptKey("rv", "a2")
-	if err := client.HSet(ctx, att2, "state", "queued", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, att2, "state", "offered", "kind", "cd").Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a2", time.Second, Pin{}); err != nil {
 		t.Fatalf("claim after real SCRIPT FLUSH: %v", err)
 	}
+	clock.Advance(time.Second)
+	reaped, err := store.ReapExpiredLeases(ctx, "rv", 1, Pin{})
+	if err != nil || len(reaped) != 1 || reaped[0] != "a2" {
+		t.Fatalf("reap %v: %v", reaped, err)
+	}
+	for _, id := range []string{"r2", "r3"} {
+		if _, _, err := store.BudgetReserve(ctx, "rb", id, 10, time.Second, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if released, err := store.BudgetRelease(ctx, "rb", "r2", Pin{}); err != nil || !released {
+		t.Fatalf("release %v: %v", released, err)
+	}
+	clock.Advance(time.Second)
+	if count, err := store.ReapExpiredReservations(ctx, "rb", 1, Pin{}); err != nil || count != 1 {
+		t.Fatalf("reap %d: %v", count, err)
+	}
+
 }

@@ -419,7 +419,13 @@ func (f *fakeServer) eval(args []string) any {
 	if !ok {
 		return errReply("NOSCRIPT No matching script. Please use EVAL.")
 	}
-	res, rerr := impl(f, args[3:3+numKeys], args[3+numKeys:])
+	keys := args[3 : 3+numKeys]
+	for _, key := range keys {
+		if !SameSlot(keys[0], key) {
+			return errReply("CROSSSLOT keys must share a slot")
+		}
+	}
+	res, rerr := impl(f, keys, args[3+numKeys:])
 	if rerr != nil {
 		return rerr
 	}
@@ -462,7 +468,7 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	if !ok {
 		return nil, errReply("ERR_NO_ATTEMPT")
 	}
-	if state != "queued" && state != "reconciling" {
+	if state != "offered" {
 		return nil, errReply("ERR_ATTEMPT_NOT_CLAIMABLE")
 	}
 	ctr := f.hash(keys[0])
@@ -491,10 +497,7 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_NO_ATTEMPT")
 	}
 	cur, ok := att["fence"]
-	if !ok {
-		return nil, errReply("ERR_NO_LEASE")
-	}
-	if atoi(fence) != atoi(cur) {
+	if !ok || fence != cur {
 		return nil, errReply("ERR_FENCE_MISMATCH")
 	}
 	if att["sys"] != sysID {
@@ -502,6 +505,9 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	}
 	if state != "claimed" && state != "running" {
 		return nil, errReply("ERR_ATTEMPT_STATE")
+	}
+	if now >= atoi(att["lease_exp"]) {
+		return nil, errReply("ERR_NO_LEASE")
 	}
 	exp := now + ttl
 	att["state"] = "running"
@@ -519,10 +525,7 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_NO_ATTEMPT")
 	}
 	cur, ok := att["fence"]
-	if !ok {
-		return nil, errReply("ERR_NO_LEASE")
-	}
-	if atoi(fence) != atoi(cur) {
+	if !ok || fence != cur {
 		return nil, errReply("ERR_FENCE_MISMATCH")
 	}
 	if att["sys"] != sysID {
@@ -531,13 +534,15 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if state != "claimed" && state != "running" {
 		return nil, errReply("ERR_ATTEMPT_STATE")
 	}
+	if _, ok := att["lease_exp"]; !ok {
+		return nil, errReply("ERR_NO_LEASE")
+	}
 	if outcome != "succeeded" && outcome != "failed" && outcome != "cancelled" {
 		return nil, errReply("ERR_BAD_OUTCOME")
 	}
 	att["state"] = outcome
 	att["completed_ms"] = strconv.FormatInt(now, 10)
 	att["outcome_reason"] = reason
-	delete(att, "fence")
 	delete(att, "lease_exp")
 	delete(f.zset(keys[2]), aid)
 	ctr := f.hash(keys[0])
@@ -562,7 +567,14 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 			expired = append(expired, m)
 		}
 	}
-	sort.Strings(expired)
+	sort.Slice(expired, func(i, j int) bool {
+		a, b := expired[i], expired[j]
+		if f.zsets[keys[1]][a] == f.zsets[keys[1]][b] {
+			return a < b
+		}
+		return f.zsets[keys[1]][a] < f.zsets[keys[1]][b]
+	})
+	expired = expired[:min(len(expired), int(atoi(args[2])))]
 	reaped := []any{}
 	for _, aid := range expired {
 		attKey := base + ":att:" + aid
@@ -594,6 +606,9 @@ func mirrorReserve(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_BAD_EST")
 	}
 	if _, ok := fakeGet(f, keys[1], rid); ok {
+		return nil, errReply("ERR_DUP_RESERVATION")
+	}
+	if _, ok := fakeGet(f, keys[3], rid); ok {
 		return nil, errReply("ERR_DUP_RESERVATION")
 	}
 	bud := f.hash(keys[0])
@@ -662,7 +677,14 @@ func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 			expired = append(expired, m)
 		}
 	}
-	sort.Strings(expired)
+	sort.Slice(expired, func(i, j int) bool {
+		a, b := expired[i], expired[j]
+		if f.zsets[keys[2]][a] == f.zsets[keys[2]][b] {
+			return a < b
+		}
+		return f.zsets[keys[2]][a] < f.zsets[keys[2]][b]
+	})
+	expired = expired[:min(len(expired), int(atoi(args[1])))]
 	reaped := int64(0)
 	for _, rid := range expired {
 		if raw, ok := fakeGet(f, keys[1], rid); ok {

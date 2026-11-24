@@ -22,10 +22,10 @@ func (p Pin) Required() bool { return p.Local > 0 || p.Replicas > 0 }
 
 func (p Pin) validate() error {
 	switch {
-	case p.Local < 0 || p.Replicas < 0:
-		return fmt.Errorf("%w: negative WAITAOF targets %d/%d", ErrPinConfig, p.Local, p.Replicas)
-	case p.Required() && p.Timeout <= 0:
-		return fmt.Errorf("%w: WAITAOF pin without a positive timeout", ErrPinConfig)
+	case p.Local < 0 || p.Local > 1 || p.Replicas < 0:
+		return fmt.Errorf("%w: invalid WAITAOF targets %d/%d", ErrPinConfig, p.Local, p.Replicas)
+	case p.Required() && p.Timeout < time.Millisecond:
+		return fmt.Errorf("%w: WAITAOF pin requires a timeout of at least 1ms", ErrPinConfig)
 	}
 	return nil
 }

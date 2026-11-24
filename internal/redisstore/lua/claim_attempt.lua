@@ -1,4 +1,4 @@
--- claim_attempt.lua — atomically lease a queued attempt to an online system.
+-- claim_attempt.lua — atomically lease a offered attempt to an online system.
 --
 -- Single slot: every key shares the {pool:<pid>} hash tag.
 -- KEYS[1] = {pool:<pid>}:ctr        hash: seq (fence counter), inflight
@@ -12,7 +12,13 @@
 -- Returns {fence_token, lease_exp_ms} or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
+if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 local ttl_ms = tonumber(ARGV[2])
+if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 or now_ms + ttl_ms > 9007199254740991 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 local sys_id = ARGV[3]
 local aid = ARGV[4]
 
@@ -25,11 +31,12 @@ local state = redis.call('HGET', KEYS[3], 'state')
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
-if state ~= 'queued' and state ~= 'reconciling' then
+if state ~= 'offered' then
   return redis.error_reply('ERR_ATTEMPT_NOT_CLAIMABLE')
 end
 
-local fence = redis.call('HINCRBY', KEYS[1], 'seq', 1)
+redis.call('HINCRBY', KEYS[1], 'seq', 1)
+local fence = redis.call('HGET', KEYS[1], 'seq')
 local lease_exp = now_ms + ttl_ms
 redis.call('HSET', KEYS[3],
   'state', 'claimed',

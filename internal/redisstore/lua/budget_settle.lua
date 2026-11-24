@@ -13,15 +13,18 @@
 -- applied is 0 when the settle was already recorded.
 
 local rid = ARGV[1]
+if not rid or rid == '' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 local actual = tonumber(ARGV[2])
 
+if actual == nil or actual < 0 or actual > 9007199254740991 or actual % 1 ~= 0 then
+  return redis.error_reply('ERR_BAD_ACTUAL')
+end
 local prior = tonumber(redis.call('HGET', KEYS[4], rid))
 if prior ~= nil then
   local bud = redis.call('HMGET', KEYS[1], 'spent', 'reserved')
   return { 0, prior, tonumber(bud[1]) or 0, tonumber(bud[2]) or 0 }
-end
-if actual == nil or actual < 0 or actual % 1 ~= 0 then
-  return redis.error_reply('ERR_BAD_ACTUAL')
 end
 local est = tonumber(redis.call('HGET', KEYS[2], rid))
 if est == nil then
@@ -31,13 +34,16 @@ end
 local bud = redis.call('HMGET', KEYS[1], 'spent', 'reserved')
 local spent = tonumber(bud[1]) or 0
 local reserved = tonumber(bud[2]) or 0
+if spent < 0 or actual > 9007199254740991 - spent then
+  return redis.error_reply('ERR_BAD_ACTUAL')
+end
 spent = spent + actual
 reserved = reserved - est
 if reserved < 0 then
   reserved = 0
 end
-redis.call('HSET', KEYS[1], 'spent', spent, 'reserved', reserved)
+redis.call('HSET', KEYS[1], 'spent', string.format('%.0f', spent), 'reserved', string.format('%.0f', reserved))
 redis.call('HDEL', KEYS[2], rid)
 redis.call('ZREM', KEYS[3], rid)
-redis.call('HSET', KEYS[4], rid, actual)
+redis.call('HSET', KEYS[4], rid, string.format('%.0f', actual))
 return { 1, actual, spent, reserved }

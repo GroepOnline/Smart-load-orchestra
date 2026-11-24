@@ -16,22 +16,22 @@
 -- Returns the outcome string or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
+if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 local sys_id = ARGV[3]
 local aid = ARGV[4]
 local outcome = ARGV[5]
 local reason = ARGV[6]
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
-if current == false or tonumber(current) == nil then
-  return redis.error_reply('ERR_NO_LEASE')
-end
-if tonumber(ARGV[2]) ~= tonumber(current) then
+if not current or not current:match('^[1-9]%d*$') or ARGV[2] ~= current then
   return redis.error_reply('ERR_FENCE_MISMATCH')
 end
 if holder ~= sys_id then
@@ -39,6 +39,9 @@ if holder ~= sys_id then
 end
 if state ~= 'claimed' and state ~= 'running' then
   return redis.error_reply('ERR_ATTEMPT_STATE')
+end
+if not tonumber(att[4]) then
+  return redis.error_reply('ERR_NO_LEASE')
 end
 if outcome ~= 'succeeded' and outcome ~= 'failed' and outcome ~= 'cancelled' then
   return redis.error_reply('ERR_BAD_OUTCOME')
@@ -48,7 +51,7 @@ redis.call('HSET', KEYS[2],
   'state', outcome,
   'completed_ms', now_ms,
   'outcome_reason', reason)
-redis.call('HDEL', KEYS[2], 'fence', 'lease_exp')
+redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
 
 local inflight = tonumber(redis.call('HGET', KEYS[1], 'inflight')) or 0

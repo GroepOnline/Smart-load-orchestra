@@ -14,7 +14,7 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedSystem(t, "p1", "s1", "online")
-	env.seedAttempt(t, "p1", "a1", "queued", "cd")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{}); err != nil {
 		t.Fatal(err)
@@ -28,7 +28,7 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	if err := client.ScriptFlush(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
-	env.seedAttempt(t, "p1", "a2", "queued", "cd")
+	env.seedAttempt(t, "p1", "a2", "offered", "cd")
 	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second, Pin{}); err != nil {
 		t.Fatalf("claim after flush: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestStandalonePinNOSCRIPTPropagates(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedSystem(t, "p1", "s1", "online")
-	env.seedAttempt(t, "p1", "a1", "queued", "cd")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	env.fake.mu.Lock()
 	env.fake.dropLoads = true
@@ -63,7 +63,7 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
 	env.seedSystem(t, "p1", "s1", "online")
-	env.seedAttempt(t, "p1", "a1", "queued", "cd")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	t.Run("acked", func(t *testing.T) {
 		env.fake.mu.Lock()
@@ -82,7 +82,7 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 		env.fake.mu.Lock()
 		env.fake.waitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
 		env.fake.mu.Unlock()
-		env.seedAttempt(t, "p1", "a2", "queued", "cd")
+		env.seedAttempt(t, "p1", "a2", "offered", "cd")
 		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second,
 			Pin{Local: 1, Timeout: time.Second})
 		if !errors.Is(err, ErrDurabilityNotMet) {
@@ -95,7 +95,7 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 		env.fake.failWaitAOF = true
 		env.fake.waitAOF = nil
 		env.fake.mu.Unlock()
-		env.seedAttempt(t, "p1", "a3", "queued", "cd")
+		env.seedAttempt(t, "p1", "a3", "offered", "cd")
 		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a3", time.Second,
 			Pin{Local: 1, Timeout: time.Second})
 		if err == nil || !strings.Contains(err.Error(), "WAITAOF") {
@@ -141,7 +141,7 @@ func TestClusterPin(t *testing.T) {
 	}
 	env := &env{fake: f, store: store, clock: clock}
 	env.seedSystem(t, "p1", "s1", "online")
-	env.seedAttempt(t, "p1", "a1", "queued", "cd")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{Local: 1, Timeout: time.Second})
 	if err != nil {

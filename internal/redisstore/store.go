@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -47,8 +48,8 @@ func int64At(reply any, i int) (int64, error) {
 	case int64:
 		return v, nil
 	case string:
-		var n int64
-		if _, err := fmt.Sscan(v, &n); err != nil {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
 			return 0, fmt.Errorf("redisstore: non-numeric reply %q", v)
 		}
 		return n, nil
@@ -62,8 +63,8 @@ func int64Reply(reply any) (int64, error) {
 	case int64:
 		return v, nil
 	case string:
-		var n int64
-		if _, err := fmt.Sscan(v, &n); err != nil {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
 			return 0, fmt.Errorf("redisstore: non-numeric reply %q", v)
 		}
 		return n, nil
@@ -72,9 +73,12 @@ func int64Reply(reply any) (int64, error) {
 	}
 }
 
-// ClaimAttempt leases a queued or reconciling attempt to an online system and
+// ClaimAttempt leases an offered attempt to an online system and
 // returns its fence token and lease expiry (ms).
 func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
+	if leaseTTL < time.Millisecond {
+		return 0, 0, ErrBadInput
+	}
 	ctr, sys, att, leases, base, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return 0, 0, err
@@ -101,6 +105,9 @@ func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 // RenewLease extends a held lease (fence-checked, online system) and marks the
 // attempt running; returns the new lease expiry (ms).
 func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string, fence int64, leaseTTL time.Duration, pin Pin) (int64, error) {
+	if leaseTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
 	_, sys, att, leases, _, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return 0, err
@@ -130,7 +137,10 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 
 // ReapExpiredLeases fences off leases expired at the clock's now and returns
 // the reconciled attempt ids.
-func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, pin Pin) ([]string, error) {
+func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int, pin Pin) ([]string, error) {
+	if batch < 1 {
+		return nil, ErrBadInput
+	}
 	ctr, err := PoolCtrKey(poolID)
 	if err != nil {
 		return nil, err
@@ -145,7 +155,7 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, pin Pin) (
 	}
 	reply, err := s.pin.Run(ctx, ReapExpiredLeases,
 		[]string{ctr, leases},
-		[]any{s.nowMs(), base},
+		[]any{s.nowMs(), base, batch},
 		pin)
 	if err != nil {
 		return nil, err
@@ -168,12 +178,18 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, pin Pin) (
 // BudgetReserve reserves est units for resvID, returning the new reserved
 // total and the remaining spendable units.
 func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est int64, resvTTL time.Duration, pin Pin) (int64, int64, error) {
+	if est < 1 || est > 1<<53-1 {
+		return 0, 0, ErrBadEstimate
+	}
+	if resvID == "" || resvTTL < time.Millisecond {
+		return 0, 0, ErrBadInput
+	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return 0, 0, err
 	}
 	reply, err := s.pin.Run(ctx, BudgetReserve,
-		keys[:3],
+		keys[:],
 		[]any{s.nowMs(), resvTTL.Milliseconds(), resvID, est},
 		pin)
 	if err != nil {
@@ -193,6 +209,9 @@ func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est 
 // BudgetRelease idempotently releases a reservation; reports whether one was
 // actually released.
 func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin Pin) (bool, error) {
+	if resvID == "" {
+		return false, ErrBadInput
+	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return false, err
@@ -208,6 +227,12 @@ func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin 
 // BudgetSettle settles resvID at actual cost. applied is false when the settle
 // was already recorded (idempotent replay); spent carries the new total.
 func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actual int64, pin Pin) (bool, int64, error) {
+	if actual < 0 || actual > 1<<53-1 {
+		return false, 0, ErrBadActual
+	}
+	if resvID == "" {
+		return false, 0, ErrBadInput
+	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return false, 0, err
@@ -229,12 +254,15 @@ func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actua
 
 // ReapExpiredReservations releases reservations expired at the clock's now and
 // returns how many were released.
-func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, pin Pin) (int64, error) {
+func (s *Store) ReapExpiredReservations(ctx context.Context, budgetID string, batch int, pin Pin) (int64, error) {
+	if batch < 1 {
+		return 0, ErrBadInput
+	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, ReapExpiredReservations, keys[:3], []any{s.nowMs()}, pin)
+	reply, err := s.pin.Run(ctx, ReapExpiredReservations, keys[:3], []any{s.nowMs(), batch}, pin)
 	if err != nil {
 		return 0, err
 	}

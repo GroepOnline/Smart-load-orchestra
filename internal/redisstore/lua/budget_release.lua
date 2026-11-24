@@ -8,6 +8,9 @@
 -- Returns 1 when a reservation was released, 0 when it did not exist.
 
 local rid = ARGV[1]
+if not rid or rid == '' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 
 local est = tonumber(redis.call('HGET', KEYS[2], rid))
 if est == nil then
@@ -19,7 +22,7 @@ reserved = reserved - est
 if reserved < 0 then
   reserved = 0
 end
-redis.call('HSET', KEYS[1], 'reserved', reserved)
+redis.call('HSET', KEYS[1], 'reserved', string.format('%.0f', reserved))
 redis.call('HDEL', KEYS[2], rid)
 redis.call('ZREM', KEYS[3], rid)
 return 1
