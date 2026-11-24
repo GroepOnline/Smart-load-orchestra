@@ -1,0 +1,23 @@
+deploy/slo-pr-review/README.md
+  s_ec762ae4eace8d::t_5f53fb3333cd43 1-34
+deploy/slo-pr-review/src/index.js
+  s_ec762ae4eace8d::t_bc029b1a8f6331 1-187
+deploy/slo-pr-review/wrangler.toml
+  s_ec762ae4eace8d::t_b1b897be89e3c6 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f1cd6a9631b07cda960eb63bf959c3a4e2f61608",
+  "prompts": {},
+  "sessions": {
+    "s_ec762ae4eace8d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a20b16-f355-7500-aa09-804e0389d476",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
