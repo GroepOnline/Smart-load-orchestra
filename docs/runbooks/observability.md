@@ -56,7 +56,9 @@ Every response carries a `traceparent` header (`00-<trace-id>-<span-id>-<flags>`
   `tracestate` header is propagated; the sampled flag is preserved.
 - Missing or invalid `traceparent` → new root trace (`sampled` set).
 
-When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, finished spans are posted to
+When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, a positive
+`CHEF_OTLP_EXPORT_TIMEOUT_MS` is required so every outbound export request has
+an explicit per-request deadline. Finished spans are posted to
 `<endpoint>/v1/traces` as OTLP/HTTP JSON via `internal/httpclient`
 (`User-Agent: chefgroep-exec-server/<version>`). Export is queued
 non-blocking; a full queue drops spans (see `Dropped()`). Spans on 5xx are
@@ -72,8 +74,8 @@ exported with OTLP status `ERROR`.
 | `CHEF_METRICS_DURATION_BUCKETS` | env | comma-separated histogram bounds in seconds |
 | `CHEF_HTTP_READ_HEADER_TIMEOUT_MS`, `CHEF_HTTP_READ_TIMEOUT_MS`, `CHEF_HTTP_WRITE_TIMEOUT_MS`, `CHEF_HTTP_IDLE_TIMEOUT_MS` | env | server timeouts (ms); unset = no timeout, matching the no-hardcoded-Class-C doctrine |
 | `CHEF_HTTP_SHUTDOWN_TIMEOUT_MS` | env | graceful-drain cap (ms); unset = unbounded drain |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | env (Class B) | OTLP/HTTP base URL; unset = tracing stays in-process |
-| `CHEF_OTLP_EXPORT_TIMEOUT_MS` | env | per-request OTLP export timeout (ms); unset = no per-request cap |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | env (Class B) | OTLP/HTTP base URL; unset = tracing stays in-process (when set, requires positive `CHEF_OTLP_EXPORT_TIMEOUT_MS`) |
+| `CHEF_OTLP_EXPORT_TIMEOUT_MS` | env | per-request OTLP export timeout (ms); required (`> 0`) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; unset or `0` is valid when OTLP export is disabled |
 
 ## Triage
 
