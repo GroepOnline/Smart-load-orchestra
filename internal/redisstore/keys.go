@@ -107,9 +107,12 @@ func BudgetSettledKey(budgetID string) (string, error) {
 // TenantKey returns the {tenant:<tid>} tenant slot base.
 func TenantKey(tenantID string) (string, error) { return tagged("tenant", tenantID) }
 
+// eventStreamShards bounds the {ev:0..15} shard range fixed by the keyspace spec.
+const eventStreamShards = 16
+
 // EventStreamKey returns the {ev:<n>} event-stream slot base for a shard.
 func EventStreamKey(shard int) (string, error) {
-	if shard < 0 {
+	if shard < 0 || shard >= eventStreamShards {
 		return "", fmt.Errorf("%w: event shard %d", errBadID, shard)
 	}
 	return "{ev:" + strconv.Itoa(shard) + "}", nil
@@ -162,3 +165,18 @@ func Slot(key string) uint16 { return crc16(HashTag(key)) % (1 << 14) }
 
 // SameSlot reports whether two keys land in the same cluster slot.
 func SameSlot(a, b string) bool { return Slot(a) == Slot(b) }
+
+// AssertSameSlot rejects an empty key list or keys spread over more than one
+// cluster slot, before any of them reaches a server.
+func AssertSameSlot(keys []string) error {
+	if len(keys) == 0 {
+		return fmt.Errorf("%w: no keys to route", ErrKey)
+	}
+	slot := Slot(keys[0])
+	for _, k := range keys[1:] {
+		if Slot(k) != slot {
+			return fmt.Errorf("%w: key %q is not in the slot of %q", ErrKey, k, keys[0])
+		}
+	}
+	return nil
+}

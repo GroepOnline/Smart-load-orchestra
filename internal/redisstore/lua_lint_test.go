@@ -1,6 +1,7 @@
 package redisstore
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -25,19 +26,68 @@ func TestLuaSourceInvariants(t *testing.T) {
 		if strings.Contains(s.Src, "redis.replicate_commands") {
 			t.Errorf("%s: effects replication not allowed", s.Name)
 		}
-		var code strings.Builder
-		for _, line := range strings.Split(s.Src, "\n") {
-			if !strings.HasPrefix(strings.TrimSpace(line), "--") {
-				code.WriteString(line + "\n")
-			}
-		}
-		body := code.String()
+		body := luaCode(s.Src)
 		if needsClock[s.Name] && !strings.Contains(body, "tonumber(ARGV[") {
 			t.Errorf("%s: now_ms must arrive via tonumber(ARGV[1])", s.Name)
 		}
 		if strings.Contains(body, "{pool:") || strings.Contains(body, "{bud:") {
 			t.Errorf("%s: literal slot tag in script code; keys arrive via KEYS/ARGV", s.Name)
 		}
+	}
+}
+
+func luaCode(src string) string {
+	var code strings.Builder
+	for _, line := range strings.Split(src, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
+			code.WriteString(line + "\n")
+		}
+	}
+	return code.String()
+}
+
+var (
+	redisCallKeyArg = regexp.MustCompile(`redis\.p?call\(\s*(?:'[^']*'|"[^"]*")\s*,\s*([^,)]*)`)
+	declaredKeyRef  = regexp.MustCompile(`^KEYS\[[^\]]+\]$`)
+)
+
+// luaKeyArgViolations returns every redis.call/pcall key argument that is not
+// a plain KEYS[...] reference. A key built in Lua (concatenation, or a local
+// holding one) is invisible to per-key ACLs and cluster key declaration.
+func luaKeyArgViolations(code string) []string {
+	calls := strings.Count(code, "redis.call(") + strings.Count(code, "redis.pcall(")
+	matches := redisCallKeyArg.FindAllStringSubmatch(code, -1)
+	var bad []string
+	if len(matches) != calls {
+		bad = append(bad, "unparsed redis.call shape")
+	}
+	for _, m := range matches {
+		arg := strings.TrimSpace(m[1])
+		if strings.Contains(arg, "..") || !declaredKeyRef.MatchString(arg) {
+			bad = append(bad, arg)
+		}
+	}
+	return bad
+}
+
+func TestLuaKeyArgumentsAreDeclared(t *testing.T) {
+	for _, s := range Scripts {
+		if bad := luaKeyArgViolations(luaCode(s.Src)); len(bad) > 0 {
+			t.Errorf("%s: undeclared key arguments %q", s.Name, bad)
+		}
+	}
+	for _, src := range []string{
+		"redis.call('HGET', base .. ':att:' .. aid, 'state')",
+		"redis.call('ZREM', KEYS[2] .. ':x', aid)",
+		"local k = KEYS[1]\nredis.call('HGET', k, 'state')",
+		"redis.pcall(\"HSET\", ARGV[1], 'f', 1)",
+	} {
+		if len(luaKeyArgViolations(src)) == 0 {
+			t.Errorf("fixture not rejected: %q", src)
+		}
+	}
+	if bad := luaKeyArgViolations("redis.call('HGET', KEYS[i + 2], 'state')"); len(bad) != 0 {
+		t.Errorf("declared key rejected: %q", bad)
 	}
 }
 

@@ -44,7 +44,7 @@ var budgetSettleLua string
 //go:embed lua/reap_expired_reservations.lua
 var reapExpiredReservationsLua string
 
-// ClaimAttempt leases a queued or reconciling attempt to an online system.
+// ClaimAttempt leases an offered attempt to an online system.
 var ClaimAttempt = newScript("claim_attempt", claimAttemptLua)
 
 // RenewLease extends a held lease and marks the attempt running.

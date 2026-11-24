@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -297,6 +298,133 @@ func TestReapExpiredLeases(t *testing.T) {
 			t.Fatalf("reaped=%v, want none ", reaped)
 		}
 	})
+}
+
+func TestReapDeclaresAttemptKeys(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	for _, id := range []string{"a1", "a2"} {
+		env.seedAttempt(t, "p1", id, "offered", "cd")
+		if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", id, time.Second, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.clock.Advance(2 * time.Second)
+
+	var evalArgs []string
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ReapExpiredLeases.SHA) {
+			evalArgs = append([]string(nil), args[1:]...)
+		}
+	}
+	env.fake.mu.Unlock()
+
+	reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 10, Pin{})
+	if err != nil || len(reaped) != 2 {
+		t.Fatalf("reaped=%v err=%v", reaped, err)
+	}
+	ctr, _ := PoolCtrKey("p1")
+	leases, _ := PoolLeasesKey("p1")
+	att1, _ := PoolAttemptKey("p1", "a1")
+	att2, _ := PoolAttemptKey("p1", "a2")
+	want := []string{ReapExpiredLeases.SHA, "4", ctr, leases, att1, att2,
+		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
+	env.fake.mu.Lock()
+	defer env.fake.mu.Unlock()
+	if strings.Join(evalArgs, " ") != strings.Join(want, " ") {
+		t.Fatalf("EVALSHA args=%q, want %q", evalArgs, want)
+	}
+}
+
+func TestReapRechecksLeaseInsideScript(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(z map[string]int64, now int64)
+		member bool
+	}{
+		{"renewed after read", func(z map[string]int64, now int64) { z["a1"] = now + 60_000 }, true},
+		{"completed after read", func(z map[string]int64, _ int64) { delete(z, "a1") }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newEnv(t, nil)
+			ctx := context.Background()
+			env.seedSystem(t, "p1", "s1", "online")
+			env.seedAttempt(t, "p1", "a1", "offered", "cd")
+			fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.clock.Advance(2 * time.Second)
+			leases, _ := PoolLeasesKey("p1")
+			now := env.clock.Now().UnixMilli()
+			env.fake.mu.Lock()
+			env.fake.onCommand = func(args []string) {
+				if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ReapExpiredLeases.SHA) {
+					tc.mutate(env.fake.zset(leases), now)
+				}
+			}
+			env.fake.mu.Unlock()
+
+			reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 10, Pin{})
+			if err != nil || len(reaped) != 0 {
+				t.Fatalf("reaped=%v err=%v, want none", reaped, err)
+			}
+			if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "claimed" {
+				t.Fatalf("state=%q, want claimed", state)
+			}
+			if got, _ := env.attemptField(t, "p1", "a1", "fence"); got != itoa(fence) {
+				t.Fatalf("fence rotated to %q", got)
+			}
+			env.fake.mu.Lock()
+			_, present := env.fake.zsets[leases]["a1"]
+			env.fake.mu.Unlock()
+			if present != tc.member {
+				t.Fatalf("lease member present=%v, want %v", present, tc.member)
+			}
+		})
+	}
+}
+
+func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedSystem(t, "p1", "s2", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "cd")
+	env.seedAttempt(t, "p1", "a2", "offered", "cd")
+	ctr, sys, att, leases, err := poolKeys("p1", "s1", "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := env.clock.Now().UnixMilli()
+	for _, tc := range []struct {
+		name   string
+		script *Script
+		keys   []string
+		args   []any
+	}{
+		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases}, []any{now, 1000, "s1", "a2"}},
+		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases}, []any{now, 1000, "s2", "a1"}},
+		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
+		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
+		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys}, []any{now, 1, "s1", "a2", "succeeded", ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys}, []any{now, 1, "s2", "a1", "succeeded", ""}},
+		{"reap aid", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a2"}},
+		{"reap arity", ReapExpiredLeases, []string{ctr, leases, att}, []any{now}},
+		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
+	} {
+		if _, err := env.store.pin.Run(ctx, tc.script, tc.keys, tc.args, Pin{}); !errors.Is(err, ErrBadInput) {
+			t.Errorf("%s: err=%v, want ErrBadInput", tc.name, err)
+		}
+	}
+	for _, id := range []string{"a1", "a2"} {
+		if state, _ := env.attemptField(t, "p1", id, "state"); state != "offered" {
+			t.Fatalf("%s state=%q after rejected calls", id, state)
+		}
+	}
 }
 
 func TestBudgetReserveReleaseSettle(t *testing.T) {

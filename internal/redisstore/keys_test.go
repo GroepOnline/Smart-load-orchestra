@@ -2,6 +2,7 @@ package redisstore
 
 import (
 	"errors"
+	"strconv"
 	"testing"
 )
 
@@ -62,6 +63,39 @@ func TestKeyBuilderValidation(t *testing.T) {
 	}
 	if _, err := EventStreamKey(-1); !errors.Is(err, ErrKey) {
 		t.Fatalf("shard -1 err=%v", err)
+	}
+}
+
+func TestEventStreamKeyShardRange(t *testing.T) {
+	for _, n := range []int{0, 15} {
+		k, err := EventStreamKey(n)
+		if err != nil || HashTag(k) != "ev:"+strconv.Itoa(n) {
+			t.Fatalf("shard %d: key=%q err=%v", n, k, err)
+		}
+	}
+	for _, n := range []int{-1, 16, 1 << 20} {
+		if _, err := EventStreamKey(n); !errors.Is(err, ErrKey) {
+			t.Fatalf("shard %d err=%v, want ErrKey", n, err)
+		}
+	}
+}
+
+func TestAssertSameSlot(t *testing.T) {
+	ctr, _ := PoolCtrKey("p1")
+	att, _ := PoolAttemptKey("p1", "a1")
+	other, _ := PoolCtrKey("p2")
+	if Slot(ctr) == Slot(other) {
+		t.Fatal("fixture keys share a slot; pick different pool ids")
+	}
+	for _, keys := range [][]string{{ctr}, {ctr, att}} {
+		if err := AssertSameSlot(keys); err != nil {
+			t.Fatalf("keys %v: %v", keys, err)
+		}
+	}
+	for _, keys := range [][]string{nil, {}, {ctr, other}, {ctr, att, other}} {
+		if err := AssertSameSlot(keys); !errors.Is(err, ErrKey) {
+			t.Fatalf("keys %v err=%v, want ErrKey", keys, err)
+		}
 	}
 }
 
