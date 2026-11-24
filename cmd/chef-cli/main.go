@@ -74,7 +74,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `chef-cli — headless control client for the Smart Workload Orchestrator
+	_, _ = fmt.Fprint(w, `chef-cli — headless control client for the Smart Workload Orchestrator
 
 Usage:
   chef-cli <command> [arguments]
