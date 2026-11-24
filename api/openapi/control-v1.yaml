@@ -240,7 +240,7 @@ paths:
               description: Strong resource revision.
               schema:
                 type: string
-                pattern: ^\"rev-[0-9]+\"$
+                pattern: ^"rev-[0-9]+"$
           content:
             application/json:
               schema:

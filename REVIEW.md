@@ -49,6 +49,13 @@ Geef als review-agent altijd één strak verdict:
 - **[Les uit PR #4]** Elke `const` in Klasse-A pakketten (`internal/{runtime,github,storage,webhook}`) moet verplicht `source:` + `checked:` hebben — ook zonder `"class a"` in het commentaar.
 - **[Les uit PR #4]** Zet op elke `http.Client` een expliciete `Timeout` en gebruik `DefaultTransport.Clone()`.
 
+### Continual-Learn Wave 2 Findings
+
+- **Vacuum ruleset-naam:** `vacuum` gebruikt `spectral:oas` (niet `vacuum:oas`) voor ingebouwde OpenAPI-regels; controleer altijd lokaal of `extends: [[spectral:oas, recommended]]` groen blijft met de `GNUmakefile`-flags (`vacuum lint -d -e`) voordat de ruleset wordt aangescherpt.
+- **Ongequote YAML-regexen:** Ongequote YAML-scalars (`pattern: ^"rev-[0-9]+"$`) interpreteren backslashes letterlijk; gebruik nooit letterlijke `\"` escapes in ongequote regex-patterns.
+- **CODEOWNERS-dekking:** Neem `/.githooks/`, `/go.mod` en `/go.sum` altijd op in `.github/CODEOWNERS` zodat lokale Git-hooks en dependency-pins niet ongezien gewijzigd worden.
+- **Veilige bestandsnaam-handling in Git hooks:** Quote staged bestandsnamen altijd veilig (bijv. via `git diff --cached -z` met `while IFS= read -r -d ''` en `"${staged_go[@]}"` of `xargs -0`) zodat spaties en speciale tekens veilig werken.
+
 ## 5. Review Log (Chronologisch)
 
 | Datum (UTC) | PR | Linear Issue | Reviewer / Model | Verdict | Kernles / Open Actie |

@@ -13,3 +13,9 @@
 /tools/check-coverage*          @MisterWanted @ChefGroep
 /api/vacuum-ruleset.yaml        @MisterWanted @ChefGroep
 /configs/bootstrap/             @MisterWanted @ChefGroep
+/.githooks/                     @MisterWanted @ChefGroep
+/.coderabbit.yaml               @MisterWanted @ChefGroep
+/go.mod                         @MisterWanted @ChefGroep
+/go.sum                         @MisterWanted @ChefGroep
+/internal/httpclient/           @MisterWanted @ChefGroep
+/tests/integration/             @MisterWanted @ChefGroep

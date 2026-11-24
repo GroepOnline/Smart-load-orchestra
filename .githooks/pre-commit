@@ -19,9 +19,16 @@ if [ -f AGENTS.md ]; then
   fi
 fi
 
-staged_go="$(git diff --cached --name-only --diff-filter=ACM -- '*.go' | grep -v '_gen\.go$' | grep -v '\.gen\.go$' || true)"
-if [ -n "$staged_go" ]; then
-  unformatted="$(gofmt -l $staged_go)"
+staged_go=()
+while IFS= read -r -d '' file; do
+  case "$file" in
+    *_gen.go|*.gen.go) continue ;;
+  esac
+  staged_go+=("$file")
+done < <(git diff --cached -z --name-only --diff-filter=ACM -- '*.go')
+
+if [ "${#staged_go[@]}" -gt 0 ]; then
+  unformatted="$(gofmt -l -- "${staged_go[@]}")"
   if [ -n "$unformatted" ]; then
     echo "BLOCKED: run gofmt on staged Go files:" >&2
     echo "$unformatted" >&2
