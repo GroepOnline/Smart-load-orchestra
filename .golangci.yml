@@ -3,14 +3,19 @@ version: "2"
 linters:
   default: none
   enable:
+    - cyclop
     - depguard
+    - dupl
     - errcheck
     - forbidigo
     - govet
     - nolintlint
+    - revive
     - staticcheck
     - unused
   settings:
+    cyclop:
+      max-complexity: 15
     depguard:
       rules:
         banned:
@@ -23,6 +28,8 @@ linters:
               desc: Use github.com/coder/websocket.
             - pkg: github.com/modelcontextprotocol/go-sdk
               desc: MCP is out of scope.
+    dupl:
+      threshold: 150
     forbidigo:
       forbid:
         - pattern: '^time\.Now$'
@@ -31,11 +38,32 @@ linters:
     nolintlint:
       require-explanation: true
       require-specific: true
+    revive:
+      # Mirrors revive.toml so `golangci-lint` and `go tool revive` agree.
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: if-return
+        - name: increment-decrement
+        - name: range
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: var-declaration
   exclusions:
+    generated: strict
     rules:
       - path-except: '(^|/)internal/(domain|ilb|redisstore)/'
         linters:
           - forbidigo
+      # Complexity budget applies to shipped code paths; test files are
+      # governed by the coverage and AST-scanner gates instead.
+      - path: '_test\.go$'
+        linters:
+          - cyclop
 
 formatters:
   enable:
