@@ -43,7 +43,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [CLI binaries](./cli-binaries.md) covers building and driving all four `cmd/` binaries, including the reserved no-op stubs.
-- [Server planes](./server-planes.md) covers the `chef-server --planes` validation contract — the only runtime behavior at M0.
+- [CLI binaries](./cli-binaries.md) covers building and driving all four `cmd/` binaries, including the reserved `chef-runner` no-op and the `chef-bridge`/`chef-cli` bare-usage exits.
+- [Server planes](./server-planes.md) covers the `chef-server --planes` validation contract and the optional health/metrics listener — the only runtime behavior at M0.
 - [OpenAPI contract](./openapi-contract.md) covers the three specs, vacuum lint, codegen cleanliness and contract tests.
 - [Architecture gates](./architecture-gates.md) covers the five `make verify` phases, coverage floors and the native CI matrix.

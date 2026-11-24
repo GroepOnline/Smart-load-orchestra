@@ -44,19 +44,20 @@ test -x "$BIN_DIR/chef-server" && test -x "$BIN_DIR/chef-runner" \
 go version -m "$BIN_DIR/chef-server" | grep -E 'CGO_ENABLED=0|GOARCH=|vcs\.revision'
 git -C "$REPO_ROOT" rev-parse HEAD    # vcs.revision must equal this SHA
 
-# 3. Behaviour probes (no side effects): valid planes exit 0, stubs exit 0
+# 3. Behaviour probes (no side effects, CHEF_LISTEN_ADDR unset):
+#    valid planes exit 0, bare chef-cli prints usage and exits 1
 "$BIN_DIR/chef-server" --planes=control; echo "rc=$?"
 "$BIN_DIR/chef-cli"; echo "rc=$?"
 ```
 
-If a port appears to answer where you expected a chef service, it is not this build — M0 binds nothing, so do not drive it.
+These probes leave `--listen` and `CHEF_LISTEN_ADDR` unset, so nothing binds. `chef-server` only listens (serving `/healthz`, `/readyz` and `/metrics`) when one of them supplies an address; a port that answers during the probes is not from this build, so do not drive it.
 
 ## Drive
 
 Pick a feature file under `features/` and follow its recipe. The harness is the shell plus the built binaries and `go tool`/`make` gates — no browser, PTY or HTTP client is needed at M0. Each feature file lists its own sub-features, user entry points, exact commands and observable end states.
 
-- `features/cli-binaries.md` — all four `cmd/` binaries: the build contract, stub exit-0 behaviour, `chef-server` flag parsing, the `--help` quirk.
-- `features/server-planes.md` — the `--planes` validation matrix (the only runtime behaviour `chef-server` has at M0).
+- `features/cli-binaries.md` — all four `cmd/` binaries: the build contract, the silent `chef-runner` no-op, the `chef-bridge`/`chef-cli` bare-usage exit 1, `chef-server` flag parsing, the `--help` quirk.
+- `features/server-planes.md` — the `--planes` validation matrix and the optional `/healthz`, `/readyz`, `/metrics` listener (the only runtime behaviour `chef-server` has at M0).
 - `features/openapi-contract.md` — the three OpenAPI 3.1.2 specs, vacuum lint, `go generate` codegen cleanliness, generated transport tests.
 - `features/architecture-gates.md` — the five `make verify` phases, AST scanners, coverage floors, the Valkey cluster smoke (needs Docker), govulncheck.
 

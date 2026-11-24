@@ -1,6 +1,6 @@
 # Server planes
 
-`chef-server --planes` is the only runtime behavior at M0: it parses a comma-separated plane list and validates it against the domain contract in `internal/domain/planes.go` (`control`, `node`, `telemetry` — non-empty, unique, exact match). Validation success exits 0; any violation exits 1 with a precise stderr message. No plane is actually started.
+`chef-server --planes` is the only runtime behavior at M0: it parses a comma-separated plane list and validates it against the domain contract in `internal/domain/planes.go` (`control`, `node`, `telemetry` — non-empty, unique, exact match). Any violation exits 1 with a precise stderr message. Without a listen address (`--listen` or `CHEF_LISTEN_ADDR`), validation success exits 0; with one, the server stays up and serves only `/healthz`, `/readyz` and `/metrics`. No plane API is started yet.
 
 ## Sub-features
 
@@ -21,7 +21,7 @@
 
 ## Driving it with shell
 
-Preconditions: `$BIN_DIR/chef-server` built per the Launch recipe; run from anywhere (the binary takes no path arguments).
+Preconditions: `$BIN_DIR/chef-server` built per the Launch recipe; run from anywhere (the binary takes no path arguments). Leave `CHEF_LISTEN_ADDR` unset or empty and omit `--listen`, otherwise every "exit 0" case below starts the health listener and keeps running instead of exiting.
 
 - **default is all three planes** — `"$BIN_DIR/chef-server"` → exit 0, empty stdout/stderr.
 - **explicit full set** — `--planes=control,node,telemetry` → exit 0.
@@ -42,6 +42,6 @@ Preconditions: `$BIN_DIR/chef-server` built per the Launch recipe; run from anyw
 - There is no "at least one plane is required" path reachable via the flag: `--planes=` splits to `[""]` which fails as `unknown plane ""` before emptiness is considered. The `len(planes)==0` branch in `ValidatePlanes` is only reachable from Go callers passing an empty slice, not from the CLI.
 - `strings.Split` does no trimming: spaces, tabs and case all become part of the plane name and fail as `unknown plane`. Quote values tightly.
 - Flag parsing stops at the first non-flag arg, so `--planes control node` treats `node` as positional → `unexpected arguments`, not a second plane.
-- Exit code is the only success signal — stdout and stderr are empty on success. A silent exit 0 is correct, not suspicious.
+- Without a listen address, exit code is the only success signal — stdout and stderr are empty on success. A silent exit 0 is correct, not suspicious.
 - The validation lives in `internal/domain/planes.go` (`ValidatePlanes`, `Plane` constants); `cmd/chef-server/main.go` only wires the flag. If the plane set changes, both the constants and this map must be updated together.
-- Do not infer plane runtime behavior (ports, endpoints, JWT scopes) from this flag at M0 — none of it exists yet; the HTTP surface is contract-only, see `openapi-contract.md`.
+- Do not infer plane runtime behavior (plane endpoints, JWT scopes) from this flag at M0 — the plane APIs do not exist yet and their HTTP surface is contract-only, see `openapi-contract.md`. The only listener is the optional `/healthz`, `/readyz` and `/metrics` endpoint behind `--listen`/`CHEF_LISTEN_ADDR`.
