@@ -1,0 +1,772 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testRepo = "org/repo"
+
+func invoke(t *testing.T, args []string, stdin io.Reader) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := run(args, stdin, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func writeFile(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func policyWith(mode string, percent int, selectors string) string {
+	return fmt.Sprintf(`{"schema_version":"1.0","dispatch_mode":%q,"canary_percent":%d,"selectors":%s}`,
+		mode, percent, selectors)
+}
+
+func defaultSelectors() string {
+	return `[{"name":"ci","repos":["org/repo"],"labels":["ci"],"label_mode":"all"}]`
+}
+
+func canaryPolicyPath(t *testing.T, mode string, percent int) string {
+	t.Helper()
+	return writeFile(t, "canary.json", policyWith(mode, percent, defaultSelectors()))
+}
+
+// deliveryWithBucket returns a deterministic delivery id whose bucket is
+// below (wantIn) or at/above the given percent.
+func deliveryWithBucket(t *testing.T, percent int, wantIn bool) string {
+	t.Helper()
+	for i := 0; i < 100000; i++ {
+		id := fmt.Sprintf("delivery-%d", i)
+		if (bucketFor(testRepo, id) < percent) == wantIn {
+			return id
+		}
+	}
+	t.Fatalf("no delivery id found for percent=%d wantIn=%v", percent, wantIn)
+	return ""
+}
+
+type routeResult struct {
+	Repo       string `json:"repo"`
+	DeliveryID string `json:"delivery_id"`
+	Mode       string `json:"mode"`
+	Selector   string `json:"selector"`
+	Bucket     int    `json:"bucket"`
+	Selected   bool   `json:"selected"`
+	Reason     string `json:"reason"`
+}
+
+func decodeRoute(t *testing.T, stdout string) routeResult {
+	t.Helper()
+	var r routeResult
+	if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+		t.Fatalf("route-check output is not JSON: %v\n%s", err, stdout)
+	}
+	return r
+}
+
+func TestRunDispatch(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		args      []string
+		wantCode  int
+		wantInOut string
+	}{
+		{"no args", nil, 1, "Usage"},
+		{"unknown command", []string{"bogus"}, 1, "unknown command"},
+		{"help", []string{"help"}, 0, "Usage"},
+		{"dash h", []string{"-h"}, 0, "Usage"},
+		{"version help flag", []string{"version", "-h"}, 0, "Usage"},
+		{"version bad flag", []string{"version", "--bogus"}, 1, ""},
+		{"version extra arg", []string{"version", "x"}, 1, "unexpected arguments"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out, errb := invoke(t, tt.args, nil)
+			if code != tt.wantCode {
+				t.Fatalf("code = %d; want %d (stdout=%q stderr=%q)", code, tt.wantCode, out, errb)
+			}
+			combined := out + errb
+			if tt.wantInOut != "" && !strings.Contains(combined, tt.wantInOut) {
+				t.Fatalf("output missing %q: stdout=%q stderr=%q", tt.wantInOut, out, errb)
+			}
+		})
+	}
+}
+
+func TestVersion(t *testing.T) {
+	code, out, _ := invoke(t, []string{"version"}, nil)
+	if code != 0 || !strings.Contains(out, "chef-bridge") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+
+	code, out, _ = invoke(t, []string{"version", "--json"}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	var info versionInfo
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("version --json not JSON: %v", err)
+	}
+	if info.Component != "chef-bridge" || info.Version == "" || info.Commit == "" || info.BuildDate == "" {
+		t.Fatalf("incomplete version info: %+v", info)
+	}
+}
+
+func TestBuildInfo(t *testing.T) {
+	info := buildInfo()
+	if info.Component != "chef-bridge" {
+		t.Fatalf("component = %q", info.Component)
+	}
+}
+
+func TestValidateCanary(t *testing.T) {
+	valid := canaryPolicyPath(t, "canary", 25)
+	code, out, _ := invoke(t, []string{"validate-canary", "--policy", valid}, nil)
+	if code != 0 || !strings.Contains(out, "valid canary policy") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+
+	for _, tt := range []struct {
+		name    string
+		policy  string
+		wantErr string
+	}{
+		{"missing file", filepath.Join(t.TempDir(), "nope.json"), "read canary policy"},
+		{"malformed json", writeFile(t, "bad.json", "{"), "parse canary policy"},
+		{"trailing data", writeFile(t, "trail.json", policyWith("live", 100, defaultSelectors())+" {}"), "trailing data"},
+		{"unknown field", writeFile(t, "unk.json", `{"dispatch_mode":"live","canary_percent":100,"selectors":[{"name":"a"}],"bogus":1}`), "unknown field"},
+		{"bad mode", writeFile(t, "mode.json", policyWith("bogus", 50, defaultSelectors())), "dispatch_mode"},
+		{"empty mode", writeFile(t, "mode2.json", policyWith("", 50, defaultSelectors())), "dispatch_mode"},
+		{"percent -1", writeFile(t, "p1.json", policyWith("live", -1, defaultSelectors())), "canary_percent"},
+		{"percent 101", writeFile(t, "p2.json", policyWith("live", 101, defaultSelectors())), "canary_percent"},
+		{"percent float", writeFile(t, "p3.json", `{"dispatch_mode":"live","canary_percent":12.5,"selectors":[{"name":"a"}]}`), "canary_percent"},
+		{"percent string", writeFile(t, "p4.json", `{"dispatch_mode":"live","canary_percent":"50","selectors":[{"name":"a"}]}`), "canary_percent"},
+		{"no selectors", writeFile(t, "s0.json", policyWith("live", 100, "[]")), "selectors"},
+		{"missing selectors", writeFile(t, "s1.json", `{"dispatch_mode":"live","canary_percent":100}`), "selectors"},
+		{"empty selector name", writeFile(t, "s2.json", policyWith("live", 100, `[{"name":"  ","repos":["a/b"]}]`)), "name"},
+		{"dup selector names", writeFile(t, "s3.json", policyWith("live", 100, `[{"name":"a"},{"name":"a"}]`)), "duplicates"},
+		{"bad label_mode", writeFile(t, "s4.json", policyWith("live", 100, `[{"name":"a","label_mode":"some"}]`)), "label_mode"},
+		{"empty repo entry", writeFile(t, "s5.json", policyWith("live", 100, `[{"name":"a","repos":[" "]}]`)), "repos"},
+		{"empty label entry", writeFile(t, "s6.json", policyWith("live", 100, `[{"name":"a","labels":[""]}]`)), "labels"},
+		{"bad schema_version", writeFile(t, "s7.json", `{"schema_version":"2.0","dispatch_mode":"live","canary_percent":100,"selectors":[{"name":"a"}]}`), "schema_version"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, errb := invoke(t, []string{"validate-canary", "--policy", tt.policy}, nil)
+			if code == 0 {
+				t.Fatalf("expected failure, got success (stderr=%q)", errb)
+			}
+			if tt.wantErr != "" && !strings.Contains(errb, tt.wantErr) {
+				t.Fatalf("stderr %q missing %q", errb, tt.wantErr)
+			}
+		})
+	}
+
+	for _, args := range [][]string{
+		{"validate-canary"},
+		{"validate-canary", "extra"},
+		{"validate-canary", "--bogus"},
+	} {
+		if code, _, _ := invoke(t, args, nil); code == 0 {
+			t.Fatalf("validate-canary %v unexpectedly succeeded", args)
+		}
+	}
+}
+
+func TestBucketFor(t *testing.T) {
+	first := bucketFor(testRepo, "delivery-1")
+	for i := 0; i < 100; i++ {
+		if got := bucketFor(testRepo, "delivery-1"); got != first {
+			t.Fatalf("bucket not deterministic: %d vs %d", got, first)
+		}
+	}
+	seen := map[int]bool{}
+	for i := 0; i < 2000; i++ {
+		b := bucketFor(testRepo, fmt.Sprintf("delivery-%d", i))
+		if b < 0 || b >= 100 {
+			t.Fatalf("bucket %d outside [0,100)", b)
+		}
+		seen[b] = true
+	}
+	if len(seen) < 50 {
+		t.Fatalf("only %d distinct buckets over 2000 deliveries", len(seen))
+	}
+}
+
+func TestSelectorMatching(t *testing.T) {
+	sel := canarySelector{Name: "s", Repos: []string{"Org/Repo"}, Labels: []string{"ci", "build"}, LabelMode: "all"}
+	if !sel.matchesRepo("org/repo") {
+		t.Error("case-insensitive repo match failed")
+	}
+	if sel.matchesRepo("other/repo") {
+		t.Error("unexpected repo match")
+	}
+	if !sel.matchesLabels([]string{"CI", "Build", "extra"}) {
+		t.Error("all-mode label match failed")
+	}
+	if sel.matchesLabels([]string{"ci"}) {
+		t.Error("all-mode accepted missing label")
+	}
+	anySel := canarySelector{Labels: []string{"a", "b"}, LabelMode: "any"}
+	if !anySel.matchesLabels([]string{"b"}) {
+		t.Error("any-mode label match failed")
+	}
+	if anySel.matchesLabels([]string{"c"}) {
+		t.Error("any-mode accepted unrelated label")
+	}
+	wild := canarySelector{}
+	if !wild.matchesRepo("anything") || !wild.matchesLabels(nil) {
+		t.Error("empty selector should match everything")
+	}
+}
+
+func TestDecide(t *testing.T) {
+	mk := func(mode dispatchMode, percent int) *canaryPolicy {
+		return &canaryPolicy{
+			DispatchMode:  mode,
+			CanaryPercent: percent,
+			Selectors:     []canarySelector{{Name: "ci", Repos: []string{testRepo}}},
+		}
+	}
+	inID := deliveryWithBucket(t, 50, true)
+	outID := deliveryWithBucket(t, 50, false)
+
+	for _, tt := range []struct {
+		name     string
+		mode     dispatchMode
+		percent  int
+		delivery string
+		wantSel  bool
+		wantName string
+	}{
+		{"live matched", modeLive, 0, inID, true, "live_mode"},
+		{"canary in slice", modeCanary, 50, inID, true, "canary_bucket_selected"},
+		{"canary out slice", modeCanary, 50, outID, false, "canary_bucket_skipped"},
+		{"shadow in slice", modeShadow, 50, inID, true, "shadow_observe_selected"},
+		{"shadow out slice", modeShadow, 50, outID, false, "shadow_observe_skipped"},
+		{"canary 0 percent", modeCanary, 0, inID, false, "canary_bucket_skipped"},
+		{"canary 100 percent", modeCanary, 100, outID, true, "canary_bucket_selected"},
+		{"shadow 100 percent", modeShadow, 100, outID, true, "shadow_observe_selected"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := mk(tt.mode, tt.percent).decide(webhookJob{Repo: testRepo, DeliveryID: tt.delivery})
+			if d.Selected != tt.wantSel || d.Reason != tt.wantName || d.Selector != "ci" {
+				t.Fatalf("decision = %+v; want selected=%v reason=%s", d, tt.wantSel, tt.wantName)
+			}
+			if d.Bucket != bucketFor(testRepo, tt.delivery) {
+				t.Fatalf("bucket = %d", d.Bucket)
+			}
+		})
+	}
+
+	unmatched := mk(modeLive, 100).decide(webhookJob{Repo: "other/repo", DeliveryID: "x"})
+	if unmatched.Selected || unmatched.Selector != "" || unmatched.Reason != "no_selector_match" {
+		t.Fatalf("unmatched decision = %+v", unmatched)
+	}
+}
+
+func TestRouteCheck(t *testing.T) {
+	policy := canaryPolicyPath(t, "canary", 50)
+	inID := deliveryWithBucket(t, 50, true)
+	outID := deliveryWithBucket(t, 50, false)
+
+	code, out, _ := invoke(t, []string{
+		"route-check", "--policy", policy,
+		"--repo", testRepo, "--labels", "ci,build", "--delivery-id", inID,
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	r := decodeRoute(t, out)
+	if !r.Selected || r.Reason != "canary_bucket_selected" || r.Selector != "ci" || r.Bucket != bucketFor(testRepo, inID) {
+		t.Fatalf("route result = %+v", r)
+	}
+
+	code, out, _ = invoke(t, []string{
+		"route-check", "--policy", policy,
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", outID,
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if r := decodeRoute(t, out); r.Selected || r.Reason != "canary_bucket_skipped" {
+		t.Fatalf("route result = %+v", r)
+	}
+
+	// Unmatched repo.
+	code, out, _ = invoke(t, []string{
+		"route-check", "--policy", policy,
+		"--repo", "other/repo", "--delivery-id", inID,
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if r := decodeRoute(t, out); r.Selected || r.Reason != "no_selector_match" || r.Selector != "" {
+		t.Fatalf("unmatched route result = %+v", r)
+	}
+
+	// Missing required inputs.
+	for _, args := range [][]string{
+		{"route-check"},
+		{"route-check", "--policy", policy},
+		{"route-check", "--policy", policy, "--repo", testRepo},
+		{"route-check", "--delivery-id", "x"},
+		{"route-check", "--policy", policy, "--repo", testRepo, "--delivery-id", "x", "extra"},
+		{"route-check", "--policy", "/nonexistent", "--repo", testRepo, "--delivery-id", "x"},
+	} {
+		if code, _, _ := invoke(t, args, nil); code == 0 {
+			t.Fatalf("route-check %v unexpectedly succeeded", args)
+		}
+	}
+}
+
+func TestRouteCheckPayload(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	payload := writeFile(t, "payload.json", `{"repo":"org/repo","labels":["ci"],"delivery_id":"pay-1"}`)
+
+	code, out, _ := invoke(t, []string{"route-check", "--policy", policy, "--payload", payload}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if r := decodeRoute(t, out); !r.Selected || r.DeliveryID != "pay-1" {
+		t.Fatalf("payload route = %+v", r)
+	}
+
+	// Stdin payload plus flag overrides.
+	stdin := strings.NewReader(`{"repository":{"full_name":"Org/Repo"},"labels":[{"name":"ci"}],"deliveryId":"gh-9"}`)
+	code, out, _ = invoke(t, []string{
+		"route-check", "--policy", policy, "--payload", "-",
+		"--repo", "other/repo", "--labels", "", "--delivery-id", "override-1",
+	}, stdin)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	r := decodeRoute(t, out)
+	if r.Repo != "other/repo" || r.DeliveryID != "override-1" || r.Selected {
+		t.Fatalf("override route = %+v (want unmatched other/repo)", r)
+	}
+
+	// Payload errors.
+	for _, tt := range []struct {
+		name    string
+		payload string
+		stdin   string
+	}{
+		{"bad json", writeFile(t, "badp.json", "{"), ""},
+		{"missing file", filepath.Join(t.TempDir(), "none.json"), ""},
+		{"empty stdin", "-", ""},
+		{"missing delivery", "-", `{"repo":"org/repo"}`},
+		{"missing repo", "-", `{"delivery_id":"d1"}`},
+		{"bad labels", "-", `{"repo":"org/repo","labels":{"x":1},"delivery_id":"d1"}`},
+		{"bad repo type", "-", `{"repo":42,"delivery_id":"d1"}`},
+		{"empty repo object", "-", `{"repo":{"full_name":""},"delivery_id":"d1"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var in io.Reader
+			if tt.stdin != "" || tt.payload == "-" {
+				in = strings.NewReader(tt.stdin)
+			}
+			code, _, _ := invoke(t, []string{"route-check", "--policy", policy, "--payload", tt.payload}, in)
+			if code == 0 {
+				t.Fatal("expected failure")
+			}
+		})
+	}
+}
+
+// dispatchRecorder captures requests for assertions.
+type dispatchRecorder struct {
+	requests []recordedRequest
+	status   int
+	body     string
+}
+
+type recordedRequest struct {
+	Method string
+	Path   string
+	Query  string
+	Header http.Header
+	Body   []byte
+}
+
+func newDispatchServer(t *testing.T, rec *dispatchRecorder) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body: %v", err)
+		}
+		rec.requests = append(rec.requests, recordedRequest{
+			Method: r.Method,
+			Path:   r.URL.Path,
+			Query:  r.URL.RawQuery,
+			Header: r.Header.Clone(),
+			Body:   body,
+		})
+		w.WriteHeader(rec.status)
+		_, _ = w.Write([]byte(rec.body))
+	}))
+}
+
+func TestDispatchDryRunSelected(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	rec := &dispatchRecorder{status: http.StatusOK, body: `{"ok":true}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	t.Setenv(envAuthToken, "sekret-token-123")
+
+	inID := deliveryWithBucket(t, 100, true)
+	code, out, _ := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", inID,
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("expected 1 request, got %d", len(rec.requests))
+	}
+	req := rec.requests[0]
+	if req.Method != http.MethodPost {
+		t.Fatalf("method = %s", req.Method)
+	}
+	if !strings.Contains(req.Query, "dry_run=true") {
+		t.Fatalf("query = %q missing dry_run=true", req.Query)
+	}
+	if got := req.Header.Get("User-Agent"); !strings.HasPrefix(got, "chefgroep-exec-bridge/") {
+		t.Fatalf("User-Agent = %q", got)
+	}
+	if got := req.Header.Get("Idempotency-Key"); got != inID {
+		t.Fatalf("Idempotency-Key = %q; want %q", got, inID)
+	}
+	if got := req.Header.Get("Authorization"); got != "Bearer sekret-token-123" {
+		t.Fatalf("Authorization = %q", got)
+	}
+	if got := req.Header.Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q", got)
+	}
+	var body dispatchBody
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		t.Fatalf("request body not JSON: %v", err)
+	}
+	if body.Kind != dispatchKind || body.Repo != testRepo || body.DeliveryID != inID || body.Decision.Mode != "live" {
+		t.Fatalf("dispatch body = %+v", body)
+	}
+
+	var report dispatchReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("report not JSON: %v\n%s", err, out)
+	}
+	if !report.Dispatched || report.HTTPStatus != 200 || report.DryRun != true || report.IdempotencyKey != inID {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestDispatchDryRunEndpointQueryMerge(t *testing.T) {
+	t.Setenv(envAuthToken, "")
+	policy := canaryPolicyPath(t, "live", 100)
+	rec := &dispatchRecorder{status: http.StatusAccepted, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+
+	code, _, _ := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy,
+		"--endpoint", server.URL + "/v1/control/jobs?existing=1",
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", "q-1",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("requests = %d", len(rec.requests))
+	}
+	q := rec.requests[0].Query
+	if !strings.Contains(q, "dry_run=true") || !strings.Contains(q, "existing=1") {
+		t.Fatalf("query = %q", q)
+	}
+	if got := rec.requests[0].Header.Get("Authorization"); got != "" {
+		t.Fatalf("unexpected Authorization header %q", got)
+	}
+}
+
+func TestDispatchDryRunEnvEndpoint(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	rec := &dispatchRecorder{status: http.StatusOK, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	t.Setenv(envControlEndpoint, server.URL)
+	t.Setenv(envAuthToken, "")
+
+	code, _, _ := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy,
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", "env-1",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("requests = %d", len(rec.requests))
+	}
+}
+
+func TestDispatchDryRunGating(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		mode    string
+		percent int
+		inSlice bool
+		wantReq bool
+	}{
+		{"live matched", "live", 0, true, true},
+		{"canary in slice", "canary", 50, true, true},
+		{"canary out slice", "canary", 50, false, false},
+		{"canary zero percent", "canary", 0, true, false},
+		{"canary full percent", "canary", 100, false, true},
+		{"shadow in slice", "shadow", 50, true, false},
+		{"shadow out slice", "shadow", 50, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			policy := canaryPolicyPath(t, tt.mode, tt.percent)
+			rec := &dispatchRecorder{status: http.StatusOK, body: `{}`}
+			server := newDispatchServer(t, rec)
+			defer server.Close()
+			delivery := "gate-delivery"
+			if tt.percent > 0 && tt.percent < 100 {
+				delivery = deliveryWithBucket(t, tt.percent, tt.inSlice)
+			}
+			code, out, _ := invoke(t, []string{
+				"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
+				"--repo", testRepo, "--labels", "ci", "--delivery-id", delivery,
+			}, nil)
+			if code != 0 {
+				t.Fatalf("code=%d out=%q", code, out)
+			}
+			if got := len(rec.requests) > 0; got != tt.wantReq {
+				t.Fatalf("requests sent = %v; want %v", got, tt.wantReq)
+			}
+			var report dispatchReport
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatalf("report not JSON: %v", err)
+			}
+			if report.Dispatched != tt.wantReq || !report.DryRun {
+				t.Fatalf("report = %+v", report)
+			}
+			if !tt.wantReq && report.DispatchReason == "" {
+				t.Fatalf("missing dispatch_reason in %+v", report)
+			}
+		})
+	}
+}
+
+func TestDispatchDryRunUnmatched(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	rec := &dispatchRecorder{status: http.StatusOK, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+
+	code, out, _ := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
+		"--repo", "other/repo", "--delivery-id", "u-1",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("unmatched delivery must not dispatch")
+	}
+	var report dispatchReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Dispatched || report.DispatchReason != "no_selector_match" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestDispatchDryRunHTTPError(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	token := "super-secret-token"
+	rec := &dispatchRecorder{status: http.StatusInternalServerError, body: `{"error":"upstream echoed ` + token + `"}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	t.Setenv(envAuthToken, token)
+
+	code, out, errb := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", "err-1",
+	}, nil)
+	if code == 0 {
+		t.Fatal("expected non-zero exit on HTTP 500")
+	}
+	if strings.Contains(out, token) || strings.Contains(errb, token) {
+		t.Fatalf("token leaked: stdout=%q stderr=%q", out, errb)
+	}
+	var report dispatchReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("report not JSON: %v", err)
+	}
+	if report.HTTPStatus != 500 || !strings.Contains(report.ResponseBody, "[redacted]") {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestDispatchDryRunTruncatedResponse(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	big := strings.Repeat("x", maxResponseBodyBytes+100)
+	rec := &dispatchRecorder{status: http.StatusOK, body: big}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+
+	code, out, _ := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", "big-1",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	var report dispatchReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if !report.ResponseTruncated || len(report.ResponseBody) != maxResponseBodyBytes {
+		t.Fatalf("truncation flags wrong: truncated=%v len=%d", report.ResponseTruncated, len(report.ResponseBody))
+	}
+}
+
+func TestDispatchDryRunTransportError(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	token := "leak-check-token"
+	t.Setenv(envAuthToken, token)
+
+	// Port 1 is reserved and refuses connections.
+	code, _, errb := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy, "--endpoint", "http://127.0.0.1:1",
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", "net-1", "--timeout", "2s",
+	}, nil)
+	if code == 0 {
+		t.Fatal("expected transport failure")
+	}
+	if strings.Contains(errb, token) {
+		t.Fatalf("token leaked into stderr: %q", errb)
+	}
+}
+
+func TestDispatchDryRunBadInputs(t *testing.T) {
+	t.Setenv(envControlEndpoint, "")
+	t.Setenv(envAuthToken, "")
+	policy := canaryPolicyPath(t, "live", 100)
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"no policy", []string{"dispatch-dryrun", "--endpoint", "http://x", "--repo", testRepo, "--delivery-id", "d"}},
+		{"no endpoint", []string{"dispatch-dryrun", "--policy", policy, "--repo", testRepo, "--delivery-id", "d"}},
+		{"bad scheme", []string{"dispatch-dryrun", "--policy", policy, "--endpoint", "ftp://x", "--repo", testRepo, "--delivery-id", "d"}},
+		{"no host", []string{"dispatch-dryrun", "--policy", policy, "--endpoint", "http://", "--repo", testRepo, "--delivery-id", "d"}},
+		{"unparseable url", []string{"dispatch-dryrun", "--policy", policy, "--endpoint", "http://[::1", "--repo", testRepo, "--delivery-id", "d"}},
+		{"missing delivery", []string{"dispatch-dryrun", "--policy", policy, "--endpoint", "http://x", "--repo", testRepo}},
+		{"extra arg", []string{"dispatch-dryrun", "--policy", policy, "--endpoint", "http://x", "--repo", testRepo, "--delivery-id", "d", "zzz"}},
+		{"bad flag", []string{"dispatch-dryrun", "--bogus"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, _, _ := invoke(t, tt.args, nil)
+			if code == 0 {
+				t.Fatal("expected failure")
+			}
+		})
+	}
+}
+
+func TestDispatchSkipReason(t *testing.T) {
+	if got := dispatchSkipReason(routeDecision{Reason: "canary_bucket_skipped"}, modeCanary); got != "canary_bucket_skipped" {
+		t.Fatalf("got %q", got)
+	}
+	if got := dispatchSkipReason(routeDecision{Selected: true, Reason: "shadow_observe_selected"}, modeShadow); got != "shadow_mode" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	if redact("a b c", "") != "a b c" {
+		t.Fatal("empty token must not alter text")
+	}
+	if got := redact("token=abc123 end", "abc123"); got != "token=[redacted] end" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSplitLabels(t *testing.T) {
+	got := splitLabels(" ci, build ,,test ")
+	if len(got) != 3 || got[0] != "ci" || got[1] != "build" || got[2] != "test" {
+		t.Fatalf("got %v", got)
+	}
+	if splitLabels("") != nil {
+		t.Fatal("empty input should yield nil")
+	}
+}
+
+func TestDispatchURL(t *testing.T) {
+	for _, tt := range []struct {
+		in   string
+		want string
+	}{
+		{"http://h:1/jobs", "http://h:1/jobs?dry_run=true"},
+		{"http://h:1/jobs?a=1", "http://h:1/jobs?a=1&dry_run=true"},
+		{"https://h:1/jobs?dry_run=false", "https://h:1/jobs?dry_run=true"},
+	} {
+		got, err := dispatchURL(tt.in)
+		if err != nil || got != tt.want {
+			t.Fatalf("dispatchURL(%q) = %q, %v; want %q", tt.in, got, err, tt.want)
+		}
+	}
+	for _, bad := range []string{"", "ftp://x", "http://", "://nope", "not a url"} {
+		if _, err := dispatchURL(bad); err == nil {
+			t.Fatalf("dispatchURL(%q) unexpectedly succeeded", bad)
+		}
+	}
+}
+
+func TestWebhookJobUnmarshal(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		json string
+		want webhookJob
+	}{
+		{"canonical", `{"repo":"a/b","labels":["x","y"],"delivery_id":"d"}`, webhookJob{Repo: "a/b", Labels: []string{"x", "y"}, DeliveryID: "d"}},
+		{"github shape", `{"repository":{"full_name":"a/b"},"labels":[{"name":"x"}],"deliveryId":"d2"}`, webhookJob{Repo: "a/b", Labels: []string{"x"}, DeliveryID: "d2"}},
+		{"repo object", `{"repo":{"full_name":"a/b"},"delivery_id":"d3"}`, webhookJob{Repo: "a/b", DeliveryID: "d3"}},
+		{"labels string", `{"repo":"a/b","labels":"solo","delivery_id":"d4"}`, webhookJob{Repo: "a/b", Labels: []string{"solo"}, DeliveryID: "d4"}},
+		{"labels null", `{"repo":"a/b","labels":null,"delivery_id":"d5"}`, webhookJob{Repo: "a/b", DeliveryID: "d5"}},
+		{"empty", `{}`, webhookJob{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var j webhookJob
+			if err := json.Unmarshal([]byte(tt.json), &j); err != nil {
+				t.Fatal(err)
+			}
+			if j.Repo != tt.want.Repo || j.DeliveryID != tt.want.DeliveryID {
+				t.Fatalf("got %+v want %+v", j, tt.want)
+			}
+			if len(j.Labels) != len(tt.want.Labels) {
+				t.Fatalf("labels = %v want %v", j.Labels, tt.want.Labels)
+			}
+			for i := range j.Labels {
+				if j.Labels[i] != tt.want.Labels[i] {
+					t.Fatalf("labels = %v want %v", j.Labels, tt.want.Labels)
+				}
+			}
+		})
+	}
+}
