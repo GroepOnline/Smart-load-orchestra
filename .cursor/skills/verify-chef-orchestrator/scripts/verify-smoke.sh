@@ -161,8 +161,8 @@ drive "planes: --help exits 1" 1 'flag: help requested' "$BIN_DIR/chef-server" -
 
 # --- Drive: stub binaries ---------------------------------------------------
 drive "stub: chef-runner silent exit 0" 0 EMPTY "$BIN_DIR/chef-runner"
-drive "stub: chef-bridge silent exit 0" 0 EMPTY "$BIN_DIR/chef-bridge"
-drive "stub: chef-cli silent exit 0" 0 EMPTY "$BIN_DIR/chef-cli"
+drive "stub: chef-bridge no-arg usage" 1 'Usage:' "$BIN_DIR/chef-bridge"
+drive "stub: chef-cli no-arg usage" 1 'Usage:' "$BIN_DIR/chef-cli"
 
 # --- Drive: openapi-contract slice ------------------------------------------
 if [ "$VACUUM" = 1 ]; then
