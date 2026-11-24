@@ -2,6 +2,7 @@ package github
 
 import (
 	"container/list"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,22 +24,38 @@ var (
 	ErrMalformedSignature = errors.New("malformed X-Hub-Signature-256 header")
 	ErrSignatureMismatch  = errors.New("webhook signature mismatch")
 	ErrMissingSecret      = errors.New("webhook secret is empty")
+	ErrPayloadTooLarge    = errors.New("webhook payload exceeds the maximum size")
+	ErrEmptyDeliveryID    = errors.New("webhook delivery ID is empty")
 )
+
+// isLowerHex reports whether s consists solely of lowercase hex digits.
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // VerifySignature authenticates payload against the X-Hub-Signature-256
 // header value ("sha256=<hex HMAC-SHA256>") using secret. The comparison
-// is constant-time; missing, malformed and mismatched signatures are
-// rejected with distinct sentinel errors. An empty secret fails closed.
+// is constant-time. Parsing is strict: the header must match the exact
+// format GitHub sends — the sha256= scheme followed by exactly 64
+// lowercase hex digits, no surrounding or embedded whitespace — and any
+// deviation is rejected as malformed. Missing, malformed and mismatched
+// signatures are rejected with distinct sentinel errors. An empty secret
+// fails closed.
 func VerifySignature(payload []byte, signatureHeader string, secret []byte) error {
 	if len(secret) == 0 {
 		return ErrMissingSecret
 	}
-	sig := strings.TrimSpace(signatureHeader)
-	if sig == "" {
+	if signatureHeader == "" {
 		return ErrMissingSignature
 	}
-	hexDigest, ok := strings.CutPrefix(sig, signatureScheme)
-	if !ok {
+	hexDigest, ok := strings.CutPrefix(signatureHeader, signatureScheme)
+	if !ok || len(hexDigest) != 2*sha256.Size || !isLowerHex(hexDigest) {
 		return ErrMalformedSignature
 	}
 	mac, err := hex.DecodeString(hexDigest)
@@ -56,12 +73,20 @@ func VerifySignature(payload []byte, signatureHeader string, secret []byte) erro
 }
 
 // VerifyRequest reads r.Body, verifies the X-Hub-Signature-256 signature
-// and returns the raw payload for downstream processing. Body size limits
-// belong to the serving layer; the payload is returned unparsed.
+// and returns the raw payload for downstream processing. The body is read
+// pre-authentication but bounded to MaxWebhookBodyBytes; a larger body is
+// rejected with ErrPayloadTooLarge before any signature work. A nil
+// request or nil body yields an error; the payload is returned unparsed.
 func VerifyRequest(r *http.Request, secret []byte) ([]byte, error) {
-	payload, err := io.ReadAll(r.Body)
+	if r == nil || r.Body == nil {
+		return nil, errors.New("webhook request requires a body")
+	}
+	payload, err := io.ReadAll(io.LimitReader(r.Body, MaxWebhookBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read webhook body: %w", err)
+	}
+	if len(payload) > MaxWebhookBodyBytes {
+		return nil, ErrPayloadTooLarge
 	}
 	if err := VerifySignature(payload, r.Header.Get(HeaderSignature256), secret); err != nil {
 		return nil, err
@@ -80,11 +105,14 @@ func DeliveryID(r *http.Request) string {
 }
 
 // DeliveryDeduper is the idempotency port for X-GitHub-Delivery IDs.
-// Implementations must be safe for concurrent use.
+// Implementations must be safe for concurrent use. Fail-closed contract:
+// an error return means the delivery must be skipped, never processed.
 type DeliveryDeduper interface {
 	// Claim records deliveryID and reports whether it was already claimed.
 	// A true result means the delivery is a duplicate and must be skipped.
-	Claim(deliveryID string) (duplicate bool)
+	// ctx bounds the backing-store round trip; a non-nil error fails
+	// closed and an empty deliveryID fails closed with ErrEmptyDeliveryID.
+	Claim(ctx context.Context, deliveryID string) (duplicate bool, err error)
 }
 
 // MemoryDeduper is a thread-safe in-memory DeliveryDeduper. Entries expire
@@ -117,11 +145,14 @@ func NewMemoryDeduper(ttl time.Duration, maxEntries int, clock domain.Clock) (*M
 	}, nil
 }
 
-// Claim implements DeliveryDeduper. An empty delivery ID cannot be
-// deduplicated and always reports a new delivery.
-func (d *MemoryDeduper) Claim(deliveryID string) bool {
+// Claim implements DeliveryDeduper. An empty delivery ID fails closed
+// with ErrEmptyDeliveryID.
+func (d *MemoryDeduper) Claim(ctx context.Context, deliveryID string) (bool, error) {
 	if deliveryID == "" {
-		return false
+		return false, ErrEmptyDeliveryID
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -135,7 +166,7 @@ func (d *MemoryDeduper) Claim(deliveryID string) bool {
 		d.order.Remove(entry)
 	}
 	if _, ok := d.seen[deliveryID]; ok {
-		return true
+		return true, nil
 	}
 	if len(d.seen) == d.maxEntries {
 		entry := d.order.Front()
@@ -144,5 +175,5 @@ func (d *MemoryDeduper) Claim(deliveryID string) bool {
 	}
 	d.seen[deliveryID] = now.Add(d.ttl)
 	d.order.PushBack(deliveryID)
-	return false
+	return false, nil
 }

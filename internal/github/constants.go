@@ -20,6 +20,13 @@ const (
 	// source: https://docs.github.com/en/rest/checks/runs#update-a-check-run
 	// checked: 2026-11-24
 	MaxAnnotationsPerRequest = 50
+
+	// MaxWebhookBodyBytes bounds the pre-authentication webhook body read
+	// to GitHub's documented 25 MB webhook delivery payload ceiling; the
+	// bridge rejects larger bodies before any signature work.
+	// source: https://docs.github.com/en/webhooks/webhook-events-and-payloads
+	// checked: 2026-11-24
+	MaxWebhookBodyBytes = 25 << 20
 )
 
 // GitHubAPIVersion is the REST API version pinned on outbound calls.

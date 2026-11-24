@@ -16,12 +16,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
-// Safety bounds for response handling; response bodies are small JSON
-// documents and error snippets only need enough bytes to diagnose.
-var (
-	maxResponseBodyBytes = int64(4 << 20)
-	maxErrorBodyBytes    = 4 << 10
-)
+// Defense-in-depth body bounds for response handling. These are Class-C
+// tunables, not protocol constants: responses are small JSON documents and
+// error snippets only need enough bytes to diagnose. NewChecksClient
+// applies inline defaults; WithBodyLimits overrides them per client.
 
 var errChecksBaseRequired = errors.New("checks client requires a valid HTTP(S) base URL")
 
@@ -51,11 +49,28 @@ type ChecksClient struct {
 	client doer
 	base   string
 	token  string
+	// Class-C body bounds; inline defaults below, overridable per client
+	// via WithBodyLimits.
+	maxResponseBytes    int64
+	maxErrorSnippetByte int
+}
+
+// ChecksClientOption customizes a ChecksClient at construction time.
+type ChecksClientOption func(*ChecksClient)
+
+// WithBodyLimits overrides the Class-C response-handling bounds: the
+// maximum response body read and the maximum error snippet retained in
+// APIError. Non-positive values are rejected.
+func WithBodyLimits(maxResponseBytes int64, maxErrorSnippetBytes int) ChecksClientOption {
+	return func(c *ChecksClient) {
+		c.maxResponseBytes = maxResponseBytes
+		c.maxErrorSnippetByte = maxErrorSnippetBytes
+	}
 }
 
 // NewChecksClient builds a client whose outbound requests carry
 // User-Agent "chefgroep-exec-bridge/<version>" via internal/httpclient.
-func NewChecksClient(baseURL, token, version string, timeout time.Duration) (*ChecksClient, error) {
+func NewChecksClient(baseURL, token, version string, timeout time.Duration, opts ...ChecksClientOption) (*ChecksClient, error) {
 	hc, err := httpclient.New("bridge", version)
 	if err != nil {
 		return nil, err
@@ -70,7 +85,22 @@ func NewChecksClient(baseURL, token, version string, timeout time.Duration) (*Ch
 	}
 	hc.Timeout = timeout
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &ChecksClient{client: hc, base: base, token: token}, nil
+	c := &ChecksClient{
+		client:              hc,
+		base:                base,
+		token:               token,
+		maxResponseBytes:    4 << 20,
+		maxErrorSnippetByte: 4 << 10,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(c)
+		}
+	}
+	if c.maxResponseBytes <= 0 || c.maxErrorSnippetByte <= 0 {
+		return nil, errors.New("checks client body limits must be positive")
+	}
+	return c, nil
 }
 
 // CheckRunAnnotation is one Checks API annotation. Columns only apply
@@ -285,14 +315,14 @@ func (c *ChecksClient) do(ctx context.Context, method, apiPath string, in, out a
 		return fmt.Errorf("%s %s: %w", method, apiPath, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, c.maxResponseBytes))
 	if err != nil {
 		return fmt.Errorf("read %s %s response: %w", method, apiPath, err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		snippet := raw
-		if len(snippet) > maxErrorBodyBytes {
-			snippet = snippet[:maxErrorBodyBytes]
+		if len(snippet) > c.maxErrorSnippetByte {
+			snippet = snippet[:c.maxErrorSnippetByte]
 		}
 		return &APIError{Method: method, Path: apiPath, StatusCode: resp.StatusCode, Body: string(snippet)}
 	}

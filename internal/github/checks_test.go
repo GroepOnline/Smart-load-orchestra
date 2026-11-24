@@ -483,3 +483,82 @@ func TestChecksInputContracts(t *testing.T) {
 		t.Fatal("missing response ID must not trigger annotation PATCH")
 	}
 }
+
+// TestAnnotationBoundaryExactFifty pins the exact MaxAnnotationsPerRequest
+// boundary: 50 annotations ride one request and nothing more is sent.
+func TestAnnotationBoundaryExactFifty(t *testing.T) {
+	rec := &callRecorder{}
+	c, _ := newTestClient(t, rec.handler(http.StatusOK, `{}`), "")
+	in := UpdateCheckRunInput{Output: &CheckRunOutput{
+		Title: "t", Summary: "s", Annotations: annotations(MaxAnnotationsPerRequest),
+	}}
+	if err := c.UpdateCheckRun(context.Background(), "acme", "widgets", 9, in); err != nil {
+		t.Fatal(err)
+	}
+	calls := rec.snapshot()
+	if len(calls) != 1 {
+		t.Fatalf("requests = %d; want 1", len(calls))
+	}
+	if got := annotationCount(t, calls[0].body); got != MaxAnnotationsPerRequest {
+		t.Fatalf("annotations = %d; want %d", got, MaxAnnotationsPerRequest)
+	}
+
+	// Exactly 50 annotations on create must not trigger follow-up PATCHes.
+	rec2 := &callRecorder{}
+	c2, _ := newTestClient(t, rec2.handler(http.StatusCreated, `{"id": 5}`), "")
+	cin := CreateCheckRunInput{Name: "build", HeadSHA: "abc", Output: &CheckRunOutput{
+		Title: "t", Summary: "s", Annotations: annotations(MaxAnnotationsPerRequest),
+	}}
+	if _, err := c2.CreateCheckRun(context.Background(), "acme", "widgets", cin); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(rec2.snapshot()); got != 1 {
+		t.Fatalf("create requests = %d; want 1", got)
+	}
+}
+
+// TestAnnotationBoundaryExactHundred pins two full batches with no
+// remainder: 100 annotations produce exactly two 50-annotation requests.
+func TestAnnotationBoundaryExactHundred(t *testing.T) {
+	rec := &callRecorder{}
+	c, _ := newTestClient(t, rec.handler(http.StatusOK, `{}`), "")
+	in := UpdateCheckRunInput{Output: &CheckRunOutput{
+		Title: "t", Summary: "s", Annotations: annotations(2 * MaxAnnotationsPerRequest),
+	}}
+	if err := c.UpdateCheckRun(context.Background(), "acme", "widgets", 11, in); err != nil {
+		t.Fatal(err)
+	}
+	calls := rec.snapshot()
+	if len(calls) != 2 {
+		t.Fatalf("requests = %d; want 2", len(calls))
+	}
+	for i, call := range calls {
+		if got := annotationCount(t, call.body); got != MaxAnnotationsPerRequest {
+			t.Fatalf("call %d annotations = %d; want %d", i, got, MaxAnnotationsPerRequest)
+		}
+	}
+}
+
+func TestWithBodyLimits(t *testing.T) {
+	rec := &callRecorder{}
+	server := httptest.NewServer(rec.handler(http.StatusTeapot, strings.Repeat("x", 40)))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "", "v1", time.Second, WithBodyLimits(1<<20, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.UpdateCheckRun(context.Background(), "acme", "widgets", 3, UpdateCheckRunInput{})
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		t.Fatalf("want *APIError, got %v", err)
+	}
+	if len(apiErr.Body) != 10 {
+		t.Fatalf("error snippet = %d bytes; want 10", len(apiErr.Body))
+	}
+	if _, err := NewChecksClient(server.URL, "", "v1", time.Second, WithBodyLimits(0, 10)); err == nil {
+		t.Error("zero response limit accepted")
+	}
+	if _, err := NewChecksClient(server.URL, "", "v1", time.Second, WithBodyLimits(1<<20, -1)); err == nil {
+		t.Error("negative snippet limit accepted")
+	}
+}

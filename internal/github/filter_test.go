@@ -3,6 +3,7 @@ package github
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -237,5 +238,51 @@ func TestJobFilterDuplicatePreservesFIFO(t *testing.T) {
 	}
 	if _, err := f.Evaluate(EventWorkflowJob, makeWorkflowJob(t, ActionQueued, 0, []string{"linux"}, nil, nil)); err == nil {
 		t.Fatal("missing ID accepted")
+	}
+}
+
+// TestJobFilterConcurrent drives Evaluate from many goroutines against one
+// filter; under -race this catches unsynchronized access to the pending
+// ledger and the FIFO list.
+func TestJobFilterConcurrent(t *testing.T) {
+	f := newTestFilter(t, JobFilterConfig{
+		LabelSelectors: [][]string{{"self-hosted"}},
+		MaxTrackedJobs: 64,
+	})
+	const workers = 32
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	kept, dropped := 0, 0
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int64) {
+			defer wg.Done()
+			queued := makeWorkflowJob(t, ActionQueued, id, []string{"self-hosted"}, nil, nil)
+			d, err := f.Evaluate(EventWorkflowJob, queued)
+			if err != nil {
+				t.Errorf("queued %d: %v", id, err)
+				return
+			}
+			mu.Lock()
+			if d.Keep {
+				kept++
+			} else {
+				dropped++
+			}
+			mu.Unlock()
+			// Repeat the same delivery and complete the job; both paths
+			// mutate the shared ledger concurrently.
+			if _, err := f.Evaluate(EventWorkflowJob, queued); err != nil {
+				t.Errorf("duplicate queued %d: %v", id, err)
+			}
+			completed := makeWorkflowJob(t, ActionCompleted, id, []string{"self-hosted"}, strPtr(CheckRunConclusionFailure), i64Ptr(1))
+			if _, err := f.Evaluate(EventWorkflowJob, completed); err != nil {
+				t.Errorf("completed %d: %v", id, err)
+			}
+		}(int64(w + 1))
+	}
+	wg.Wait()
+	if kept != workers || dropped != 0 {
+		t.Fatalf("kept=%d dropped=%d; want %d kept, 0 dropped", kept, dropped, workers)
 	}
 }
