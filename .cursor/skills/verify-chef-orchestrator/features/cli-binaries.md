@@ -1,6 +1,6 @@
 # CLI binaries
 
-The four `cmd/` entrypoints: `chef-server` validates the `--planes` flag and exits, `chef-runner` is still a reserved no-op stub that exits 0 silently, and `chef-bridge`/`chef-cli` expose command surfaces that print usage and exit 1 when called bare. All four must build as static binaries and behave per this contract.
+The four `cmd/` entrypoints: `chef-server` validates the `--planes` flag and exits successfully without listening only if neither `--listen` nor `CHEF_LISTEN_ADDR` supplies an address. `chef-runner` is still a reserved no-op stub that exits 0 silently, and `chef-bridge`/`chef-cli` expose command surfaces that print usage and exit 1 when called bare. All four must build as static binaries and behave per this contract.
 
 ## Sub-features
 
@@ -19,6 +19,7 @@ The four `cmd/` entrypoints: `chef-server` validates the `--planes` flag and exi
 ## Driving it with shell
 
 Preconditions: `$BIN_DIR` holds the four binaries from the Launch recipe; `REPO_ROOT` is the repo root.
+For the `chef-server` smoke examples that expect exit 0, leave `CHEF_LISTEN_ADDR` unset or empty and omit `--listen`.
 
 - **Build produces four binaries** — `ls "$BIN_DIR"` → exactly `chef-server chef-runner chef-bridge chef-cli`, each executable. `CGO_ENABLED=0 go build -o "$BIN_DIR" ./cmd/...` exits 0.
 - **chef-server accepts the default** — `"$BIN_DIR/chef-server"` → exit 0, no output (defaults to `control,node,telemetry`).
@@ -37,6 +38,6 @@ Preconditions: `$BIN_DIR` holds the four binaries from the Launch recipe; `REPO_
 - `--help` exits **1**, not 0: the flag package prints usage plus `flag: help requested` to stderr and `main` treats any parse result as failure. Do not assert help-as-success.
 - zsh does not word-split unquoted variables: `"$BIN_DIR/chef-server" $ARGS` passes `$ARGS` as ONE argv element. Pass flags literally or use an array (`"${(@s:,:)ARGS}")` is fragile — just write the flags out).
 - Plane values are exact lowercase and untrimmed: `--planes="control, node"` fails with `unknown plane " node"`; `--planes=CONTROL` fails; `--planes=` and `--planes control,,node` fail with `unknown plane ""`.
-- Repeating the flag is silently last-wins: `--planes control --planes node` exits 0 validating only `node`. Do not treat it as an error.
+- Repeating the flag is silently last-wins: `--planes control --planes node` validates only `node` and exits 0 if no listen address is configured. Do not treat it as an error.
 - The three stubs exiting 0 silently is the contract, not a broken build — there is no `--version` or `--help` output to check.
 - `go run ./cmd/chef-server --planes=bogus` works for quick checks but rebuilds each time; prefer the isolated `$BIN_DIR` binaries for proof runs.
