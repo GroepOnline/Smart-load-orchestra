@@ -191,6 +191,13 @@ func (p *PlatformPolicy) Validate() error {
 	if p.RunningLeaseTTLMs < p.FailoverBudgetMs || (p.RunningLeaseTTLMs-p.FailoverBudgetMs)/3 < p.HeartbeatIntervalMs {
 		return invalid(kind, "running_lease_ttl_ms", "must be >= 3*heartbeat_interval_ms + failover_budget_ms")
 	}
+	if err := p.validateLimits(kind); err != nil {
+		return err
+	}
+	return p.validateEndpointsAndModes(kind)
+}
+
+func (p *PlatformPolicy) validateLimits(kind EntityKind) error {
 	if p.Limits == nil {
 		return invalid(kind, "limits", "must be present")
 	}
@@ -205,22 +212,33 @@ func (p *PlatformPolicy) Validate() error {
 		if err := checkNonEmpty(kind, field+".unit", l.Unit); err != nil {
 			return err
 		}
-		if l.SyncProposal != nil {
-			sp := l.SyncProposal
-			if err := checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit); err != nil {
-				return err
-			}
-			if err := checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit); err != nil {
-				return err
-			}
-			if err := checkURI(kind, field+".sync_proposal.source", sp.Source); err != nil {
-				return err
-			}
-			if err := checkUTC(sp.ObservedAt); err != nil {
-				return invalid(kind, field+".sync_proposal.observed_at", err.Error())
-			}
+		if err := validateSyncProposal(kind, field, l.SyncProposal); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func validateSyncProposal(kind EntityKind, field string, sp *SyncProposal) error {
+	if sp == nil {
+		return nil
+	}
+	if err := checkNonNeg(kind, field+".sync_proposal.current_limit", sp.CurrentLimit); err != nil {
+		return err
+	}
+	if err := checkNonNeg(kind, field+".sync_proposal.proposed_limit", sp.ProposedLimit); err != nil {
+		return err
+	}
+	if err := checkURI(kind, field+".sync_proposal.source", sp.Source); err != nil {
+		return err
+	}
+	if err := checkUTC(sp.ObservedAt); err != nil {
+		return invalid(kind, field+".sync_proposal.observed_at", err.Error())
+	}
+	return nil
+}
+
+func (p *PlatformPolicy) validateEndpointsAndModes(kind EntityKind) error {
 	if p.ControlEndpoints == nil {
 		return invalid(kind, "control_endpoints", "must be present")
 	}
@@ -304,6 +322,10 @@ func (s *System) Validate() error {
 	if err := checkNonEmpty(kind, "trust_policy", s.TrustPolicy); err != nil {
 		return err
 	}
+	return s.validateOptionalRefsAndLimits(kind)
+}
+
+func (s *System) validateOptionalRefsAndLimits(kind EntityKind) error {
 	if err := checkOptRef(kind, "rate_card_ref", s.RateCardRef, KindRateCard); err != nil {
 		return err
 	}

@@ -138,28 +138,43 @@ type jwtClaims struct {
 // verifyMockJWT validates an HS256 JWT against the mock trust root and the
 // Plane-2 token policy: node audience, exp in the future, TTL within
 // node_jwt_max_ttl_sec, non-empty sub.
-func verifyMockJWT(raw string, now time.Time) (jwtClaims, bool) {
-	parts := strings.Split(raw, ".")
-	if len(parts) != 3 {
-		return jwtClaims{}, false
-	}
+func verifyMockJWTSignature(parts []string) bool {
 	headerRaw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return jwtClaims{}, false
+		return false
 	}
 	var header struct {
 		Alg string `json:"alg"`
 	}
 	if err := json.Unmarshal(headerRaw, &header); err != nil || header.Alg != "HS256" {
-		return jwtClaims{}, false
+		return false
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return jwtClaims{}, false
+		return false
 	}
 	mac := hmac.New(sha256.New, mockSigningKey)
 	mac.Write([]byte(parts[0] + "." + parts[1]))
-	if !hmac.Equal(sig, mac.Sum(nil)) {
+	return hmac.Equal(sig, mac.Sum(nil))
+}
+
+func hasMockAudience(aud any) bool {
+	switch v := aud.(type) {
+	case string:
+		return v == mockAudience
+	case []any:
+		for _, a := range v {
+			if a == mockAudience {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func verifyMockJWT(raw string, now time.Time) (jwtClaims, bool) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || !verifyMockJWTSignature(parts) {
 		return jwtClaims{}, false
 	}
 	claimsRaw, err := base64.RawURLEncoding.DecodeString(parts[1])
@@ -177,21 +192,10 @@ func verifyMockJWT(raw string, now time.Time) (jwtClaims, bool) {
 		return jwtClaims{}, false
 	}
 	sub, ok := claims.Sub.(string)
-	if !ok || sub == "" {
+	if !ok || sub == "" || !hasMockAudience(claims.Aud) {
 		return jwtClaims{}, false
 	}
-	audOK := false
-	switch aud := claims.Aud.(type) {
-	case string:
-		audOK = aud == mockAudience
-	case []any:
-		for _, a := range aud {
-			if a == mockAudience {
-				audOK = true
-			}
-		}
-	}
-	if !audOK || claims.Exp <= now.Unix() || claims.Exp-claims.Iat > mockMaxTokenTTL || claims.Exp <= claims.Iat {
+	if claims.Exp <= now.Unix() || claims.Exp-claims.Iat > mockMaxTokenTTL || claims.Exp <= claims.Iat {
 		return jwtClaims{}, false
 	}
 	return jwtClaims{Subject: sub, Expires: claims.Exp, Issued: claims.Iat, AudOK: true}, true

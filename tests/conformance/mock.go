@@ -221,25 +221,32 @@ func bearerClaims(r *http.Request, now time.Time) (jwtClaims, bool) {
 
 // conformingUserAgent enforces chefgroep-exec-<component>/<version> with the
 // same token grammar internal/httpclient.New accepts.
+func isASCIIAlnum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func isUATokenChar(c byte) bool {
+	return isASCIIAlnum(c) || c == '.' || c == '_' || c == '+' || c == '-'
+}
+
+func validUAToken(p string) bool {
+	if p == "" || !isASCIIAlnum(p[0]) {
+		return false
+	}
+	for i := 1; i < len(p); i++ {
+		if !isUATokenChar(p[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func conformingUserAgent(ua string) bool {
 	if !strings.HasPrefix(ua, "chefgroep-exec-") {
 		return false
 	}
 	parts := strings.SplitN(strings.TrimPrefix(ua, "chefgroep-exec-"), "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return false
-	}
-	for _, p := range parts {
-		for i := 0; i < len(p); i++ {
-			c := p[i]
-			ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-				c == '.' || c == '_' || c == '+' || c == '-'
-			if !ok || (i == 0 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')) {
-				return false
-			}
-		}
-	}
-	return true
+	return len(parts) == 2 && validUAToken(parts[0]) && validUAToken(parts[1])
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -715,6 +722,22 @@ func (m *mockState) hClaim(w http.ResponseWriter, r *http.Request, params map[st
 // payloads always carry the post-transition revision.
 type attemptOp func(a *mockAttempt, obj map[string]any) (int, func() any)
 
+func parseAttemptBody(w http.ResponseWriter, raw []byte, valid func(map[string]any) bool) (map[string]any, bool) {
+	if len(strings.TrimSpace(string(raw))) == 0 || string(raw) == "null" {
+		if valid != nil {
+			rejectBody(w, http.StatusUnprocessableEntity)
+			return nil, false
+		}
+		return nil, true
+	}
+	obj, status := jsonObject(raw)
+	if status != 0 || (valid != nil && !valid(obj)) {
+		rejectBody(w, statusOr(status, http.StatusUnprocessableEntity))
+		return nil, false
+	}
+	return obj, true
+}
+
 // attemptMutation is the shared pipeline for /v1/node/attempts/{attId}/*:
 // attempt lookup, subject binding, optional online gate, idempotency,
 // fencing, body validation, mutable-state check, then the operation.
@@ -747,16 +770,8 @@ func (m *mockState) attemptMutation(w http.ResponseWriter, r *http.Request, para
 	if !m.fenceToken(w, r, fence) {
 		return
 	}
-	var obj map[string]any
-	if len(strings.TrimSpace(string(raw))) > 0 && string(raw) != "null" {
-		var status int
-		obj, status = jsonObject(raw)
-		if status != 0 || (valid != nil && !valid(obj)) {
-			rejectBody(w, statusOr(status, http.StatusUnprocessableEntity))
-			return
-		}
-	} else if valid != nil {
-		rejectBody(w, http.StatusUnprocessableEntity)
+	obj, ok := parseAttemptBody(w, raw, valid)
+	if !ok {
 		return
 	}
 	m.mu.Lock()
@@ -895,6 +910,10 @@ func (m *mockState) hChannel(w http.ResponseWriter, r *http.Request, params map[
 	if !send("heartbeat", map[string]any{"node": sysID}) {
 		return
 	}
+	serveChannelFrames(ctx, conn, send)
+}
+
+func serveChannelFrames(ctx context.Context, conn *websocket.Conn, send func(string, map[string]any) bool) {
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
