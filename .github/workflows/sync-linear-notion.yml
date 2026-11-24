@@ -14,6 +14,8 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     env:
+      # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
+      # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
       NOTION_SPEC_PAGE_ID: ${{ vars.NOTION_SPEC_PAGE_ID || '4217107f-fb23-8182-b472-dd84620da490' }}
       LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
       NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
@@ -76,7 +78,10 @@ jobs:
                   headers=headers,
               )
               with urllib.request.urlopen(req, timeout=15) as resp:
-                  return json.loads(resp.read().decode())
+                  res = json.loads(resp.read().decode())
+              if res.get("errors"):
+                  print(f"::warning title=Linear sync::{' '.join(e.get('message', '') for e in res['errors'])[:300]}")
+              return res
 
           for ident in os.environ["ISSUE_IDS"].split(","):
               if not ident:
@@ -102,7 +107,38 @@ jobs:
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
         run: |
-          import datetime, json, os, urllib.request
+          import datetime, json, os, urllib.error, urllib.request
+
+          HINTS = {
+              401: "NOTION_TOKEN is ongeldig of ingetrokken",
+              403: "integratie mist schrijfrechten",
+              404: "integratie is niet gedeeld met deze pagina (Notion antwoordt 404 voor objecten zonder toegang)",
+              429: "rate limit",
+          }
+
+          def call(url, method="GET", payload=None):
+              req = urllib.request.Request(
+                  url,
+                  data=json.dumps(payload).encode() if payload is not None else None,
+                  method=method,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
+                      "Notion-Version": "2022-06-28",
+                      "Content-Type": "application/json",
+                      "User-Agent": "chefgroep-exec-sync/1.1",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      return resp.read()
+              except urllib.error.HTTPError as err:
+                  detail = err.read().decode(errors="replace")[:500]
+                  hint = HINTS.get(err.code, "onverwachte Notion-respons")
+                  print(f"::error title=Notion sync failed::{err.code} {hint} | page={os.environ['NOTION_SPEC_PAGE_ID']} | {detail}")
+                  raise SystemExit(1)
+
+          # Preflight: faal meteen met een bruikbare melding i.p.v. een halve append.
+          call(f"https://api.notion.com/v1/pages/{os.environ['NOTION_SPEC_PAGE_ID']}")
 
           ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
           issues = f" [{os.environ['ISSUE_IDS']}]" if os.environ["ISSUE_IDS"] else ""
@@ -126,16 +162,9 @@ jobs:
                   }
               ]
           }
-          req = urllib.request.Request(
+          call(
               f"https://api.notion.com/v1/blocks/{os.environ['NOTION_SPEC_PAGE_ID']}/children",
-              data=json.dumps(payload).encode(),
-              method="PATCH",
-              headers={
-                  "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
-                  "Notion-Version": "2022-06-28",
-                  "Content-Type": "application/json",
-                  "User-Agent": "chefgroep-exec-sync/1.0",
-              },
+              "PATCH",
+              payload,
           )
-          with urllib.request.urlopen(req, timeout=15) as resp:
-              resp.read()
+          print(f"appended changelog entry for {os.environ['EVENT_URL']}")
