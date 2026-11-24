@@ -35,51 +35,74 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
 	}
-	switch {
-	case len(probe.Repo) > 0 && string(probe.Repo) != "null":
-		var name string
-		if err := json.Unmarshal(probe.Repo, &name); err == nil {
-			j.Repo = name
-			break
-		}
-		var obj struct {
-			FullName string `json:"full_name"`
-		}
-		if err := json.Unmarshal(probe.Repo, &obj); err != nil || obj.FullName == "" {
-			return errors.New("repo must be a string or an object with full_name")
-		}
-		j.Repo = obj.FullName
-	case probe.Repository != nil:
-		j.Repo = probe.Repository.FullName
+	repo, err := decodeRepo(probe.Repo, probe.Repository)
+	if err != nil {
+		return err
 	}
-	if len(probe.Labels) > 0 && string(probe.Labels) != "null" {
-		var list []string
-		if err := json.Unmarshal(probe.Labels, &list); err == nil {
-			j.Labels = list
-		} else {
-			var objs []struct {
-				Name string `json:"name"`
-			}
-			if err := json.Unmarshal(probe.Labels, &objs); err == nil {
-				for _, o := range objs {
-					j.Labels = append(j.Labels, o.Name)
-				}
-			} else {
-				var single string
-				if err := json.Unmarshal(probe.Labels, &single); err != nil {
-					return errors.New("labels must be an array of strings or objects")
-				}
-				if single != "" {
-					j.Labels = []string{single}
-				}
-			}
-		}
+	j.Repo = repo
+	labels, err := decodeLabels(probe.Labels)
+	if err != nil {
+		return err
 	}
+	j.Labels = labels
 	j.DeliveryID = probe.DeliveryID
 	if j.DeliveryID == "" {
 		j.DeliveryID = probe.DeliveryIDV2
 	}
 	return nil
+}
+
+// decodeRepo accepts a repo string, a {"full_name": ...} object, or the
+// GitHub "repository" wrapper.
+func decodeRepo(raw json.RawMessage, repository *struct {
+	FullName string `json:"full_name"`
+}) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		if repository != nil {
+			return repository.FullName, nil
+		}
+		return "", nil
+	}
+	var name string
+	if err := json.Unmarshal(raw, &name); err == nil {
+		return name, nil
+	}
+	var obj struct {
+		FullName string `json:"full_name"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil || obj.FullName == "" {
+		return "", errors.New("repo must be a string or an object with full_name")
+	}
+	return obj.FullName, nil
+}
+
+// decodeLabels accepts ["a","b"], [{"name":"a"}] or a bare string.
+func decodeLabels(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list, nil
+	}
+	var objs []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &objs); err == nil {
+		labels := make([]string, 0, len(objs))
+		for _, o := range objs {
+			labels = append(labels, o.Name)
+		}
+		return labels, nil
+	}
+	var single string
+	if err := json.Unmarshal(raw, &single); err != nil {
+		return nil, errors.New("labels must be an array of strings or objects")
+	}
+	if single == "" {
+		return nil, nil
+	}
+	return []string{single}, nil
 }
 
 // resolveJob merges --payload input (a file path, or "-" for stdin) with

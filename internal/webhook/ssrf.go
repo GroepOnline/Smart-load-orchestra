@@ -148,22 +148,9 @@ func newSSRFTransport(cfg ssrfConfig) *ssrfTransport {
 // redirects itself; redirect policy is owned by the enclosing client, which is
 // configured to return 3xx responses untouched.
 func (t *ssrfTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req == nil || req.URL == nil {
-		return nil, fmt.Errorf("%w: missing request URL", ErrInvalidEndpoint)
-	}
-	if req.URL.Scheme != "https" {
-		return nil, fmt.Errorf("%w: scheme %q is not https", ErrInvalidEndpoint, req.URL.Scheme)
-	}
-	if req.URL.User != nil {
-		return nil, fmt.Errorf("%w: userinfo is not allowed", ErrInvalidEndpoint)
-	}
-	host := req.URL.Hostname()
-	if host == "" {
-		return nil, fmt.Errorf("%w: missing host", ErrInvalidEndpoint)
-	}
-	port := req.URL.Port()
-	if port == "" {
-		port = "443"
+	host, port, err := ssrfTarget(req)
+	if err != nil {
+		return nil, err
 	}
 
 	req = req.Clone(req.Context())
@@ -173,25 +160,9 @@ func (t *ssrfTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	ctx := req.Context()
-	ips, err := t.resolve(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("webhook: resolve %q: %w", host, err)
-	}
-	addrs, err := publicAddrs(ips)
+	conn, err := t.dialPublic(ctx, host, port)
 	if err != nil {
 		return nil, err
-	}
-
-	var conn net.Conn
-	var lastErr error
-	for _, addr := range addrs {
-		conn, lastErr = t.dial(ctx, "tcp", net.JoinHostPort(addr.String(), port))
-		if lastErr == nil {
-			break
-		}
-	}
-	if conn == nil {
-		return nil, fmt.Errorf("webhook: dial %s:%s: %w", host, port, lastErr)
 	}
 
 	done := make(chan struct{})
@@ -262,6 +233,50 @@ type headerBoundReader struct {
 	tail      [4]byte
 	tailLen   int
 	unbounded bool
+}
+
+// ssrfTarget validates the request URL and returns its host and port.
+func ssrfTarget(req *http.Request) (string, string, error) {
+	if req == nil || req.URL == nil {
+		return "", "", fmt.Errorf("%w: missing request URL", ErrInvalidEndpoint)
+	}
+	if req.URL.Scheme != "https" {
+		return "", "", fmt.Errorf("%w: scheme %q is not https", ErrInvalidEndpoint, req.URL.Scheme)
+	}
+	if req.URL.User != nil {
+		return "", "", fmt.Errorf("%w: userinfo is not allowed", ErrInvalidEndpoint)
+	}
+	host := req.URL.Hostname()
+	if host == "" {
+		return "", "", fmt.Errorf("%w: missing host", ErrInvalidEndpoint)
+	}
+	port := req.URL.Port()
+	if port == "" {
+		port = "443"
+	}
+	return host, port, nil
+}
+
+// dialPublic resolves the host, rejects non-public addresses and dials the
+// first reachable one.
+func (t *ssrfTransport) dialPublic(ctx context.Context, host, port string) (net.Conn, error) {
+	ips, err := t.resolve(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: resolve %q: %w", host, err)
+	}
+	addrs, err := publicAddrs(ips)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, addr := range addrs {
+		var conn net.Conn
+		conn, lastErr = t.dial(ctx, "tcp", net.JoinHostPort(addr.String(), port))
+		if lastErr == nil {
+			return conn, nil
+		}
+	}
+	return nil, fmt.Errorf("webhook: dial %s:%s: %w", host, port, lastErr)
 }
 
 func (h *headerBoundReader) unlimit() { h.unbounded = true }

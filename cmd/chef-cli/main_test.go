@@ -495,6 +495,14 @@ func TestApplyPathAndFileErrors(t *testing.T) {
 	}
 }
 
+func TestApplyValidatesInputBeforeResolvingEndpoint(t *testing.T) {
+	isolateEnv(t)
+	_, _, err := runCLI(t, []string{"apply", "/v1/control/policy", "--file", "-", "--create-only"}, "{")
+	if err == nil || !strings.Contains(err.Error(), "is not valid JSON") {
+		t.Fatalf("apply error = %v; want invalid JSON before missing endpoint", err)
+	}
+}
+
 func TestApplyReadsStdin(t *testing.T) {
 	isolateEnv(t)
 	var got applyRequest

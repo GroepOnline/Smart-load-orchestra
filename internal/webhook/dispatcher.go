@@ -192,27 +192,12 @@ func (d *Dispatcher) attempt(ctx context.Context, del Delivery, prior *DeadLette
 		return res
 	}
 
-	u, err := url.Parse(del.Endpoint)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+	if !validDeliveryEndpoint(del.Endpoint) {
 		return fail(fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint), false)
 	}
-	secrets, err := d.resolve(ctx, del.SecretRefs)
+	req, err := d.signedRequest(ctx, del)
 	if err != nil {
-		return fail(fmt.Errorf("webhook: resolve secrets for %q: %w", del.ID, err), true)
-	}
-	signer, err := NewSigner(secrets)
-	if err != nil {
-		return fail(fmt.Errorf("webhook: signer for %q: %w", del.ID, err), false)
-	}
-
-	now := d.now()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, del.Endpoint, bytes.NewReader(del.Payload))
-	if err != nil {
-		return fail(fmt.Errorf("webhook: build request %q: %w", del.ID, err), false)
-	}
-	req.Header.Set("Content-Type", eventJSONContentType)
-	if err := signer.ApplyHeaders(req.Header, del.ID, now, del.Payload); err != nil {
-		return fail(fmt.Errorf("webhook: sign %q: %w", del.ID, err), false)
+		return fail(err, isRetryableSetupError(err))
 	}
 
 	resp, err := d.client.Do(req)
@@ -240,6 +225,42 @@ func (d *Dispatcher) attempt(ctx context.Context, del Delivery, prior *DeadLette
 
 // recordDeadLetter upserts the failure record. Replay attempts preserve the
 // original FirstFailedAt and increment Attempts.
+
+// validDeliveryEndpoint requires an https URL with a host and no userinfo.
+func validDeliveryEndpoint(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+// errSecretResolve marks a secret resolution failure, which is retryable.
+var errSecretResolve = errors.New("webhook: resolve secrets")
+
+// signedRequest resolves the delivery secrets and builds the signed request.
+func (d *Dispatcher) signedRequest(ctx context.Context, del Delivery) (*http.Request, error) {
+	secrets, err := d.resolve(ctx, del.SecretRefs)
+	if err != nil {
+		return nil, fmt.Errorf("%w for %q: %w", errSecretResolve, del.ID, err)
+	}
+	signer, err := NewSigner(secrets)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: signer for %q: %w", del.ID, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, del.Endpoint, bytes.NewReader(del.Payload))
+	if err != nil {
+		return nil, fmt.Errorf("webhook: build request %q: %w", del.ID, err)
+	}
+	req.Header.Set("Content-Type", eventJSONContentType)
+	if err := signer.ApplyHeaders(req.Header, del.ID, d.now(), del.Payload); err != nil {
+		return nil, fmt.Errorf("webhook: sign %q: %w", del.ID, err)
+	}
+	return req, nil
+}
+
+// isRetryableSetupError reports whether request setup failed for a transient reason.
+func isRetryableSetupError(err error) bool {
+	return errors.Is(err, errSecretResolve)
+}
+
 func (d *Dispatcher) recordDeadLetter(ctx context.Context, del Delivery, prior *DeadLetter, res Result) error {
 	now := d.now()
 	entry := DeadLetter{
