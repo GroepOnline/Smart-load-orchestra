@@ -5,7 +5,11 @@ if [ "${SKIP_HOOKS:-0}" = "1" ]; then
   exit 0
 fi
 
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
+# Git writes one "<local ref> <local sha> <remote ref> <remote sha>" line per
+# pushed ref; empty stdin simply means there is nothing to check. The
+# `|| [ -n ... ]` keeps a final line without a trailing newline from being
+# silently dropped by `read`.
+while read -r _local_ref _local_sha remote_ref _remote_sha || [ -n "${_local_ref:-}" ]; do
   if [ "${remote_ref:-}" = "refs/heads/main" ]; then
     echo "BLOCKED: direct pushes to main are forbidden; open a PR from a feature/fix branch." >&2
     exit 1

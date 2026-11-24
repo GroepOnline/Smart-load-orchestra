@@ -32,31 +32,38 @@ if [ "${#staged_go[@]}" -gt 0 ]; then
   fi
 fi
 
-# Extract staged additions robustly: only lines starting with '+' (excluding +++ header) from non-binary diffs.
+# Print every added line of the staged diff for the given pathspecs.
+# File names never reach the parser as data: git C-quotes unusual names in the
+# headers, and the ---/+++ headers only appear between "diff --git" and the
+# first "@@", so resetting on "diff --git" keeps them out without dropping
+# added content that itself starts with "++". Binary files yield
+# "Binary files ... differ" instead of hunks and are therefore never scanned.
 staged_additions() {
   git diff --cached --no-color --no-ext-diff --no-textconv \
     --no-renames --no-relative -U0 -- "$@" \
     | LC_ALL=C awk '
-      /^\\ No newline at end of file$/ { next }
-      /^diff --git/ { in_diff = 1; next }
-      /^@@/ { in_hunk = 1; next }
-      in_hunk && /^\+/ && !/^\+\+\+/ { print substr($0, 2); next }
-      in_hunk && /^[^-+ ]/ { in_hunk = 0 }
+      /^diff --git / { in_hunk = 0; next }
+      /^@@ / { in_hunk = 1; next }
+      in_hunk && /^\+/ { print substr($0, 2) }
     '
 }
 
+# scan_additions <message> <ERE> <text>: block on a match, fail closed when
+# grep itself errors (exit > 1).
 scan_additions() {
-  # Use grep without -a to avoid treating binary files as text; fail if binary data encountered.
-  if grep -E "$2" >/dev/null; then
-    echo "BLOCKED: $1" >&2
-    exit 1
-  else
-    scan_rc=$?
-    if [ "$scan_rc" -ne 1 ]; then
-      echo "BLOCKED: staged diff scanner failed (exit $scan_rc)." >&2
+  local rc=0
+  LC_ALL=C grep -qE -e "$2" <<<"$3" || rc=$?
+  case "$rc" in
+    0)
+      echo "BLOCKED: $1" >&2
       exit 1
-    fi
-  fi
+      ;;
+    1) ;;
+    *)
+      echo "BLOCKED: staged diff scanner failed (exit $rc)." >&2
+      exit 1
+      ;;
+  esac
 }
 
 if ! staged_diff="$(staged_additions '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.go')"; then
@@ -64,20 +71,18 @@ if ! staged_diff="$(staged_additions '*.go' ':!*_test.go' ':!*.gen.go' ':!*_gen.
   exit 1
 fi
 scan_additions "banned import detected in staged Go diff." \
-  'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk' <<ADDITIONS
-$staged_diff
-ADDITIONS
+  'github\.com/docker/docker|gorilla/websocket|modelcontextprotocol/go-sdk' "$staged_diff"
 scan_additions "bare //nolint without specific linter and explanation." \
-  '//nolint($|[[:space:]]*$)' <<ADDITIONS
-$staged_diff
-ADDITIONS
+  '//nolint($|[[:space:]]*$)' "$staged_diff"
 
-# Secret scan over all staged additions (excluding .githooks/ itself).
+# Secret scan over all staged additions (excluding .githooks/ itself, whose
+# patterns would otherwise match). GitHub token prefixes: ghp_ (classic PAT),
+# gho_ (OAuth), ghu_ (user-to-server), ghs_ (server-to-server), ghr_ (refresh)
+# and github_pat_ (fine-grained PAT). The PEM rule covers RSA/EC/DSA/OPENSSH/
+# ENCRYPTED/PKCS#8 headers and the PGP "PRIVATE KEY BLOCK" armor.
 if ! added_lines="$(staged_additions ':!.githooks/*')"; then
   echo "BLOCKED: could not read or filter staged additions for the secret scan." >&2
   exit 1
 fi
 scan_additions "potential hardcoded secret detected in staged diff." \
-  'gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN \(RSA\|EC\|OPENSSH\|PGP\) PRIVATE KEY-----' <<ADDITIONS
-$added_lines
-ADDITIONS
+  '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----' "$added_lines"
