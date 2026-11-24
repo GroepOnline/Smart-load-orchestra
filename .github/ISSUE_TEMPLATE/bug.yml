@@ -1,0 +1,114 @@
+name: Bug report
+description: Report a defect in the ChefGroep Smart Workload Orchestrator (headless, 100% API-first, ephemeral workloads only).
+title: "[BUG] "
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Per `AGENTS.md` §1, **Linear project `P-1GR-36` is leading** for issues and planning — if a Linear issue already exists for this, link it below so the GitHub auto-sync can attach status updates.
+
+        Before filing, check `REVIEW.md` §4 (*Geleerde Patronen & Valkuilen*) — several pitfalls are already documented there.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is broken? One or two sentences.
+      placeholder: "e.g. `claim_attempt.lua` returns `409 ERR_FENCE_MISMATCH` for a fence token that should be valid."
+    validations:
+      required: true
+  - type: input
+    id: linear-ref
+    attributes:
+      label: Linear Reference
+      description: "Optional — Linear issue identifier, e.g. `1GR-1234`. Linear `P-1GR-36` is the canonical tracker."
+      placeholder: "1GR-1234"
+    validations:
+      required: false
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction Steps
+      description: Minimal steps, requests, or Lua/Go call sequence that triggers the bug.
+      placeholder: |
+        1. Start `chef-server --planes=control,node` against Valkey 9.x
+        2. PUT /v1/jobs {...} then POST /v1/jobs/{id}/attempts
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs Actual Behavior
+      description: "What should happen vs what happens. Include exact error codes (`409 ERR_FENCE_MISMATCH`, `412`, `428`), RFC 9457 problem bodies, and HTTP status codes where relevant."
+      placeholder: |
+        Expected: `200 OK` with `rev-2` ETag.
+        Actual: `409` with `{"type": "...", "title": "ERR_FENCE_MISMATCH"}`.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which plane or component is affected? See `.github/labels.md` for the `area:*` taxonomy.
+      options:
+        - area:control — control plane (chef-server --planes=control, Vlak 1/3 APIs)
+        - area:node — node plane (/v1/node/*, chef-runner, leases/fencing)
+        - area:telemetry — telemetry plane
+        - area:ilb — ILB / scheduling (internal/ilb, detmath, score_micro)
+        - area:storage — storage / Valkey Lua (internal/redisstore, DurabilityPin)
+        - area:control — HTTP API / OpenAPI (internal/httpapi, api/)
+        - area:ci — CI / make verify gates / tooling
+        - area:deps — dependencies / version pins (Go modules, go tool pins, Valkey/Redis compatibility)
+        - type:docs — docs / governance
+    validations:
+      required: true
+  - type: input
+    id: go-version
+    attributes:
+      label: Go version
+      description: "`go version` output. Project targets Go `1.27.x`."
+      placeholder: "go1.27.x linux/amd64"
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture
+      description: Target architecture — `detmath`/`score_micro` must be bit-identical on `amd64` and `arm64`, so arch-specific bugs matter.
+      options:
+        - amd64
+        - arm64
+        - both amd64 and arm64
+        - other (explain in log output)
+    validations:
+      required: true
+  - type: input
+    id: valkey-version
+    attributes:
+      label: Valkey version
+      description: "Valkey version in use. Minimum `9.0`, target `9.1`; Redis `7.2+`/`8.2+` compatible, avoid Redis `8.0` (EOL)."
+      placeholder: "Valkey 9.0.x"
+    validations:
+      required: true
+  - type: textarea
+    id: verify-output
+    attributes:
+      label: "make verify / log output"
+      description: "Paste the failing phase output (`verify-openapi`, `verify-lint`, `verify-unit-pbt-cov`, `verify-cluster`, `verify-security`), failing test names, or relevant server/client logs. **Redact all secrets and tokens.**"
+      placeholder: |
+        $ make verify-unit-pbt-cov
+        --- FAIL: TestClaimAttemptFencing (12.4s)
+        ...
+      render: shell
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: "This bug reproduces on `main` or on a clean checkout of the reported head SHA (not only on an unmerged branch)."
+          required: true
+        - label: "No secrets, tokens, credentials, or customer data are included anywhere in this report or its attachments."
+          required: true
