@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
@@ -48,11 +49,31 @@ type Result struct {
 
 // Dispatcher signs and delivers webhook events over the SSRF-safe transport and
 // records retryable failures for authorized replay.
+//
+// Delivery semantics: outbound webhook delivery is at-least-once, never
+// exactly-once. A transport-level or retryable failure is dead-lettered and
+// may be delivered again by Replay; receivers must deduplicate on the
+// webhook-id header, which Replay preserves while refreshing the signature
+// timestamp. Permanent failures (other 4xx, redirects, invalid or blocked
+// endpoints) are reported through Result and never queued.
 type Dispatcher struct {
 	client  httpDoer
 	resolve SecretResolver
 	dlq     DeadLetterQueue
 	now     func() time.Time
+
+	// gateMu guards replays, the per-ID in-flight gates that serialize
+	// concurrent Replay calls so a burst of replay requests can never
+	// multiply deliveries to the receiver.
+	gateMu  sync.Mutex
+	replays map[string]*replayCall
+}
+
+// replayCall is one in-flight Replay gate: concurrent callers wait on done
+// until the leader finishes, then either observe the entry removed (success)
+// or retry the delivery themselves (failure kept the entry).
+type replayCall struct {
+	done chan struct{}
 }
 
 // NewDispatcher builds a Dispatcher. version is the component version reported
@@ -90,6 +111,7 @@ func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, 
 		resolve: resolve,
 		dlq:     dlq,
 		now:     time.Now,
+		replays: make(map[string]*replayCall),
 	}, nil
 }
 
@@ -103,7 +125,40 @@ func (d *Dispatcher) Deliver(ctx context.Context, del Delivery) Result {
 // re-signs with a fresh timestamp, keeping the same webhook-id so receivers can
 // deduplicate: replay is idempotent by construction. On success the entry is
 // removed; on retryable failure the entry's attempt counters are updated.
+//
+// Concurrent Replay calls for the same ID are serialized behind an in-flight
+// gate: at most one outbound attempt per dead-lettered ID is in flight at any
+// time. Callers that wait out a successful leader observe the entry removed
+// (ErrNotFound); callers that wait out a failed leader retry the delivery.
 func (d *Dispatcher) Replay(ctx context.Context, id string) Result {
+	d.gateMu.Lock()
+	if d.replays == nil {
+		d.replays = make(map[string]*replayCall)
+	}
+	for {
+		call, busy := d.replays[id]
+		if !busy {
+			break
+		}
+		d.gateMu.Unlock()
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, ctx.Err())}
+		}
+		d.gateMu.Lock()
+	}
+	call := &replayCall{done: make(chan struct{})}
+	d.replays[id] = call
+	d.gateMu.Unlock()
+	defer func() {
+		d.gateMu.Lock()
+		delete(d.replays, id)
+		d.gateMu.Unlock()
+		close(call.done)
+	}()
+	// Re-fetch under the gate: a concurrent replay may have succeeded and
+	// removed the entry while this caller waited.
 	dl, err := d.dlq.Get(ctx, id)
 	if err != nil {
 		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
@@ -211,4 +266,8 @@ func (d *Dispatcher) recordDeadLetter(ctx context.Context, del Delivery, prior *
 
 // deadLetterSnippetBytes bounds how much of a failed response body is retained
 // for dead-letter diagnostics.
-var deadLetterSnippetBytes int64 = 4096
+//
+// Class A protocol constant.
+// source: https://github.com/GroepOnline/Smart-load-orchestra/blob/main/SPEC.md (bounded diagnostics)
+// checked: 2026-11-24
+const deadLetterSnippetBytes int64 = 4096

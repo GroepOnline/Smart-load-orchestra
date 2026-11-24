@@ -39,7 +39,11 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("172.16.0.0/12"),   // private — RFC 1918
 	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments — RFC 6890
 	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1 documentation — RFC 5737
+	netip.MustParsePrefix("192.31.196.0/24"), // AS112-v4 anycast — IANA special-purpose
+	netip.MustParsePrefix("192.52.193.0/24"), // AS112-v6 anycast — IANA special-purpose
+	netip.MustParsePrefix("192.88.99.0/24"),  // deprecated 6to4 relay anycast — RFC 7526
 	netip.MustParsePrefix("192.168.0.0/16"),  // private — RFC 1918
+	netip.MustParsePrefix("192.175.48.0/24"), // 6to4 relay anycast — RFC 7526
 	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking — RFC 2544
 	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2 documentation — RFC 5737
 	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3 documentation — RFC 5737
@@ -51,7 +55,9 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("::/96"),          // deprecated IPv4-compatible — RFC 4291
 	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 well-known prefix — RFC 6052
 	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use — RFC 8215
+	netip.MustParsePrefix("100::/64"),       // discard-only — RFC 6666
 	netip.MustParsePrefix("2001::/32"),      // Teredo tunneling — RFC 4380
+	netip.MustParsePrefix("2001:10::/28"),   // ORCHID — RFC 9060
 	netip.MustParsePrefix("2001:db8::/32"),  // documentation — RFC 3849
 	netip.MustParsePrefix("2002::/16"),      // 6to4 tunneling — RFC 3056
 	netip.MustParsePrefix("fc00::/7"),       // unique local — RFC 4193
@@ -217,14 +223,74 @@ func (t *ssrfTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		cleanup()
 		return nil, fmt.Errorf("webhook: write request %q: %w", host, err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(tlsConn), req)
+	// The header-block cap makes an endpoint streaming an oversized or
+	// unbounded header sequence fail closed instead of buffering
+	// attacker-controlled memory without limit; body bytes pass through
+	// unbounded once the header terminator has been observed.
+	hb := &headerBoundReader{r: tlsConn, remaining: maxResponseHeaderBytes}
+	resp, err := http.ReadResponse(bufio.NewReaderSize(hb, 4096), req)
 	if err != nil {
 		cleanup()
 		return nil, fmt.Errorf("webhook: read response %q: %w", host, err)
 	}
+	hb.unlimit()
 	_ = conn.SetDeadline(time.Time{})
 	resp.Body = &guardedBody{readCloser: resp.Body, onClose: cleanup}
 	return resp, nil
+}
+
+// maxResponseHeaderBytes bounds the HTTP response header block (up to and
+// including the CRLF-CRLF terminator) the SSRF transport will read from a
+// webhook endpoint before failing closed; response bodies are unaffected.
+// It is an order of magnitude above the standard library's own transport
+// read-buffer sizing so legitimate headers always fit.
+//
+// Class A protocol constant.
+// source: https://github.com/golang/go/blob/master/src/net/http/transport.go (transport readBufferSize)
+// checked: 2026-11-24
+const maxResponseHeaderBytes = 64 << 10
+
+// headerBoundReader passes the wire stream through while counting bytes until
+// the HTTP header terminator "\r\n\r\n" has been observed; once seen (or once
+// unlimit is called after a successful ReadResponse) it reads without limit so
+// response bodies are unaffected. If the terminator does not arrive within the
+// remaining budget, Read fails closed.
+type headerBoundReader struct {
+	r         io.Reader
+	remaining int64
+	tail      [4]byte
+	tailLen   int
+	unbounded bool
+}
+
+func (h *headerBoundReader) unlimit() { h.unbounded = true }
+
+func (h *headerBoundReader) Read(p []byte) (int, error) {
+	if h.unbounded {
+		return h.r.Read(p)
+	}
+	if h.remaining <= 0 {
+		return 0, fmt.Errorf("webhook: response header block exceeds %d bytes", maxResponseHeaderBytes)
+	}
+	if int64(len(p)) > h.remaining {
+		p = p[:h.remaining]
+	}
+	n, err := h.r.Read(p)
+	for _, b := range p[:n] {
+		if h.tailLen < 4 {
+			h.tail[h.tailLen] = b
+			h.tailLen++
+		} else {
+			copy(h.tail[:3], h.tail[1:])
+			h.tail[3] = b
+		}
+		if h.tailLen == 4 && h.tail == [4]byte{'\r', '\n', '\r', '\n'} {
+			h.unbounded = true
+			break
+		}
+	}
+	h.remaining -= int64(n)
+	return n, err
 }
 
 // guardedBody closes the underlying connection exactly once when the response

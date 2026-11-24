@@ -18,10 +18,11 @@ func TestIsBlocked(t *testing.T) {
 	blocked := []string{
 		"0.1.2.3", "10.1.2.3", "100.64.0.1", "100.127.255.254", "127.0.0.1", "127.53.0.1",
 		"169.254.169.254", "169.254.0.1", "172.16.0.1", "172.31.255.1",
-		"192.0.0.1", "192.0.2.1", "192.168.1.1", "198.18.0.1", "198.19.255.1",
+		"192.0.0.1", "192.0.2.1", "192.31.196.1", "192.52.193.1", "192.88.99.1",
+		"192.175.48.1", "192.168.1.1", "198.18.0.1", "198.19.255.1",
 		"198.51.100.1", "203.0.113.1", "224.0.0.1", "239.1.2.3", "240.0.0.1", "255.255.255.255",
 		"::", "::1", "::7f00:1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
-		"64:ff9b::7f00:1", "64:ff9b:1::1", "2001::1", "2001:db8::1", "2002::1",
+		"64:ff9b::7f00:1", "64:ff9b:1::1", "100::1", "2001::1", "2001:10::1", "2001:db8::1", "2002::1",
 		"fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%eth0", "ff02::1",
 	}
 	for _, s := range blocked {
@@ -240,6 +241,24 @@ func TestRoundTripRedirectNotFollowed(t *testing.T) {
 	}
 	if hits != 1 {
 		t.Fatalf("server hits = %d; transport followed redirect", hits)
+	}
+}
+
+func TestRoundTripBoundedResponseHeaders(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Huge", strings.Repeat("a", 4*maxResponseHeaderBytes))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	rt := testTransport(t, server.Certificate())
+	req, err := http.NewRequest(http.MethodPost, server.URL+"/hook", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("oversized response headers accepted")
 	}
 }
 

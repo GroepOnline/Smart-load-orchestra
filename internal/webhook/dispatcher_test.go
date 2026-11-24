@@ -183,8 +183,10 @@ func TestDeliverValidationAndResolver(t *testing.T) {
 		t.Errorf("http endpoint res = %+v", res)
 	}
 	bad = del
-	bad.Endpoint = "https://user:pw@" + strings.TrimPrefix(strings.TrimPrefix(server.URL, "https://"), "127.0.0.1") + "/x"
-	_ = bad
+	bad.Endpoint = "https://user:pw@example.com/x"
+	if res := d.Deliver(context.Background(), bad); res.Retryable || !errors.Is(res.Err, ErrInvalidEndpoint) {
+		t.Errorf("userinfo endpoint res = %+v", res)
+	}
 
 	resolveFail := &Dispatcher{client: d.client, resolve: func(context.Context, []string) ([]string, error) {
 		return nil, errors.New("vault down")
@@ -253,6 +255,59 @@ func TestReplayLifecycle(t *testing.T) {
 	// Replay of unknown ID errors.
 	if res := d.Replay(context.Background(), "del_missing"); res.Err == nil {
 		t.Error("replay of missing entry succeeded")
+	}
+}
+
+func TestReplayConcurrentSerialized(t *testing.T) {
+	var mu sync.Mutex
+	hits := 0
+	d, server, dlq := newTestDispatcher(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		if hits == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	del := testDelivery(server)
+	if res := d.Deliver(context.Background(), del); res.OK || !res.Retryable {
+		t.Fatalf("deliver = %+v", res)
+	}
+	const n = 8
+	results := make([]Result, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = d.Replay(context.Background(), del.ID)
+		}(i)
+	}
+	wg.Wait()
+	mu.Lock()
+	total := hits
+	mu.Unlock()
+	// Initial delivery plus exactly one replay: concurrent replays must be
+	// serialized and deduplicated, never multiplied.
+	if total != 2 {
+		t.Errorf("endpoint hits = %d; want 2", total)
+	}
+	okCount := 0
+	for _, r := range results {
+		if r.OK {
+			okCount++
+		} else if !errors.Is(r.Err, ErrNotFound) {
+			t.Errorf("replay result = %+v; want OK or ErrNotFound", r)
+		}
+	}
+	if okCount != 1 {
+		t.Errorf("successful replays = %d; want 1", okCount)
+	}
+	entries, _ := dlq.List(context.Background())
+	if len(entries) != 0 {
+		t.Errorf("dlq len = %d; want 0 after successful replay", len(entries))
 	}
 }
 
