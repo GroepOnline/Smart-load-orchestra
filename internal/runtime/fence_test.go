@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
 func tinyPolicy() RuntimePolicy {
 	return RuntimePolicy{
 		HeartbeatIntervalMs:   1,
@@ -31,7 +35,7 @@ func TestNewSelfFenceValidation(t *testing.T) {
 	if _, err := NewSelfFence(tinyPolicy(), nil, nil); err == nil {
 		t.Fatal("nil callback accepted")
 	}
-	if _, err := NewSelfFence(tinyPolicy(), nil, cb); err != nil {
+	if _, err := NewSelfFence(tinyPolicy(), realClock{}, cb); err != nil {
 		t.Fatalf("valid construction failed: %v", err)
 	}
 }
@@ -40,7 +44,7 @@ func TestSelfFenceFiresBeforeLeaseExpiry(t *testing.T) {
 	policy := tinyPolicy()
 	policy.SelfFenceMarginMs = 40
 	ch, cb := fenceChan()
-	w, err := NewSelfFence(policy, nil, cb)
+	w, err := NewSelfFence(policy, realClock{}, cb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +72,7 @@ func TestSelfFenceFiresBeforeLeaseExpiry(t *testing.T) {
 
 func TestSelfFenceDeadlines(t *testing.T) {
 	_, cb := fenceChan()
-	w, err := NewSelfFence(tinyPolicy(), nil, cb)
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +93,7 @@ func TestSelfFenceDeadlines(t *testing.T) {
 
 func TestSelfFenceDisarm(t *testing.T) {
 	ch, cb := fenceChan()
-	w, err := NewSelfFence(tinyPolicy(), nil, cb)
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +111,7 @@ func TestSelfFenceDisarm(t *testing.T) {
 
 func TestSelfFenceRearmPushesDeadline(t *testing.T) {
 	ch, cb := fenceChan()
-	w, err := NewSelfFence(tinyPolicy(), nil, cb)
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +127,7 @@ func TestSelfFenceRearmPushesDeadline(t *testing.T) {
 
 func TestSelfFenceImmediateOnExpiredLease(t *testing.T) {
 	ch, cb := fenceChan()
-	w, err := NewSelfFence(tinyPolicy(), nil, cb)
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +189,7 @@ func TestSelfFenceImmuneToWallClockJump(t *testing.T) {
 func TestSelfFenceFireOncePerArm(t *testing.T) {
 	var mu sync.Mutex
 	count := 0
-	w, err := NewSelfFence(tinyPolicy(), nil, func(FenceEvent) {
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, func(FenceEvent) {
 		mu.Lock()
 		count++
 		mu.Unlock()

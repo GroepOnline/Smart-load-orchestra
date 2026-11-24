@@ -37,19 +37,15 @@ type SelfFence struct {
 	fenceAt  time.Time
 }
 
-type systemClock struct{}
-
-func (systemClock) Now() time.Time { return time.Now() }
-
-// NewSelfFence validates policy and returns a watchdog. clock may be nil to
-// use the system clock; onFence is invoked once per arm when the self-fence
-// deadline passes and must not block.
+// NewSelfFence validates policy and returns a watchdog. clock must not be nil;
+// onFence is invoked once per arm when the self-fence deadline passes and must
+// not block.
 func NewSelfFence(policy RuntimePolicy, clock domain.Clock, onFence func(FenceEvent)) (*SelfFence, error) {
 	if err := policy.Validate(); err != nil {
 		return nil, err
 	}
 	if clock == nil {
-		clock = systemClock{}
+		return nil, errors.New("runtime: clock is required")
 	}
 	if onFence == nil {
 		return nil, errors.New("runtime: nil fence callback")
