@@ -11,11 +11,11 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    reviewers:
-      - "@MisterWanted"
+    assignees:
+      - "MisterWanted"
     labels:
-      - "dependencies"
-      - "go"
+      - "type:chore"
+      - "area:deps"
     groups:
       minor-and-patch:
         patterns:
@@ -31,11 +31,12 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
-    reviewers:
-      - "@MisterWanted"
+    assignees:
+      - "MisterWanted"
     labels:
-      - "dependencies"
-      - "ci"
+      - "type:chore"
+      - "area:deps"
+      - "area:ci"
     groups:
       minor-and-patch:
         patterns:
@@ -44,15 +45,22 @@ updates:
           - "minor"
           - "patch"
 
-  - package-ecosystem: "docker"
+  - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 3
     cooldown:
       default-days: 7
-    reviewers:
-      - "@MisterWanted"
+    assignees:
+      - "MisterWanted"
     labels:
-      - "dependencies"
-      - "docker"
+      - "type:chore"
+      - "area:deps"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

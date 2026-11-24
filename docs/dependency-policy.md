@@ -3,7 +3,7 @@
 Uitvoerbaar beleidsdocument voor dependency-updates in
 `GroepOnline/Smart-load-orchestra`. `AGENTS.md` §2 definieert de stack-
 invarianten en §5 de verificatiegates; dit document beschrijft hoe updates
-die invarianten ereheren. Bij conflicten wint `AGENTS.md` (SPEC v2.4).
+die invarianten respecteren. Bij conflicten wint `AGENTS.md` (SPEC v2.4).
 
 ## 1. Minimum release age: 7 dagen (`cooldown`)
 
@@ -11,9 +11,9 @@ die invarianten ereheren. Bij conflicten wint `AGENTS.md` (SPEC v2.4).
   of container-image) mag binnen **7 dagen** na publicatie van de upstream
   release worden geadopteerd.
 - **Handhaving:** `.github/dependabot.yml` zet `cooldown.default-days: 7` op
-  elk ecosysteem (`gomod`, `github-actions`, `docker`). Dependabot opent de
-  update-PR pas nadat de cooldown is verstreken; handmatige updates vallen
-  onder dezelfde regel (zie §5).
+  elk ecosysteem (`gomod`, `github-actions`, `docker-compose`). Dependabot
+  opent de update-PR pas nadat de cooldown is verstreken; handmatige updates
+  vallen onder dezelfde regel (zie §5).
 - **Rationale (supply-chain):** Het merendeel van supply-chain-aanvallen op
   package-registers (gecompromitteerde maintainer-accounts, malicious
   releases, protestware, dependency-confusion) wordt binnen de eerste uren
@@ -52,7 +52,7 @@ De volgende modules zijn **verboden** in `go.mod` en code, afgedwongen via
 
 Een PR die een van deze modules introduceert of upgradet faalt op lint en
 wordt geblokkeerd. De lint-config en arch-tests zijn CODEOWNERS-beschermd;
-wijzigingen daaraan vallen onder §5 anti-gate-gaming.
+wijzigingen daaraan vallen onder `AGENTS.md` §5 (anti-gate-gaming).
 
 ## 4. Minimum version floors (AGENTS.md §2)
 
@@ -85,14 +85,64 @@ make verify                 # alle 5 fasen uit AGENTS.md §5
 ```
 
 Daarnaast moet de **Socket Security**-check op de PR groen zijn
-(supply-chain-signalen: malware, protestware, telemetry, leeftijd van release).
+(supply-chain-signalen: malware, protestware, telemetry, leeftijd van release
+en licentiebeleid — zie §6).
 
-## 6. Review & merge
+## 6. Licentiebeleid & Socket `License policy violation`-triage
 
-- Dependabot wijst `@MisterWanted` als reviewer toe en labelt PRs met
-  `dependencies` plus `go` / `ci` / `docker` per ecosysteem.
-- **Geen auto-merge.** Merge vereist een groene `verify`-check, de Socket
-  Security check, en CODEOWNERS-review waar van toepassing
+Alle directe en transitieve dependencies én container-images moeten voldoen
+aan dit licentiebeleid en aan `AGENTS.md` §2 (geen propriëtaire
+Valkey/Redis-modules):
+
+- **Toegestaan (OSI-permissive):** `MIT`, `Apache-2.0`, `BSD-2-Clause`,
+  `BSD-3-Clause`, `ISC`, `Zlib`, `Unlicense` / `CC0-1.0` (waaronder Valkey
+  `9.0`/`9.1` onder `BSD-3-Clause`).
+- **Alleen met expliciete maintainer-review (zwakke file-level copyleft):**
+  `MPL-2.0` — uitsluitend indien er geen MPL-2.0-bronbestanden worden
+  gewijzigd of geforkt en statische Go-linking geen copyleft-verplichting op
+  onze eigen code oplegt.
+- **Verboden:**
+  - Sterke copyleft in runtime- of build-dependencies (`GPL-*`, `AGPL-*`,
+    en `LGPL-*` bij statische Go-linking).
+  - Niet-OSI / source-available licenties (`SSPL`, `RSALv2`, `BSL`,
+    `Commons Clause`).
+  - Propriëtaire store-modules of non-OSI Redis-modules (`AGENTS.md` §2).
+
+### Triage- en waiver-workflow bij Socket `License policy violation`
+
+Wanneer Socket Security een `License policy violation`-alert op een PR meldt:
+
+1. **Classificeer de melding:** inspecteer het exacte pakket, het bestandspad
+   en de gerapporteerde licentie in de Socket-rapportage.
+2. **Echte runtime-/gecompileerde verboden licentie → BLOKKEER:** de PR mag
+   **niet** worden gemerged. Vervang de dependency door een toegestaan
+   alternatief of wijs de upgrade af.
+3. **Geverifieerde false positive in transitieve test-fixtures:** controleer
+   aantoonbaar (bijv. via `go list -deps` en pad-inspectie) dat de gevlagde
+   bestanden uitsluitend niet-meegeleverde testdata/fixtures betreffen die
+   niet in `cmd/chef-*`-binaries terechtkomen (zoals transitieve
+   `testdata/`-bestanden in `github.com/alecthomas/chroma/v2` gevlagd voor
+   `GPL-2.0-or-later` en `Font-Awesome-Free-License-6.x`).
+4. **Documenteer en vraag org-waiver aan:** leg pakket, versie, exact
+   bestandspad, licentie en verificatiebewijs vast in de PR-beschrijving of
+   een review-comment, en vraag een org-level Socket-waiver aan.
+5. **Waiver-bevoegdheid:** uitsluitend een repository-maintainer / CODEOWNER
+   (`@MisterWanted` / `@ChefGroep`) mag een org-level Socket-waiver
+   goedkeuren en vastleggen. Coding-agents mogen een licentie-alert nooit
+   zelf omzeilen, onderdrukken of goedkeuren.
+
+## 7. Review & merge
+
+- Dependabot wijst `MisterWanted` toe via `assignees` (zonder `@`-prefix).
+  GitHub heeft het oude `reviewers`-veld in `dependabot.yml` uitgefaseerd;
+  automatische review-routing wordt daarom afgedwongen via
+  `.github/CODEOWNERS`.
+- Dependabot labelt PRs met bestaande repository-labels:
+  - `gomod` en `docker-compose`: `type:chore`, `area:deps`
+  - `github-actions`: `type:chore`, `area:deps`, `area:ci`
+- **Geen auto-merge.** Merge vereist een groene `verify`-check, een groene
+  Socket Security-check (inclusief licentiebeleid §6 of gedocumenteerde
+  CODEOWNER-waiver), en CODEOWNERS-review waar van toepassing
   (`.github/CODEOWNERS`).
 - Security fast-tracks (§2) mogen de cooldown overslaan maar nooit de
-  verificatiegates in §5.
+  verificatiegates in §5 of het licentiebeleid in §6.
