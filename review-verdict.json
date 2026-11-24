@@ -1,0 +1,36 @@
+{
+  "verdict": "BLOCK_SCOPE_DRIFT",
+  "summary": "PR introduces a hard architecture violation by adding redisstore to classAPath (tests/architecture_test.go:119) while AGENTS.md §3 restricts Class A constants to internal/{runtime,github,storage,webhook} only. The reap-key declaration and preflight slot validation logic is correct and well-tested, but the zero-hardcode gate expansion to redisstore breaches the declared invariant. Also: misleading Class A comment on domain constants in store.go:13-15 will trigger false enforcement.",
+  "findings": [
+    {
+      "severity": "BLOCKER",
+      "path": "tests/architecture_test.go",
+      "line": 119,
+      "message": "Adds 'redisstore' to classAPath but AGENTS.md §3 explicitly restricts Class A (protocol/RFC) constants to internal/{runtime,github,storage,webhook}. This violates the zero-hardcode architecture invariant. Either update AGENTS.md with justification or revert the classAPath addition."
+    },
+    {
+      "severity": "SHOULD_FIX",
+      "path": "internal/redisstore/store.go",
+      "line": 13,
+      "message": "Misleading 'Class A' comment on OutcomeSucceeded/OutcomeFailed constants — these are domain terminal outcomes, not protocol/RFC constants. Will be incorrectly enforced by architecture test now that redisstore is in classAPath. Remove 'Class A:' prefix or move constants to a non-Class-A package."
+    },
+    {
+      "severity": "SHOULD_FIX",
+      "path": "internal/redisstore/durability.go",
+      "line": 68,
+      "message": "Redundant empty-keys check: explicit len(keys)==0 check at line 68-70 duplicates AssertSameSlot's own empty-keys validation (keys.go:177). Remove the explicit check; AssertSameSlot covers it."
+    },
+    {
+      "severity": "SHOULD_FIX",
+      "path": "internal/redisstore/durability.go",
+      "line": 110,
+      "message": "Same redundant empty-keys check in ClusterPin.Run at line 110-113. AssertSameSlot already validates non-empty keys."
+    },
+    {
+      "severity": "NIT",
+      "path": "internal/redisstore/lua_lint_test.go",
+      "line": 44,
+      "message": "Regex-based Lua key argument parsing in luaKeyArgViolations is heuristic; may produce false positives/negatives with complex expressions. Acceptable for now but consider a proper Lua parser if promoted to a hard gate."
+    }
+  ]
+}
