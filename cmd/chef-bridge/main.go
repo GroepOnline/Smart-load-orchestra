@@ -1,4 +1,225 @@
-// Command chef-bridge reserves the chef-bridge entrypoint for the next milestone.
+// Command chef-bridge is the headless GitHub canary bridge (SPEC v2.4,
+// milestone M4c). It evaluates webhook job deliveries against a Class-C
+// canary selector policy and dry-run dispatches the selected slice to a
+// configured control endpoint. All routing policy arrives as data; the
+// binary itself holds no repository names, runner labels, endpoints or
+// thresholds.
 package main
 
-func main() {}
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime/debug"
+)
+
+// Release builds inject these via -ldflags "-X main.version=..."; the
+// commit and build date fall back to Go build info when available.
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildDate = "unknown"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return 1
+	}
+	switch args[0] {
+	case "version":
+		return cmdVersion(args[1:], stdout, stderr)
+	case "validate-canary":
+		return cmdValidateCanary(args[1:], stdout, stderr)
+	case "route-check":
+		return cmdRouteCheck(args[1:], stdin, stdout, stderr)
+	case "dispatch-dryrun":
+		return cmdDispatchDryRun(args[1:], stdin, stdout, stderr)
+	case "help", "-h", "--help":
+		usage(stdout)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "chef-bridge: unknown command %q\n", args[0])
+		usage(stderr)
+		return 1
+	}
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, `chef-bridge — headless GitHub canary bridge
+
+Usage:
+  chef-bridge version [--json]
+  chef-bridge validate-canary --policy <path>
+  chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id>)
+  chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id>) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
+`)
+}
+
+func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+// parseFlags returns -1 when parsing succeeded so callers can write
+// `if code := parseFlags(fs, args); code >= 0 { return code }`. Flag parse
+// failures and -h already printed their text; ErrHelp maps to exit 0.
+func parseFlags(fs *flag.FlagSet, args []string) int {
+	err := fs.Parse(args)
+	switch {
+	case err == nil:
+		return -1
+	case errors.Is(err, flag.ErrHelp):
+		return 0
+	default:
+		return 1
+	}
+}
+
+// versionInfo is the build identity reported by `version`.
+type versionInfo struct {
+	Component string `json:"component"`
+	Version   string `json:"version"`
+	Commit    string `json:"commit"`
+	BuildDate string `json:"build_date"`
+}
+
+func buildInfo() versionInfo {
+	info := versionInfo{
+		Component: "chef-bridge",
+		Version:   version,
+		Commit:    commit,
+		BuildDate: buildDate,
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range bi.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				if info.Commit == "unknown" {
+					info.Commit = setting.Value
+				}
+			case "vcs.time":
+				if info.BuildDate == "unknown" {
+					info.BuildDate = setting.Value
+				}
+			}
+		}
+	}
+	return info
+}
+
+func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func cmdVersion(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("version", stderr)
+	asJSON := fs.Bool("json", false, "print version information as JSON")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(stderr, "chef-bridge version: unexpected arguments: %v\n", fs.Args())
+		return 1
+	}
+	info := buildInfo()
+	if *asJSON {
+		if err := printJSON(stdout, info); err != nil {
+			fmt.Fprintf(stderr, "chef-bridge version: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintf(stdout, "chef-bridge %s commit=%s built=%s\n",
+		info.Version, info.Commit, info.BuildDate)
+	return 0
+}
+
+func cmdValidateCanary(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("validate-canary", stderr)
+	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(stderr, "chef-bridge validate-canary: unexpected arguments: %v\n", fs.Args())
+		return 1
+	}
+	if *policyPath == "" {
+		fmt.Fprintln(stderr, "chef-bridge validate-canary: --policy is required")
+		return 1
+	}
+	policy, err := loadCanaryPolicy(*policyPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "chef-bridge validate-canary: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "valid canary policy %s: dispatch_mode=%s canary_percent=%d selectors=%d\n",
+		*policyPath, policy.DispatchMode, policy.CanaryPercent, len(policy.Selectors))
+	return 0
+}
+
+type routeCheckResult struct {
+	Repo       string `json:"repo"`
+	DeliveryID string `json:"delivery_id"`
+	Mode       string `json:"mode"`
+	Selector   string `json:"selector"`
+	Bucket     int    `json:"bucket"`
+	Selected   bool   `json:"selected"`
+	Reason     string `json:"reason"`
+}
+
+func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := newFlagSet("route-check", stderr)
+	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
+	payloadPath := fs.String("payload", "", "path to webhook job JSON payload ('-' reads stdin)")
+	repo := fs.String("repo", "", "repository full name (overrides payload)")
+	labels := fs.String("labels", "", "comma-separated label names (overrides payload)")
+	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(stderr, "chef-bridge route-check: unexpected arguments: %v\n", fs.Args())
+		return 1
+	}
+	if *policyPath == "" {
+		fmt.Fprintln(stderr, "chef-bridge route-check: --policy is required")
+		return 1
+	}
+	policy, err := loadCanaryPolicy(*policyPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "chef-bridge route-check: %v\n", err)
+		return 1
+	}
+	job, err := resolveJob(fs, *payloadPath, repo, labels, deliveryID, stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "chef-bridge route-check: %v\n", err)
+		return 1
+	}
+	decision := policy.decide(job)
+	result := routeCheckResult{
+		Repo:       job.Repo,
+		DeliveryID: job.DeliveryID,
+		Mode:       decision.Mode,
+		Selector:   decision.Selector,
+		Bucket:     decision.Bucket,
+		Selected:   decision.Selected,
+		Reason:     decision.Reason,
+	}
+	if err := printJSON(stdout, result); err != nil {
+		fmt.Fprintf(stderr, "chef-bridge route-check: %v\n", err)
+		return 1
+	}
+	return 0
+}
