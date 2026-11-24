@@ -11,14 +11,26 @@ permissions:
   pull-requests: read
 
 # Time-outbudget (Klasse C-stijl, lokaal voor deze workflow):
-# job 5 min = meta (snel, lokaal) + linear 2 + notion 2 + report 1.
+# job 6 min = 1 min job-overhead-reserve + meta (snel, lokaal) + linear 2
+# + notion 2 + report 1. De overhead-reserve dekt runner-bootstrap,
+# container/setup en stap-overhead die buiten de stap-budgets vallen; zonder
+# die reserve kon de job-timeout (5 min) de report-stap doden zodra linear en
+# notion samen hun volledige budget hadden opgebruikt, ondanks `if: always()`
+# op de report-stap (een job-timeout wacht niet op always-steps).
 # Elke netwerkstap krijgt een eigen budget zodat één hangende call niet het
-# hele jobbudget opgebruikt; het report-stap draait altijd (`if: always()`),
+# hele jobbudget opgebruikt; de report-stap draait altijd (`if: always()`),
 # ook na een time-out van een eerdere stap, zodat deeltjesresultaat zichtbaar is.
+#
+# Reruns (run_attempt > 1, bijv. "Re-run failed jobs"): de mutatiestappen
+# (Linear commentCreate, Notion changelog-append) zijn niet idempotent en
+# worden daarom bewust overgeslagen; de report-stap faalt vervolgens expliciet
+# met een reconciliatie-melding. Een rerun herhaalt het event maar herstelt
+# géén ontbrekende of gedeeltelijk geplaatste writes uit de oorspronkelijke
+# run — reconciliatie is handmatig werk, geen replay.
 jobs:
   sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
@@ -68,9 +80,12 @@ jobs:
         id: linear
         # continue-on-error: de Notion-stap moet nog steeds proberen, ook als
         # Linear (deeltjes) faalt; het report-stap faalt het job alsnog.
+        # run_attempt == 1: de mutatie draait alleen op de eerste poging;
+        # commentCreate is niet idempotent, dus een rerun mag hem niet
+        # herhalen (de report-stap rapporteert dan reconciliatie).
         continue-on-error: true
         timeout-minutes: 2
-        if: steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
+        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
         shell: python3 {0}
         env:
           SUMMARY: ${{ steps.meta.outputs.summary }}
@@ -160,9 +175,11 @@ jobs:
         id: notion
         # continue-on-error: het report-stap draait altijd en faalt het job
         # alsnog wanneer Notion faalde; Linear-resultaat blijft zichtbaar.
+        # run_attempt == 1: de append draait alleen op de eerste poging;
+        # de append is niet idempotent (dubbele changelog-regels bij rerun).
         continue-on-error: true
         timeout-minutes: 2
-        if: (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
+        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
         shell: python3 {0}
         env:
           SUMMARY: ${{ steps.meta.outputs.summary }}
@@ -261,7 +278,12 @@ jobs:
         id: report
         # Draait altijd — ook na time-out/falen van eerdere stappen — zodat
         # deeltjesresultaat expliciet in de job-summary staat en het job
-        # alsnog faalt wanneer een actieve target faalde.
+        # alsnog faalt wanneer een actieve target faalde. De job-overhead-
+        # reserve (6 min job tegenover 5 min aan stapbudgets) waarborgt dat
+        # deze stap binnen het jobbudget blijft. Op reruns (run_attempt > 1)
+        # slaan de mutatiestappen bewust over en faalt deze stap expliciet:
+        # een rerun herstelt geen ontbrekende writes, dus een "groene" rerun
+        # zou een vals signaal geven.
         if: always()
         timeout-minutes: 1
         shell: python3 {0}
@@ -274,6 +296,7 @@ jobs:
           LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
           NOTION_OUTCOME: ${{ steps.notion.outcome }}
           NOTION_CONCLUSION: ${{ steps.notion.conclusion }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           import os
 
@@ -282,13 +305,23 @@ jobs:
                   return "overgeslagen"
               return {"success": "gelukt", "failure": "gefaald"}.get(outcome or "success", outcome or "onbekend")
 
+          run_attempt = int(os.environ.get("RUN_ATTEMPT") or "1")
+          rerun = run_attempt > 1
+
           lines = ["### Sync-resultaat", ""]
 
           meta_status = status(os.environ["META_OUTCOME"], os.environ["META_CONCLUSION"])
           lines.append(f"- Meta: {meta_status}")
 
+          if rerun:
+              lines.append(
+                  f"- Modus: handmatige rerun (run_attempt={run_attempt}); "
+                  "mutatiestappen bewust overgeslagen"
+              )
+
           if os.environ["LINEAR_CONCLUSION"] == "skipped" or not os.environ["LINEAR_CONCLUSION"]:
-              lines.append("- Linear: overgeslagen (geen 1GR-ids of geen LINEAR_API_KEY)")
+              reden = "rerun: mutatie niet herhaald" if rerun else "geen 1GR-ids of geen LINEAR_API_KEY"
+              lines.append(f"- Linear: overgeslagen ({reden})")
           else:
               posted = [i for i in os.environ["LINEAR_POSTED"].split(",") if i]
               failed = [i for i in os.environ["LINEAR_FAILED"].split(",") if i]
@@ -302,13 +335,27 @@ jobs:
               )
 
           if os.environ["NOTION_CONCLUSION"] == "skipped" or not os.environ["NOTION_CONCLUSION"]:
-              lines.append("- Notion: overgeslagen (geen merge/push of geen NOTION_TOKEN)")
+              reden = "rerun: mutatie niet herhaald" if rerun else "geen merge/push of geen NOTION_TOKEN"
+              lines.append(f"- Notion: overgeslagen ({reden})")
           else:
               lines.append(f"- Notion: {status(os.environ['NOTION_OUTCOME'], os.environ['NOTION_CONCLUSION'])}")
 
           lines.append("")
           lines.append("Bij een time-out of fout is dit overzicht gedeeltelijk;")
           lines.append("per-issue Linear-resultaten bovenin zijn dan leidend.")
+
+          if rerun:
+              lines.append("")
+              lines.append(
+                  "**Reconciliatie handmatig nodig:** dit is een rerun "
+                  f"(run_attempt={run_attempt}); de niet-idempotente mutaties "
+                  "(Linear commentCreate, Notion changelog-append) zijn bewust "
+                  "overgeslagen. Een rerun herhaalt het event maar herstelt "
+                  "géén ontbrekende of gedeeltelijk geplaatste writes uit de "
+                  "oorspronkelijke run; controleer handmatig of de "
+                  "Linear-comments en de Notion-changelog consistent zijn."
+              )
+
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as f:
@@ -316,7 +363,10 @@ jobs:
 
           # Behoud het faalsignaal: het job faalt wanneer een actieve target
           # (meta/linear/notion) faalde; overgeslagen targets tellen niet mee.
-          if any(
+          # Fail closed voor reruns: mutaties zijn overgeslagen en
+          # reconciliatie is handmatig werk — een geslaagde rerun zou anders
+          # een vals "groen" geven alsof alles (her)synct.
+          if rerun or any(
               os.environ[key] == "failure"
               for key in ("META_OUTCOME", "LINEAR_OUTCOME", "NOTION_OUTCOME")
           ):
