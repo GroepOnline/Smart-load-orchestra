@@ -135,6 +135,10 @@ func (r *PSIReader) Available() bool {
 
 // parsePSI parses the content of one /proc/pressure/<resource> file. Each
 // non-empty line is "<some|full> avg10=<f> avg60=<f> avg300=<f> total=<us>".
+// The parser pins the documented kernel ABI strictly: unknown records or
+// fields, duplicates and missing required fields fail closed as PSIError, so
+// a kernel format change surfaces as an explicit error instead of silently
+// producing wrong data for the ILB PSI filter.
 func parsePSI(data []byte) (PSIStats, error) {
 	var stats PSIStats
 	seenSome, seenFull := false, false

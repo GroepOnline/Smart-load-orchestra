@@ -111,6 +111,8 @@ func TestNodeClientConfigValidation(t *testing.T) {
 		func(c *NodeClientConfig) { c.SystemID = "sys/01" },
 		func(c *NodeClientConfig) { c.SystemID = "sys 01" },
 		func(c *NodeClientConfig) { c.SystemID = "sys?01" },
+		func(c *NodeClientConfig) { c.SystemID = "." },
+		func(c *NodeClientConfig) { c.SystemID = ".." },
 		func(c *NodeClientConfig) { c.Token = "" },
 		func(c *NodeClientConfig) { c.Version = "bad\nversion" },
 		func(c *NodeClientConfig) { c.MaxResponseBytes = 0 },
@@ -241,7 +243,7 @@ func TestNodeClientBadAttemptID(t *testing.T) {
 	srv := httptest.NewServer(ts.handler(t))
 	defer srv.Close()
 	c := newTestClient(t, srv)
-	for _, id := range []string{"", "att/01", "att 01", "att?01"} {
+	for _, id := range []string{"", "att/01", "att 01", "att?01", ".", ".."} {
 		if _, err := c.RenewLease(context.Background(), id, 1); err == nil {
 			t.Fatalf("attempt id %q accepted", id)
 		}

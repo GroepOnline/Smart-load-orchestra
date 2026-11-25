@@ -87,7 +87,9 @@ func (b *LogBuffer) Snapshot() [][]byte {
 }
 
 // Drain returns all buffered chunks oldest-first and empties the buffer.
-// Dropped counters are cumulative and survive the drain.
+// Unlike Snapshot the chunks are not cloned: ownership of the returned slices
+// transfers to the caller and the buffer keeps no references. Dropped counters
+// are cumulative and survive the drain.
 func (b *LogBuffer) Drain() [][]byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()

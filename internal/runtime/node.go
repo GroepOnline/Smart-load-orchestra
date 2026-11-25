@@ -257,7 +257,8 @@ func (c *NodeClient) do(ctx context.Context, method, path string, body any, out 
 
 func decodeNodeResponse(res *http.Response, method, path string, out any, wantStatus int, maxBytes int64) error {
 	// Read one byte past the bound so an oversized body is detected rather
-	// than silently truncated; at MaxInt64 the +1 would wrap negative.
+	// than silently truncated. The guard keeps readCap at MaxInt64 because
+	// there the +1 would wrap to a negative limit.
 	readCap := maxBytes
 	if readCap < math.MaxInt64 {
 		readCap++
@@ -291,6 +292,11 @@ func decodeNodeResponse(res *http.Response, method, path string, out any, wantSt
 func validatePathID(kind, id string) error {
 	if id == "" {
 		return fmt.Errorf("runtime: %s is required", kind)
+	}
+	// Reject dot-segments so an id can never traverse to a different path if
+	// this validation is reused beyond ULIDs.
+	if id == "." || id == ".." {
+		return fmt.Errorf("runtime: invalid %s %q", kind, id)
 	}
 	for _, r := range id {
 		if r == '/' || r == '\\' || r == '?' || r == '#' || unicode.IsSpace(r) || unicode.IsControl(r) {
