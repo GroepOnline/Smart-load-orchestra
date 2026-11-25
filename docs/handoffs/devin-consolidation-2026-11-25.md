@@ -66,6 +66,10 @@ The active `#36` failure is not a Go test failure: exact job `139564090289` fail
 
 Do not “fix” this by skipping the cluster gate or pretending the generic ARC runner has Docker.
 
+## 4a. Current PR-lane admission state
+
+After this consolidation push, the three native verify/hygiene checks on PR `#41` did not execute at all. Their GitHub annotations are identical: the job was not started because recent account payments have failed or the spending limit must be increased. That is an organization billing/admission blocker, not a source or test result. Socket Security checks did execute and passed. This state is independent of the older `#36` Docker-daemon mismatch above and must not be conflated with it.
+
 ## 5. Verification in this consolidation
 
 Formatting check on the touched Go files produced no diff. Focused remote-native verification on `bc-scan-arm` passed:
