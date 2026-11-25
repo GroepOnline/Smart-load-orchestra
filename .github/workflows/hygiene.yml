@@ -32,16 +32,22 @@ jobs:
           set -euo pipefail
           version="8.30.1"
           sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          yq_version="4.54.3"
+          yq_sha256="129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
           tmpdir="$(mktemp -d)"
           trap 'rm -rf "$tmpdir"' EXIT
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o "${tmpdir}/gitleaks.tar.gz"
           echo "${sha256}  ${tmpdir}/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "${tmpdir}/gitleaks.tar.gz" -C "${tmpdir}" gitleaks
+          curl -sSfL "https://github.com/mikefarah/yq/releases/download/v${yq_version}/yq_linux_amd64" -o "${tmpdir}/yq"
+          echo "${yq_sha256}  ${tmpdir}/yq" | sha256sum -c -
           bin_dir="${RUNNER_TEMP}/bin"
           mkdir -p "${bin_dir}"
           install -m 0755 "${tmpdir}/gitleaks" "${bin_dir}/gitleaks"
+          install -m 0755 "${tmpdir}/yq" "${bin_dir}/yq"
           echo "${bin_dir}" >> "$GITHUB_PATH"
           "${bin_dir}/gitleaks" version
+          "${bin_dir}/yq" --version
 
       - name: Secret scanning (gitleaks)
         env:
@@ -78,12 +84,6 @@ jobs:
 
       - name: Validate YAML configs
         run: |
-          python3 -m pip install --disable-pip-version-check --user --break-system-packages --only-binary=:all: \
-            PyYAML==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc
-          python3 -c '
-          import yaml
-          for path in (".pre-commit-config.yaml", ".github/workflows/hygiene.yml"):
-              with open(path, encoding="utf-8") as fh:
-                  yaml.safe_load(fh)
-          print("YAML OK")
-          '
+          "${RUNNER_TEMP}/bin/yq" '.' .pre-commit-config.yaml >/dev/null
+          "${RUNNER_TEMP}/bin/yq" '.' .github/workflows/hygiene.yml >/dev/null
+          echo "YAML OK"
