@@ -51,12 +51,17 @@ func (b *LogBuffer) Append(p []byte) {
 	chunk := bytes.Clone(p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if int64(len(chunk)) > b.capacity {
-		b.droppedBytes += uint64(len(chunk))
+	size := int64(len(chunk))
+	if size > b.capacity {
+		b.droppedBytes += uint64(size)
 		b.droppedN++
 		return
 	}
-	for b.used+int64(len(chunk)) > b.capacity && len(b.chunks) > 0 {
+	// Compare size against the remaining room (capacity - used) instead of
+	// used + size: the sum can overflow for a capacity near MaxInt64, and a
+	// wrapped negative would skip eviction and corrupt the accounting.
+	// used <= capacity is an invariant here, so the subtraction cannot wrap.
+	for size > b.capacity-b.used && len(b.chunks) > 0 {
 		old := b.chunks[0]
 		b.chunks[0] = nil
 		b.chunks = b.chunks[1:]
@@ -65,7 +70,7 @@ func (b *LogBuffer) Append(p []byte) {
 		b.droppedN++
 	}
 	b.chunks = append(b.chunks, chunk)
-	b.used += int64(len(chunk))
+	b.used += size
 }
 
 // Write implements io.Writer; every byte is accepted (loss is tracked via

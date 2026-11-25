@@ -95,6 +95,12 @@ func (r *PSIReader) ReadResource(res PSIResource) (PSIStats, error) {
 	if goos == "" {
 		goos = goruntime.GOOS
 	}
+	// Only the three documented resources are joined into a path: an unknown
+	// name is a programming error, not unavailable procfs, and must never
+	// escape the pressure directory.
+	if !res.valid() {
+		return PSIStats{}, fmt.Errorf("runtime: unknown psi resource %q", res)
+	}
 	path := filepath.Join(root, string(res))
 	if goos != "linux" {
 		return PSIStats{}, fmt.Errorf("%w: %s is not Linux", ErrPSIUnavailable, goos)
@@ -108,6 +114,15 @@ func (r *PSIReader) ReadResource(res PSIResource) (PSIStats, error) {
 		return PSIStats{}, &PSIError{Path: path, Err: err}
 	}
 	return stats, nil
+}
+
+// valid reports whether res is one of the three kernel pressure resources.
+func (res PSIResource) valid() bool {
+	switch res {
+	case PSIResourceCPU, PSIResourceMemory, PSIResourceIO:
+		return true
+	}
+	return false
 }
 
 // Read returns cpu, memory and io pressure stats. The first failing resource
@@ -216,8 +231,8 @@ func parsePSIFields(fields []string, w *PSIWindow) error {
 }
 
 func parsePSIAverage(key, value string, w *PSIWindow) error {
-	v, err := strconv.ParseFloat(value, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+	v, ok := parsePSIPercent(value)
+	if !ok {
 		return fmt.Errorf("invalid %s value %q", key, value)
 	}
 	switch key {
@@ -229,4 +244,39 @@ func parsePSIAverage(key, value string, w *PSIWindow) error {
 		w.Avg300 = v
 	}
 	return nil
+}
+
+// parsePSIPercent accepts exactly the grammar the kernel prints for the
+// averages ("%0.2f": unsigned digits with an optional fractional part) and
+// rejects signs, exponents, hex floats and NaN/Inf spellings that
+// strconv.ParseFloat would otherwise accept.
+func parsePSIPercent(value string) (float64, bool) {
+	if !decimalLiteral(value) {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+		return 0, false
+	}
+	return v, true
+}
+
+// decimalLiteral reports whether value is an unsigned decimal literal with an
+// optional fractional part.
+func decimalLiteral(value string) bool {
+	if value == "" || value[len(value)-1] == '.' {
+		return false
+	}
+	digits, dot := 0, false
+	for i, r := range value {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '.' && !dot && i > 0:
+			dot = true
+		default:
+			return false
+		}
+	}
+	return digits > 0
 }

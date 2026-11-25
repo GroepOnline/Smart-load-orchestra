@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 )
@@ -136,5 +137,37 @@ func TestLogBufferConcurrent(t *testing.T) {
 	}
 	if st.BufferedBytes+int64(st.DroppedBytes) <= 0 {
 		t.Fatal("no bytes accounted")
+	}
+}
+
+// TestLogBufferAccountingAtInt64Ceiling pins the overflow-safe capacity check.
+// With the accounting sitting at the top of the int64 range, the old
+// "used + size > capacity" comparison wrapped negative: eviction was skipped,
+// the append went through and BufferedBytes turned negative. The white-box
+// setup reaches that state without allocating an exabyte-sized chunk.
+func TestLogBufferAccountingAtInt64Ceiling(t *testing.T) {
+	b, err := NewLogBuffer(math.MaxInt64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.chunks = [][]byte{make([]byte, 1)}
+	b.used = math.MaxInt64 - 1
+	b.mu.Unlock()
+
+	b.Append([]byte("xy"))
+
+	st := b.Stats()
+	if st.BufferedBytes != math.MaxInt64 {
+		t.Fatalf("buffered = %d; want %d (the old sum wrapped negative)", st.BufferedBytes, int64(math.MaxInt64))
+	}
+	if st.BufferedBytes < 0 || st.BufferedBytes > st.CapacityBytes {
+		t.Fatalf("buffered = %d outside [0, %d]", st.BufferedBytes, st.CapacityBytes)
+	}
+	if st.DroppedBytes != 1 || st.DroppedChunks != 1 {
+		t.Fatalf("dropped = %d/%d; want 1/1 (oldest chunk evicted)", st.DroppedBytes, st.DroppedChunks)
+	}
+	if snap := b.Snapshot(); len(snap) != 1 || string(snap[0]) != "xy" {
+		t.Fatalf("snapshot = %q; want the new chunk only", snap)
 	}
 }

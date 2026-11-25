@@ -179,3 +179,57 @@ func TestPSIErrorString(t *testing.T) {
 		t.Fatalf("bad error string: %v", e)
 	}
 }
+
+// TestPSIReaderUnknownResource pins that only the three documented resources
+// are joined into a path: an unknown name must not escape the pressure root
+// and must not be reported as unavailable procfs.
+func TestPSIReaderUnknownResource(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "secret"), []byte(cpuFixture), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := NewPSIReader(dir)
+	for _, res := range []PSIResource{"", "secret", "../secret", "cpu/../secret", "CPU"} {
+		_, err := r.ReadResource(res)
+		if err == nil {
+			t.Fatalf("resource %q accepted", res)
+		}
+		if errors.Is(err, ErrPSIUnavailable) {
+			t.Fatalf("resource %q misreported as unavailable: %v", res, err)
+		}
+	}
+}
+
+// TestParsePSIPercentGrammar pins the strict decimal grammar: the parser
+// accepts only what the kernel prints and refuses the other spellings
+// strconv.ParseFloat tolerates.
+func TestParsePSIPercentGrammar(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  float64
+		ok    bool
+	}{
+		{"0.00", 0, true},
+		{"1.5", 1.5, true},
+		{"100", 100, true},
+		{"100.00", 100, true},
+		{"0", 0, true},
+		{"", 0, false},
+		{"1.", 0, false},
+		{".5", 0, false},
+		{"+1", 0, false},
+		{"-1", 0, false},
+		{"1e1", 0, false},
+		{"0x1p-2", 0, false},
+		{"NaN", 0, false},
+		{"Inf", 0, false},
+		{"1_0", 0, false},
+		{"100.01", 0, false},
+		{"1..2", 0, false},
+	} {
+		got, ok := parsePSIPercent(tt.value)
+		if ok != tt.ok || (ok && got != tt.want) {
+			t.Fatalf("parsePSIPercent(%q) = %v, %v; want %v, %v", tt.value, got, ok, tt.want, tt.ok)
+		}
+	}
+}
