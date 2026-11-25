@@ -78,6 +78,8 @@ jobs:
 
       - name: Validate YAML configs
         run: |
+          python3 -m pip install --disable-pip-version-check --user --break-system-packages --only-binary=:all: \
+            PyYAML==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc
           python3 -c '
           import yaml
           for path in (".pre-commit-config.yaml", ".github/workflows/hygiene.yml"):
