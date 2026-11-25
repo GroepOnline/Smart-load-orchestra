@@ -5,6 +5,10 @@
 
 ---
 
+> **2026-11-25 consolidation addendum:** see [`devin-consolidation-2026-11-25.md`](devin-consolidation-2026-11-25.md) for the selective `feat/m1-a11-domain` consolidation, active-branch inventory, zero-hardcode/Auth posture, fleet/outpost sweep, and CI-runner consequence. Where this original handoff says three domain fixes must be ported, the addendum supersedes it with the verified finding that only the expired-completion semantics still needed a code change.
+
+---
+
 ## 1. Completed & Verified Work (DO NOT REDO)
 
 ### A. M1 — GitHub & Local Repo Cleanup (Complete, Local Gates Green)

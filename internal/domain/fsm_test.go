@@ -172,8 +172,8 @@ func TestAttemptComplete(t *testing.T) {
 	}
 	// Expired lease routes to reconciling, never a blind terminal/queue.
 	a := mk(AttemptRunning, 100)
-	if err := a.Complete(3, AttemptSucceeded, 5, 150); err != nil {
-		t.Fatal(err)
+	if err := a.Complete(3, AttemptSucceeded, 5, 150); !errors.Is(err, ErrLeaseExpired) {
+		t.Fatalf("expired complete must report ErrLeaseExpired, got %v", err)
 	}
 	if a.State != AttemptReconciling {
 		t.Fatalf("expired complete: %s", a.State)

@@ -236,7 +236,12 @@ func (a *Attempt) Complete(fenceToken int64, outcome AttemptState, measuredUsage
 		return invalid(KindAttempt, "state", fmt.Sprintf("outcome %q is not terminal", outcome))
 	}
 	if (a.State == AttemptClaimed || a.State == AttemptRunning) && nowMs >= a.LeaseExpiresAtMs {
-		return a.Apply(AttemptExpire, nowMs)
+		if err := a.Apply(AttemptExpire, nowMs); err != nil {
+			return err
+		}
+		// The requested outcome was not applied. Report the expiry explicitly so
+		// reconciliation is not indistinguishable from a settled attempt.
+		return fmt.Errorf("%w: attempt moved to %s instead of %s", ErrLeaseExpired, a.State, outcome)
 	}
 	if err := a.Apply(event, nowMs); err != nil {
 		return err
