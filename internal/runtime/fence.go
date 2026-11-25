@@ -61,18 +61,22 @@ func NewSelfFence(policy RuntimePolicy, clock domain.Clock, onFence func(FenceEv
 
 // Fenced returns a channel that is closed when the current arm self-fences.
 // Arm called after a fence starts a new epoch with a fresh channel; Disarm
-// never closes it. Select on it to cancel the attempt without depending on
-// the onFence callback.
+// never closes it. Prefer the channel returned by Arm: a channel read before
+// the arm belongs to the previous epoch and may already be closed.
 func (w *SelfFence) Fenced() <-chan struct{} {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.fenced
 }
 
-// Arm (re)registers a lease expiry given as server epoch milliseconds. Safe to
-// call on every claim and every successful renew; each call replaces the
-// pending fence.
-func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) {
+// Arm (re)registers a lease expiry given as server epoch milliseconds and
+// returns the fence channel of the epoch it starts. Safe to call on every
+// claim and every successful renew; each call replaces the pending fence.
+//
+// Callers must select on the returned channel: re-arming after a fence starts
+// a new epoch, so a channel read before the arm may already be closed and
+// would report an immediate fence.
+func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) <-chan struct{} {
 	now := w.clock.Now()
 	ttl := msDuration(saturatingSub(leaseExpiresAtUnixMs, now.UnixMilli()))
 	margin := msDuration(w.policy.SelfFenceMarginMs)
@@ -95,7 +99,9 @@ func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) {
 		w.timer.Stop()
 	}
 	w.timer = time.AfterFunc(fenceIn, func() { w.fire(gen) })
+	epoch := w.fenced
 	w.mu.Unlock()
+	return epoch
 }
 
 // Disarm cancels any pending fence, e.g. when the attempt completed, failed

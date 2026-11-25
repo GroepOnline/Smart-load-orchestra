@@ -403,3 +403,35 @@ func waitEntered(t *testing.T, entered <-chan struct{}) {
 		t.Fatal("fence callback never ran")
 	}
 }
+
+// TestSelfFenceArmReturnsEpochChannel pins the safer API: Arm hands back the
+// channel of the epoch it starts, so a caller can never select on a channel
+// read before the arm (which belongs to the previous epoch and may already be
+// closed).
+func TestSelfFenceArmReturnsEpochChannel(t *testing.T) {
+	_, cb := fenceChan()
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, cb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Disarm()
+
+	first := w.Arm(time.Now().Add(-time.Second).UnixMilli())
+	waitClosed(t, first, "first epoch fence signal")
+
+	// A channel read before the next arm is the closed previous epoch: the
+	// returned channel must be a different, still-open epoch.
+	stale := w.Fenced()
+	second := w.Arm(time.Now().Add(time.Hour).UnixMilli())
+	if second == stale {
+		t.Fatal("Arm returned the closed channel of the previous epoch")
+	}
+	if second != w.Fenced() {
+		t.Fatal("Arm return value is not the current epoch channel")
+	}
+	select {
+	case <-second:
+		t.Fatal("new epoch closed before its deadline")
+	default:
+	}
+}
