@@ -32,8 +32,9 @@ func (e *PolicyError) Error() string {
 //	running_lease_ttl_ms >= 3*heartbeat_interval_ms + failover_budget_ms
 //	accept_ttl_ms         >= failover_budget_ms + heartbeat_interval_ms
 //
-// The comparisons are arranged so no int64 overflow is possible once the
-// per-field minimums hold.
+// Every failing field minimum is reported together. The timing invariants are
+// only evaluated once all minimums hold, and the comparisons are arranged so
+// no int64 overflow is possible from that point on.
 func (p RuntimePolicy) Validate() error {
 	minimums := []struct {
 		name  string
