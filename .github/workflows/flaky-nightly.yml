@@ -17,7 +17,9 @@ concurrency:
 jobs:
   flaky:
     name: Flaky detection & test performance
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +36,9 @@ jobs:
         run: tools/test-perf-report.sh
   deps-tidy:
     name: Dependency tidy check
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

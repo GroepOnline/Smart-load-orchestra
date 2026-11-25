@@ -16,7 +16,9 @@ concurrency:
 jobs:
   hygiene:
     name: Structural hygiene
-    runs-on: ubuntu-latest
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -35,7 +37,10 @@ jobs:
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" -o "${tmpdir}/gitleaks.tar.gz"
           echo "${sha256}  ${tmpdir}/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "${tmpdir}/gitleaks.tar.gz" -C "${tmpdir}" gitleaks
-          sudo install -m 0755 "${tmpdir}/gitleaks" /usr/local/bin/gitleaks
+          bin_dir="${RUNNER_TEMP}/bin"
+          mkdir -p "${bin_dir}"
+          install -m 0755 "${tmpdir}/gitleaks" "${bin_dir}/gitleaks"
+          echo "${bin_dir}" >> "$GITHUB_PATH"
           gitleaks version
 
       - name: Secret scanning (gitleaks)

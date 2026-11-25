@@ -29,7 +29,9 @@ permissions:
 # run — reconciliatie is handmatig werk, geen replay.
 jobs:
   sync:
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
     timeout-minutes: 8
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
