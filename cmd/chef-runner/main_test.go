@@ -47,6 +47,33 @@ func TestUnknownFlag(t *testing.T) {
 	}
 }
 
+// --help is a request for usage, not a flag error, so it exits 0.
+func TestHelp(t *testing.T) {
+	code, _, errOut := runCLI(t, "--help")
+	if code != 0 {
+		t.Fatalf("code=%d; want 0", code)
+	}
+	if !strings.Contains(errOut, "Usage of chef-runner") || !strings.Contains(errOut, "check-psi") {
+		t.Fatalf("usage missing from stderr: %q", errOut)
+	}
+	if code, _, _ := runCLI(t, "-h"); code != 0 {
+		t.Fatalf("-h code=%d; want 0", code)
+	}
+}
+
+// A stray positional argument is a usage error, not something to ignore.
+func TestUnexpectedArgument(t *testing.T) {
+	for _, args := range [][]string{
+		{"--version", "extra"},
+		{"--check-psi", "--psi-root", t.TempDir(), "extra"},
+	} {
+		code, _, errOut := runCLI(t, args...)
+		if code != 2 || !strings.Contains(errOut, "unexpected argument") {
+			t.Fatalf("%v: code=%d err=%q; want 2 and an unexpected-argument error", args, code, errOut)
+		}
+	}
+}
+
 func psiFixtureDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -160,11 +187,14 @@ func TestValidateTimersFlags(t *testing.T) {
 }
 
 func TestValidateTimersFlagsInvalid(t *testing.T) {
+	// A heartbeat larger than the lease timings can cover breaks both
+	// invariants: running_lease_ttl_ms >= 3*heartbeat + failover and
+	// accept_ttl_ms >= failover + heartbeat.
 	args := validTimerArgs()
-	args[3] = "1" // heartbeat way too small -> running lease invariant breaks
+	args[2] = "15000" // --heartbeat-interval-ms value
 	code, out, _ := runCLI(t, args...)
 	if code != 1 {
-		t.Fatalf("code=%d", code)
+		t.Fatalf("code=%d out=%s", code, out)
 	}
 	var report struct {
 		Valid      bool     `json:"valid"`
@@ -173,8 +203,8 @@ func TestValidateTimersFlagsInvalid(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Valid || len(report.Violations) == 0 {
-		t.Fatalf("report = %+v", report)
+	if report.Valid || len(report.Violations) < 2 {
+		t.Fatalf("report = %+v; want both lease invariants reported", report)
 	}
 }
 

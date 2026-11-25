@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -48,6 +49,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	bufferBytes := fs.Int64("offline-log-buffer-bytes", 0, "offline_log_buffer_bytes")
 
 	if err := fs.Parse(args); err != nil {
+		// -h/--help is a successful request for usage, not a flag error.
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
 		return 2
 	}
 
