@@ -41,7 +41,7 @@ jobs:
           mkdir -p "${bin_dir}"
           install -m 0755 "${tmpdir}/gitleaks" "${bin_dir}/gitleaks"
           echo "${bin_dir}" >> "$GITHUB_PATH"
-          gitleaks version
+          "${bin_dir}/gitleaks" version
 
       - name: Secret scanning (gitleaks)
         env:
