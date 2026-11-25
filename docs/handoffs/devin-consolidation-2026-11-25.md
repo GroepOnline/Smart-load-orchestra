@@ -54,6 +54,19 @@ Results relevant to this consolidation:
 
 No service was restarted, no container was inspected for secrets, no host package was installed, and no Kubernetes/outpost resource was created during this sweep.
 
+## 3a. Outpost repair performed after the sweep
+
+The existing worker was not merely stopped: the hand-started `devin-outpost-worker` container had no init process, no restart policy and no systemd unit, and its queue polls repeatedly returned HTTP 502/504 even though the host could reach `api.devin.ai` and the saved worker token still authenticated successfully (`GET /opbeta/outposts` HTTP 200).
+
+The bounded repair replaced that broken runtime with the already staged host-local compose deployment in `/opt/chefgroep/devin-outpost`:
+
+- built `chefgroep/devin-outpost:local` on `bc-scan-2` with Devin CLI `3000.15.14`, checksum-verified from the published manifest;
+- migrated the existing valid worker token host-locally into the 0600 compose `.env` without printing it;
+- started `chefgroep-devin-outpost-worker-1` with `init: true`, restart policy `unless-stopped`, host networking and the deliberately mounted Docker socket documented by the outpost README;
+- verified `Up … (healthy)` plus log lines `Serving outpost chefgroep-eu` and `Waiting for sessions`.
+
+The old container disappeared on stop because it had been created with auto-remove semantics; the previous image and host-local token path remain available for manual rollback if needed, but there is no renamed container to restart. This repair changes the worker runtime only; it does not create a Kubernetes cluster or mutate Devin account settings.
+
 ## 4. CI-runner consequence for the open lanes
 
 The active `#36` failure is not a Go test failure: exact job `139564090289` fails before verification because the ephemeral ARC runner has no Docker daemon (`/var/run/docker.sock` absent). This is a workflow-selection/inventory mismatch, not evidence that the source is broken.
