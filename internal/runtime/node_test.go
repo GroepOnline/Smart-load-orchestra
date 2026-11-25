@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -73,10 +74,10 @@ const (
 func newTestClient(t *testing.T, srv *httptest.Server) *NodeClient {
 	t.Helper()
 	c, err := NewNodeClient(NodeClientConfig{
-		BaseURL:  srv.URL,
-		SystemID: "sys_01",
-		Token:    "node-jwt-token",
-		Version:  "9.9.9-test",
+		Endpoints: []string{srv.URL},
+		SystemID:  "sys_01",
+		Token:     "node-jwt-token",
+		Version:   "9.9.9-test",
 
 		MaxResponseBytes: testNodeResponseBytes,
 		RequestTimeout:   testNodeRequestTimeout,
@@ -98,22 +99,36 @@ func lastRequest(t *testing.T, s *testServer) capturedRequest {
 }
 
 func TestNodeClientConfigValidation(t *testing.T) {
-	base := NodeClientConfig{BaseURL: "https://cp.example", SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout}
+	base := NodeClientConfig{Endpoints: []string{"https://cp.example"}, SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout}
 	if _, err := NewNodeClient(base); err != nil {
 		t.Fatalf("base config rejected: %v", err)
 	}
 	for _, mutate := range []func(*NodeClientConfig){
-		func(c *NodeClientConfig) { c.BaseURL = "not a url" },
-		func(c *NodeClientConfig) { c.BaseURL = "ftp://x" },
-		func(c *NodeClientConfig) { c.BaseURL = "https://user:pw@x" },
-		func(c *NodeClientConfig) { c.BaseURL = "" },
+		func(c *NodeClientConfig) { c.Endpoints = nil },
+		func(c *NodeClientConfig) { c.Endpoints = []string{} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{"not a url"} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{"ftp://x"} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{"https://user:pw@x"} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{""} },
+		// A base URL with a query or fragment would swallow the appended API
+		// path into the query string, so both forms are refused.
+		func(c *NodeClientConfig) { c.Endpoints = []string{"https://cp.example?tenant=1"} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{"https://cp.example#frag"} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{"mailto:ops@cp.example"} },
+		// Plain http would send the bearer JWT in clear text, so it is
+		// refused everywhere except loopback.
+		func(c *NodeClientConfig) { c.Endpoints = []string{"http://cp.example"} },
+		func(c *NodeClientConfig) { c.Endpoints = []string{"https://cp.example", "bad"} },
 		func(c *NodeClientConfig) { c.SystemID = "" },
 		func(c *NodeClientConfig) { c.SystemID = "sys/01" },
 		func(c *NodeClientConfig) { c.SystemID = "sys 01" },
 		func(c *NodeClientConfig) { c.SystemID = "sys?01" },
+		func(c *NodeClientConfig) { c.SystemID = "sys%2F01" },
+		func(c *NodeClientConfig) { c.SystemID = "sys_ü" },
 		func(c *NodeClientConfig) { c.SystemID = "." },
 		func(c *NodeClientConfig) { c.SystemID = ".." },
 		func(c *NodeClientConfig) { c.Token = "" },
+		func(c *NodeClientConfig) { c.Token = "tok\r\nX-Injected: 1" },
 		func(c *NodeClientConfig) { c.Version = "bad\nversion" },
 		func(c *NodeClientConfig) { c.MaxResponseBytes = 0 },
 		func(c *NodeClientConfig) { c.MaxResponseBytes = -1 },
@@ -125,6 +140,31 @@ func TestNodeClientConfigValidation(t *testing.T) {
 		if _, err := NewNodeClient(cfg); err == nil {
 			t.Fatalf("config %+v accepted", cfg)
 		}
+	}
+	// Plain http is accepted on loopback (the local chef-server or a test
+	// server), where the token cannot leave the machine.
+	for _, raw := range []string{"http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080"} {
+		if _, err := NewNodeClient(NodeClientConfig{Endpoints: []string{raw}, SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout}); err != nil {
+			t.Fatalf("loopback endpoint %q rejected: %v", raw, err)
+		}
+	}
+	// A trailing slash is normalised rather than rejected, so both spellings
+	// of the same endpoint build the same request path.
+	for _, raw := range []string{"https://cp.example", "https://cp.example/", "https://cp.example///"} {
+		c, err := NewNodeClient(NodeClientConfig{Endpoints: []string{raw}, SystemID: "sys_01", Token: "tok", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout})
+		if err != nil {
+			t.Fatalf("%q rejected: %v", raw, err)
+		}
+		if got := c.endpoints[0]; got != "https://cp.example" {
+			t.Fatalf("endpoint %q normalised to %q", raw, got)
+		}
+	}
+}
+
+func validHeartbeat() Heartbeat {
+	return Heartbeat{
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 30},
+		AvailableSlots: 1,
 	}
 }
 
@@ -298,11 +338,11 @@ func TestNodeClientTransportError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
 	srv.Close()
-	c, err := NewNodeClient(NodeClientConfig{BaseURL: url, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout})
+	c, err := NewNodeClient(NodeClientConfig{Endpoints: []string{url}, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: testNodeRequestTimeout})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Heartbeat(context.Background(), Heartbeat{}); err == nil {
+	if err := c.Heartbeat(context.Background(), validHeartbeat()); err == nil {
 		t.Fatal("expected transport error")
 	}
 }
@@ -321,12 +361,12 @@ func TestNodeClientRequestTimeout(t *testing.T) {
 	defer close(release)
 
 	const bound = 50 * time.Millisecond
-	c, err := NewNodeClient(NodeClientConfig{BaseURL: srv.URL, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: bound})
+	c, err := NewNodeClient(NodeClientConfig{Endpoints: []string{srv.URL}, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: testNodeResponseBytes, RequestTimeout: bound})
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- c.Heartbeat(context.Background(), Heartbeat{}) }()
+	go func() { done <- c.Heartbeat(context.Background(), validHeartbeat()) }()
 	select {
 	case err := <-done:
 		var nerr interface{ Timeout() bool }
@@ -352,7 +392,7 @@ func TestNodeClientResponseLimit(t *testing.T) {
 		{"max int64 bound does not wrap", math.MaxInt64, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := NewNodeClient(NodeClientConfig{BaseURL: srv.URL, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: tt.limit, RequestTimeout: testNodeRequestTimeout})
+			c, err := NewNodeClient(NodeClientConfig{Endpoints: []string{srv.URL}, SystemID: "sys_01", Token: "t", Version: "1.0.0", MaxResponseBytes: tt.limit, RequestTimeout: testNodeRequestTimeout})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -376,7 +416,7 @@ func TestNodeClientIdemKeyFailure(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, srv)
 	c.idem = func() (string, error) { return "", errors.New("no entropy") }
-	if err := c.Heartbeat(context.Background(), Heartbeat{}); err == nil || !strings.Contains(err.Error(), "idempotency") {
+	if err := c.Heartbeat(context.Background(), validHeartbeat()); err == nil || !strings.Contains(err.Error(), "idempotency") {
 		t.Fatalf("err = %v; want idempotency failure", err)
 	}
 }
@@ -387,7 +427,7 @@ func TestNodeClientIdemKeysUnique(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, srv)
 	for i := 0; i < 2; i++ {
-		if err := c.Heartbeat(context.Background(), Heartbeat{}); err != nil {
+		if err := c.Heartbeat(context.Background(), validHeartbeat()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -445,7 +485,292 @@ func TestNodeClientContextCancel(t *testing.T) {
 	c := newTestClient(t, srv)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := c.Heartbeat(ctx, Heartbeat{}); err == nil {
+	if err := c.Heartbeat(ctx, validHeartbeat()); err == nil {
 		t.Fatal("expected context error")
+	}
+}
+
+// scriptedDoer replaces the HTTP transport so a test can decide, per call,
+// whether an endpoint answers. It records the endpoint hosts and the
+// Idempotency-Key of every attempt.
+type scriptedDoer struct {
+	mu    sync.Mutex
+	hosts []string
+	keys  []string
+	calls int
+	fn    func(call int, req *http.Request) (*http.Response, error)
+}
+
+func (d *scriptedDoer) Do(req *http.Request) (*http.Response, error) {
+	d.mu.Lock()
+	d.calls++
+	call := d.calls
+	d.hosts = append(d.hosts, req.URL.Host)
+	d.keys = append(d.keys, req.Header.Get("Idempotency-Key"))
+	d.mu.Unlock()
+	return d.fn(call, req)
+}
+
+func (d *scriptedDoer) seen() (hosts, keys []string, calls int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.hosts...), append([]string(nil), d.keys...), d.calls
+}
+
+func jsonResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func newScriptedClient(t *testing.T, endpoints ...string) *NodeClient {
+	t.Helper()
+	c, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        endpoints,
+		SystemID:         "sys_01",
+		Token:            "tok",
+		Version:          "1.0.0",
+		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   testNodeRequestTimeout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestNodeClientEndpointFallback pins the control_endpoints[] fallback: a
+// transport failure moves on to the next endpoint, the successful attempt
+// returns the decoded Attempt, and both attempts carry the same
+// Idempotency-Key so the replay is safe.
+func TestNodeClientEndpointFallback(t *testing.T) {
+	c := newScriptedClient(t, "https://a.example", "https://b.example")
+	d := &scriptedDoer{fn: func(call int, _ *http.Request) (*http.Response, error) {
+		if call == 1 {
+			return nil, errors.New("dial tcp: connection refused")
+		}
+		return jsonResponse(http.StatusOK, `{"id":"att_01","fence_token":7}`), nil
+	}}
+	c.client = d
+
+	att, err := c.ClaimLease(context.Background(), "att_01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.ID != "att_01" || att.FenceToken != 7 {
+		t.Fatalf("attempt = %+v", att)
+	}
+	hosts, keys, calls := d.seen()
+	if calls != 2 || len(hosts) != 2 || hosts[0] != "a.example" || hosts[1] != "b.example" {
+		t.Fatalf("endpoint order = %v (%d calls); want a.example then b.example", hosts, calls)
+	}
+	if keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("idempotency keys = %v; want one stable key per logical mutation", keys)
+	}
+}
+
+// TestNodeClientNoFallbackOnStatus pins that an HTTP response — even a 5xx —
+// is authoritative: the client reports it instead of replaying the mutation
+// on the next endpoint.
+func TestNodeClientNoFallbackOnStatus(t *testing.T) {
+	c := newScriptedClient(t, "https://a.example", "https://b.example")
+	d := &scriptedDoer{fn: func(int, *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusServiceUnavailable, `{"title":"unavailable","status":503}`), nil
+	}}
+	c.client = d
+
+	_, err := c.ClaimLease(context.Background(), "att_01")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Status != http.StatusServiceUnavailable {
+		t.Fatalf("err = %v; want *APIError 503", err)
+	}
+	if hosts, _, calls := d.seen(); calls != 1 || len(hosts) != 1 {
+		t.Fatalf("client retried a status response: %v (%d calls)", hosts, calls)
+	}
+}
+
+// TestNodeClientAllEndpointsFail pins the aggregated error and that every
+// endpoint was tried.
+func TestNodeClientAllEndpointsFail(t *testing.T) {
+	c := newScriptedClient(t, "https://a.example", "https://b.example")
+	d := &scriptedDoer{fn: func(int, *http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	}}
+	c.client = d
+
+	_, err := c.ClaimLease(context.Background(), "att_01")
+	if err == nil || !strings.Contains(err.Error(), "no control endpoint answered") {
+		t.Fatalf("err = %v; want an aggregated endpoint error", err)
+	}
+	if hosts, _, _ := d.seen(); len(hosts) != 2 {
+		t.Fatalf("tried %v; want both endpoints", hosts)
+	}
+	if !strings.Contains(err.Error(), "a.example") || !strings.Contains(err.Error(), "b.example") {
+		t.Fatalf("err = %v; want both endpoints named", err)
+	}
+}
+
+// TestNodeClientCancelStopsFallback pins that an already-cancelled context
+// does not fan out over the remaining endpoints.
+func TestNodeClientCancelStopsFallback(t *testing.T) {
+	c := newScriptedClient(t, "https://a.example", "https://b.example")
+	d := &scriptedDoer{fn: func(int, *http.Request) (*http.Response, error) {
+		return nil, context.Canceled
+	}}
+	c.client = d
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.ClaimLease(ctx, "att_01"); err == nil {
+		t.Fatal("expected context error")
+	}
+	if hosts, _, _ := d.seen(); len(hosts) != 1 {
+		t.Fatalf("tried %v; want the fallback to stop after cancellation", hosts)
+	}
+}
+
+// TestNodeClientRealEndpointFallback exercises the same fallback through the
+// real http.Client: a refused connection must fall through to the live server.
+func TestNodeClientRealEndpointFallback(t *testing.T) {
+	ts := &testServer{status: http.StatusAccepted}
+	srv := httptest.NewServer(ts.handler(t))
+	defer srv.Close()
+
+	c := newScriptedClient(t, "http://127.0.0.1:1", srv.URL)
+	if err := c.Heartbeat(context.Background(), validHeartbeat()); err != nil {
+		t.Fatalf("fallback heartbeat failed: %v", err)
+	}
+	if req := lastRequest(t, ts); req.Path != "/v1/node/sys_01/heartbeat" {
+		t.Fatalf("path = %s", req.Path)
+	}
+}
+
+// TestNodeClientEmptySuccessBody pins that a 2xx without a body is an error,
+// not a zero-value Attempt that looks like a valid lease.
+func TestNodeClientEmptySuccessBody(t *testing.T) {
+	c := newScriptedClient(t, "https://a.example")
+	c.client = &scriptedDoer{fn: func(int, *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, ""), nil
+	}}
+	_, err := c.ClaimLease(context.Background(), "att_01")
+	if err == nil || !strings.Contains(err.Error(), "empty response body") {
+		t.Fatalf("err = %v; want an empty-body error", err)
+	}
+}
+
+// TestNodeClientRejectsContractViolations pins the node-v1 minimums the
+// client enforces locally: X-Fence-Token >= 1 and LogBatch.offset >= 0.
+func TestNodeClientRejectsContractViolations(t *testing.T) {
+	c := newScriptedClient(t, "https://a.example")
+	d := &scriptedDoer{fn: func(int, *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusOK, `{"id":"att_01"}`), nil
+	}}
+	c.client = d
+	ctx := context.Background()
+
+	for _, fence := range []int64{0, -1, math.MinInt64} {
+		if _, err := c.RenewLease(ctx, "att_01", fence); err == nil {
+			t.Fatalf("renew with fence %d accepted", fence)
+		}
+		if _, err := c.CompleteAttempt(ctx, "att_01", fence, Completion{ExitCode: 0, CompletionID: "cmp_1"}); err == nil {
+			t.Fatalf("complete with fence %d accepted", fence)
+		}
+		if err := c.AppendLogs(ctx, "att_01", fence, 0, []string{"x"}); err == nil {
+			t.Fatalf("logs with fence %d accepted", fence)
+		}
+	}
+	if err := c.AppendLogs(ctx, "att_01", 1, -1, []string{"x"}); err == nil {
+		t.Fatal("negative log offset accepted")
+	}
+	if _, _, calls := d.seen(); calls != 0 {
+		t.Fatalf("%d requests sent for contract-invalid input; want 0", calls)
+	}
+}
+
+// TestHeartbeatValidation pins the node-v1 Heartbeat minimums.
+func TestHeartbeatValidation(t *testing.T) {
+	valid := validHeartbeat()
+	if err := valid.validate(); err != nil {
+		t.Fatalf("valid heartbeat rejected: %v", err)
+	}
+	for _, tt := range []struct {
+		name string
+		hb   Heartbeat
+	}{
+		{"zero cpu", Heartbeat{Capacity: Capacity{MemoryBytes: 1}, AvailableSlots: 0}},
+		{"negative cpu", Heartbeat{Capacity: Capacity{CPUMillis: -1, MemoryBytes: 1}}},
+		{"zero memory", Heartbeat{Capacity: Capacity{CPUMillis: 1}}},
+		{"negative disk", Heartbeat{Capacity: Capacity{CPUMillis: 1, MemoryBytes: 1, DiskBytes: -1}}},
+		{"negative slots", Heartbeat{Capacity: Capacity{CPUMillis: 1, MemoryBytes: 1}, AvailableSlots: -1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.hb.validate(); err == nil {
+				t.Fatal("invalid heartbeat accepted")
+			}
+		})
+	}
+	c := newScriptedClient(t, "https://a.example")
+	d := &scriptedDoer{fn: func(int, *http.Request) (*http.Response, error) {
+		return jsonResponse(http.StatusAccepted, ""), nil
+	}}
+	c.client = d
+	if err := c.Heartbeat(context.Background(), Heartbeat{}); err == nil {
+		t.Fatal("invalid heartbeat reached the transport")
+	}
+	if _, _, calls := d.seen(); calls != 0 {
+		t.Fatalf("%d requests sent for an invalid heartbeat; want 0", calls)
+	}
+}
+
+// TestValidatePathID pins the allowlist: anything outside the unreserved
+// characters is refused, including percent-encoded traversal.
+func TestValidatePathID(t *testing.T) {
+	for _, id := range []string{"sys_01", "att_01", "a.b~c-d", "0123456789", "ABCxyz"} {
+		if err := validatePathID("id", id); err != nil {
+			t.Fatalf("%q rejected: %v", id, err)
+		}
+	}
+	for _, id := range []string{"", ".", "..", "a/b", `a\b`, "a?b", "a#b", "a b", "a%b", "%2e%2e", "a\x00b", "a\nb", "ü"} {
+		if err := validatePathID("id", id); err == nil {
+			t.Fatalf("%q accepted", id)
+		}
+	}
+}
+
+// TestNodeClientFallbackSharesTimeoutBudget pins that RequestTimeout is a
+// budget for the whole call, not per endpoint: a stalled first endpoint
+// exhausts it, so the fallback does not multiply the wait by the number of
+// control endpoints (which would push a heartbeat past the self-fence window).
+func TestNodeClientFallbackSharesTimeoutBudget(t *testing.T) {
+	const bound = 100 * time.Millisecond
+	c, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{"https://a.example", "https://b.example", "https://c.example"},
+		SystemID:         "sys_01",
+		Token:            "tok",
+		Version:          "1.0.0",
+		MaxResponseBytes: testNodeResponseBytes,
+		RequestTimeout:   bound,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &scriptedDoer{fn: func(_ int, req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	}}
+	c.client = d
+
+	start := time.Now()
+	if err := c.Heartbeat(context.Background(), validHeartbeat()); err == nil {
+		t.Fatal("stalled endpoints reported success")
+	}
+	elapsed := time.Since(start)
+	if _, _, calls := d.seen(); calls != 1 {
+		t.Fatalf("%d endpoint attempts; want the shared budget to stop after the first", calls)
+	}
+	if elapsed > 3*bound {
+		t.Fatalf("call took %v; want the shared %v budget to bound the fallback", elapsed, bound)
 	}
 }
