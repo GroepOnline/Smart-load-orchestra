@@ -11,10 +11,10 @@ permissions:
   pull-requests: read
 
 # Time-outbudget (Klasse C-stijl, lokaal voor deze workflow):
-# job 6 min = 1 min job-overhead-reserve + meta (snel, lokaal) + linear 2
-# + notion 2 + report 1. De overhead-reserve dekt runner-bootstrap,
+# job 8 min = 2 min job-overhead-reserve + meta 1 + linear 2 + notion 2
+# + report 1 (6 min aan stapbudgets). De overhead-reserve dekt runner-bootstrap,
 # container/setup en stap-overhead die buiten de stap-budgets vallen; zonder
-# die reserve kon de job-timeout (5 min) de report-stap doden zodra linear en
+# die reserve kon de job-timeout de report-stap doden zodra linear en
 # notion samen hun volledige budget hadden opgebruikt, ondanks `if: always()`
 # op de report-stap (een job-timeout wacht niet op always-steps).
 # Elke netwerkstap krijgt een eigen budget zodat één hangende call niet het
@@ -30,7 +30,7 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
@@ -40,6 +40,10 @@ jobs:
     steps:
       - name: Extract event metadata & Linear issue IDs
         id: meta
+        # Expliciet stapbudget: een lokale stap hoort binnen enkele seconden
+        # klaar te zijn; zonder eigen timeout zou een hangende meta-stap het
+        # volledige jobbudget opvreten en de report-stap onmogelijk maken.
+        timeout-minutes: 1
         shell: python3 {0}
         run: |
           import json, os, re
@@ -69,7 +73,16 @@ jobs:
           ids = [i.upper() for i in ids]
 
           def sanitize_output(value):
-              return str(value).replace("\r", "").replace("\n", "")
+              # GITHUB_OUTPUT is een bestandsformaat (key=value per regel):
+              # percent-encoding (%0A/%0D/%25) wordt NIET gedecodeerd, dus het
+              # enige injectievector is regeleinde-injectie — plus rommelige
+              # control chars in downstream env-vars en API-payloads. Strip
+              # alle C0- en C1-controles + DEL; gewone unicode blijft intact.
+              return "".join(
+                  ch
+                  for ch in str(value)
+                  if ch >= " " and ch != "\x7f" and not "\u0080" <= ch <= "\u009f"
+              )
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"summary={sanitize_output(summary)}\n")
@@ -97,14 +110,25 @@ jobs:
           headers = {
               "Authorization": os.environ["LINEAR_API_KEY"],
               "Content-Type": "application/json",
-              "User-Agent": "chefgroep-exec-sync/1.0",
+              "User-Agent": "chefgroep-exec-sync-linear/1.0",
           }
 
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
 
+          def esc_cmd(value):
+              # `::`-workflowcommands decoderen percent-escapes wél: escape
+              # externe tekst (API-foutmeldingen) zodat %, CR en LF geen
+              # nieuwe commando's of afgekapte annotaties kunnen forceren.
+              return (
+                  str(value)
+                  .replace("%", "%25")
+                  .replace("\r", "%0D")
+                  .replace("\n", "%0A")
+              )
+
           def note(line):
               # Incrementeel wegschrijven: regels die vóór een job-timeout
-              # (5 min) of stap-timeout (2 min) zijn geschreven, blijven
+              # of stap-timeout (2 min) zijn geschreven, blijven
               # zichtbaar in de job-summary — deeltjesresultaat blijft zichtbaar.
               if summary_path:
                   with open(summary_path, "a", encoding="utf-8") as f:
@@ -162,7 +186,7 @@ jobs:
                   except Exception as err:  # noqa: BLE001 - één issue mag de rest niet blokkeren
                       failed.append(ident)
                       note(f"- `{ident}`: GEFAALD — `{str(err)[:200]}`")
-                      print(f"::warning title=Linear sync::{ident} gefaald: {str(err)[:300]}")
+                      print(f"::warning title=Linear sync::{esc_cmd(f'{ident} gefaald: {str(err)[:300]}')}")
               out.write(f"linear_posted={','.join(posted)}\n")
               out.write(f"linear_failed={','.join(failed)}\n")
 
@@ -200,8 +224,19 @@ jobs:
                   "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
                   "Notion-Version": "2022-06-28",
                   "Content-Type": "application/json",
-                  "User-Agent": "chefgroep-exec-sync/1.1",
+                  "User-Agent": "chefgroep-exec-sync-notion/1.0",
               }
+
+          def esc_cmd(value):
+              # `::`-workflowcommands decoderen percent-escapes wél: escape
+              # externe tekst (API-responsbodies) zodat %, CR en LF geen
+              # nieuwe commando's of afgekapte annotaties kunnen forceren.
+              return (
+                  str(value)
+                  .replace("%", "%25")
+                  .replace("\r", "%0D")
+                  .replace("\n", "%0A")
+              )
 
           def call(url, method="GET", payload=None):
               req = urllib.request.Request(
@@ -216,7 +251,8 @@ jobs:
               except urllib.error.HTTPError as err:
                   detail = err.read().decode(errors="replace")[:500]
                   hint = HINTS.get(err.code, "onverwachte Notion-respons")
-                  print(f"::error title=Notion sync failed::{err.code} {hint} | page={os.environ['NOTION_SPEC_PAGE_ID']} | {detail}")
+                  msg = f"{err.code} {hint} | page={os.environ['NOTION_SPEC_PAGE_ID']} | {detail}"
+                  print(f"::error title=Notion sync failed::{esc_cmd(msg)}")
                   raise SystemExit(1)
 
           def call_get_retryable(url):
@@ -279,7 +315,7 @@ jobs:
         # Draait altijd — ook na time-out/falen van eerdere stappen — zodat
         # deeltjesresultaat expliciet in de job-summary staat en het job
         # alsnog faalt wanneer een actieve target faalde. De job-overhead-
-        # reserve (6 min job tegenover 5 min aan stapbudgets) waarborgt dat
+        # reserve (8 min job tegenover 6 min aan stapbudgets) waarborgt dat
         # deze stap binnen het jobbudget blijft. Op reruns (run_attempt > 1)
         # slaan de mutatiestappen bewust over en faalt deze stap expliciet:
         # een rerun herstelt geen ontbrekende writes, dus een "groene" rerun
