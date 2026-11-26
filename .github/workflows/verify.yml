@@ -32,17 +32,19 @@ jobs:
         run: |
           test "$(go env GOHOSTARCH)" = amd64
           cc --version
-          docker info --format '{{.ServerVersion}}'
       - name: Build M0 binaries
         run: make build
-      - name: Run five verification phases
-        run: VERIFY_PROFILE=m0 make verify
+      # Group-25 ARC pods have no Docker daemon (ci-runners: "ARC pods have no
+      # Docker by design"), so the testcontainers phase runs in verify-cluster.
+      - name: Run non-cluster verification phases
+        run: VERIFY_PROFILE=m0 make verify-openapi verify-lint verify-unit-pbt-cov verify-security
 
   native-arm64:
     name: verify (arm64)
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: [chefgroep-ci-oci, ARM64]
+    # No ARM64 self-hosted CI lane exists: group 25 is x86_64-only and the only
+    # ARM64 runner is the trusted commander publisher. Hosted ARM64 is the
+    # dated exception in ci-runners/inventory/hosted-exceptions.json.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -61,6 +63,24 @@ jobs:
       - name: Run five verification phases
         run: VERIFY_PROFILE=m0 make verify
 
+  verify-cluster:
+    name: verify-cluster
+    # Testcontainers needs a Docker daemon, which the OCI ARC lane does not
+    # provide. Dated hosted exception in ci-runners/inventory/hosted-exceptions.json.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Confirm Docker toolchain
+        run: docker info --format '{{.ServerVersion}}'
+      - name: Run cluster smoke (testcontainers)
+        run: CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...
+
   verify:
     name: verify
     runs-on:
@@ -68,12 +88,14 @@ jobs:
       labels: chefgroep-ci-oci
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [native-amd64, native-arm64]
+    needs: [native-amd64, native-arm64, verify-cluster]
     steps:
-      - name: Require both architectures
+      - name: Require both architectures and the cluster phase
         env:
           AMD64_RESULT: ${{ needs.native-amd64.result }}
           ARM64_RESULT: ${{ needs.native-arm64.result }}
+          CLUSTER_RESULT: ${{ needs.verify-cluster.result }}
         run: |
           test "$AMD64_RESULT" = success
           test "$ARM64_RESULT" = success
+          test "$CLUSTER_RESULT" = success
