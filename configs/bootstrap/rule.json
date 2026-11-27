@@ -21,7 +21,40 @@
       "example-org/app-nine",
       "example-org/app-ten"
     ],
-    "route_extras": {},
+    "route_extras": {
+      "post_snapshot_admissions": [
+        {
+          "conclusion": "success",
+          "job_evidence_url": "https://github.example.invalid/example-org/app-three/actions/runs/2201/job/3201",
+          "observed_at": "2026-01-02T21:42:14Z",
+          "proof_scope": "Successful static-analysis job executed on the example ephemeral group; does not imply full pod isolation.",
+          "repository": "example-org/app-three",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "runner_name": "example-oci-b-runner-def34"
+        },
+        {
+          "conclusion": "success",
+          "job_evidence_url": "https://github.example.invalid/example-org/app-five/actions/runs/2202/job/3202",
+          "observed_at": "2026-01-03T05:06:43.917396+00:00",
+          "proof_scope": "Successful exact-head source-validation job executed on the existing example ephemeral group after repository admission; does not imply publisher authority or full runtime isolation.",
+          "repository": "example-org/app-five",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "runner_name": "example-oci-b-runner-ghi56"
+        },
+        {
+          "conclusion": "success",
+          "job_evidence_url": "https://github.example.invalid/example-org/app-seven/actions/runs/2203/job/3203",
+          "observed_at": "2026-01-04T09:15:30Z",
+          "proof_scope": "Successful contract-test job on the existing example ephemeral group after live admission; exact-head evidence only, does not imply full pod isolation.",
+          "repository": "example-org/app-seven",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "runner_name": "example-oci-b-runner-jkl78"
+        }
+      ]
+    },
     "route_id": "route-live-shared",
     "runner_group": "example-ephemeral-b",
     "trust_class": "untrusted_ephemeral_ci"

@@ -200,11 +200,17 @@ const maxMib = (1 << 62) >> 20
 // via its route definition (group + labels) or an explicit mapping override,
 // and resolves its dispatch mode from the status mapping.
 func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfig, poolIDs map[string]string, ms int64) ([]domain.Rule, error) {
+	if cfg.DefaultPool != "" {
+		if _, ok := poolIDs[cfg.DefaultPool]; !ok {
+			return nil, importErr(fileMapping, "", "default_pool",
+				"pool %q is not a source route kind", cfg.DefaultPool)
+		}
+	}
 	rules := make([]domain.Rule, 0, len(routing.Routes))
 	for i := range routing.Routes {
 		route := routing.Routes[i]
 		path := fmt.Sprintf("routes[%d]", i)
-		poolName, err := resolvePoolName(route, policy, cfg, path)
+		poolName, err := resolvePoolName(route, policy, cfg, poolIDs, path)
 		if err != nil {
 			return nil, err
 		}
@@ -218,7 +224,11 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 			return nil, importErr(fileRouting, path, "status",
 				"mapping config has no status_dispatch entry for status %q", route.Status)
 		}
-		poolID := poolIDs[poolName]
+		poolID, ok := poolIDs[poolName]
+		if !ok {
+			return nil, importErr(fileRouting, path, "pool",
+				"pool %q is not a source route kind", poolName)
+		}
 		profileID, err := deterministicID(domain.KindExecutionProfile, profileName, ms)
 		if err != nil {
 			return nil, err
@@ -261,8 +271,12 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 // resolvePoolName picks the pool for one route: explicit mapping override,
 // then (group, labels) join against the source route definitions, then the
 // configured default pool.
-func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, path string) (string, error) {
+func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, poolIDs map[string]string, path string) (string, error) {
 	if name, ok := cfg.RoutePools[route.ID]; ok {
+		if _, known := poolIDs[name]; !known {
+			return "", importErr(fileMapping, "route_pools", route.ID,
+				"pool %q is not a source route kind", name)
+		}
 		return name, nil
 	}
 	for i := range policy.RouteDefinitions {
@@ -272,6 +286,10 @@ func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, path
 		}
 	}
 	if cfg.DefaultPool != "" {
+		if _, known := poolIDs[cfg.DefaultPool]; !known {
+			return "", importErr(fileMapping, "", "default_pool",
+				"pool %q is not a source route kind", cfg.DefaultPool)
+		}
 		return cfg.DefaultPool, nil
 	}
 	return "", importErr(fileRouting, path, "runner_group",

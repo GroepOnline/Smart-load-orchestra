@@ -87,6 +87,11 @@ func (c MappingConfig) validate() error {
 	if err := c.validateScoring(); err != nil {
 		return err
 	}
+	if c.BurstBudgetRef != nil {
+		if err := domain.ValidateEntityID(domain.KindBudget, *c.BurstBudgetRef); err != nil {
+			return importErr(fileMapping, "burst_budget_ref", "", "%v", err)
+		}
+	}
 	return checkEnumSlice("$", "allowed_isolation", c.AllowedIsolation, nonEmpty)
 }
 

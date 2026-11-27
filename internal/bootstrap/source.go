@@ -54,11 +54,11 @@ func (r *Route) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// routeKnownFields must match Route's json tags 1:1 so keepExtras preserves all unconsumed fields.
 var routeKnownFields = map[string]bool{
 	"id": true, "status": true, "plane_id": true, "trust_class": true,
 	"repositories": true, "runner_group_id": true, "runner_group": true,
 	"labels": true, "fallback_for": true, "proof_runs": true,
-	"post_snapshot_admissions": true, // retained verbatim in Extra as one key
 }
 
 // CapacityPolicy is the parsed form of the
@@ -100,9 +100,10 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// profileKnownFields must match Profile's json tags 1:1 so keepExtras preserves all unconsumed fields.
 var profileKnownFields = map[string]bool{
 	"cpu_m": true, "memory_mib": true, "ephemeral_disk_mib": true, "slots": true,
-	"required_capabilities": true, "persistent_host_forbidden": true, "notes": true,
+	"required_capabilities": true, "persistent_host_forbidden": true,
 }
 
 // RouteDefinition declares one source route kind with its runner group.
@@ -133,10 +134,11 @@ func (d *RouteDefinition) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// routeDefinitionKnownFields must match RouteDefinition's json tags 1:1 so keepExtras preserves all unconsumed fields.
 var routeDefinitionKnownFields = map[string]bool{
 	"kind": true, "group": true, "labels": true, "role": true,
 	"authority": true, "selection": true, "resource_profile": true,
-	"architecture": true, "trust_class": true, "source": true,
+	"architecture": true, "trust_class": true,
 }
 
 // keepExtras decodes raw into a fresh map and removes the consumed keys,
@@ -174,8 +176,11 @@ func (r WorkflowRouting) validate() error {
 	if r.SchemaVersion != 1 {
 		return importErr(fileRouting, "schema_version", "", "unsupported source schema_version %d", r.SchemaVersion)
 	}
-	if r.ObservedAt == "" || r.LatestPartialRefreshAt == "" {
-		return importErr(fileRouting, "observed_at", "", "source observation timestamps are required")
+	if r.ObservedAt == "" {
+		return importErr(fileRouting, "observed_at", "", "must not be empty")
+	}
+	if r.LatestPartialRefreshAt == "" {
+		return importErr(fileRouting, "latest_partial_refresh_at", "", "must not be empty")
 	}
 	seen := make(map[string]bool, len(r.Routes))
 	for i := range r.Routes {

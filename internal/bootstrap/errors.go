@@ -25,14 +25,27 @@ type ImportError struct {
 }
 
 func (e *ImportError) Error() string {
-	loc := e.Path
+	loc := strings.TrimSuffix(e.Path, ".")
 	if e.Field != "" {
-		loc = strings.TrimSuffix(loc+".", ".") + e.Field
+		switch {
+		case loc == "":
+			loc = e.Field
+		case strings.HasPrefix(e.Field, "["):
+			loc += e.Field
+		default:
+			loc += "." + e.Field
+		}
 	}
-	if e.File != "" {
-		loc = e.File + ": " + loc
+	switch {
+	case e.File != "" && loc != "":
+		return fmt.Sprintf("bootstrap import: %s: %s: %s", e.File, loc, e.Issue)
+	case e.File != "":
+		return fmt.Sprintf("bootstrap import: %s: %s", e.File, e.Issue)
+	case loc != "":
+		return fmt.Sprintf("bootstrap import: %s: %s", loc, e.Issue)
+	default:
+		return fmt.Sprintf("bootstrap import: %s", e.Issue)
 	}
-	return fmt.Sprintf("bootstrap import: %s: %s", loc, e.Issue)
 }
 
 // importErr builds an *ImportError with a formatted issue message.

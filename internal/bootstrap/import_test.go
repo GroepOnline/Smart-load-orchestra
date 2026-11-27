@@ -137,6 +137,41 @@ func TestImportLosslessMapping(t *testing.T) {
 		}
 	}
 
+	// Explicit regression checks for unconsumed fields that must be preserved in Extra.
+	for _, want := range []struct {
+		routeID string
+		count   int
+	}{
+		{routeID: "route-live-fallback", count: 1},
+		{routeID: "route-live-shared", count: 3},
+	} {
+		rule := findRule(t, result, want.routeID)
+		extras, ok := rule.When["route_extras"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: route_extras missing", want.routeID)
+		}
+		admissions, ok := extras["post_snapshot_admissions"].([]any)
+		if !ok || len(admissions) != want.count {
+			t.Errorf("%s: post_snapshot_admissions = %T (len %d), want len %d", want.routeID, extras["post_snapshot_admissions"], len(admissions), want.count)
+		}
+	}
+	for _, profileName := range []string{"rust-heavy", "experiment"} {
+		notes, ok := result.Policy.Profiles[profileName].Extra["notes"].(string)
+		if !ok || notes == "" {
+			t.Errorf("profile %q: Extra[notes] = %v, want non-empty string", profileName, result.Policy.Profiles[profileName].Extra["notes"])
+		}
+	}
+	var nativeSource any
+	for _, def := range result.Policy.RouteDefinitions {
+		if def.Kind == "oci_arc_native" {
+			nativeSource = def.Extra["source"]
+			break
+		}
+	}
+	if nativeSource != "scripts/render_example_scaleset.py" {
+		t.Errorf("route definition oci_arc_native Extra[source] = %v, want scripts/render_example_scaleset.py", nativeSource)
+	}
+
 	// Every route definition kind becomes a pool name.
 	poolNames := map[string]bool{}
 	for _, pool := range result.Pools {
@@ -450,6 +485,47 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			wantIn:  "unsupported source schema_version",
 			wantF:   "",
 		},
+		{
+			name:    "route_pools override to unknown pool",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"route-publish-pending": "external"`, `"route-publish-pending": "nowhere"`, 1)),
+			at:      importTime,
+			wantIn:  `bootstrap-mapping.json: route_pools.route-publish-pending: pool "nowhere" is not a source route kind`,
+			wantF:   "route-publish-pending",
+		},
+		{
+			name:    "default_pool fallback to unknown pool",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(
+				strings.Replace(string(mapping), `"route-publish-pending": "external",`, "", 1),
+				`"tier_hysteresis": 0.1,`,
+				`"default_pool": "nowhere", "tier_hysteresis": 0.1,`,
+				1,
+			)),
+			at:     importTime,
+			wantIn: `bootstrap-mapping.json: default_pool: pool "nowhere" is not a source route kind`,
+			wantF:  "default_pool",
+		},
+		{
+			name:    "eager unknown default_pool",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"tier_hysteresis": 0.1,`, `"default_pool": "nowhere", "tier_hysteresis": 0.1,`, 1)),
+			at:      importTime,
+			wantIn:  `bootstrap-mapping.json: default_pool: pool "nowhere" is not a source route kind`,
+			wantF:   "default_pool",
+		},
+		{
+			name:    "ephemeral disk overflow",
+			routing: routing,
+			policy:  []byte(strings.Replace(string(policy), `"ephemeral_disk_mib": 20480`, `"ephemeral_disk_mib": 4503599627370496`, 1)),
+			mapping: mapping,
+			at:      importTime,
+			wantIn:  "dynamic-ci-capacity-policy.json: profiles.rust-heavy.ephemeral_disk_mib: value 4503599627370496 overflows the byte domain",
+			wantF:   "ephemeral_disk_mib",
+		},
 	}
 
 	for _, tt := range tests {
@@ -469,5 +545,102 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 				t.Errorf("error field = %q, want %q", importErr.Field, tt.wantF)
 			}
 		})
+	}
+}
+
+func TestImportErrorFormatting(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *bootstrap.ImportError
+		want string
+	}{
+		{
+			name: "path and field joined with dot",
+			err:  &bootstrap.ImportError{File: "workflow-routing.json", Path: "routes[3]", Field: "id", Issue: "must not be empty"},
+			want: "bootstrap import: workflow-routing.json: routes[3].id: must not be empty",
+		},
+		{
+			name: "dotted profile path and field",
+			err:  &bootstrap.ImportError{File: "dynamic-ci-capacity-policy.json", Path: "profiles.x", Field: "memory_mib", Issue: "must be >= 1"},
+			want: "bootstrap import: dynamic-ci-capacity-policy.json: profiles.x.memory_mib: must be >= 1",
+		},
+		{
+			name: "trailing dot on path is normalized",
+			err:  &bootstrap.ImportError{File: "workflow-routing.json", Path: "routes[3].", Field: "id", Issue: "must not be empty"},
+			want: "bootstrap import: workflow-routing.json: routes[3].id: must not be empty",
+		},
+		{
+			name: "bracket field has no extra dot",
+			err:  &bootstrap.ImportError{File: "workflow-routing.json", Path: "routes", Field: "[3]", Issue: "invalid route"},
+			want: "bootstrap import: workflow-routing.json: routes[3]: invalid route",
+		},
+		{
+			name: "empty path with field",
+			err:  &bootstrap.ImportError{File: "bootstrap-mapping.json", Path: "", Field: "default_pool", Issue: `pool "nowhere" is not a source route kind`},
+			want: `bootstrap import: bootstrap-mapping.json: default_pool: pool "nowhere" is not a source route kind`,
+		},
+		{
+			name: "empty path and empty field with file",
+			err:  &bootstrap.ImportError{File: "timestamp", Path: "", Field: "", Issue: "import timestamp must not be zero"},
+			want: "bootstrap import: timestamp: import timestamp must not be zero",
+		},
+		{
+			name: "all location fields empty",
+			err:  &bootstrap.ImportError{Issue: "something failed"},
+			want: "bootstrap import: something failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.err.Error(); got != tt.want {
+				t.Errorf("Error() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDefaultPoolFallbackAndPoolMetadataSource(t *testing.T) {
+	routing := readFixture(t, "workflow-routing.json")
+	policy := readFixture(t, "dynamic-ci-capacity-policy.json")
+	mapping := string(readFixture(t, "bootstrap-mapping.json"))
+
+	// Drop route-publish-pending override and fall back via valid default_pool.
+	withoutOverride := strings.Replace(mapping, `"route-publish-pending": "external",`, "", 1)
+	if withoutOverride == mapping {
+		t.Fatal("route-publish-pending anchor not found")
+	}
+	withDefault := strings.Replace(withoutOverride, `"tier_hysteresis": 0.1,`, `"default_pool": "external", "tier_hysteresis": 0.1,`, 1)
+	if withDefault == withoutOverride {
+		t.Fatal("tier_hysteresis anchor not found")
+	}
+	res, err := bootstrap.Import(routing, policy, []byte(withDefault), importTime)
+	if err != nil {
+		t.Fatalf("valid default_pool fallback failed: %v", err)
+	}
+	rule := findRule(t, res, "route-publish-pending")
+	if rule.PoolID == "" {
+		t.Fatal("fallback rule has empty PoolID")
+	}
+	if rule.Then["pool"] != "external" {
+		t.Errorf("fallback rule pool = %v, want external", rule.Then["pool"])
+	}
+	if err := rule.Validate(); err != nil {
+		t.Fatalf("fallback rule invalid: %v", err)
+	}
+
+	// Route mapped to oci_arc_native preserves RouteDefinition.Extra["source"] in pool_metadata.
+	withNative := strings.Replace(mapping, `"route-publish-pending": "external",`, `"route-publish-pending": "oci_arc_native",`, 1)
+	resNative, err := bootstrap.Import(routing, policy, []byte(withNative), importTime)
+	if err != nil {
+		t.Fatalf("oci_arc_native override failed: %v", err)
+	}
+	nativeRule := findRule(t, resNative, "route-publish-pending")
+	meta, ok := nativeRule.When["pool_metadata"].(map[string]any)
+	if !ok {
+		t.Fatalf("pool_metadata is %T, want map[string]any", nativeRule.When["pool_metadata"])
+	}
+	if meta["source"] != "scripts/render_example_scaleset.py" {
+		t.Errorf("pool_metadata[source] = %v, want scripts/render_example_scaleset.py", meta["source"])
 	}
 }

@@ -17,16 +17,19 @@ func TestSourceValidationBranches(t *testing.T) {
 	policy := string(readFixture(t, "dynamic-ci-capacity-policy.json"))
 	mapping := readFixture(t, "bootstrap-mapping.json")
 
-	routingCases := []struct{ name, old, new string }{
-		{"empty route id", `"id": "route-deploy-reserved"`, `"id": ""`},
-		{"empty route status", `"status": "admitted_unproven"`, `"status": ""`},
-		{"empty trust class", `"trust_class": "untrusted_ephemeral_ci"`, `"trust_class": ""`},
-		{"empty runner group", `"runner_group": "example-release-publisher"`, `"runner_group": ""`},
-		{"empty repository", `"example-org/example-app"`, `""`},
-		{"empty label", `"example-oci-a"`, `""`},
-		{"empty observed at", `"observed_at": "2026-01-01"`, `"observed_at": ""`},
-		{"empty refresh timestamp", `"latest_partial_refresh_at": "2026-01-05T00:00:00.000000+00:00"`, `"latest_partial_refresh_at": ""`},
-		{"duplicate route id", `"id": "route-deploy-reserved"`, `"id": "route-live-shared"`},
+	routingCases := []struct{ name, old, new, wantPath string }{
+		{"empty route id", `"id": "route-deploy-reserved"`, `"id": ""`, "routes[5]"},
+		{"empty route status", `"status": "admitted_unproven"`, `"status": ""`, "routes[3]"},
+		{"empty trust class", `"trust_class": "untrusted_ephemeral_ci"`, `"trust_class": ""`, "routes[0]"},
+		{"empty runner group", `"runner_group": "example-release-publisher"`, `"runner_group": ""`, "routes[3]"},
+		{"empty repository", `"example-org/example-app"`, `""`, "routes[0].repositories[0]"},
+		{"empty label", `"example-oci-a"`, `""`, "routes[0].labels[0]"},
+		{"empty observed at", `"observed_at": "2026-01-01"`, `"observed_at": ""`, "observed_at"},
+		{"empty refresh timestamp", `"latest_partial_refresh_at": "2026-01-05T00:00:00.000000+00:00"`, `"latest_partial_refresh_at": ""`, "latest_partial_refresh_at"},
+		{"duplicate route id", `"id": "route-deploy-reserved"`, `"id": "route-live-shared"`, "routes[5]"},
+		{"trailing garbage", `"latest_partial_refresh_at": "2026-01-05T00:00:00.000000+00:00"
+}`, `"latest_partial_refresh_at": "2026-01-05T00:00:00.000000+00:00"
+} trailing`, "$"},
 	}
 	for _, tc := range routingCases {
 		t.Run("routing/"+tc.name, func(t *testing.T) {
@@ -42,6 +45,9 @@ func TestSourceValidationBranches(t *testing.T) {
 			if !asImportError(err, &importErr) || importErr.File != "workflow-routing.json" {
 				t.Fatalf("error %v does not name workflow-routing.json", err)
 			}
+			if tc.wantPath != "" && importErr.Path != tc.wantPath {
+				t.Errorf("error path = %q, want %q", importErr.Path, tc.wantPath)
+			}
 		})
 	}
 
@@ -55,6 +61,7 @@ func TestSourceValidationBranches(t *testing.T) {
 		{"empty kind", `"kind": "external"`, `"kind": ""`},
 		{"duplicate kind", `"kind": "external"`, `"kind": "github_hosted"`},
 		{"empty group", `"group": "none"`, `"group": ""`},
+		{"unsupported schema version", `"schema_version": 1`, `"schema_version": 2`},
 		{"trailing garbage", `"suspended_route_kinds": [
     "gcp_repo_x64"
   ]
@@ -110,6 +117,8 @@ func TestMappingValidationBranches(t *testing.T) {
 		{"negative weight", `{"weights":{"w":-1}}`, "weights"},
 		{"negative psi", `{"weights":{"w":1},"psi_thresholds":{"p":-1}}`, "psi_thresholds"},
 		{"negative hysteresis", `{"weights":{"w":1},"tier_hysteresis":-0.1}`, "tier_hysteresis"},
+		{"invalid burst_budget_ref", `{"weights":{"w":1},"burst_budget_ref":"not-a-budget-id"}`, "burst_budget_ref"},
+		{"empty burst_budget_ref", `{"weights":{"w":1},"burst_budget_ref":""}`, "burst_budget_ref"},
 		{"blank isolation vocabulary", `{"weights":{"w":1},"allowed_isolation":[""]}`, "allowed_isolation"},
 		{"malformed", `{`, "invalid JSON"},
 		{"trailing garbage", `{} trailing`, "trailing data"},
@@ -132,6 +141,15 @@ func TestMappingValidationBranches(t *testing.T) {
 	t.Run("minimal config accepted", func(t *testing.T) {
 		if _, err := bootstrap.LoadMappingConfig([]byte(`{"weights":{"w":1}}`)); err != nil {
 			t.Fatalf("minimal mapping rejected: %v", err)
+		}
+	})
+	t.Run("valid burst_budget_ref accepted", func(t *testing.T) {
+		cfg, err := bootstrap.LoadMappingConfig([]byte(`{"weights":{"w":1},"burst_budget_ref":"bud_01KE5Q86002G7PT7N53C4F5A0S"}`))
+		if err != nil {
+			t.Fatalf("valid burst_budget_ref rejected: %v", err)
+		}
+		if cfg.BurstBudgetRef == nil || *cfg.BurstBudgetRef != "bud_01KE5Q86002G7PT7N53C4F5A0S" {
+			t.Fatalf("burst_budget_ref = %v, want bud_01KE5Q86002G7PT7N53C4F5A0S", cfg.BurstBudgetRef)
 		}
 	})
 }
