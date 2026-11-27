@@ -41,10 +41,11 @@ jobs:
 
   native-arm64:
     name: verify (arm64)
-    # No ARM64 self-hosted CI lane exists: group 25 is x86_64-only and the only
-    # ARM64 runner is the trusted commander publisher. Hosted ARM64 is the
-    # dated exception in ci-runners/inventory/hosted-exceptions.json.
-    runs-on: ubuntu-24.04-arm
+    # Group 25 is x86_64-only and hosted ubuntu-24.04-arm is billing-blocked
+    # (Linear 1GR-136). Route to the repo-scoped persistent ARM64 listener
+    # bcarm-slo-arm64 on bc-scan-arm (aarch64 + Docker; private repo,
+    # secretless job, no fork PRs).
+    runs-on: [self-hosted, Linux, ARM64, slo-arm64]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
