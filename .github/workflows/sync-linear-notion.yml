@@ -10,9 +10,29 @@ permissions:
   contents: read
   pull-requests: read
 
+# Time-outbudget (Klasse C-stijl, lokaal voor deze workflow):
+# job 8 min = 2 min job-overhead-reserve + meta 1 + linear 2 + notion 2
+# + report 1 (6 min aan stapbudgets). De overhead-reserve dekt runner-bootstrap,
+# container/setup en stap-overhead die buiten de stap-budgets vallen; zonder
+# die reserve kon de job-timeout de report-stap doden zodra linear en
+# notion samen hun volledige budget hadden opgebruikt, ondanks `if: always()`
+# op de report-stap (een job-timeout wacht niet op always-steps).
+# Elke netwerkstap krijgt een eigen budget zodat één hangende call niet het
+# hele jobbudget opgebruikt; de report-stap draait altijd (`if: always()`),
+# ook na een time-out van een eerdere stap, zodat deeltjesresultaat zichtbaar is.
+#
+# Reruns (run_attempt > 1, bijv. "Re-run failed jobs"): de mutatiestappen
+# (Linear commentCreate, Notion changelog-append) zijn niet idempotent en
+# worden daarom bewust overgeslagen; de report-stap faalt vervolgens expliciet
+# met een reconciliatie-melding. Een rerun herhaalt het event maar herstelt
+# géén ontbrekende of gedeeltelijk geplaatste writes uit de oorspronkelijke
+# run — reconciliatie is handmatig werk, geen replay.
 jobs:
   sync:
-    runs-on: ubuntu-latest
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 8
     env:
       # NOTION_TOKEN moet van een Notion-integratie zijn die met de spec-pagina gedeeld is;
       # een niet-gedeelde pagina geeft 404, een ongeldig token 401 (zie de preflight-stap).
@@ -22,6 +42,10 @@ jobs:
     steps:
       - name: Extract event metadata & Linear issue IDs
         id: meta
+        # Expliciet stapbudget: een lokale stap hoort binnen enkele seconden
+        # klaar te zijn; zonder eigen timeout zou een hangende meta-stap het
+        # volledige jobbudget opvreten en de report-stap onmogelijk maken.
+        timeout-minutes: 1
         shell: python3 {0}
         run: |
           import json, os, re
@@ -50,26 +74,67 @@ jobs:
           ids = sorted(set(re.findall(r"\b1GR-\d+\b", haystack, flags=re.IGNORECASE)))
           ids = [i.upper() for i in ids]
 
+          def sanitize_output(value):
+              # GITHUB_OUTPUT is een bestandsformaat (key=value per regel):
+              # percent-encoding (%0A/%0D/%25) wordt NIET gedecodeerd, dus het
+              # enige injectievector is regeleinde-injectie — plus rommelige
+              # control chars in downstream env-vars en API-payloads. Strip
+              # alle C0- en C1-controles + DEL; gewone unicode blijft intact.
+              return "".join(
+                  ch
+                  for ch in str(value)
+                  if ch >= " " and ch != "\x7f" and not "\u0080" <= ch <= "\u009f"
+              )
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"summary={summary}\n")
-              out.write(f"url={url}\n")
-              out.write(f"issue_ids={','.join(ids)}\n")
+              out.write(f"summary={sanitize_output(summary)}\n")
+              out.write(f"url={sanitize_output(url)}\n")
+              out.write(f"issue_ids={sanitize_output(','.join(ids))}\n")
 
       - name: Sync status comment to Linear (1GR-xxxx)
-        if: steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
+        id: linear
+        # continue-on-error: de Notion-stap moet nog steeds proberen, ook als
+        # Linear (deeltjes) faalt; het report-stap faalt het job alsnog.
+        # run_attempt == 1: de mutatie draait alleen op de eerste poging;
+        # commentCreate is niet idempotent, dus een rerun mag hem niet
+        # herhalen (de report-stap rapporteert dan reconciliatie).
+        continue-on-error: true
+        timeout-minutes: 2
+        if: github.run_attempt == 1 && steps.meta.outputs.issue_ids != '' && env.LINEAR_API_KEY != ''
         shell: python3 {0}
         env:
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
         run: |
-          import json, os, urllib.request
+          import json, os, time, urllib.request
 
           headers = {
               "Authorization": os.environ["LINEAR_API_KEY"],
               "Content-Type": "application/json",
-              "User-Agent": "chefgroep-exec-sync/1.0",
+              "User-Agent": "chefgroep-exec-sync-linear/1.0",
           }
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+
+          def esc_cmd(value):
+              # `::`-workflowcommands decoderen percent-escapes wél: escape
+              # externe tekst (API-foutmeldingen) zodat %, CR en LF geen
+              # nieuwe commando's of afgekapte annotaties kunnen forceren.
+              return (
+                  str(value)
+                  .replace("%", "%25")
+                  .replace("\r", "%0D")
+                  .replace("\n", "%0A")
+              )
+
+          def note(line):
+              # Incrementeel wegschrijven: regels die vóór een job-timeout
+              # of stap-timeout (2 min) zijn geschreven, blijven
+              # zichtbaar in de job-summary — deeltjesresultaat blijft zichtbaar.
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as f:
+                      f.write(line + "\n")
 
           def gql(query, variables):
               req = urllib.request.Request(
@@ -80,34 +145,74 @@ jobs:
               with urllib.request.urlopen(req, timeout=15) as resp:
                   res = json.loads(resp.read().decode())
               if res.get("errors"):
-                  print(f"::warning title=Linear sync::{' '.join(e.get('message', '') for e in res['errors'])[:300]}")
+                  raise RuntimeError(" ".join(e.get("message", "") for e in res["errors"])[:300])
               return res
 
-          for ident in os.environ["ISSUE_IDS"].split(","):
-              if not ident:
-                  continue
-              res = gql(
-                  "query($id: String!) { issue(id: $id) { id identifier } }",
-                  {"id": ident},
-              )
-              issue = (res.get("data") or {}).get("issue")
-              if not issue:
-                  continue
-              body = f"**GitHub Auto-Sync (`Smart-load-orchestra`):** [{os.environ['SUMMARY']}]({os.environ['EVENT_URL']})"
-              gql(
-                  "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
-                  {"issueId": issue["id"], "body": body},
-              )
+          def gql_query(query, variables):
+              # Bounded retry (2 pogingen) ALLEEN voor read-only queries.
+              # Mutaties (commentCreate) worden nooit herhaald: commentCreate is
+              # niet idempotent en een dubbele poging kan dubbele comments geven.
+              last = None
+              for attempt in (1, 2):
+                  try:
+                      return gql(query, variables)
+                  except Exception as err:  # noqa: BLE001 - bewust breed, bounded
+                      last = err
+                      if attempt == 1:
+                          time.sleep(3)
+              raise last
+
+          note("### Linear sync")
+          posted, failed, missing = [], [], []
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              for ident in os.environ["ISSUE_IDS"].split(","):
+                  if not ident:
+                      continue
+                  try:
+                      res = gql_query(
+                          "query($id: String!) { issue(id: $id) { id identifier } }",
+                          {"id": ident},
+                      )
+                      issue = (res.get("data") or {}).get("issue")
+                      if not issue:
+                          missing.append(ident)
+                          note(f"- `{ident}`: niet gevonden in Linear (overgeslagen)")
+                          continue
+                      body = f"**GitHub Auto-Sync (`Smart-load-orchestra`):** [{os.environ['SUMMARY']}]({os.environ['EVENT_URL']})"
+                      gql(
+                          "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
+                          {"issueId": issue["id"], "body": body},
+                      )
+                      posted.append(ident)
+                      note(f"- `{ident}`: comment geplaatst")
+                  except Exception as err:  # noqa: BLE001 - één issue mag de rest niet blokkeren
+                      failed.append(ident)
+                      note(f"- `{ident}`: GEFAALD — `{str(err)[:200]}`")
+                      print(f"::warning title=Linear sync::{esc_cmd(f'{ident} gefaald: {str(err)[:300]}')}")
+              out.write(f"linear_posted={','.join(posted)}\n")
+              out.write(f"linear_failed={','.join(failed)}\n")
+
+          # Faal zichtbaar wanneer iets niet is gelukt; geplaatste ids blijven
+          # in de outputs en summary staan (deeltjesresultaat).
+          if failed:
+              raise SystemExit(1)
 
       - name: Append compact changelog entry to Notion SPEC-BUILD-EXEC-01 (on merge / push to main)
-        if: (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
+        id: notion
+        # continue-on-error: het report-stap draait altijd en faalt het job
+        # alsnog wanneer Notion faalde; Linear-resultaat blijft zichtbaar.
+        # run_attempt == 1: de append draait alleen op de eerste poging;
+        # de append is niet idempotent (dubbele changelog-regels bij rerun).
+        continue-on-error: true
+        timeout-minutes: 2
+        if: github.run_attempt == 1 && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)) && env.NOTION_TOKEN != ''
         shell: python3 {0}
         env:
           SUMMARY: ${{ steps.meta.outputs.summary }}
           EVENT_URL: ${{ steps.meta.outputs.url }}
           ISSUE_IDS: ${{ steps.meta.outputs.issue_ids }}
         run: |
-          import datetime, json, os, urllib.error, urllib.request
+          import datetime, json, os, time, urllib.error, urllib.request
 
           HINTS = {
               401: "NOTION_TOKEN is ongeldig of ingetrokken",
@@ -116,17 +221,31 @@ jobs:
               429: "rate limit",
           }
 
+          def headers():
+              return {
+                  "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
+                  "Notion-Version": "2022-06-28",
+                  "Content-Type": "application/json",
+                  "User-Agent": "chefgroep-exec-sync-notion/1.0",
+              }
+
+          def esc_cmd(value):
+              # `::`-workflowcommands decoderen percent-escapes wél: escape
+              # externe tekst (API-responsbodies) zodat %, CR en LF geen
+              # nieuwe commando's of afgekapte annotaties kunnen forceren.
+              return (
+                  str(value)
+                  .replace("%", "%25")
+                  .replace("\r", "%0D")
+                  .replace("\n", "%0A")
+              )
+
           def call(url, method="GET", payload=None):
               req = urllib.request.Request(
                   url,
                   data=json.dumps(payload).encode() if payload is not None else None,
                   method=method,
-                  headers={
-                      "Authorization": f"Bearer {os.environ['NOTION_TOKEN']}",
-                      "Notion-Version": "2022-06-28",
-                      "Content-Type": "application/json",
-                      "User-Agent": "chefgroep-exec-sync/1.1",
-                  },
+                  headers=headers(),
               )
               try:
                   with urllib.request.urlopen(req, timeout=20) as resp:
@@ -134,11 +253,28 @@ jobs:
               except urllib.error.HTTPError as err:
                   detail = err.read().decode(errors="replace")[:500]
                   hint = HINTS.get(err.code, "onverwachte Notion-respons")
-                  print(f"::error title=Notion sync failed::{err.code} {hint} | page={os.environ['NOTION_SPEC_PAGE_ID']} | {detail}")
+                  msg = f"{err.code} {hint} | page={os.environ['NOTION_SPEC_PAGE_ID']} | {detail}"
+                  print(f"::error title=Notion sync failed::{esc_cmd(msg)}")
                   raise SystemExit(1)
 
+          def call_get_retryable(url):
+              # Bounded retry (2 pogingen) ALLEEN voor de read-only preflight-GET.
+              # De append-PATCH wordt nooit herhaald: append is niet idempotent
+              # en een dubbele poging kan dubbele changelog-regels geven.
+              last = None
+              for attempt in (1, 2):
+                  try:
+                      return call(url)
+                  except SystemExit:
+                      raise
+                  except Exception as err:  # noqa: BLE001 - netwerkfouten, bounded
+                      last = err
+                      if attempt == 1:
+                          time.sleep(3)
+              raise last
+
           # Preflight: faal meteen met een bruikbare melding i.p.v. een halve append.
-          call(f"https://api.notion.com/v1/pages/{os.environ['NOTION_SPEC_PAGE_ID']}")
+          call_get_retryable(f"https://api.notion.com/v1/pages/{os.environ['NOTION_SPEC_PAGE_ID']}")
 
           ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
           issues = f" [{os.environ['ISSUE_IDS']}]" if os.environ["ISSUE_IDS"] else ""
@@ -167,4 +303,111 @@ jobs:
               "PATCH",
               payload,
           )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("notion_appended=1\n")
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("### Notion sync\n")
+                  f.write(f"- Changelog-regel geplaatst op SPEC-BUILD-EXEC-01 ({ts})\n")
           print(f"appended changelog entry for {os.environ['EVENT_URL']}")
+
+      - name: Report sync outcome (partial completion visible)
+        id: report
+        # Draait altijd — ook na time-out/falen van eerdere stappen — zodat
+        # deeltjesresultaat expliciet in de job-summary staat en het job
+        # alsnog faalt wanneer een actieve target faalde. De job-overhead-
+        # reserve (8 min job tegenover 6 min aan stapbudgets) waarborgt dat
+        # deze stap binnen het jobbudget blijft. Op reruns (run_attempt > 1)
+        # slaan de mutatiestappen bewust over en faalt deze stap expliciet:
+        # een rerun herstelt geen ontbrekende writes, dus een "groene" rerun
+        # zou een vals signaal geven.
+        if: always()
+        timeout-minutes: 1
+        shell: python3 {0}
+        env:
+          META_OUTCOME: ${{ steps.meta.outcome }}
+          META_CONCLUSION: ${{ steps.meta.conclusion }}
+          LINEAR_OUTCOME: ${{ steps.linear.outcome }}
+          LINEAR_CONCLUSION: ${{ steps.linear.conclusion }}
+          LINEAR_POSTED: ${{ steps.linear.outputs.linear_posted }}
+          LINEAR_FAILED: ${{ steps.linear.outputs.linear_failed }}
+          NOTION_OUTCOME: ${{ steps.notion.outcome }}
+          NOTION_CONCLUSION: ${{ steps.notion.conclusion }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          import os
+
+          def status(outcome, conclusion):
+              if conclusion == "skipped" or not conclusion:
+                  return "overgeslagen"
+              if outcome == "cancelled":
+                  return "geannuleerd"
+              return {"success": "gelukt", "failure": "gefaald"}.get(outcome or "success", outcome or "onbekend")
+
+          run_attempt = int(os.environ.get("RUN_ATTEMPT") or "1")
+          rerun = run_attempt > 1
+
+          lines = ["### Sync-resultaat", ""]
+
+          meta_status = status(os.environ["META_OUTCOME"], os.environ["META_CONCLUSION"])
+          lines.append(f"- Meta: {meta_status}")
+
+          if rerun:
+              lines.append(
+                  f"- Modus: handmatige rerun (run_attempt={run_attempt}); "
+                  "mutatiestappen bewust overgeslagen"
+              )
+
+          if os.environ["LINEAR_CONCLUSION"] == "skipped" or not os.environ["LINEAR_CONCLUSION"]:
+              reden = "rerun: mutatie niet herhaald" if rerun else "geen 1GR-ids of geen LINEAR_API_KEY"
+              lines.append(f"- Linear: overgeslagen ({reden})")
+          else:
+              posted = [i for i in os.environ["LINEAR_POSTED"].split(",") if i]
+              failed = [i for i in os.environ["LINEAR_FAILED"].split(",") if i]
+              if posted and failed and os.environ["LINEAR_OUTCOME"] != "cancelled":
+                  linear_status = "gedeeltelijk gelukt"
+              else:
+                  linear_status = status(os.environ["LINEAR_OUTCOME"], os.environ["LINEAR_CONCLUSION"])
+              lines.append(
+                  f"- Linear: {linear_status}; geplaatst: {', '.join(posted) or '—'}"
+                  f"; gefaald: {', '.join(failed) or '—'}"
+              )
+
+          if os.environ["NOTION_CONCLUSION"] == "skipped" or not os.environ["NOTION_CONCLUSION"]:
+              reden = "rerun: mutatie niet herhaald" if rerun else "geen merge/push of geen NOTION_TOKEN"
+              lines.append(f"- Notion: overgeslagen ({reden})")
+          else:
+              lines.append(f"- Notion: {status(os.environ['NOTION_OUTCOME'], os.environ['NOTION_CONCLUSION'])}")
+
+          lines.append("")
+          lines.append("Bij een time-out of fout is dit overzicht gedeeltelijk;")
+          lines.append("per-issue Linear-resultaten bovenin zijn dan leidend.")
+
+          if rerun:
+              lines.append("")
+              lines.append(
+                  "**Reconciliatie handmatig nodig:** dit is een rerun "
+                  f"(run_attempt={run_attempt}); de niet-idempotente mutaties "
+                  "(Linear commentCreate, Notion changelog-append) zijn bewust "
+                  "overgeslagen. Een rerun herhaalt het event maar herstelt "
+                  "géén ontbrekende of gedeeltelijk geplaatste writes uit de "
+                  "oorspronkelijke run; controleer handmatig of de "
+                  "Linear-comments en de Notion-changelog consistent zijn."
+              )
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
+
+          # Behoud het faalsignaal: het job faalt wanneer een actieve target
+          # (meta/linear/notion) faalde of geannuleerd werd.
+          # Fail closed voor reruns: mutaties zijn overgeslagen en
+          # reconciliatie is handmatig werk — een geslaagde rerun zou anders
+          # een vals "groen" geven alsof alles (her)synct.
+          if rerun or any(
+              os.environ[key] in ("failure", "cancelled")
+              for key in ("META_OUTCOME", "LINEAR_OUTCOME", "NOTION_OUTCOME")
+          ):
+              raise SystemExit(1)
