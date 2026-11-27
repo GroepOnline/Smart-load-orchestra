@@ -2,7 +2,9 @@
   "name": "smart-load-orchestra",
   "image": "mcr.microsoft.com/devcontainers/go:1.27-trixie",
   "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false
+    },
     "ghcr.io/devcontainers-extra/features/gh-release:1": {
       "repo": "gitleaks/gitleaks",
       "binaryNames": "gitleaks",
