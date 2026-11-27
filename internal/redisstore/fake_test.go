@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -324,6 +325,8 @@ func (f *fakeServer) exec(args []string) any {
 		return nil
 	case "ZRANGEBYSCORE":
 		return f.zrange(args)
+	case "ZRANGE":
+		return f.zrangeByScore(args)
 	case "SCRIPT":
 		return f.script(args[1:])
 	case "EVALSHA", "EVAL":
@@ -372,6 +375,20 @@ func (f *fakeServer) zrange(args []string) any {
 	out := make([]any, 0, len(pairs))
 	for _, p := range pairs {
 		out = append(out, p.m)
+	}
+	return out
+}
+
+// zrangeByScore serves ZRANGE key min max BYSCORE [LIMIT offset count].
+func (f *fakeServer) zrangeByScore(args []string) any {
+	if len(args) < 5 || !strings.EqualFold(args[4], "BYSCORE") {
+		return errReply("ERR fake: only ZRANGE ... BYSCORE is supported")
+	}
+	out := f.zrange(args[:4]).([]any)
+	if len(args) == 8 && strings.EqualFold(args[5], "LIMIT") {
+		off, count := int(atoi(args[6])), int(atoi(args[7]))
+		out = out[min(off, len(out)):]
+		out = out[:min(count, len(out))]
 	}
 	return out
 }
@@ -457,9 +474,25 @@ func fakeOnline(f *fakeServer, sysKey string) bool {
 	return v == "online"
 }
 
+var poolBasePattern = regexp.MustCompile(`^\{[^{}]+\}$`)
+
+// poolShapeBase mirrors the scripts' strip_suffix + base pattern check.
+func poolShapeBase(key, suffix string) (string, bool) {
+	base, ok := strings.CutSuffix(key, suffix)
+	if !ok || base == "" || !poolBasePattern.MatchString(base) {
+		return "", false
+	}
+	return base, true
+}
+
 func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, ttl := atoi(args[0]), atoi(args[1])
 	sysID, aid := args[2], args[3]
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || sysID == "" || aid == "" || keys[1] != base+":sys:"+sysID ||
+		keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	if !fakeOnline(f, keys[1]) {
 		return nil, errReply("ERR_SYSTEM_NOT_ONLINE")
 	}
@@ -488,6 +521,10 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, ttl := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
+	base, ok := poolShapeBase(keys[2], ":leases")
+	if !ok || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	if !fakeOnline(f, keys[0]) {
 		return nil, errReply("ERR_SYSTEM_NOT_ONLINE")
 	}
@@ -519,6 +556,11 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
+		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	att := f.db[keys[1]]
 	state, ok := att["state"]
 	if !ok {
@@ -560,30 +602,33 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 }
 
 func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
-	now, base := atoi(args[0]), args[1]
-	expired := []string{}
-	for m, s := range f.zsets[keys[1]] {
-		if s <= now {
-			expired = append(expired, m)
+	n := len(keys) - 2
+	base, ok := poolShapeBase(keys[1], ":leases")
+	if !ok || n < 0 || len(args) < n+1 || keys[0] != base+":ctr" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now, aids, unaddressable := atoi(args[0]), args[1:n+1], args[n+1:]
+	for i, aid := range aids {
+		if checkID("attempt", aid) != nil || keys[i+2] != base+":att:"+aid {
+			return nil, errReply("ERR_BAD_INPUT")
 		}
 	}
-	sort.Slice(expired, func(i, j int) bool {
-		a, b := expired[i], expired[j]
-		if f.zsets[keys[1]][a] == f.zsets[keys[1]][b] {
-			return a < b
+	for _, member := range unaddressable {
+		if checkID("attempt", member) == nil {
+			return nil, errReply("ERR_BAD_INPUT")
 		}
-		return f.zsets[keys[1]][a] < f.zsets[keys[1]][b]
-	})
-	expired = expired[:min(len(expired), int(atoi(args[2])))]
+	}
 	reaped := []any{}
-	for _, aid := range expired {
-		attKey := base + ":att:" + aid
-		state := f.db[attKey]["state"]
-		if state == "claimed" || state == "running" {
+	for i, aid := range aids {
+		exp, ok := f.zsets[keys[1]][aid]
+		if !ok || exp > now {
+			continue
+		}
+		att := f.hash(keys[i+2])
+		if state := att["state"]; state == "claimed" || state == "running" {
 			ctr := f.hash(keys[0])
 			fence := atoi(ctr["seq"]) + 1
 			ctr["seq"] = strconv.FormatInt(fence, 10)
-			att := f.hash(attKey)
 			att["state"] = "reconciling"
 			att["fence"] = strconv.FormatInt(fence, 10)
 			att["reconciled_ms"] = strconv.FormatInt(now, 10)
@@ -594,6 +639,11 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 			reaped = append(reaped, aid)
 		}
 		delete(f.zset(keys[1]), aid)
+	}
+	for _, member := range unaddressable {
+		if exp, ok := f.zsets[keys[1]][member]; ok && exp <= now {
+			delete(f.zset(keys[1]), member)
+		}
 	}
 	return reaped, nil
 }

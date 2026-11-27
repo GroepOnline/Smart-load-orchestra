@@ -2,7 +2,7 @@
 # verify-smoke.sh — end-to-end smoke proof for verify-chef-orchestrator (M0).
 #
 # Builds the four cmd/ binaries into an isolated dir, runs doctor probes,
-# drives the chef-server --planes / stub-binary contract matrix, lints the
+# drives the chef-server --planes / bare-binary contract matrix, lints the
 # three OpenAPI specs with vacuum, and optionally runs the race unit slice.
 # Also runs the three local structural hygiene scripts by default.
 # Every command's stdout/stderr/exit code is appended to smoke-proof.log.
@@ -17,6 +17,11 @@
 #
 # Exit code: 0 = every assertion passed, 1 = at least one failed.
 set -euo pipefail
+
+# chef-server only validates --planes and exits when no listen address is set;
+# an inherited CHEF_LISTEN_ADDR would start the /healthz listener instead and
+# hang every "exit 0" probe below.
+unset CHEF_LISTEN_ADDR
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
@@ -161,8 +166,8 @@ drive "planes: --help exits 1" 1 'flag: help requested' "$BIN_DIR/chef-server" -
 
 # --- Drive: stub binaries ---------------------------------------------------
 drive "stub: chef-runner silent exit 0" 0 EMPTY "$BIN_DIR/chef-runner"
-drive "stub: chef-bridge silent exit 0" 0 EMPTY "$BIN_DIR/chef-bridge"
-drive "stub: chef-cli silent exit 0" 0 EMPTY "$BIN_DIR/chef-cli"
+drive "stub: chef-bridge no-arg usage" 1 'Usage:' "$BIN_DIR/chef-bridge"
+drive "stub: chef-cli no-arg usage" 1 'Usage:' "$BIN_DIR/chef-cli"
 
 # --- Drive: openapi-contract slice ------------------------------------------
 if [ "$VACUUM" = 1 ]; then

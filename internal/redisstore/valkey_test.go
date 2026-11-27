@@ -144,6 +144,55 @@ func TestRealValkey(t *testing.T) {
 	if err != nil || len(reaped) != 1 || reaped[0] != "a2" {
 		t.Fatalf("reap %v: %v", reaped, err)
 	}
+
+	// Lease re-check and key/ARGV shape checks in the real Lua text.
+	att3, _ := PoolAttemptKey("rv", "a3")
+	if err := client.HSet(ctx, att3, "state", "offered", "kind", "cd").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a3", time.Minute, Pin{}); err != nil {
+		t.Fatalf("claim a3: %v", err)
+	}
+	ctr, sys, _, leases, err := poolKeys("rv", "s1", "a3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := clock.Now().UnixMilli()
+	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3"}, Pin{})
+	if items, ok := live.([]interface{}); err != nil || !ok || len(items) != 0 {
+		t.Fatalf("reap of a live lease=%v err=%v, want none", live, err)
+	}
+	if got := client.HGet(ctx, att3, "state").Val(); got != "claimed" {
+		t.Fatalf("live lease state=%q, want claimed", got)
+	}
+	if err := client.ZAdd(ctx, leases, redis.Z{Score: float64(now - 1), Member: "bad{1}"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if reaped, err := store.ReapExpiredLeases(ctx, "rv", 1, Pin{}); err != nil || len(reaped) != 0 {
+		t.Fatalf("reap of an unaddressable member=%v err=%v, want none", reaped, err)
+	}
+	if err := client.ZScore(ctx, leases, "bad{1}").Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("unaddressable member still leased: %v", err)
+	}
+	if got := client.HGet(ctx, att3, "state").Val(); got != "claimed" {
+		t.Fatalf("a3 state=%q after dropping an unaddressable member, want claimed", got)
+	}
+	for name, call := range map[string]struct {
+		script *Script
+		keys   []string
+		args   []any
+	}{
+		"reap":     {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a9"}},
+		"strays":   {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3", "a9"}},
+		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
+		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys}, []any{now, 1, "s1", "a9", "failed", ""}},
+	} {
+		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)
+		}
+	}
+
 	for _, id := range []string{"r2", "r3"} {
 		if _, _, err := store.BudgetReserve(ctx, "rb", id, 10, time.Second, Pin{}); err != nil {
 			t.Fatal(err)

@@ -3,47 +3,88 @@
 -- Expired 'claimed'/'running' attempts go to 'reconciling' (never blindly back
 -- to 'queued') and get a fresh fence generation so a stale holder renew or
 -- complete fails with ERR_FENCE_MISMATCH.
--- Single slot: attempt keys are derived from the slot base passed in ARGV[2],
--- so they all share the {pool:<pid>} hash tag.
--- KEYS[1] = {pool:<pid>}:ctr     hash: seq, inflight
--- KEYS[2] = {pool:<pid>}:leases  zset: attempt_id -> lease_exp_ms
--- ARGV[1] = now_ms
--- ARGV[2] = slot base '{pool:<pid>}'
--- ARGV[3] = maximum entries to process
+-- The caller reads candidates with ZRANGE KEYS[2] -inf now_ms BYSCORE LIMIT
+-- and declares every attempt key, so per-key ACLs and cluster key declaration
+-- see each key touched here; the script only compares keys, it never builds
+-- one. Each lease is re-checked because a holder may renew or complete
+-- between that read and this script.
+-- A lease member the attempt-id grammar rejects (empty, or containing '{' or
+-- '}') has no attempt key to declare. The caller passes it after the
+-- candidates and the script only drops it from the lease zset once expired, so
+-- it can never wedge the oldest-first candidate read; it is never reconciled.
+-- Single slot: every key shares the {pool:<pid>} hash tag.
+-- KEYS[1]   = {pool:<pid>}:ctr          hash: seq, inflight
+-- KEYS[2]   = {pool:<pid>}:leases       zset: attempt_id -> lease_exp_ms
+-- KEYS[2+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[1+i]
+-- ARGV[1]   = now_ms
+-- ARGV[1+i] = aid_i                     candidate attempt id, i = 1..#KEYS-2
+-- ARGV[#KEYS-1+j] = member_j            unaddressable lease member to drop
 -- Returns array of reaped attempt ids.
 
 local now_ms = tonumber(ARGV[1])
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local base = ARGV[2]
-if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' or KEYS[2] ~= base .. ':leases' then
-  return redis.error_reply('ERR_BAD_INPUT')
+
+local function strip_suffix(key, suffix)
+  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
+    return nil
+  end
+  return string.sub(key, 1, #key - #suffix)
 end
 
-local batch = tonumber(ARGV[3])
-if not batch or batch < 1 or batch % 1 ~= 0 or batch > 9007199254740991 then
+-- Mirrors the Go key builders' id check (checkID in keys.go).
+local function bad_id(id)
+  return id == '' or string.find(id, '[{}]') ~= nil
+end
+
+local n = #KEYS - 2
+if n < 0 or #ARGV < n + 1 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local expired = redis.call('ZRANGEBYSCORE', KEYS[2], '-inf', now_ms, 'LIMIT', 0, batch)
-local reaped = {}
-for _, aid in ipairs(expired) do
-  local att_key = base .. ':att:' .. aid
-  local state = redis.call('HGET', att_key, 'state')
-  if state == 'claimed' or state == 'running' then
-    redis.call('HINCRBY', KEYS[1], 'seq', 1)
-    local fence = redis.call('HGET', KEYS[1], 'seq')
-    redis.call('HSET', att_key,
-      'state', 'reconciling',
-      'fence', fence,
-      'reconciled_ms', now_ms)
-    redis.call('HDEL', att_key, 'lease_exp')
-    local inflight = tonumber(redis.call('HGET', KEYS[1], 'inflight')) or 0
-    if inflight > 0 then
-      redis.call('HINCRBY', KEYS[1], 'inflight', -1)
-    end
-    reaped[#reaped + 1] = aid
+local base = strip_suffix(KEYS[2], ':leases')
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+for i = 1, n do
+  local aid = ARGV[i + 1]
+  if bad_id(aid) or KEYS[i + 2] ~= base .. ':att:' .. aid then
+    return redis.error_reply('ERR_BAD_INPUT')
   end
-  redis.call('ZREM', KEYS[2], aid)
+end
+for j = n + 2, #ARGV do
+  if not bad_id(ARGV[j]) then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+end
+
+local reaped = {}
+for i = 1, n do
+  local aid = ARGV[i + 1]
+  local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], aid))
+  if lease_exp and lease_exp <= now_ms then
+    local state = redis.call('HGET', KEYS[i + 2], 'state')
+    if state == 'claimed' or state == 'running' then
+      redis.call('HINCRBY', KEYS[1], 'seq', 1)
+      local fence = redis.call('HGET', KEYS[1], 'seq')
+      redis.call('HSET', KEYS[i + 2],
+        'state', 'reconciling',
+        'fence', fence,
+        'reconciled_ms', now_ms)
+      redis.call('HDEL', KEYS[i + 2], 'lease_exp')
+      local inflight = tonumber(redis.call('HGET', KEYS[1], 'inflight')) or 0
+      if inflight > 0 then
+        redis.call('HINCRBY', KEYS[1], 'inflight', -1)
+      end
+      reaped[#reaped + 1] = aid
+    end
+    redis.call('ZREM', KEYS[2], aid)
+  end
+end
+for j = n + 2, #ARGV do
+  local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], ARGV[j]))
+  if lease_exp and lease_exp <= now_ms then
+    redis.call('ZREM', KEYS[2], ARGV[j])
+  end
 end
 return reaped
