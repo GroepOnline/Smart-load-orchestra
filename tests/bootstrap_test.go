@@ -170,6 +170,7 @@ func TestLeaseTimerBoundaries(t *testing.T) {
 }
 
 func TestOpenAPISchemaParity(t *testing.T) {
+	seen := map[string][]string{}
 	for _, name := range []string{"control", "node", "telemetry"} {
 		t.Run(name, func(t *testing.T) {
 			var doc struct {
@@ -192,11 +193,23 @@ func TestOpenAPISchemaParity(t *testing.T) {
 				title, _ := def["title"].(string)
 				embedded, ok := doc.Components.Schemas[title]
 				if !ok {
-					if name == "control" {
-						t.Errorf("missing schema %s in Control", title)
+					switch schema {
+					case "attempt", "registration":
+						if name == "node" {
+							t.Errorf("missing schema %s in Node", title)
+						}
+					case "event":
+						if name == "telemetry" {
+							t.Errorf("missing schema %s in Telemetry", title)
+						}
+					default:
+						if name == "control" {
+							t.Errorf("missing schema %s in Control", title)
+						}
 					}
 					continue
 				}
+				seen[schema] = append(seen[schema], name)
 				delete(def, "title")
 				delete(def, "$schema")
 				delete(def, "$id")
@@ -213,5 +226,10 @@ func TestOpenAPISchemaParity(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, schema := range schemaNames {
+		if len(seen[schema]) == 0 {
+			t.Errorf("schema %s is missing from all OpenAPI specs", schema)
+		}
 	}
 }

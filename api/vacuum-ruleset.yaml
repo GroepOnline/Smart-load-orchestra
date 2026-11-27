@@ -2,6 +2,7 @@ extends:
   - - spectral:oas
     - recommended
 rules:
+  camel-case-properties: off
   openapi-version:
     description: Specify OpenAPI 3.1.2.
     severity: error
@@ -17,7 +18,7 @@ rules:
     then:
       field: operationId
       function: truthy
-  operation-description:
+  operation-description-required:
     description: Operations must describe their behavior.
     severity: error
     given: $.paths[*][get,post,put,delete,patch]

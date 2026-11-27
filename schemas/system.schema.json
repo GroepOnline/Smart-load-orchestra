@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.chefgroep.online/build-exec/v1/system.schema.json",
   "title": "System",
+  "description": "Registered runner system capacity, health status, and placement metadata.",
   "type": "object",
   "properties": {
     "id": {
