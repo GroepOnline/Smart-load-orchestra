@@ -78,6 +78,23 @@ func TestBuildRulesDefensiveUnknownPoolCheck(t *testing.T) {
 	if got := poolDefinitionExtras(policy, "nonexistent"); got != nil {
 		t.Errorf("poolDefinitionExtras(nonexistent) = %v, want nil", got)
 	}
+	if got := cloneExtras(nil); got != nil {
+		t.Errorf("cloneExtras(nil) = %v, want nil", got)
+	}
+	if got := cloneExtras(map[string]any{}); got == nil || len(got) != 0 {
+		t.Errorf("cloneExtras(empty) = %#v, want non-nil empty map", got)
+	}
+	if got := cloneAnySlice(nil); got != nil {
+		t.Errorf("cloneAnySlice(nil) = %v, want nil", got)
+	}
+	origM := map[string]string{"a": "b"}
+	origS := []string{"x", "y"}
+	typed := cloneExtras(map[string]any{"m": origM, "s": origS})
+	typed["m"].(map[string]string)["a"] = "changed"
+	typed["s"].([]string)[0] = "changed"
+	if origM["a"] != "b" || origS[0] != "x" {
+		t.Errorf("typed clone mutated originals: m=%v s=%v", origM, origS)
+	}
 	if _, err := deterministicID(domain.KindRule, "r1", 1); err != nil {
 		t.Fatalf("deterministicID unexpected error: %v", err)
 	}
