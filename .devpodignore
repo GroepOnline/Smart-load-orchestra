@@ -1,0 +1,15 @@
+# Keep remote workspace upload small and secret-free; mirrors .gitignore where possible.
+/runtime/
+/worktrees/
+/.bin/
+/.kater/
+/coverage.out
+*.out
+.DS_Store
+
+# Local environment files are Class B trust roots and must not be uploaded.
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
