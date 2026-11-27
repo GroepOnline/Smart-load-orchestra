@@ -29,8 +29,9 @@ roots in `.env.example` are process-start configuration (Class B).
   into `.bin/`)
 - Docker or Podman with Compose v2 — needed for the local Valkey service and for
   the testcontainers-based `verify-cluster` suite
-- Optional: VS Code / devcontainer flow via `.devcontainer/` (Go toolchain +
-  docker-in-docker + gitleaks)
+- Optional: VS Code / devcontainer or DevPod flow via `.devcontainer/` (Go
+  toolchain + docker-in-docker + gitleaks); `.devpodignore` keeps remote
+  workspace upload small and secret-free
 
 ## Quick start
 

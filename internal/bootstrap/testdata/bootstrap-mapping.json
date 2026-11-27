@@ -1,0 +1,86 @@
+{
+  "pool_tiers": {
+    "external": [{"tier": 1, "placement": "spread"}],
+    "gcp_repo_x64": [{"tier": 1, "placement": "spread"}],
+    "github_hosted": [{"tier": 1, "placement": "spread"}],
+    "oci_arc_app": [{"tier": 1, "placement": "spread"}],
+    "oci_arc_generic": [{"tier": 1, "placement": "spread"}],
+    "oci_arc_native": [{"tier": 1, "placement": "binpack"}],
+    "oci_arm_repo": [{"tier": 1, "placement": "spread"}]
+  },
+  "profile_bindings": {
+    "experiment": {
+      "pool": "oci_arc_generic",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "http-ci-trigger",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": ["jit_ephemeral"],
+      "supported_isolation": ["oci_arc_partial_pod"],
+      "labels": ["example-agent-label"]
+    },
+    "light": {
+      "pool": "github_hosted",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "node-daemon",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": ["jit_ephemeral"],
+      "supported_isolation": ["github_hosted_shared"],
+      "labels": ["ubuntu-24.04", "ubuntu-latest"]
+    },
+    "medium": {
+      "pool": "oci_arc_generic",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "node-daemon",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": ["jit_ephemeral"],
+      "supported_isolation": ["oci_arc_partial_pod"],
+      "labels": ["example-oci-b"]
+    },
+    "rust-heavy": {
+      "pool": "oci_arc_native",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "moby-rootless",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": ["jit_ephemeral"],
+      "supported_isolation": ["oci_arc_partial_pod"],
+      "labels": ["example-native"]
+    }
+  },
+  "route_profiles": {
+    "route-docker-planned": "experiment",
+    "route-deploy-reserved": "light",
+    "route-live-fallback": "medium",
+    "route-live-primary": "medium",
+    "route-live-shared": "medium",
+    "route-publish-pending": "rust-heavy",
+    "route-publish-reserved": "rust-heavy"
+  },
+  "route_pools": {
+    "route-deploy-reserved": "external",
+    "route-docker-planned": "external",
+    "route-publish-pending": "external",
+    "route-publish-reserved": "external"
+  },
+  "status_dispatch": {
+    "active_proven": "live",
+    "admitted_unproven": "canary",
+    "blocked_subscription_warned": "shadow",
+    "configured_unproven": "shadow",
+    "planned_not_live": "shadow"
+  },
+  "weights": {
+    "capacity_fit": 0.4,
+    "freshness": 0.3,
+    "locality": 0.3
+  },
+  "psi_thresholds": {
+    "score_drift": 0.25
+  },
+  "tier_hysteresis": 0.1,
+  "preemption": false,
+  "allowed_isolation": ["oci_arc_partial_pod", "github_hosted_shared"]
+}

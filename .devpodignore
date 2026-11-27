@@ -9,7 +9,5 @@
 
 # Local environment files are Class B trust roots and must not be uploaded.
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example

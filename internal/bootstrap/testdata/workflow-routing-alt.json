@@ -1,0 +1,205 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-01-01",
+  "forbidden_legacy_labels": [
+    "legacy-pr-isolated",
+    "legacy-heavy",
+    "legacy-artifact",
+    "legacy-ephemeral-*"
+  ],
+  "routes": [
+    {
+      "id": "route-live-primary",
+      "status": "active_proven",
+      "plane_id": "example-plane-isolated",
+      "trust_class": "untrusted_ephemeral_ci",
+      "repositories": [
+        "example-org/example-app"
+      ],
+      "runner_group_id": 101,
+      "runner_group": "example-ephemeral-a",
+      "labels": [
+        "example-oci-a"
+      ],
+      "proof_runs": [
+        1001
+      ]
+    },
+    {
+      "id": "route-live-fallback",
+      "status": "active_proven",
+      "plane_id": "example-plane-isolated",
+      "trust_class": "untrusted_ephemeral_ci",
+      "repositories": [
+        "example-org/example-app"
+      ],
+      "runner_group_id": 102,
+      "runner_group": "example-ephemeral-b",
+      "labels": [
+        "example-oci-b"
+      ],
+      "selection": "repository_variable_or_manual_dispatch",
+      "selection_note": "Set vars.EXAMPLE_CI_RUNNER_GROUP=example-ephemeral-b for pull-request and push runs, or dispatch the exact head with a repository script. A manual dispatch check suite may not replace the pull-request check rollup; the variable is the merge-gate path.",
+      "fallback_for": "route-live-primary",
+      "post_snapshot_admissions": [
+        {
+          "repository": "example-org/example-app",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "observed_at": "2026-01-02T16:32:42Z",
+          "runner_name": "example-oci-b-runner-abc12",
+          "job_evidence_url": "https://github.example.invalid/example-org/example-app/actions/runs/2001/job/3001",
+          "conclusion": "success",
+          "proof_scope": "Successful CI quality job executed on the shared example ephemeral group; operator-selected fallback, not an implicit retry."
+        }
+      ],
+      "proof_runs": [
+        2001,
+        2002
+      ]
+    },
+    {
+      "id": "route-live-shared",
+      "status": "active_proven",
+      "plane_id": "example-plane-isolated",
+      "trust_class": "untrusted_ephemeral_ci",
+      "repositories": [
+        "example-org/app-one",
+        "example-org/app-two",
+        "example-org/app-three",
+        "example-org/app-four",
+        "example-org/app-five",
+        "example-org/app-six",
+        "example-org/app-seven",
+        "example-org/app-eight",
+        "example-org/app-nine",
+        "example-org/app-ten"
+      ],
+      "runner_group_id": 102,
+      "runner_group": "example-ephemeral-b",
+      "labels": [
+        "example-oci-b"
+      ],
+      "proof_runs": [
+        2101,
+        2102,
+        2103,
+        2104,
+        2105,
+        2106,
+        2107,
+        2108,
+        2109,
+        2110,
+        2111,
+        2112,
+        2113,
+        2114,
+        2115,
+        2116
+      ],
+      "post_snapshot_admissions": [
+        {
+          "repository": "example-org/app-three",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "observed_at": "2026-01-02T21:42:14Z",
+          "runner_name": "example-oci-b-runner-def34",
+          "job_evidence_url": "https://github.example.invalid/example-org/app-three/actions/runs/2201/job/3201",
+          "conclusion": "success",
+          "proof_scope": "Successful static-analysis job executed on the example ephemeral group; does not imply full pod isolation."
+        },
+        {
+          "repository": "example-org/app-five",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "observed_at": "2026-01-03T05:06:43.917396+00:00",
+          "runner_name": "example-oci-b-runner-ghi56",
+          "job_evidence_url": "https://github.example.invalid/example-org/app-five/actions/runs/2202/job/3202",
+          "conclusion": "success",
+          "proof_scope": "Successful exact-head source-validation job executed on the existing example ephemeral group after repository admission; does not imply publisher authority or full runtime isolation."
+        },
+        {
+          "repository": "example-org/app-seven",
+          "runner_group_id": 102,
+          "runner_label": "example-oci-b",
+          "observed_at": "2026-01-04T09:15:30Z",
+          "runner_name": "example-oci-b-runner-jkl78",
+          "job_evidence_url": "https://github.example.invalid/example-org/app-seven/actions/runs/2203/job/3203",
+          "conclusion": "success",
+          "proof_scope": "Successful contract-test job on the existing example ephemeral group after live admission; exact-head evidence only, does not imply full pod isolation."
+        }
+      ]
+    },
+    {
+      "id": "route-publish-pending",
+      "status": "blocked_subscription_warned",
+      "plane_id": "example-plane-retired",
+      "trust_class": "trusted_release_publisher",
+      "repositories": [
+        "example-org/example-app"
+      ],
+      "runner_group_id": 106,
+      "runner_group": "example-release-publisher",
+      "labels": [
+        "self-hosted",
+        "Linux",
+        "X64",
+        "artifact-builder",
+        "example-publisher"
+      ],
+      "persistent_runner_name": "example-release-sec-01",
+      "trusted_workflow_ref": "example-org/example-app/.github/workflows/release-artifact.yml@refs/heads/main",
+      "release_trigger": "workflow_dispatch_existing_semver_tag",
+      "release_ref_gate": "stable_main_workflow_dispatch",
+      "source_migration": "The publishing workflow was consolidated on the default branch before this snapshot; the remaining blocker is the publisher subscription state, not the workflow source.",
+      "blocker": "Publisher subscription Warned; billing profile Disabled, trusted host example-release-sec-01 stopped; the admission smoke was canceled without a runner. No fallback to untrusted shared pools.",
+      "operational_observed_at": "2026-01-02"
+    },
+    {
+      "id": "route-publish-reserved",
+      "status": "configured_unproven",
+      "plane_id": null,
+      "trust_class": "trusted_publisher_reserved",
+      "repositories": [
+        "example-org/app-one"
+      ],
+      "runner_group_id": 104,
+      "runner_group": "example-full-publisher",
+      "labels": [],
+      "blocker": "No live runner observed in group 104."
+    },
+    {
+      "id": "route-deploy-reserved",
+      "status": "configured_unproven",
+      "plane_id": null,
+      "trust_class": "trusted_deploy_reserved",
+      "repositories": [
+        "example-org/example-app"
+      ],
+      "runner_group_id": 105,
+      "runner_group": "example-deploy",
+      "labels": [],
+      "blocker": "No live runner observed in group 105."
+    },
+    {
+      "id": "route-docker-planned",
+      "status": "planned_not_live",
+      "plane_id": "example-plane-docker",
+      "trust_class": "specialized_privileged_dind_ci",
+      "repositories": [
+        "example-org/example-vault"
+      ],
+      "runner_group_id": null,
+      "runner_group": "example-ci-docker",
+      "labels": [
+        "example-docker"
+      ],
+      "recorded_at": "2026-01-03",
+      "admission": "not_created",
+      "live": false,
+      "blocker": "Runner group example-ci-docker has no id in the runner-group snapshot. The Helm release is source-only. No workflow in example-org/example-vault is changed by this record. Do not promote this route without a created selected/private group, vault-only read-back, and an exact successful docker-info job."
+    }
+  ],
+  "latest_partial_refresh_at": "2026-01-05T00:00:00.000000+00:00"
+}
