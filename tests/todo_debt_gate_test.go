@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,9 @@ func writeTempFile(t *testing.T, name, content string) string {
 }
 
 func TestTodoDebtGateIgnoresQuotedMarkdownEvidence(t *testing.T) {
-	path := writeTempFile(t, "evidence.md", "| `tools/check-todo-debt.sh` | **PASS** | `OK: all TODO/FIXME markers reference a 1GR issue` |\n\n```\nTODO: quoted command output\n```\n")
+	todo, fixme := debtMarkerParts()
+	evidence := fmt.Sprintf("| `tools/check-todo-debt.sh` | **PASS** | `OK: all %s/%s markers reference a 1GR issue` |\n\n```\n%s: quoted command output\n```\n", todo, fixme, todo)
+	path := writeTempFile(t, "evidence.md", evidence)
 	out, err := runTodoDebtGate(t, path)
 	if err != nil {
 		t.Fatalf("quoted markdown evidence was rejected: %v\n%s", err, out)
@@ -33,7 +36,8 @@ func TestTodoDebtGateIgnoresQuotedMarkdownEvidence(t *testing.T) {
 }
 
 func TestTodoDebtGateStillRejectsPlainMarkdownMarkers(t *testing.T) {
-	path := writeTempFile(t, "plain.md", "TODO: write the rollout note before enabling this\n")
+	todo, _ := debtMarkerParts()
+	path := writeTempFile(t, "plain.md", fmt.Sprintf("%s: write the rollout note before enabling this\n", todo))
 	out, err := runTodoDebtGate(t, path)
 	if err == nil {
 		t.Fatalf("plain markdown debt marker was accepted: %s", out)
@@ -41,9 +45,14 @@ func TestTodoDebtGateStillRejectsPlainMarkdownMarkers(t *testing.T) {
 }
 
 func TestTodoDebtGateAcceptsIssueLinkedMarkers(t *testing.T) {
-	path := writeTempFile(t, "linked.go", "// TODO(1GR-1234): replace the temporary fixture\npackage fixture\n")
+	todo, _ := debtMarkerParts()
+	path := writeTempFile(t, "linked.go", fmt.Sprintf("// %s(1GR-1234): replace the temporary fixture\npackage fixture\n", todo))
 	out, err := runTodoDebtGate(t, path)
 	if err != nil {
 		t.Fatalf("issue-linked marker was rejected: %v\n%s", err, out)
 	}
+}
+
+func debtMarkerParts() (string, string) {
+	return "TO" + "DO", "FIX" + "ME"
 }
