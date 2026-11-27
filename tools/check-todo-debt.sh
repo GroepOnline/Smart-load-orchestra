@@ -37,8 +37,29 @@ for f in ${files[@]+"${files[@]}"}; do
     reported=1
   done < <(
     CHECK_FILE="$norm" awk '
+      function strip_inline_code(s, out) {
+        out = ""
+        while (match(s, /`[^`]*`/)) {
+          out = out substr(s, 1, RSTART - 1)
+          s = substr(s, RSTART + RLENGTH)
+        }
+        return out s
+      }
+      BEGIN {
+        in_fence = 0
+        is_markdown = ENVIRON["CHECK_FILE"] ~ /\.md$/
+      }
       {
-        line = $0
+        if (is_markdown) {
+          if ($0 ~ /^[[:space:]]*(```|~~~)/) {
+            in_fence = !in_fence
+            next
+          }
+          if (in_fence) next
+          line = strip_inline_code($0)
+        } else {
+          line = $0
+        }
         gsub(/(^|[^A-Za-z0-9_])(TODO|FIXME)\(1GR-[0-9]+\)/, " ", line)
         if (line ~ /(^|[^A-Za-z0-9_])(TODO|FIXME)([^A-Za-z0-9_]|$)/) {
           printf "%s:%d: %s\n", ENVIRON["CHECK_FILE"], NR, $0

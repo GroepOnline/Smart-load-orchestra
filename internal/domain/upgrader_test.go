@@ -78,6 +78,22 @@ func TestUpgraderChainsSteps(t *testing.T) {
 	}
 }
 
+func TestUpgradePreservesLargeIntegers(t *testing.T) {
+	u := NewEntityUpgrader()
+	if err := u.Register(KindJob, "1.0", "2.0", func(payload json.RawMessage) (json.RawMessage, error) {
+		return payload, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := u.Upgrade(KindJob, "2.0", json.RawMessage(`{"schema_version":"1.0","sequence":9007199254740993}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"sequence":9007199254740993`) {
+		t.Fatalf("64-bit value lost precision: %s", out)
+	}
+}
+
 func TestUpgraderErrorPaths(t *testing.T) {
 	u := NewEntityUpgrader()
 	if err := u.Register(KindJob, "1.0", "2.0", addField("x", 1)); err != nil {
