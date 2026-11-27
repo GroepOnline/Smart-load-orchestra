@@ -15,18 +15,12 @@ permissions:
   contents: read
 
 jobs:
-  native:
-    name: verify (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+  native-amd64:
+    name: verify (amd64)
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -35,10 +29,34 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Confirm native toolchain
-        env:
-          EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
-          test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
+          test "$(go env GOHOSTARCH)" = amd64
+          cc --version
+      - name: Build M0 binaries
+        run: make build
+      # Group-25 ARC pods have no Docker daemon (ci-runners: "ARC pods have no
+      # Docker by design"), so the testcontainers phase runs in verify-cluster.
+      - name: Run non-cluster verification phases
+        run: VERIFY_PROFILE=m0 make verify-openapi verify-lint verify-unit-pbt-cov verify-security
+
+  native-arm64:
+    name: verify (arm64)
+    # Group 25 is x86_64-only and hosted ubuntu-24.04-arm is billing-blocked
+    # (Linear 1GR-136). Route to the repo-scoped persistent ARM64 listener
+    # bcarm-slo-arm64 on bc-scan-arm (aarch64 + Docker; private repo,
+    # secretless job, no fork PRs).
+    runs-on: [self-hosted, Linux, ARM64, slo-arm64]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Confirm native toolchain
+        run: |
+          test "$(go env GOHOSTARCH)" = arm64
           cc --version
           docker info --format '{{.ServerVersion}}'
       - name: Build M0 binaries
@@ -46,14 +64,42 @@ jobs:
       - name: Run five verification phases
         run: VERIFY_PROFILE=m0 make verify
 
+  verify-cluster:
+    name: verify-cluster
+    # Testcontainers needs a Docker daemon, which the OCI ARC lane does not
+    # provide, and the hosted lane is billing-blocked (Linear 1GR-136).
+    # Interim lane: repo-scoped persistent listener weg54-slo-cluster
+    # (x86_64, docker-group access), recorded as a dated exception in the
+    # ci-runners inventory. Private repo: no fork pull_request reaches it.
+    runs-on: [self-hosted, Linux, X64, slo-cluster]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Confirm Docker toolchain
+        run: docker info --format '{{.ServerVersion}}'
+      - name: Run cluster smoke (testcontainers)
+        run: CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...
+
   verify:
     name: verify
-    runs-on: ubuntu-24.04
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [native]
+    needs: [native-amd64, native-arm64, verify-cluster]
     steps:
-      - name: Require both architectures
+      - name: Require both architectures and the cluster phase
         env:
-          RESULT: ${{ needs.native.result }}
-        run: test "$RESULT" = success
+          AMD64_RESULT: ${{ needs.native-amd64.result }}
+          ARM64_RESULT: ${{ needs.native-arm64.result }}
+          CLUSTER_RESULT: ${{ needs.verify-cluster.result }}
+        run: |
+          test "$AMD64_RESULT" = success
+          test "$ARM64_RESULT" = success
+          test "$CLUSTER_RESULT" = success
