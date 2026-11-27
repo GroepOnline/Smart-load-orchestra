@@ -14,7 +14,8 @@
   "node_jwt_max_ttl_sec": 600,
   "runner_image_max_age_days": 63,
   "limits": [
-    {"name": "burst_body", "value": 104857600, "unit": "bytes"}
+    {"name": "burst_body", "value": 104857600, "unit": "bytes"},
+    {"name": "node_response_body", "value": 4194304, "unit": "bytes"}
   ],
   "control_endpoints": [],
   "dispatch_mode": "shadow",

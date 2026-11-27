@@ -10,7 +10,7 @@ Binaries:
 | Binary | Role |
 | --- | --- |
 | `cmd/chef-server` | Server binary; selects planes via `--planes=control,node,telemetry` |
-| `cmd/chef-runner` | Job runner (entrypoint reserved for a later milestone) |
+| `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the dispatch loop lands in a later milestone) |
 | `cmd/chef-bridge` | Bridge adapter (entrypoint reserved) |
 | `cmd/chef-cli` | Operator CLI (entrypoint reserved) |
 

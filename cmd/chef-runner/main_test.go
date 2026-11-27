@@ -1,0 +1,281 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCLI(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := run(args, strings.NewReader(""), &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestVersion(t *testing.T) {
+	old := version
+	version = "1.2.3"
+	defer func() { version = old }()
+	code, out, _ := runCLI(t, "--version")
+	if code != 0 || !strings.Contains(out, "chef-runner 1.2.3") {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+}
+
+func TestNoAction(t *testing.T) {
+	code, _, errOut := runCLI(t)
+	if code != 2 || !strings.Contains(errOut, "action flag") {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestMutuallyExclusiveActions(t *testing.T) {
+	code, _, errOut := runCLI(t, "--version", "--check-psi")
+	if code != 2 || !strings.Contains(errOut, "mutually exclusive") {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestUnknownFlag(t *testing.T) {
+	if code, _, _ := runCLI(t, "--bogus"); code != 2 {
+		t.Fatalf("code=%d", code)
+	}
+}
+
+// --help is a request for usage, not a flag error, so it exits 0.
+func TestHelp(t *testing.T) {
+	code, _, errOut := runCLI(t, "--help")
+	if code != 0 {
+		t.Fatalf("code=%d; want 0", code)
+	}
+	if !strings.Contains(errOut, "Usage of chef-runner") || !strings.Contains(errOut, "check-psi") {
+		t.Fatalf("usage missing from stderr: %q", errOut)
+	}
+	if code, _, _ := runCLI(t, "-h"); code != 0 {
+		t.Fatalf("-h code=%d; want 0", code)
+	}
+}
+
+// A stray positional argument is a usage error, not something to ignore.
+func TestUnexpectedArgument(t *testing.T) {
+	for _, args := range [][]string{
+		{"--version", "extra"},
+		{"--check-psi", "--psi-root", t.TempDir(), "extra"},
+	} {
+		code, _, errOut := runCLI(t, args...)
+		if code != 2 || !strings.Contains(errOut, "unexpected argument") {
+			t.Fatalf("%v: code=%d err=%q; want 2 and an unexpected-argument error", args, code, errOut)
+		}
+	}
+}
+
+func psiFixtureDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	line := "some avg10=1.00 avg60=0.50 avg300=0.10 total=10\n"
+	full := "full avg10=0.10 avg60=0.05 avg300=0.01 total=2\n"
+	for name, data := range map[string]string{
+		"cpu":    line,
+		"memory": line + full,
+		"io":     line + full,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestCheckPSI(t *testing.T) {
+	code, out, _ := runCLI(t, "--check-psi", "--psi-root", psiFixtureDir(t))
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	var report struct {
+		Available bool `json:"available"`
+		CPU       struct {
+			Some struct {
+				Avg10 float64 `json:"avg10"`
+			} `json:"some"`
+		} `json:"cpu"`
+		Memory struct {
+			Full *struct{} `json:"full"`
+		} `json:"memory"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("bad json %q: %v", out, err)
+	}
+	if !report.Available || report.CPU.Some.Avg10 != 1.0 || report.Memory.Full == nil {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+// Encode failures must reach the injected stderr, not the process's.
+func TestReportEncodeFailureUsesInjectedStderr(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"psi", []string{"--check-psi", "--psi-root", psiFixtureDir(t)}, "encode psi report: stdout closed"},
+		{"timers", validTimerArgs(), "encode timers report: stdout closed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var errOut bytes.Buffer
+			code := run(tc.args, strings.NewReader(""), failingWriter{}, &errOut)
+			if code != 1 || !strings.Contains(errOut.String(), tc.want) {
+				t.Fatalf("code=%d stderr=%q, want 1 and %q", code, errOut.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckPSIMissing(t *testing.T) {
+	code, out, _ := runCLI(t, "--check-psi", "--psi-root", filepath.Join(t.TempDir(), "none"))
+	if code != 1 {
+		t.Fatalf("code=%d", code)
+	}
+	var report struct {
+		Available bool   `json:"available"`
+		Error     string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Available || report.Error == "" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func validTimerArgs() []string {
+	return []string{
+		"--validate-timers",
+		"--heartbeat-interval-ms", "5000",
+		"--accept-ttl-ms", "20000",
+		"--running-lease-ttl-ms", "45000",
+		"--reaper-interval-ms", "5000",
+		"--failover-budget-ms", "15000",
+		"--self-fence-margin-ms", "5000",
+		"--offline-log-buffer-bytes", "1048576",
+	}
+}
+
+func TestValidateTimersFlags(t *testing.T) {
+	code, out, _ := runCLI(t, validTimerArgs()...)
+	if code != 0 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+	var report struct {
+		Valid  bool   `json:"valid"`
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if !report.Valid || report.Source != "flags" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestValidateTimersFlagsInvalid(t *testing.T) {
+	// A heartbeat larger than the lease timings can cover breaks both
+	// invariants: running_lease_ttl_ms >= 3*heartbeat + failover and
+	// accept_ttl_ms >= failover + heartbeat.
+	args := validTimerArgs()
+	args[2] = "15000" // --heartbeat-interval-ms value
+	code, out, _ := runCLI(t, args...)
+	if code != 1 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+	var report struct {
+		Valid      bool     `json:"valid"`
+		Violations []string `json:"violations"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Valid || len(report.Violations) < 2 {
+		t.Fatalf("report = %+v; want both lease invariants reported", report)
+	}
+}
+
+func TestValidateTimersJSON(t *testing.T) {
+	j := `{"heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576,"dispatch_mode":"live","extra_unknown":true}`
+	code, out, _ := runCLI(t, "--validate-timers", "--timers-json", j)
+	if code != 0 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+	var report struct {
+		Valid  bool   `json:"valid"`
+		Source string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if !report.Valid || report.Source != "json" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestValidateTimersJSONInvalid(t *testing.T) {
+	code, out, _ := runCLI(t, "--validate-timers", "--timers-json", `{"heartbeat_interval_ms":0}`)
+	if code != 1 {
+		t.Fatalf("code=%d", code)
+	}
+	var report struct {
+		Valid      bool     `json:"valid"`
+		Violations []string `json:"violations"`
+	}
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Valid || len(report.Violations) == 0 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestValidateTimersBadJSON(t *testing.T) {
+	code, _, errOut := runCLI(t, "--validate-timers", "--timers-json", `{bad`)
+	if code != 2 || !strings.Contains(errOut, "parse timers JSON") {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+}
+
+func TestValidateTimersFileAndStdin(t *testing.T) {
+	j := `{"heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576}`
+	f := filepath.Join(t.TempDir(), "timers.json")
+	if err := os.WriteFile(f, []byte(j), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI(t, "--validate-timers", "--timers-file", f); code != 0 {
+		t.Fatalf("file mode code=%d", code)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--validate-timers", "--timers-file", "-"}, strings.NewReader(j), &out, &errOut); code != 0 {
+		t.Fatalf("stdin mode code=%d err=%s", code, errOut.String())
+	}
+}
+
+func TestValidateTimersConflicts(t *testing.T) {
+	if code, _, errOut := runCLI(t, "--validate-timers", "--timers-json", `{}`, "--timers-file", "x"); code != 2 {
+		t.Fatalf("json+file code=%d err=%q", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "--validate-timers", "--timers-json", `{}`, "--heartbeat-interval-ms", "1"); code != 2 {
+		t.Fatalf("json+flags code=%d err=%q", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "--validate-timers"); code != 2 {
+		t.Fatalf("no source code=%d err=%q", code, errOut)
+	}
+	if code, _, _ := runCLI(t, "--validate-timers", "--timers-file", filepath.Join(t.TempDir(), "missing.json")); code != 2 {
+		t.Fatalf("missing file code=%d", code)
+	}
+}

@@ -1,0 +1,118 @@
+package runtime
+
+import (
+	"bytes"
+	"errors"
+	"sync"
+)
+
+// LogStats is a point-in-time accounting of a LogBuffer, used for telemetry
+// reconciliation once connectivity returns.
+type LogStats struct {
+	CapacityBytes  int64  `json:"capacity_bytes"`
+	BufferedBytes  int64  `json:"buffered_bytes"`
+	BufferedChunks int64  `json:"buffered_chunks"`
+	DroppedBytes   uint64 `json:"dropped_bytes"`
+	DroppedChunks  uint64 `json:"dropped_chunks"`
+}
+
+// LogBuffer is a bounded in-memory FIFO of log chunks for offline buffering.
+// The capacity is Class-C data (offline_log_buffer_bytes) supplied to
+// NewLogBuffer; the buffer never grows past it. Under backpressure the oldest
+// chunks are evicted first; a single chunk larger than the whole capacity is
+// dropped entirely. All counts are cumulative for the buffer's lifetime.
+type LogBuffer struct {
+	capacity int64
+
+	mu           sync.Mutex
+	chunks       [][]byte
+	used         int64
+	droppedBytes uint64
+	droppedN     uint64
+}
+
+// NewLogBuffer returns a buffer bounded to capacityBytes.
+func NewLogBuffer(capacityBytes int64) (*LogBuffer, error) {
+	if capacityBytes < 1 {
+		return nil, errInvalidLogBufferCapacity
+	}
+	return &LogBuffer{capacity: capacityBytes}, nil
+}
+
+var errInvalidLogBufferCapacity = errors.New("runtime: log buffer capacity must be >= 1")
+
+// Append copies p into the buffer as one chunk, evicting oldest chunks until
+// it fits. Empty input is a no-op. Always succeeds: overflow is recorded as
+// drops, never as an error.
+func (b *LogBuffer) Append(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	chunk := bytes.Clone(p)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	size := int64(len(chunk))
+	if size > b.capacity {
+		b.droppedBytes += uint64(size)
+		b.droppedN++
+		return
+	}
+	// Compare size against the remaining room (capacity - used) instead of
+	// used + size: the sum can overflow for a capacity near MaxInt64, and a
+	// wrapped negative would skip eviction and corrupt the accounting.
+	// used <= capacity is an invariant here, so the subtraction cannot wrap.
+	for size > b.capacity-b.used && len(b.chunks) > 0 {
+		old := b.chunks[0]
+		b.chunks[0] = nil
+		b.chunks = b.chunks[1:]
+		b.used -= int64(len(old))
+		b.droppedBytes += uint64(len(old))
+		b.droppedN++
+	}
+	b.chunks = append(b.chunks, chunk)
+	b.used += size
+}
+
+// Write implements io.Writer; every byte is accepted (loss is tracked via
+// Stats, not via short writes).
+func (b *LogBuffer) Write(p []byte) (int, error) {
+	b.Append(p)
+	return len(p), nil
+}
+
+// Snapshot returns the buffered chunks oldest-first without removing them.
+func (b *LogBuffer) Snapshot() [][]byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([][]byte, len(b.chunks))
+	for i, c := range b.chunks {
+		out[i] = bytes.Clone(c)
+	}
+	return out
+}
+
+// Drain returns all buffered chunks oldest-first and empties the buffer.
+// Unlike Snapshot the chunks are not cloned: ownership of the returned slices
+// transfers to the caller and the buffer keeps no references. Dropped counters
+// are cumulative and survive the drain.
+func (b *LogBuffer) Drain() [][]byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := b.chunks
+	b.chunks = nil
+	b.used = 0
+	return out
+}
+
+// Stats returns the current accounting snapshot.
+func (b *LogBuffer) Stats() LogStats {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return LogStats{
+		CapacityBytes:  b.capacity,
+		BufferedBytes:  b.used,
+		BufferedChunks: int64(len(b.chunks)),
+		DroppedBytes:   b.droppedBytes,
+		DroppedChunks:  b.droppedN,
+	}
+}

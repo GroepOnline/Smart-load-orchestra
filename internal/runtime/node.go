@@ -1,0 +1,482 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+)
+
+// doer is satisfied by the *http.Client returned by httpclient.New; keeping it
+// an interface avoids naming the banned net/http client type at this layer.
+type doer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
+// NodeClientConfig configures a runner's control-plane client. Token is the
+// node bearer JWT (a Class-B trust root): it is sent on every request and
+// never logged or embedded in URLs.
+type NodeClientConfig struct {
+	// Endpoints is the ordered Class-C control_endpoints[] list: the first
+	// endpoint that answers wins, and only a transport failure (no HTTP
+	// response at all) falls through to the next one. A status response —
+	// including 5xx — is authoritative and is never retried elsewhere, so a
+	// fence mismatch or a validation error is reported instead of hidden.
+	// RequestTimeout is a budget for the whole call, so the fallback cannot
+	// multiply it by the number of endpoints.
+	Endpoints []string
+	SystemID  string
+	Token     string
+	Version   string
+	// MaxResponseBytes bounds every node-plane response body the client
+	// reads. node-v1.yaml defines no response-size limit, so the bound is
+	// Class-C data (PlatformPolicy limits[] "node_response_body") and must be
+	// supplied by the caller.
+	MaxResponseBytes int64
+	// RequestTimeout bounds the whole node-plane call, including every
+	// endpoint attempt and reading the response body, so a stalled control
+	// plane cannot hang a heartbeat or lease renewal past the self-fence
+	// window even when the caller's context carries no deadline. It is
+	// Class-C timer data (derived from the RuntimePolicy heartbeat/self-fence
+	// budget) and must be supplied by the caller.
+	RequestTimeout time.Duration
+}
+
+// NodeClient calls the /v1/node/* plane. Every request carries
+// User-Agent: chefgroep-exec-runner/<version> via internal/httpclient, a
+// bearer token, an Idempotency-Key and application/problem+json error
+// decoding. Redirects are never followed so the bearer token cannot leak to a
+// different origin.
+type NodeClient struct {
+	endpoints   []string
+	sysID       string
+	token       string
+	maxResponse int64
+	timeout     time.Duration
+	client      doer
+	idem        func() (string, error)
+}
+
+// NewNodeClient validates cfg and builds the client.
+func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
+	endpoints, err := normalizeEndpoints(cfg.Endpoints)
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePathID("system id", cfg.SystemID); err != nil {
+		return nil, err
+	}
+	if err := validateBearerToken(cfg.Token); err != nil {
+		return nil, err
+	}
+	if cfg.MaxResponseBytes < 1 {
+		return nil, fmt.Errorf("runtime: node max response bytes must be >= 1 (got %d)", cfg.MaxResponseBytes)
+	}
+	if cfg.RequestTimeout <= 0 {
+		return nil, fmt.Errorf("runtime: node request timeout must be positive (got %s)", cfg.RequestTimeout)
+	}
+	// httpclient.New is the single User-Agent validator: it only accepts a
+	// Version matching ^[A-Za-z0-9][A-Za-z0-9._+-]*$, so CR/LF header injection
+	// is refused here (pinned by TestNodeClientConfigValidation).
+	hc, err := httpclient.New("runner", cfg.Version)
+	if err != nil {
+		return nil, err
+	}
+	hc.Timeout = cfg.RequestTimeout
+	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &NodeClient{
+		endpoints:   endpoints,
+		sysID:       cfg.SystemID,
+		token:       cfg.Token,
+		maxResponse: cfg.MaxResponseBytes,
+		timeout:     cfg.RequestTimeout,
+		client:      hc,
+		idem:        randomIdemKey,
+	}, nil
+}
+
+// normalizeEndpoints validates the ordered control-plane endpoints and strips
+// trailing slashes.
+func normalizeEndpoints(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("runtime: at least one control endpoint is required")
+	}
+	out := make([]string, 0, len(raw))
+	for _, candidate := range raw {
+		endpoint, err := validateEndpoint(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("runtime: invalid control endpoint %q: %w", candidate, err)
+		}
+		out = append(out, endpoint)
+	}
+	return out, nil
+}
+
+// validateEndpoint accepts an absolute https origin (optionally with a path
+// prefix). Plain http is allowed on loopback only, because the bearer JWT must
+// never travel in clear text to another host. Userinfo, query, fragment and
+// opaque forms are refused so an appended API path can never land inside a
+// query string.
+func validateEndpoint(candidate string) (string, error) {
+	base, err := url.Parse(candidate)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case base.Host == "", base.User != nil, base.Opaque != "",
+		base.RawQuery != "", base.Fragment != "":
+		return "", errors.New("must be an absolute origin without userinfo, query or fragment")
+	case base.Scheme == "https":
+	case base.Scheme == "http" && loopbackHost(base.Hostname()):
+	default:
+		return "", errors.New("scheme must be https (http is allowed on loopback only)")
+	}
+	return strings.TrimRight(candidate, "/"), nil
+}
+
+// loopbackHost reports whether host addresses this machine, so a plaintext
+// endpoint is acceptable there.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// validateBearerToken refuses a token that cannot be sent as a single header
+// value. The transport would reject it later; failing at construction keeps
+// the failure next to the misconfiguration instead of a request error.
+func validateBearerToken(token string) error {
+	if token == "" {
+		return errors.New("runtime: node token is required")
+	}
+	if strings.ContainsAny(token, "\r\n\x00") {
+		return errors.New("runtime: node token contains a control character")
+	}
+	return nil
+}
+
+// Capacity mirrors the capacity object shared by Enrollment and Heartbeat.
+type Capacity struct {
+	CPUMillis   int64 `json:"cpu_millis"`
+	MemoryBytes int64 `json:"memory_bytes"`
+	DiskBytes   int64 `json:"disk_bytes,omitempty"`
+}
+
+// Heartbeat is the POST /v1/node/{sysId}/heartbeat request body.
+type Heartbeat struct {
+	Capacity       Capacity `json:"capacity"`
+	AvailableSlots int64    `json:"available_slots"`
+}
+
+// validate mirrors the node-v1 Heartbeat schema minimums (cpu_millis >= 1,
+// memory_bytes >= 1, disk_bytes >= 0, available_slots >= 0) so a runner with
+// nonsensical capacity fails locally instead of after a 422 round trip.
+func (h Heartbeat) validate() error {
+	switch {
+	case h.Capacity.CPUMillis < 1:
+		return fmt.Errorf("runtime: heartbeat cpu_millis must be >= 1 (got %d)", h.Capacity.CPUMillis)
+	case h.Capacity.MemoryBytes < 1:
+		return fmt.Errorf("runtime: heartbeat memory_bytes must be >= 1 (got %d)", h.Capacity.MemoryBytes)
+	case h.Capacity.DiskBytes < 0:
+		return fmt.Errorf("runtime: heartbeat disk_bytes must be >= 0 (got %d)", h.Capacity.DiskBytes)
+	case h.AvailableSlots < 0:
+		return fmt.Errorf("runtime: heartbeat available_slots must be >= 0 (got %d)", h.AvailableSlots)
+	}
+	return nil
+}
+
+// validateFenceToken enforces the node-v1 X-Fence-Token minimum (>= 1).
+func validateFenceToken(fenceToken int64) error {
+	if fenceToken < 1 {
+		return fmt.Errorf("runtime: fence token must be >= 1 (got %d)", fenceToken)
+	}
+	return nil
+}
+
+// Attempt mirrors the node Attempt schema returned by claim, renew and
+// complete.
+type Attempt struct {
+	ID               string `json:"id"`
+	SchemaVersion    string `json:"schema_version"`
+	Revision         int64  `json:"revision"`
+	CreatedAt        string `json:"created_at"`
+	UpdatedAt        string `json:"updated_at"`
+	JobID            string `json:"job_id"`
+	SystemID         string `json:"system_id"`
+	FenceToken       int64  `json:"fence_token"`
+	LeaseExpiresAtMs int64  `json:"lease_expires_at_ms"`
+	HandoffMode      string `json:"handoff_mode"`
+	IsolationClass   string `json:"isolation_class"`
+	EstimatedUnits   int64  `json:"estimated_units"`
+	MeasuredUsage    int64  `json:"measured_usage"`
+	State            string `json:"state"`
+}
+
+// Completion is the POST /v1/node/attempts/{attId}/complete request body.
+type Completion struct {
+	ExitCode     int64  `json:"exit_code"`
+	CompletionID string `json:"completion_id"`
+}
+
+type claimRequest struct {
+	AttemptID string `json:"attempt_id"`
+}
+
+type logBatchRequest struct {
+	Offset   int64    `json:"offset"`
+	Messages []string `json:"messages"`
+}
+
+// Problem mirrors the RFC 9457 problem document returned on errors.
+type Problem struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Detail   string `json:"detail,omitempty"`
+	Instance string `json:"instance,omitempty"`
+	Code     string `json:"code,omitempty"`
+}
+
+// APIError is a non-2xx node-plane response.
+type APIError struct {
+	Status  int
+	Problem Problem
+}
+
+func (e *APIError) Error() string {
+	if e.Problem.Title != "" {
+		return fmt.Sprintf("runtime: node API %d: %s", e.Status, e.Problem.Title)
+	}
+	return fmt.Sprintf("runtime: node API %d", e.Status)
+}
+
+// Heartbeat posts capacity and slot availability; expected status 202.
+func (c *NodeClient) Heartbeat(ctx context.Context, hb Heartbeat) error {
+	if err := hb.validate(); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, "/v1/node/"+c.sysID+"/heartbeat", hb, nil, http.StatusAccepted, nil)
+}
+
+// ClaimLease claims an offered attempt; expected status 200 with the Attempt.
+func (c *NodeClient) ClaimLease(ctx context.Context, attemptID string) (Attempt, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return Attempt{}, err
+	}
+	var att Attempt
+	err := c.do(ctx, http.MethodPost, "/v1/node/"+c.sysID+"/leases/claim",
+		claimRequest{AttemptID: attemptID}, &att, http.StatusOK, nil)
+	return att, err
+}
+
+// RenewLease renews the attempt lease under the presented fence token;
+// expected status 200 with the refreshed Attempt.
+func (c *NodeClient) RenewLease(ctx context.Context, attemptID string, fenceToken int64) (Attempt, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return Attempt{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return Attempt{}, err
+	}
+	var att Attempt
+	err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/lease/renew",
+		nil, &att, http.StatusOK, &fenceToken)
+	return att, err
+}
+
+// AppendLogs ships buffered log lines for the attempt; expected status 202.
+func (c *NodeClient) AppendLogs(ctx context.Context, attemptID string, fenceToken int64, offset int64, messages []string) error {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return err
+	}
+	if offset < 0 {
+		return fmt.Errorf("runtime: log offset must be >= 0 (got %d)", offset)
+	}
+	return c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/logs",
+		logBatchRequest{Offset: offset, Messages: messages}, nil, http.StatusAccepted, &fenceToken)
+}
+
+// CompleteAttempt finishes the attempt under the presented fence token;
+// expected status 200 with the terminal Attempt.
+func (c *NodeClient) CompleteAttempt(ctx context.Context, attemptID string, fenceToken int64, completion Completion) (Attempt, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return Attempt{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return Attempt{}, err
+	}
+	var att Attempt
+	err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
+		completion, &att, http.StatusOK, &fenceToken)
+	return att, err
+}
+
+func (c *NodeClient) do(ctx context.Context, method, path string, body any, out any, wantStatus int, fenceToken *int64) error {
+	// One budget for the whole call: the per-attempt client timeout bounds a
+	// single endpoint, this deadline bounds the fallback as a whole.
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	raw, err := encodeBody(method, path, body)
+	if err != nil {
+		return err
+	}
+	key, err := c.idem()
+	if err != nil {
+		return fmt.Errorf("runtime: idempotency key: %w", err)
+	}
+	res, err := c.roundTrip(ctx, method, path, raw, key, fenceToken)
+	if err != nil {
+		return err
+	}
+	return decodeNodeResponse(res, method, path, out, wantStatus, c.maxResponse)
+}
+
+// roundTrip tries the configured control endpoints in order and returns the
+// first HTTP response. The Idempotency-Key is generated once per logical
+// mutation and reused across endpoint attempts, so a replay on a second
+// endpoint is safe. A context that is already done stops the fallback instead
+// of retrying against every endpoint.
+func (c *NodeClient) roundTrip(ctx context.Context, method, path string, raw []byte, key string, fenceToken *int64) (*http.Response, error) {
+	failures := make([]error, 0, len(c.endpoints))
+	for _, endpoint := range c.endpoints {
+		req, err := c.newRequest(ctx, method, endpoint+path, raw, key, fenceToken)
+		if err != nil {
+			return nil, err
+		}
+		res, err := c.client.Do(req)
+		if err == nil {
+			return res, nil
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", endpoint, err))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, fmt.Errorf("runtime: %s %s: no control endpoint answered: %w", method, path, errors.Join(failures...))
+}
+
+func (c *NodeClient) newRequest(ctx context.Context, method, target string, raw []byte, key string, fenceToken *int64) (*http.Request, error) {
+	var reader io.Reader
+	if raw != nil {
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: build %s %s: %w", method, target, err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/json")
+	if raw != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if fenceToken != nil {
+		req.Header.Set("X-Fence-Token", strconv.FormatInt(*fenceToken, 10))
+	}
+	req.Header.Set("Idempotency-Key", key)
+	return req, nil
+}
+
+func encodeBody(method, path string, body any) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: encode %s %s: %w", method, path, err)
+	}
+	return raw, nil
+}
+
+func decodeNodeResponse(res *http.Response, method, path string, out any, wantStatus int, maxBytes int64) error {
+	// Read one byte past the bound so an oversized body is detected rather
+	// than silently truncated. The guard keeps readCap at MaxInt64 because
+	// there the +1 would wrap to a negative limit.
+	readCap := maxBytes
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	respBody, readErr := io.ReadAll(io.LimitReader(res.Body, readCap))
+	closeErr := res.Body.Close()
+	if readErr != nil {
+		return fmt.Errorf("runtime: read %s %s: %w", method, path, readErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("runtime: close %s %s: %w", method, path, closeErr)
+	}
+	if int64(len(respBody)) > maxBytes {
+		return fmt.Errorf("runtime: %s %s: response exceeds %d bytes", method, path, maxBytes)
+	}
+	if res.StatusCode != wantStatus {
+		var prob Problem
+		if err := json.Unmarshal(respBody, &prob); err == nil && prob.Title != "" {
+			return &APIError{Status: res.StatusCode, Problem: prob}
+		}
+		return &APIError{Status: res.StatusCode}
+	}
+	if out == nil {
+		return nil
+	}
+	// A 2xx that promises a body but delivers none is not a success: decoding
+	// zero bytes would hand the caller a zero-value Attempt (fence_token 0,
+	// lease_expires_at_ms 0) that reads like a valid lease.
+	if len(respBody) == 0 {
+		return fmt.Errorf("runtime: %s %s: empty response body", method, path)
+	}
+	if err := json.Unmarshal(respBody, out); err != nil {
+		return fmt.Errorf("runtime: decode %s %s: %w", method, path, err)
+	}
+	return nil
+}
+
+// validatePathID accepts only the unreserved URL characters a ULID-prefixed
+// identifier is made of. A denylist is not enough here: "%2e%2e" survives a
+// slash check and is decoded to ".." by an HTTP server, so anything outside
+// this allowlist is refused.
+func validatePathID(kind, id string) error {
+	if id == "" {
+		return fmt.Errorf("runtime: %s is required", kind)
+	}
+	// Reject dot-segments so an id can never traverse to a different path if
+	// this validation is reused beyond ULIDs.
+	if id == "." || id == ".." {
+		return fmt.Errorf("runtime: invalid %s %q", kind, id)
+	}
+	for _, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '_' || r == '-' || r == '.' || r == '~':
+		default:
+			return fmt.Errorf("runtime: invalid %s %q", kind, id)
+		}
+	}
+	return nil
+}
+
+func randomIdemKey() (string, error) {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
