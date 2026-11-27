@@ -291,19 +291,38 @@ func TestImportAltVariant(t *testing.T) {
 	}
 }
 
+func mustReplace(t *testing.T, src, old, newVal string) string {
+	t.Helper()
+	out := strings.Replace(src, old, newVal, 1)
+	if out == src {
+		t.Fatalf("anchor %q not found", old)
+	}
+	return out
+}
+
 func TestImportRejectsInvalidInput(t *testing.T) {
 	routing := readFixture(t, "workflow-routing.json")
 	policy := readFixture(t, "dynamic-ci-capacity-policy.json")
 	mapping := readFixture(t, "bootstrap-mapping.json")
 
+	dupPolicy := mustReplace(t, string(policy), `"route_definitions": [`,
+		`"route_definitions": [{"kind": "oci_arc_generic_dup", "group": "example-ephemeral-b", "labels": ["example-oci-b"], "role": "dup", "authority": "NOT_ADMITTED", "selection": "dup"},`)
+	dupMapping := mustReplace(t, string(mapping), `"external": [{"tier": 1, "placement": "spread"}],`,
+		`"external": [{"tier": 1, "placement": "spread"}], "oci_arc_generic_dup": [{"tier": 1, "placement": "spread"}],`)
+	dupMappingWithDefault := mustReplace(t, dupMapping, `"tier_hysteresis": 0.1,`,
+		`"default_pool": "external", "tier_hysteresis": 0.1,`)
+
 	tests := []struct {
-		name    string
-		routing []byte
-		policy  []byte
-		mapping []byte
-		at      time.Time
-		wantIn  string
-		wantF   string
+		name     string
+		routing  []byte
+		policy   []byte
+		mapping  []byte
+		at       time.Time
+		wantFile string
+		wantPath string
+		wantIn   string
+		wantF    string
+		wantAll  []string
 	}{
 		{
 			name:    "malformed routing json",
@@ -526,6 +545,30 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			wantIn:  "dynamic-ci-capacity-policy.json: profiles.rust-heavy.ephemeral_disk_mib: value 4503599627370496 overflows the byte domain",
 			wantF:   "ephemeral_disk_mib",
 		},
+		{
+			name:     "conflicting route definitions without route_pools override",
+			routing:  routing,
+			policy:   []byte(dupPolicy),
+			mapping:  []byte(dupMapping),
+			at:       importTime,
+			wantFile: "workflow-routing.json",
+			wantPath: "routes[1]",
+			wantIn:   "matches multiple route definitions",
+			wantF:    "runner_group",
+			wantAll:  []string{"oci_arc_generic", "oci_arc_generic_dup"},
+		},
+		{
+			name:     "conflicting route definitions with default_pool configured",
+			routing:  routing,
+			policy:   []byte(dupPolicy),
+			mapping:  []byte(dupMappingWithDefault),
+			at:       importTime,
+			wantFile: "workflow-routing.json",
+			wantPath: "routes[1]",
+			wantIn:   "matches multiple route definitions",
+			wantF:    "runner_group",
+			wantAll:  []string{"oci_arc_generic", "oci_arc_generic_dup"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -538,8 +581,19 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			if !errors.As(err, &importErr) {
 				t.Fatalf("error %T is not *bootstrap.ImportError: %v", err, err)
 			}
+			if tt.wantFile != "" && importErr.File != tt.wantFile {
+				t.Errorf("error file = %q, want %q", importErr.File, tt.wantFile)
+			}
+			if tt.wantPath != "" && importErr.Path != tt.wantPath {
+				t.Errorf("error path = %q, want %q", importErr.Path, tt.wantPath)
+			}
 			if tt.wantIn != "" && !strings.Contains(err.Error(), tt.wantIn) {
 				t.Errorf("error %q does not mention %q", err.Error(), tt.wantIn)
+			}
+			for _, want := range tt.wantAll {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not mention %q", err.Error(), want)
+				}
 			}
 			if tt.wantF != "" && importErr.Field != tt.wantF {
 				t.Errorf("error field = %q, want %q", importErr.Field, tt.wantF)
@@ -642,5 +696,138 @@ func TestDefaultPoolFallbackAndPoolMetadataSource(t *testing.T) {
 	}
 	if meta["source"] != "scripts/render_example_scaleset.py" {
 		t.Errorf("pool_metadata[source] = %v, want scripts/render_example_scaleset.py", meta["source"])
+	}
+}
+
+func TestConflictingRouteDefinitionsDisambiguatedByRoutePools(t *testing.T) {
+	routing := readFixture(t, "workflow-routing.json")
+	policy := string(readFixture(t, "dynamic-ci-capacity-policy.json"))
+	mapping := string(readFixture(t, "bootstrap-mapping.json"))
+
+	dupPolicy := mustReplace(t, policy, `"route_definitions": [`,
+		`"route_definitions": [{"kind": "oci_arc_generic_dup", "group": "example-ephemeral-b", "labels": ["example-oci-b"], "role": "dup", "authority": "NOT_ADMITTED", "selection": "dup"},`)
+	disambiguated := mustReplace(t, mapping, `"external": [{"tier": 1, "placement": "spread"}],`,
+		`"external": [{"tier": 1, "placement": "spread"}], "oci_arc_generic_dup": [{"tier": 1, "placement": "spread"}],`)
+	disambiguated = mustReplace(t, disambiguated, `"route_pools": {`,
+		`"route_pools": {"route-live-fallback": "oci_arc_generic", "route-live-shared": "oci_arc_generic_dup",`)
+
+	res, err := bootstrap.Import(routing, []byte(dupPolicy), []byte(disambiguated), importTime)
+	if err != nil {
+		t.Fatalf("disambiguated import failed: %v", err)
+	}
+	if got := findRule(t, res, "route-live-fallback").Then["pool"]; got != "oci_arc_generic" {
+		t.Errorf("route-live-fallback pool = %v, want oci_arc_generic", got)
+	}
+	if got := findRule(t, res, "route-live-shared").Then["pool"]; got != "oci_arc_generic_dup" {
+		t.Errorf("route-live-shared pool = %v, want oci_arc_generic_dup", got)
+	}
+	for _, pool := range res.Pools {
+		if err := pool.Validate(); err != nil {
+			t.Errorf("pool %s invalid: %v", pool.ID, err)
+		}
+	}
+	for _, sys := range res.Systems {
+		if err := sys.Validate(); err != nil {
+			t.Errorf("system %s invalid: %v", sys.ID, err)
+		}
+	}
+	for i := range res.Rules {
+		if err := res.Rules[i].Validate(); err != nil {
+			t.Errorf("rule %s invalid: %v", res.Rules[i].ID, err)
+		}
+	}
+}
+
+func TestRuleExtrasImmutability(t *testing.T) {
+	routing := readFixture(t, "workflow-routing.json")
+	policy := mustReplace(t, string(readFixture(t, "dynamic-ci-capacity-policy.json")),
+		`"kind": "oci_arc_generic",`,
+		`"kind": "oci_arc_generic", "extra_top": "orig", "extra_obj": {"nested": "orig"}, "extra_arr": [{"k": "v"}],`)
+	mapping := readFixture(t, "bootstrap-mapping.json")
+
+	res, err := bootstrap.Import(routing, []byte(policy), mapping, importTime)
+	if err != nil {
+		t.Fatalf("import failed: %v", err)
+	}
+
+	// 1. Cross-rule and Policy pool_metadata isolation (top-level, nested map, nested slice).
+	rFallback := findRule(t, res, "route-live-fallback")
+	rShared := findRule(t, res, "route-live-shared")
+
+	fallbackMeta := rFallback.When["pool_metadata"].(map[string]any)
+	fallbackMeta["injected"] = "bad"
+	fallbackMeta["extra_top"] = "mutated"
+	fallbackMeta["extra_obj"].(map[string]any)["nested"] = "mutated"
+	fallbackMeta["extra_arr"].([]any)[0].(map[string]any)["k"] = "mutated"
+
+	sharedMeta := rShared.When["pool_metadata"].(map[string]any)
+	if _, exists := sharedMeta["injected"]; exists {
+		t.Error("pool_metadata top-level mutation leaked to sibling rule")
+	}
+	if sharedMeta["extra_top"] != "orig" {
+		t.Errorf("sibling pool_metadata[extra_top] = %v, want orig", sharedMeta["extra_top"])
+	}
+	if got := sharedMeta["extra_obj"].(map[string]any)["nested"]; got != "orig" {
+		t.Errorf("sibling pool_metadata[extra_obj][nested] = %v, want orig", got)
+	}
+	if got := sharedMeta["extra_arr"].([]any)[0].(map[string]any)["k"]; got != "v" {
+		t.Errorf("sibling pool_metadata[extra_arr][0][k] = %v, want v", got)
+	}
+
+	policyExtra := res.Policy.RouteDefinitions[0].Extra
+	if _, exists := policyExtra["injected"]; exists {
+		t.Error("pool_metadata top-level mutation leaked to Result.Policy")
+	}
+	if policyExtra["extra_top"] != "orig" {
+		t.Errorf("Result.Policy extra_top = %v, want orig", policyExtra["extra_top"])
+	}
+	if got := policyExtra["extra_obj"].(map[string]any)["nested"]; got != "orig" {
+		t.Errorf("Result.Policy extra_obj[nested] = %v, want orig", got)
+	}
+	if got := policyExtra["extra_arr"].([]any)[0].(map[string]any)["k"]; got != "v" {
+		t.Errorf("Result.Policy extra_arr[0][k] = %v, want v", got)
+	}
+
+	// Mutating Result.Policy directly must also not affect existing rules.
+	policyExtra["from_policy"] = "mutated"
+	policyExtra["extra_obj"].(map[string]any)["nested"] = "mutated_from_policy"
+	if _, exists := sharedMeta["from_policy"]; exists {
+		t.Error("Result.Policy mutation leaked to rule pool_metadata")
+	}
+	if got := sharedMeta["extra_obj"].(map[string]any)["nested"]; got != "orig" {
+		t.Errorf("Result.Policy nested mutation leaked to rule: got %v, want orig", got)
+	}
+
+	// 2. route_extras isolation (top-level + post_snapshot_admissions).
+	sharedExtras := rShared.When["route_extras"].(map[string]any)
+	sharedExtras["injected"] = "bad"
+	sharedExtras["post_snapshot_admissions"].([]any)[0].(map[string]any)["runner_name"] = "mutated-runner"
+
+	routeExtra := res.Routing.Routes[2].Extra
+	if _, exists := routeExtra["injected"]; exists {
+		t.Error("route_extras top-level mutation leaked to Result.Routing")
+	}
+	gotRunner := routeExtra["post_snapshot_admissions"].([]any)[0].(map[string]any)["runner_name"]
+	if gotRunner != "example-oci-b-runner-def34" {
+		t.Errorf("Result.Routing runner_name = %v, want example-oci-b-runner-def34", gotRunner)
+	}
+
+	// 3. Empty non-nil map isolation across rules sharing "external".
+	rDeploy := findRule(t, res, "route-deploy-reserved")
+	rDocker := findRule(t, res, "route-docker-planned")
+	deployMeta, ok := rDeploy.When["pool_metadata"].(map[string]any)
+	if !ok || deployMeta == nil || len(deployMeta) != 0 {
+		t.Fatalf("rDeploy pool_metadata = %#v, want non-nil empty map", rDeploy.When["pool_metadata"])
+	}
+	dockerMeta, ok := rDocker.When["pool_metadata"].(map[string]any)
+	if !ok || dockerMeta == nil || len(dockerMeta) != 0 {
+		t.Fatalf("rDocker pool_metadata = %#v, want non-nil empty map", rDocker.When["pool_metadata"])
+	}
+	deployMeta["k"] = "v"
+	if len(dockerMeta) != 0 {
+		t.Errorf("empty pool_metadata mutation leaked to sibling rule: %v", dockerMeta)
+	}
+	if len(res.Policy.RouteDefinitions[6].Extra) != 0 {
+		t.Errorf("empty pool_metadata mutation leaked to Result.Policy: %v", res.Policy.RouteDefinitions[6].Extra)
 	}
 }

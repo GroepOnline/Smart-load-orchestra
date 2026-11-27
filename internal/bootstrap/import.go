@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -245,7 +247,7 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 				"repositories":  slices.Clone(route.Repositories),
 				"runner_group":  route.RunnerGroup,
 				"trust_class":   route.TrustClass,
-				"route_extras":  route.Extra,
+				"route_extras":  cloneExtras(route.Extra),
 				"pool_metadata": poolDefinitionExtras(policy, poolName),
 			},
 			Then: map[string]any{
@@ -279,11 +281,21 @@ func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, pool
 		}
 		return name, nil
 	}
+	var matches []string
 	for i := range policy.RouteDefinitions {
 		def := policy.RouteDefinitions[i]
 		if def.Group == route.RunnerGroup && slices.Equal(def.Labels, route.Labels) {
-			return def.Kind, nil
+			matches = append(matches, def.Kind)
 		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		slices.Sort(matches)
+		return "", importErr(fileRouting, path, "runner_group",
+			"route %q matches multiple route definitions (%s); disambiguate via route_pools",
+			route.ID, strings.Join(matches, ", "))
 	}
 	if cfg.DefaultPool != "" {
 		if _, known := poolIDs[cfg.DefaultPool]; !known {
@@ -296,15 +308,52 @@ func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, pool
 		"route %q matches no route definition and no route_pools override or default_pool is configured", route.ID)
 }
 
-// poolDefinitionExtras returns the non-consumed fields of the named source
-// route definition, preserving its full record on every joined rule.
+// poolDefinitionExtras returns a deep copy of the non-consumed fields of the
+// named source route definition, preserving its full record on every joined rule.
 func poolDefinitionExtras(policy CapacityPolicy, poolName string) map[string]any {
 	for i := range policy.RouteDefinitions {
 		if policy.RouteDefinitions[i].Kind == poolName {
-			return policy.RouteDefinitions[i].Extra
+			return cloneExtras(policy.RouteDefinitions[i].Extra)
 		}
 	}
 	return nil
+}
+
+func cloneExtras(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneAnyValue(v)
+	}
+	return out
+}
+
+func cloneAnySlice(s []any) []any {
+	if s == nil {
+		return nil
+	}
+	out := make([]any, len(s))
+	for i, v := range s {
+		out[i] = cloneAnyValue(v)
+	}
+	return out
+}
+
+func cloneAnyValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return cloneExtras(typed)
+	case []any:
+		return cloneAnySlice(typed)
+	case map[string]string:
+		return maps.Clone(typed)
+	case []string:
+		return slices.Clone(typed)
+	default:
+		return v
+	}
 }
 
 func cloneFloats(m map[string]float64) map[string]float64 {
