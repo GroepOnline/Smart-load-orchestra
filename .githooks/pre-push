@@ -19,10 +19,25 @@ done
 # Agent/tooling sessions may export TMPDIR inside the repo scratch space
 # (e.g. runtime/tmp). Go would then write its go-build* work dirs into the
 # scanned module tree and `./...` picks them up as broken packages mid-run.
-# Pin the build workdir outside the repo; the checks themselves are unchanged.
-TMPDIR="$(mktemp -d /tmp/slo-gate-XXXXXX)"
-export TMPDIR
-trap 'rm -rf "$TMPDIR"' EXIT
+# Replace only a TMPDIR that resolves inside this checkout; a caller-set temp
+# dir elsewhere (larger volume, noexec workaround) is left alone.
+repo_root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
+is_inside_repo() {
+  case "$1" in
+    "$repo_root"|"$repo_root"/*) return 0 ;;
+  esac
+  return 1
+}
+
+tmpdir_real="$(cd "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
+if [ -n "${TMPDIR:-}" ] && { is_inside_repo "$TMPDIR" || is_inside_repo "$tmpdir_real"; }; then
+  TMPDIR="$(mktemp -d /tmp/slo-gate-XXXXXX)" || {
+    echo "pre-push: cannot create a temp dir outside the repository" >&2
+    exit 1
+  }
+  export TMPDIR
+  trap 'rm -rf "$TMPDIR"' EXIT
+fi
 
 go vet ./...
 CGO_ENABLED=1 go test -race -count=1 ./tests/...
