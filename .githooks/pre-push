@@ -16,5 +16,13 @@ while read -r _local_ref _local_sha remote_ref _remote_sha || [ -n "${_local_ref
   fi
 done
 
+# Agent/tooling sessions may export TMPDIR inside the repo scratch space
+# (e.g. runtime/tmp). Go would then write its go-build* work dirs into the
+# scanned module tree and `./...` picks them up as broken packages mid-run.
+# Pin the build workdir outside the repo; the checks themselves are unchanged.
+TMPDIR="$(mktemp -d /tmp/slo-gate-XXXXXX)"
+export TMPDIR
+trap 'rm -rf "$TMPDIR"' EXIT
+
 go vet ./...
 CGO_ENABLED=1 go test -race -count=1 ./tests/...
