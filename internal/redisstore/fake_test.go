@@ -231,6 +231,26 @@ func (f *fakeServer) exec(args []string) any {
 			return v
 		}
 		return nil
+	case "EXISTS":
+		n := int64(0)
+		for _, k := range args[1:] {
+			if _, ok := f.db[k]; ok {
+				n++
+				continue
+			}
+			if _, ok := f.zsets[k]; ok {
+				n++
+			}
+		}
+		return n
+	case "PEXPIRE":
+		if _, ok := f.db[args[1]]; ok {
+			return int64(1)
+		}
+		if _, ok := f.zsets[args[1]]; ok {
+			return int64(1)
+		}
+		return int64(0)
 	case "DEL":
 		n := 0
 		for _, k := range args[1:] {
@@ -325,6 +345,8 @@ func (f *fakeServer) exec(args []string) any {
 		return nil
 	case "ZRANGEBYSCORE":
 		return f.zrange(args)
+	case "ZRANGEBYLEX":
+		return f.zrangeLex(args)
 	case "ZRANGE":
 		return f.zrangeByScore(args)
 	case "SCRIPT":
@@ -354,17 +376,30 @@ func (f *fakeServer) exec(args []string) any {
 	return errReply("ERR unknown command '" + args[0] + "'")
 }
 
+func parseScoreBound(s string) (val float64, exclusive bool) {
+	if strings.HasPrefix(s, "(") {
+		return atof(s[1:]), true
+	}
+	return atof(s), false
+}
+
 func (f *fakeServer) zrange(args []string) any {
-	min, max := atof(args[2]), atof(args[3])
+	minVal, minExcl := parseScoreBound(args[2])
+	maxVal, maxExcl := parseScoreBound(args[3])
 	type pair struct {
 		m string
 		s int64
 	}
 	pairs := []pair{}
 	for m, s := range f.zsets[args[1]] {
-		if float64(s) >= min && float64(s) <= max {
-			pairs = append(pairs, pair{m, s})
+		fs := float64(s)
+		if (minExcl && fs <= minVal) || (!minExcl && fs < minVal) {
+			continue
 		}
+		if (maxExcl && fs >= maxVal) || (!maxExcl && fs > maxVal) {
+			continue
+		}
+		pairs = append(pairs, pair{m, s})
 	}
 	sort.Slice(pairs, func(i, j int) bool {
 		if pairs[i].s == pairs[j].s {
@@ -379,18 +414,77 @@ func (f *fakeServer) zrange(args []string) any {
 	return out
 }
 
-// zrangeByScore serves ZRANGE key min max BYSCORE [LIMIT offset count].
+// zrangeByScore serves ZRANGE key min max (BYSCORE|BYLEX) [LIMIT offset count].
 func (f *fakeServer) zrangeByScore(args []string) any {
-	if len(args) < 5 || !strings.EqualFold(args[4], "BYSCORE") {
-		return errReply("ERR fake: only ZRANGE ... BYSCORE is supported")
+	if len(args) < 5 {
+		return errReply("ERR fake: ZRANGE requires BYSCORE or BYLEX")
 	}
-	out := f.zrange(args[:4]).([]any)
+	var out []any
+	switch {
+	case strings.EqualFold(args[4], "BYSCORE"):
+		out = f.zrange(args[:4]).([]any)
+	case strings.EqualFold(args[4], "BYLEX"):
+		out = f.zrangeLex(args[:4]).([]any)
+	default:
+		return errReply("ERR fake: only ZRANGE ... BYSCORE/BYLEX is supported")
+	}
 	if len(args) == 8 && strings.EqualFold(args[5], "LIMIT") {
 		off, count := int(atoi(args[6])), int(atoi(args[7]))
 		out = out[min(off, len(out)):]
 		out = out[:min(count, len(out))]
 	}
 	return out
+}
+
+func (f *fakeServer) zrangeLex(args []string) any {
+	minBound, maxBound := args[2], args[3]
+	members := make([]string, 0, len(f.zsets[args[1]]))
+	for m := range f.zsets[args[1]] {
+		if lexMatch(m, minBound, maxBound) {
+			members = append(members, m)
+		}
+	}
+	sort.Strings(members)
+	out := make([]any, 0, len(members))
+	for _, m := range members {
+		out = append(out, m)
+	}
+	if len(args) == 7 && strings.EqualFold(args[4], "LIMIT") {
+		off, count := int(atoi(args[5])), int(atoi(args[6]))
+		out = out[min(off, len(out)):]
+		out = out[:min(count, len(out))]
+	}
+	return out
+}
+
+func lexMatch(m, minB, maxB string) bool {
+	switch {
+	case minB == "-":
+	case strings.HasPrefix(minB, "["):
+		if m < minB[1:] {
+			return false
+		}
+	case strings.HasPrefix(minB, "("):
+		if m <= minB[1:] {
+			return false
+		}
+	default:
+		return false
+	}
+	switch {
+	case maxB == "+":
+	case strings.HasPrefix(maxB, "["):
+		if m > maxB[1:] {
+			return false
+		}
+	case strings.HasPrefix(maxB, "("):
+		if m >= maxB[1:] {
+			return false
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 func (f *fakeServer) script(args []string) any {

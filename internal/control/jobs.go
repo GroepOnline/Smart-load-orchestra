@@ -1,0 +1,300 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+// ListJobs lists Job records with cursor pagination.
+func (s *Service) ListJobs(ctx context.Context, cursor string, limit int) (ListPage[domain.Job], error) {
+	return listEntities[domain.Job](ctx, s, domain.KindJob, cursor, limit)
+}
+
+// GetJob loads a Job by ID.
+func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, int64, error) {
+	return getEntity[domain.Job](ctx, s, domain.KindJob, id)
+}
+
+// PutJob updates a Job with If-Match CAS.
+func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j domain.Job) (domain.Job, int64, error) {
+	return putEntity(ctx, s, domain.KindJob, id, opts, j, func(v *domain.Job) *domain.Envelope { return &v.Envelope }, nil)
+}
+
+// DeleteJob deletes a Job with If-Match CAS.
+func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntity(ctx, s, domain.KindJob, id, opts, nil)
+}
+
+// CreateJob creates and queues a Job using the 2-phase Idempotency-Key saga
+// ({tenant:<tid>} -> {pool:<pid>}:job:<jid>:meta -> {tenant:<tid>}), enforcing
+// PlatformPolicy dispatch_mode, dedupe_policy, TenantQuota, and Budget bounds.
+func (s *Service) CreateJob(ctx context.Context, opts MutateOptions, job domain.Job) (domain.Job, int64, error) {
+	var zero domain.Job
+	candidateID, err := prepareCreateID(s, domain.KindJob, &job.Envelope)
+	if err != nil {
+		return zero, 0, err
+	}
+	res, err := runIdempotent(ctx, s, opts, "create:job", "", job, candidateID, job.PoolID,
+		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
+			return s.executeCreateJob(ctx, opts, job, assignedID, recovering)
+		})
+	if err != nil {
+		return zero, 0, err
+	}
+	return res.Value, res.Revision, nil
+}
+
+func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job domain.Job, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
+	var out idemOutcome[domain.Job]
+	now := s.nowUTC()
+	job.ID = assignedID
+	job.SchemaVersion = domain.SchemaV1
+	job.Revision = 1
+	job.CreatedAt = now
+	job.UpdatedAt = now
+	if job.State == "" {
+		job.State = domain.JobQueued
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		return out, err
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
+		return out, err
+	}
+	dispatchMode, dedupePolicy := s.activeDispatchAndDedupe(ctx)
+
+	if recovering {
+		if recovered, ok, err := s.recoverPoolJob(ctx, job.PoolID, assignedID); err != nil {
+			return out, err
+		} else if ok {
+			return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, nil
+		}
+	}
+
+	existing, ok, err := s.applyJobDedupe(ctx, job, dedupePolicy, opts.DryRun)
+	if err != nil {
+		return out, err
+	}
+	if ok {
+		return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+	}
+	if err := s.checkJobAdmission(ctx, job); err != nil {
+		return out, err
+	}
+	if opts.DryRun {
+		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindJob, raw); err != nil {
+		return out, translateError(err)
+	}
+	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, assignedID); err != nil {
+		return out, translateError(err)
+	}
+	if err := s.emitEvent(ctx, "job.queued", assignedID, nil, nil, map[string]any{
+		"job_id":        assignedID,
+		"pool_id":       job.PoolID,
+		"dispatch_mode": string(dispatchMode),
+	}); err != nil {
+		return out, err
+	}
+	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+}
+
+func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchMode, domain.DedupePolicy) {
+	pol, _, err := s.loadActivePolicy(ctx)
+	if err != nil {
+		return s.cfg.DefaultDispatchMode, s.cfg.DefaultDedupePolicy
+	}
+	return pol.DispatchMode, pol.DedupePolicy
+}
+
+func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (domain.Job, bool, error) {
+	has, err := s.deps.Aux.HasPoolJobMeta(ctx, poolID, jobID)
+	if err != nil {
+		return domain.Job{}, false, translateError(err)
+	}
+	if !has {
+		return domain.Job{}, false, nil
+	}
+	recovered, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return domain.Job{}, false, nil
+		}
+		return domain.Job{}, false, err
+	}
+	return recovered, true, nil
+}
+
+func (s *Service) applyJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, dryRun bool) (domain.Job, bool, error) {
+	if policy == domain.DedupeNone {
+		return domain.Job{}, false, nil
+	}
+	cursor := ""
+	for {
+		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		if err != nil {
+			return domain.Job{}, false, err
+		}
+		for _, existing := range page.Items {
+			if existing.TenantID != job.TenantID || existing.IdempotencyKey != job.IdempotencyKey || existing.State != domain.JobQueued || existing.ID == job.ID {
+				continue
+			}
+			if policy == domain.DedupeDropIfQueued {
+				return existing, true, nil
+			}
+			if policy == domain.DedupeSupersedeQueue && !dryRun {
+				if err := s.cancelSupersededJob(ctx, existing); err != nil {
+					return domain.Job{}, false, err
+				}
+			}
+		}
+		if page.NextCursor == "" {
+			return domain.Job{}, false, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+func (s *Service) cancelSupersededJob(ctx context.Context, existing domain.Job) error {
+	if err := existing.Apply(domain.JobCancel); err != nil {
+		return translateError(err)
+	}
+	prevRev := existing.Revision
+	existing.Revision = prevRev + 1
+	existing.UpdatedAt = s.nowUTC()
+	raw, err := json.Marshal(existing)
+	if err != nil {
+		return err
+	}
+	if _, err := s.deps.Entities.Save(ctx, domain.KindJob, raw, prevRev); err != nil {
+		return translateError(err)
+	}
+	return s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID})
+}
+
+func (s *Service) checkJobAdmission(ctx context.Context, job domain.Job) error {
+	if job.BudgetID != nil {
+		bud, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, *job.BudgetID)
+		if err != nil {
+			return err
+		}
+		if bud.Spent+bud.Reserved >= bud.Limit {
+			return tooManyRequests(ErrCodeBudgetExceeded, fmt.Sprintf("budget %q exhausted", bud.ID), redisstore.ErrBudgetExceeded)
+		}
+	}
+	quota, found, err := s.findTenantQuota(ctx, job.TenantID)
+	if err != nil || !found {
+		return err
+	}
+	queued, running, err := s.countTenantJobs(ctx, job.TenantID)
+	if err != nil {
+		return err
+	}
+	if quota.MaxQueuedJobs > 0 && queued >= quota.MaxQueuedJobs {
+		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, quota.MaxQueuedJobs), nil)
+	}
+	if quota.MaxConcurrentJobs > 0 && running >= quota.MaxConcurrentJobs {
+		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_concurrent_jobs (%d) exceeded", job.TenantID, quota.MaxConcurrentJobs), nil)
+	}
+	return nil
+}
+
+func (s *Service) findTenantQuota(ctx context.Context, tenantID string) (domain.TenantQuota, bool, error) {
+	cursor := ""
+	for {
+		page, err := listEntities[domain.TenantQuota](ctx, s, domain.KindTenantQuota, cursor, s.cfg.MaxPageLimit)
+		if err != nil {
+			return domain.TenantQuota{}, false, err
+		}
+		for _, q := range page.Items {
+			if q.TenantID == tenantID {
+				return q, true, nil
+			}
+		}
+		if page.NextCursor == "" {
+			return domain.TenantQuota{}, false, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+func (s *Service) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {
+	cursor := ""
+	for {
+		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		if err != nil {
+			return 0, 0, err
+		}
+		for _, j := range page.Items {
+			if j.TenantID != tenantID {
+				continue
+			}
+			switch j.State {
+			case domain.JobQueued:
+				queued++
+			case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+				running++
+			}
+		}
+		if page.NextCursor == "" {
+			return queued, running, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.
+func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, sourceID string, payload map[string]any) (AcceptedResult, error) {
+	var zero AcceptedResult
+	if err := domain.ValidateEntityID(domain.KindSource, sourceID); err != nil {
+		return zero, badRequest(err.Error(), err)
+	}
+	if payload == nil {
+		return zero, badRequest("webhook payload must be a JSON object", nil)
+	}
+	candidateEventID, err := s.deps.IDs.NewEntityID(domain.KindEvent)
+	if err != nil {
+		return zero, err
+	}
+	res, err := runIdempotent(ctx, s, opts, "webhook:in", sourceID, payload, candidateEventID, "",
+		func(ctx context.Context, eventID string, _ bool) (idemOutcome[AcceptedResult], error) {
+			var out idemOutcome[AcceptedResult]
+			src, _, err := getEntity[domain.Source](ctx, s, domain.KindSource, sourceID)
+			if err != nil {
+				return out, err
+			}
+			if prio, ok := payload["priority"].(float64); ok && int64(prio) > src.CronPriorityCap && src.CronPriorityCap > 0 {
+				return out, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("priority %.0f exceeds source cron_priority_cap %d", prio, src.CronPriorityCap), nil)
+			}
+			if !opts.DryRun {
+				now := s.nowUTC()
+				ev := domain.Event{
+					Envelope: domain.Envelope{
+						ID:            eventID,
+						SchemaVersion: domain.SchemaV1,
+						Revision:      1,
+						CreatedAt:     now,
+						UpdatedAt:     now,
+					},
+					Type:  "webhook.received",
+					Shard: s.shardFor(sourceID),
+					Data:  map[string]any{"source_id": sourceID, "payload": payload},
+				}
+				if err := s.deps.Outbox.Append(ctx, ev); err != nil {
+					return out, translateError(err)
+				}
+			}
+			return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: eventID, State: "accepted"}, Status: 202}, nil
+		})
+	if err != nil {
+		return zero, err
+	}
+	return res.Value, nil
+}
