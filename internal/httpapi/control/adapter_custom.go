@@ -94,7 +94,7 @@ func (a *CustomTransport) ImportConfig(ctx context.Context, request ImportConfig
 	if err != nil {
 		return nil, err
 	}
-	result, rev, err := a.svc.ImportConfig(ctx, conditionalMutationOptions(request.Params.IfMatch, request.Params.DryRun), bundle)
+	result, rev, err := a.svc.ImportConfig(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (a *CustomTransport) PutPlatformPolicy(ctx context.Context, request PutPlat
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutPlatformPolicy(ctx, conditionalMutationOptions(request.Params.IfMatch, request.Params.DryRun), policy)
+	updated, rev, err := a.svc.PutPlatformPolicy(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), policy)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func (a *CustomTransport) PutPlatformPolicy(ctx context.Context, request PutPlat
 }
 
 func (a *CustomTransport) SyncPricing(ctx context.Context, request SyncPricingRequestObject) (SyncPricingResponseObject, error) {
-	proposal, err := a.svc.SyncPricing(ctx, mutationOptions(request.Params.IdempotencyKey, nil))
+	proposal, err := a.svc.SyncPricing(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (a *CustomTransport) EvaluateRule(ctx context.Context, request EvaluateRule
 	if err != nil {
 		return nil, err
 	}
-	trace, err := a.svc.EvaluateRule(ctx, mutationOptionsForTenant(request.Params.IdempotencyKey, request.Params.DryRun, job.TenantID), job)
+	trace, err := a.svc.EvaluateRule(ctx, mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, job.TenantID), job)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (a *CustomTransport) PutRuleOrder(ctx context.Context, request PutRuleOrder
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutRuleOrder(ctx, conditionalMutationOptions(request.Params.IfMatch, nil), order)
+	updated, rev, err := a.svc.PutRuleOrder(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, nil), order)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func (a *CustomTransport) RollbackRule(ctx context.Context, request RollbackRule
 	if request.Body == nil {
 		return nil, transportBadRequest("rollback rule body is required")
 	}
-	rule, _, err := a.svc.RollbackRule(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id, request.Body.Revision)
+	rule, _, err := a.svc.RollbackRule(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id, request.Body.Revision)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (a *CustomTransport) PutSchema(ctx context.Context, request PutSchemaReques
 }
 
 func (a *CustomTransport) DeleteSchema(ctx context.Context, request DeleteSchemaRequestObject) (DeleteSchemaResponseObject, error) {
-	if err := a.svc.DeleteSchema(ctx, schemaKind(request.Kind), conditionalMutationOptions(request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteSchema(ctx, schemaKind(request.Kind), conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteSchema204Response{}, nil
@@ -304,7 +304,7 @@ func (a *CustomTransport) GetSyncProposal(ctx context.Context, request GetSyncPr
 }
 
 func (a *CustomTransport) ApproveSyncProposal(ctx context.Context, request ApproveSyncProposalRequestObject) (ApproveSyncProposalResponseObject, error) {
-	proposal, err := a.svc.ApproveSyncProposal(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id)
+	proposal, err := a.svc.ApproveSyncProposal(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func (a *CustomTransport) ApproveSyncProposal(ctx context.Context, request Appro
 }
 
 func (a *CustomTransport) RejectSyncProposal(ctx context.Context, request RejectSyncProposalRequestObject) (RejectSyncProposalResponseObject, error) {
-	proposal, err := a.svc.RejectSyncProposal(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id)
+	proposal, err := a.svc.RejectSyncProposal(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +328,7 @@ func (a *CustomTransport) RejectSyncProposal(ctx context.Context, request Reject
 }
 
 func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRequestObject) (DrainSystemResponseObject, error) {
-	result, err := a.svc.DrainSystem(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.DrainSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRe
 }
 
 func (a *CustomTransport) PauseSystem(ctx context.Context, request PauseSystemRequestObject) (PauseSystemResponseObject, error) {
-	result, err := a.svc.PauseSystem(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.PauseSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +356,7 @@ func (a *CustomTransport) GetSystemPricing(ctx context.Context, request GetSyste
 }
 
 func (a *CustomTransport) ResumeSystem(ctx context.Context, request ResumeSystemRequestObject) (ResumeSystemResponseObject, error) {
-	result, err := a.svc.ResumeSystem(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.ResumeSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +364,7 @@ func (a *CustomTransport) ResumeSystem(ctx context.Context, request ResumeSystem
 }
 
 func (a *CustomTransport) TestSystem(ctx context.Context, request TestSystemRequestObject) (TestSystemResponseObject, error) {
-	result, err := a.svc.TestSystem(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.TestSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +375,7 @@ func (a *CustomTransport) ReceiveWebhook(ctx context.Context, request ReceiveWeb
 	if request.Body == nil {
 		return nil, transportBadRequest("webhook body is required")
 	}
-	result, err := a.svc.ReceiveWebhook(ctx, mutationOptions(request.Params.IdempotencyKey, nil), request.SourceId, map[string]any(*request.Body))
+	result, err := a.svc.ReceiveWebhook(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.SourceId, map[string]any(*request.Body))
 	if err != nil {
 		return nil, err
 	}

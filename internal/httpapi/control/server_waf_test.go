@@ -21,9 +21,12 @@ func testControlChain(t *testing.T, cfg WAFConfig) (http.Handler, *customStubSer
 	stub := &customStubService{}
 	strictTransport := &Transport{CustomTransport: NewCustomTransport(stub, 20)}
 	core := NewStrictHTTPHandler(strictTransport)
+	scoped := RequireScopeAuthorization(ScopePolicy{
+		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
+	}, core)
 	authed := auth.RequireAuthentication(auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
-		return &auth.Principal{Subject: "subject", Scopes: []string{"control"}}, nil
-	}), core)
+		return &auth.Principal{Subject: "subject", Scopes: []string{"control:read", "control:write", "control:approve"}}, nil
+	}), scoped)
 	handler, err := NewWAFMiddleware(cfg, authed)
 	if err != nil {
 		t.Fatal(err)
@@ -144,6 +147,45 @@ func TestWAFMiddlewareRateLimitAndBodyLimit(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("chunked oversized status=%d body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestControlHTTPScopeAuthorization(t *testing.T) {
+	now := time.Now
+	handler, _ := testControlChain(t, testWAFConfig(now))
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		scopes []string
+		want   int
+	}{
+		{"read", http.MethodGet, "/v1/control/meta/capabilities", []string{"control:read"}, http.StatusOK},
+		{"write missing", http.MethodGet, "/v1/control/meta/capabilities", []string{"control:write"}, http.StatusForbidden},
+		{"approval write rejected", http.MethodPut, "/v1/control/approvals/apr_1", []string{"control:write"}, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &customStubService{}
+			core := NewStrictHTTPHandler(&Transport{CustomTransport: NewCustomTransport(stub, 20)})
+			scoped := RequireScopeAuthorization(ScopePolicy{
+				Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
+			}, core)
+			authed := auth.RequireAuthentication(auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
+				return &auth.Principal{Subject: "subject", Scopes: tc.scopes}, nil
+			}), scoped)
+			h, err := NewWAFMiddleware(testWAFConfig(now), authed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))
+			req.Header.Set("Authorization", "Bearer token")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status=%d want=%d body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+	_ = handler
 }
 
 func TestControlHandlerConfigValidation(t *testing.T) {

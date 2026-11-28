@@ -3,16 +3,41 @@ package control
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
+
+// ScopePolicy carries the Class-C authorization scopes for the Control Plane
+// boundary. Every list must be non-empty: omitting a scope family fails closed
+// instead of silently allowing every authenticated principal.
+type ScopePolicy struct {
+	Read    []string
+	Write   []string
+	Approve []string
+}
+
+func (p ScopePolicy) validate() error {
+	for name, scopes := range map[string][]string{"read": p.Read, "write": p.Write, "approve": p.Approve} {
+		if len(scopes) == 0 {
+			return errors.New("httpapi control: scope policy " + name + " scopes are required")
+		}
+		for _, scope := range scopes {
+			if scope == "" {
+				return errors.New("httpapi control: scope policy " + name + " contains an empty scope")
+			}
+		}
+	}
+	return nil
+}
 
 // HandlerConfig carries the externally configured Control Plane HTTP boundary.
 type HandlerConfig struct {
 	Service          *controlsvc.Service
 	Authenticator    auth.Authenticator
 	DefaultPageLimit int
+	Scopes           ScopePolicy
 	WAF              WAFConfig
 }
 
@@ -59,10 +84,53 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if cfg.DefaultPageLimit < 1 {
 		return nil, errors.New("httpapi control: default page limit must be positive")
 	}
+	if err := cfg.Scopes.validate(); err != nil {
+		return nil, err
+	}
 	if err := cfg.WAF.validate(); err != nil {
 		return nil, err
 	}
 	core := NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit))
-	authed := auth.RequireAuthentication(cfg.Authenticator, core)
+	scoped := RequireScopeAuthorization(cfg.Scopes, core)
+	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
 	return NewWAFMiddleware(cfg.WAF, authed)
+}
+
+func hasAnyScope(granted, required []string) bool {
+	for _, want := range required {
+		for _, got := range granted {
+			if got == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requiredScopes(policy ScopePolicy, r *http.Request) []string {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return policy.Read
+	}
+	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/control/approvals/") {
+		return policy.Approve
+	}
+	return policy.Write
+}
+
+// RequireScopeAuthorization enforces the authenticated principal's scopes at
+// the transport boundary. Approval decisions require the privileged approval
+// scope family; ordinary reads and mutations use their own scope families.
+func RequireScopeAuthorization(policy ScopePolicy, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := auth.PrincipalFromContext(r.Context())
+		if !ok || principal == nil {
+			ProblemErrorHandler(w, r, &controlsvc.ControlError{Code: controlsvc.ErrCodeForbidden, StatusHint: http.StatusForbidden, Title: "Forbidden", Detail: "missing authenticated principal"})
+			return
+		}
+		if !hasAnyScope(principal.Scopes, requiredScopes(policy, r)) {
+			ProblemErrorHandler(w, r, &controlsvc.ControlError{Code: controlsvc.ErrCodeForbidden, StatusHint: http.StatusForbidden, Title: "Forbidden", Detail: "principal lacks the required control scope"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

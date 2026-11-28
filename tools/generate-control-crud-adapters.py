@@ -59,9 +59,9 @@ def lower_first(value: str) -> str:
 
 def adapter_impl(name: str, plural: str) -> str:
     var = lower_first(name)
-    create_opts = "mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun)"
+    create_opts = "mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun)"
     if name in {"Job", "TenantQuota"}:
-        create_opts = "mutationOptionsForTenant(request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)"
+        create_opts = "mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)"
     return f'''
 type {var}Service interface {{
 	List{plural}(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error)
@@ -150,7 +150,7 @@ func (a *{name}Transport) Put{name}(ctx context.Context, request Put{name}Reques
 	if err != nil {{
 		return nil, err
 	}}
-	updated, rev, err := a.svc.Put{name}(ctx, request.Id, conditionalMutationOptions(request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.Put{name}(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
 	if err != nil {{
 		return nil, err
 	}}
@@ -162,7 +162,7 @@ func (a *{name}Transport) Put{name}(ctx context.Context, request Put{name}Reques
 }}
 
 func (a *{name}Transport) Delete{name}(ctx context.Context, request Delete{name}RequestObject) (Delete{name}ResponseObject, error) {{
-	if err := a.svc.Delete{name}(ctx, request.Id, conditionalMutationOptions(request.Params.IfMatch, nil)); err != nil {{
+	if err := a.svc.Delete{name}(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {{
 		return nil, err
 	}}
 	return Delete{name}204Response{{}}, nil
