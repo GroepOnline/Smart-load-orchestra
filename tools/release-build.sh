@@ -61,7 +61,7 @@ for arch in amd64 arm64; do
 done
 
 (
-  cd "$outdir"
+  cd "$outdir" || exit 1
   sha256sum chef-orchestrator_"$version"_linux_amd64.tar.gz chef-orchestrator_"$version"_linux_arm64.tar.gz > SHA256SUMS
 )
 printf 'built release artifacts for %s at %s\n' "$version" "$outdir"
