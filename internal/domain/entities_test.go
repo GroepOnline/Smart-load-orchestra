@@ -479,15 +479,26 @@ func TestEntityValidation(t *testing.T) {
 			}
 		}, false},
 		// Event
+		{"event min shard", func() validator {
+			return &Event{
+				Envelope: env("evt"), Type: "job.succeeded", Shard: int64(EventShardMin),
+				Data: map[string]any{},
+			}
+		}, true},
 		{"event valid", func() validator {
 			return &Event{
-				Envelope: env("evt"), Type: "job.succeeded", Shard: 15,
+				Envelope: env("evt"), Type: "job.succeeded", Shard: int64(EventShardMax),
 				Data: map[string]any{},
 			}
 		}, true},
 		{"event shard overflow", func() validator {
 			return &Event{
-				Envelope: env("evt"), Type: "t", Shard: 16, Data: map[string]any{},
+				Envelope: env("evt"), Type: "t", Shard: int64(EventShardMax + 1), Data: map[string]any{},
+			}
+		}, false},
+		{"event shard underflow", func() validator {
+			return &Event{
+				Envelope: env("evt"), Type: "t", Shard: int64(EventShardMin - 1), Data: map[string]any{},
 			}
 		}, false},
 		{"event nil data", func() validator {

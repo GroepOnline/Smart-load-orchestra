@@ -106,6 +106,165 @@ func (e PresignRequestMethod) Valid() bool {
 	}
 }
 
+// Defines values for ProblemCode.
+const (
+	ERRATTEMPTNOTCLAIMABLE   ProblemCode = "ERR_ATTEMPT_NOT_CLAIMABLE"
+	ERRATTEMPTSTATE          ProblemCode = "ERR_ATTEMPT_STATE"
+	ERRBADACTUAL             ProblemCode = "ERR_BAD_ACTUAL"
+	ERRBADEST                ProblemCode = "ERR_BAD_EST"
+	ERRBADINPUT              ProblemCode = "ERR_BAD_INPUT"
+	ERRBADOUTCOME            ProblemCode = "ERR_BAD_OUTCOME"
+	ERRBADREQUEST            ProblemCode = "ERR_BAD_REQUEST"
+	ERRBUDGETEXCEEDED        ProblemCode = "ERR_BUDGET_EXCEEDED"
+	ERRCONFLICT              ProblemCode = "ERR_CONFLICT"
+	ERRDRYRUNVIOLATION       ProblemCode = "ERR_DRY_RUN_VIOLATION"
+	ERRDUPRESERVATION        ProblemCode = "ERR_DUP_RESERVATION"
+	ERRFENCEMISMATCH         ProblemCode = "ERR_FENCE_MISMATCH"
+	ERRFORBIDDEN             ProblemCode = "ERR_FORBIDDEN"
+	ERRIDEMPOTENCYCONFLICT   ProblemCode = "ERR_IDEMPOTENCY_CONFLICT"
+	ERRIDEMPOTENCYINFLIGHT   ProblemCode = "ERR_IDEMPOTENCY_INFLIGHT"
+	ERRIDEMPOTENCYMISMATCH   ProblemCode = "ERR_IDEMPOTENCY_MISMATCH"
+	ERRINTERNAL              ProblemCode = "ERR_INTERNAL"
+	ERRLEASEEXPIRED          ProblemCode = "ERR_LEASE_EXPIRED"
+	ERRMETHODNOTALLOWED      ProblemCode = "ERR_METHOD_NOT_ALLOWED"
+	ERRNOATTEMPT             ProblemCode = "ERR_NO_ATTEMPT"
+	ERRNOLEASE               ProblemCode = "ERR_NO_LEASE"
+	ERRNORESERVATION         ProblemCode = "ERR_NO_RESERVATION"
+	ERRNOTFOUND              ProblemCode = "ERR_NOT_FOUND"
+	ERRNOTHOLDER             ProblemCode = "ERR_NOT_HOLDER"
+	ERRPRECONDITIONFAILED    ProblemCode = "ERR_PRECONDITION_FAILED"
+	ERRPRECONDITIONREQUIRED  ProblemCode = "ERR_PRECONDITION_REQUIRED"
+	ERRQUOTAEXCEEDED         ProblemCode = "ERR_QUOTA_EXCEEDED"
+	ERRRATELIMITED           ProblemCode = "ERR_RATE_LIMITED"
+	ERRSERVICEUNAVAILABLE    ProblemCode = "ERR_SERVICE_UNAVAILABLE"
+	ERRSTATECONFLICT         ProblemCode = "ERR_STATE_CONFLICT"
+	ERRSUBJECTMISMATCH       ProblemCode = "ERR_SUBJECT_MISMATCH"
+	ERRSYSTEMNOTONLINE       ProblemCode = "ERR_SYSTEM_NOT_ONLINE"
+	ERRUNAUTHORIZED          ProblemCode = "ERR_UNAUTHORIZED"
+	ERRUNPROCESSABLE         ProblemCode = "ERR_UNPROCESSABLE"
+	ERRUSERAGENT             ProblemCode = "ERR_USER_AGENT"
+	ERRVALIDATION            ProblemCode = "ERR_VALIDATION"
+	IntrospectionUnavailable ProblemCode = "introspection_unavailable"
+	InvalidSecretRef         ProblemCode = "invalid_secret_ref"
+	JwksUnavailable          ProblemCode = "jwks_unavailable"
+	MalformedToken           ProblemCode = "malformed_token"
+	MissingToken             ProblemCode = "missing_token"
+	SecretBindingDenied      ProblemCode = "secret_binding_denied"
+	SecretNotFound           ProblemCode = "secret_not_found"
+	SubjectMismatch          ProblemCode = "subject_mismatch"
+	TokenExpired             ProblemCode = "token_expired"
+	TokenInactive            ProblemCode = "token_inactive"
+	TokenTtlExceeded         ProblemCode = "token_ttl_exceeded"
+	Unauthenticated          ProblemCode = "unauthenticated"
+	UnknownSecretProvider    ProblemCode = "unknown_secret_provider"
+)
+
+// Valid indicates whether the value is a known member of the ProblemCode enum.
+func (e ProblemCode) Valid() bool {
+	switch e {
+	case ERRATTEMPTNOTCLAIMABLE:
+		return true
+	case ERRATTEMPTSTATE:
+		return true
+	case ERRBADACTUAL:
+		return true
+	case ERRBADEST:
+		return true
+	case ERRBADINPUT:
+		return true
+	case ERRBADOUTCOME:
+		return true
+	case ERRBADREQUEST:
+		return true
+	case ERRBUDGETEXCEEDED:
+		return true
+	case ERRCONFLICT:
+		return true
+	case ERRDRYRUNVIOLATION:
+		return true
+	case ERRDUPRESERVATION:
+		return true
+	case ERRFENCEMISMATCH:
+		return true
+	case ERRFORBIDDEN:
+		return true
+	case ERRIDEMPOTENCYCONFLICT:
+		return true
+	case ERRIDEMPOTENCYINFLIGHT:
+		return true
+	case ERRIDEMPOTENCYMISMATCH:
+		return true
+	case ERRINTERNAL:
+		return true
+	case ERRLEASEEXPIRED:
+		return true
+	case ERRMETHODNOTALLOWED:
+		return true
+	case ERRNOATTEMPT:
+		return true
+	case ERRNOLEASE:
+		return true
+	case ERRNORESERVATION:
+		return true
+	case ERRNOTFOUND:
+		return true
+	case ERRNOTHOLDER:
+		return true
+	case ERRPRECONDITIONFAILED:
+		return true
+	case ERRPRECONDITIONREQUIRED:
+		return true
+	case ERRQUOTAEXCEEDED:
+		return true
+	case ERRRATELIMITED:
+		return true
+	case ERRSERVICEUNAVAILABLE:
+		return true
+	case ERRSTATECONFLICT:
+		return true
+	case ERRSUBJECTMISMATCH:
+		return true
+	case ERRSYSTEMNOTONLINE:
+		return true
+	case ERRUNAUTHORIZED:
+		return true
+	case ERRUNPROCESSABLE:
+		return true
+	case ERRUSERAGENT:
+		return true
+	case ERRVALIDATION:
+		return true
+	case IntrospectionUnavailable:
+		return true
+	case InvalidSecretRef:
+		return true
+	case JwksUnavailable:
+		return true
+	case MalformedToken:
+		return true
+	case MissingToken:
+		return true
+	case SecretBindingDenied:
+		return true
+	case SecretNotFound:
+		return true
+	case SubjectMismatch:
+		return true
+	case TokenExpired:
+		return true
+	case TokenInactive:
+		return true
+	case TokenTtlExceeded:
+		return true
+	case Unauthenticated:
+		return true
+	case UnknownSecretProvider:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RegistrationSchemaVersion.
 const (
 	RegistrationSchemaVersionN10 RegistrationSchemaVersion = "1.0"
@@ -142,13 +301,13 @@ func (e RegistrationStatus) Valid() bool {
 	}
 }
 
-// Accepted defines model for Accepted.
+// Accepted Asynchronous operation acceptance acknowledgment.
 type Accepted struct {
 	Id    string `json:"id"`
 	State string `json:"state"`
 }
 
-// Attempt defines model for Attempt.
+// Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
 	CreatedAt        time.Time            `json:"created_at"`
 	EstimatedUnits   int                  `json:"estimated_units"`
@@ -175,19 +334,19 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
-// Completion defines model for Completion.
+// Completion Attempt completion payload reporting process exit code and idempotency completion ID.
 type Completion struct {
 	CompletionId string `json:"completion_id"`
 	ExitCode     int    `json:"exit_code"`
 }
 
-// Credentials defines model for Credentials.
+// Credentials Scoped short-lived credentials reference issued for an active attempt.
 type Credentials struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	SecretRef string    `json:"secret_ref"`
 }
 
-// Enrollment defines model for Enrollment.
+// Enrollment Node enrollment request advertising hardware resources and isolation capabilities.
 type Enrollment struct {
 	Capabilities []string `json:"capabilities"`
 	Resources    struct {
@@ -197,7 +356,7 @@ type Enrollment struct {
 	} `json:"resources"`
 }
 
-// Heartbeat defines model for Heartbeat.
+// Heartbeat Periodic runner capacity and slot availability report.
 type Heartbeat struct {
 	AvailableSlots int `json:"available_slots"`
 	Capacity       struct {
@@ -207,19 +366,19 @@ type Heartbeat struct {
 	} `json:"capacity"`
 }
 
-// LogBatch defines model for LogBatch.
+// LogBatch Ordered batch of runner log lines starting at a byte or line offset.
 type LogBatch struct {
 	Messages []string `json:"messages"`
 	Offset   int      `json:"offset"`
 }
 
-// Presign defines model for Presign.
+// Presign Pre-signed object-storage URL and UTC expiration timestamp.
 type Presign struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Url       string    `json:"url"`
 }
 
-// PresignRequest defines model for PresignRequest.
+// PresignRequest Request for a pre-signed artifact transfer URL.
 type PresignRequest struct {
 	ArtifactPath string               `json:"artifact_path"`
 	Method       PresignRequestMethod `json:"method"`
@@ -228,17 +387,20 @@ type PresignRequest struct {
 // PresignRequestMethod defines model for PresignRequest.Method.
 type PresignRequestMethod string
 
-// Problem defines model for Problem.
+// Problem RFC 9457 Problem Details error payload.
 type Problem struct {
-	Code     *string `json:"code,omitempty"`
-	Detail   *string `json:"detail,omitempty"`
-	Instance *string `json:"instance,omitempty"`
-	Status   int     `json:"status"`
-	Title    string  `json:"title"`
-	Type     string  `json:"type"`
+	Code     *ProblemCode `json:"code,omitempty"`
+	Detail   *string      `json:"detail,omitempty"`
+	Instance *string      `json:"instance,omitempty"`
+	Status   int          `json:"status"`
+	Title    string       `json:"title"`
+	Type     string       `json:"type"`
 }
 
-// Registration defines model for Registration.
+// ProblemCode defines model for Problem.Code.
+type ProblemCode string
+
+// Registration Runner node enrollment registration record awaiting or holding approval.
 type Registration struct {
 	Capabilities []string  `json:"capabilities"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -261,31 +423,31 @@ type RegistrationSchemaVersion string
 // RegistrationStatus defines model for Registration.Status.
 type RegistrationStatus string
 
-// Ticket defines model for Ticket.
+// Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Ticket    string    `json:"ticket"`
 }
 
-// BadRequest defines model for BadRequest.
+// BadRequest RFC 9457 Problem Details error payload.
 type BadRequest = Problem
 
-// Conflict defines model for Conflict.
+// Conflict RFC 9457 Problem Details error payload.
 type Conflict = Problem
 
-// Forbidden defines model for Forbidden.
+// Forbidden RFC 9457 Problem Details error payload.
 type Forbidden = Problem
 
-// NotFound defines model for NotFound.
+// NotFound RFC 9457 Problem Details error payload.
 type NotFound = Problem
 
-// Unauthorized defines model for Unauthorized.
+// Unauthorized RFC 9457 Problem Details error payload.
 type Unauthorized = Problem
 
-// UnexpectedError defines model for UnexpectedError.
+// UnexpectedError RFC 9457 Problem Details error payload.
 type UnexpectedError = Problem
 
-// Unprocessable defines model for Unprocessable.
+// Unprocessable RFC 9457 Problem Details error payload.
 type Unprocessable = Problem
 
 // PresignArtifactParams defines parameters for PresignArtifact.

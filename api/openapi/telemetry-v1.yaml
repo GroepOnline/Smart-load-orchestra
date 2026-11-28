@@ -5,6 +5,11 @@ info:
   description: Read-only telemetry except ticket issuance and authorized DLQ replay. JWTs are verified locally.
     When introspection is configured, mutations require successful introspection; unavailable introspection
     returns 503.
+  contact:
+    name: ChefGroep Engineering
+    url: https://chefgroep.online
+  license:
+    name: Proprietary
 tags:
   - name: telemetry
     description: telemetry plane operations
@@ -121,6 +126,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '200':
           description: Successful response.
@@ -357,7 +363,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for ReplayDeadLetter.
         required: true
         content:
           application/json:
@@ -401,6 +409,7 @@ components:
       description: Bearer JWT for the telemetry audience.
   schemas:
     Problem:
+      description: RFC 9457 Problem Details error payload.
       type: object
       properties:
         type:
@@ -416,12 +425,63 @@ components:
           type: string
         code:
           type: string
+          enum:
+            - missing_token
+            - malformed_token
+            - token_expired
+            - token_ttl_exceeded
+            - subject_mismatch
+            - token_inactive
+            - jwks_unavailable
+            - introspection_unavailable
+            - unknown_secret_provider
+            - invalid_secret_ref
+            - secret_binding_denied
+            - secret_not_found
+            - unauthenticated
+            - ERR_FENCE_MISMATCH
+            - ERR_USER_AGENT
+            - ERR_UNAUTHORIZED
+            - ERR_SUBJECT_MISMATCH
+            - ERR_SYSTEM_NOT_ONLINE
+            - ERR_LEASE_EXPIRED
+            - ERR_STATE_CONFLICT
+            - ERR_IDEMPOTENCY_CONFLICT
+            - ERR_NOT_FOUND
+            - ERR_BAD_REQUEST
+            - ERR_UNPROCESSABLE
+            - ERR_INTERNAL
+            - ERR_BAD_INPUT
+            - ERR_NO_ATTEMPT
+            - ERR_ATTEMPT_NOT_CLAIMABLE
+            - ERR_ATTEMPT_STATE
+            - ERR_NO_LEASE
+            - ERR_NOT_HOLDER
+            - ERR_BAD_OUTCOME
+            - ERR_BAD_EST
+            - ERR_DUP_RESERVATION
+            - ERR_NO_RESERVATION
+            - ERR_BUDGET_EXCEEDED
+            - ERR_BAD_ACTUAL
+            - ERR_PRECONDITION_FAILED
+            - ERR_PRECONDITION_REQUIRED
+            - ERR_IDEMPOTENCY_INFLIGHT
+            - ERR_IDEMPOTENCY_MISMATCH
+            - ERR_DRY_RUN_VIOLATION
+            - ERR_FORBIDDEN
+            - ERR_METHOD_NOT_ALLOWED
+            - ERR_RATE_LIMITED
+            - ERR_QUOTA_EXCEEDED
+            - ERR_VALIDATION
+            - ERR_CONFLICT
+            - ERR_SERVICE_UNAVAILABLE
       required:
         - type
         - title
         - status
       additionalProperties: false
     Accepted:
+      description: Asynchronous operation acceptance acknowledgment.
       type: object
       properties:
         id:
@@ -433,6 +493,7 @@ components:
         - state
       additionalProperties: false
     Event:
+      description: Shard-routed telemetry and lifecycle outbox event record.
       type: object
       properties:
         id:
@@ -489,6 +550,7 @@ components:
         - data
       additionalProperties: false
     DecisionTrace:
+      description: Deterministic ILB candidate scoring and selection trace for a job.
       type: object
       properties:
         id:
@@ -568,6 +630,7 @@ components:
         - tier_escalation
       additionalProperties: false
     Overview:
+      description: Telemetry summary snapshot with cursor, active systems, and queued job count.
       type: object
       properties:
         snapshot_cursor:
@@ -584,6 +647,7 @@ components:
         - queued_jobs
       additionalProperties: false
     Ticket:
+      description: Short-lived WebSocket authentication ticket.
       type: object
       properties:
         ticket:
@@ -591,11 +655,13 @@ components:
         expires_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - ticket
         - expires_at
       additionalProperties: false
     LogRecord:
+      description: Single persisted log entry at a monotonic stream offset.
       type: object
       properties:
         offset:
@@ -608,6 +674,7 @@ components:
         - message
       additionalProperties: false
     LedgerRecord:
+      description: Immutable budget settlement ledger entry.
       type: object
       properties:
         item_id:
@@ -619,6 +686,7 @@ components:
         occurred_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - item_id
         - budget_id
@@ -626,6 +694,7 @@ components:
         - occurred_at
       additionalProperties: false
     AuditRecord:
+      description: Control-plane audit log entry recording actor, action, and target resource.
       type: object
       properties:
         action:
@@ -637,6 +706,7 @@ components:
         occurred_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - action
         - actor
