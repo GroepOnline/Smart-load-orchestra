@@ -428,7 +428,8 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 		c.DefaultPageLimit = 1
 		c.MaxPageLimit = 1
 		c.ApprovalPolicy = ApprovalPolicy{
-			ReviewerScopes: []string{"control:approve"},
+			ReviewerScopes:    []string{"control:approve"},
+			DeployKeyPrefixes: []string{"deploy:prod:"},
 			Required: map[domain.ApprovalAction]bool{
 				domain.ApprovalDeployProd: true,
 			},
@@ -795,5 +796,32 @@ func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "decode rule order") {
 		t.Fatalf("err=%v, want decode rule order context", err)
+	}
+}
+
+func TestDeployApprovalPolicyUsesConfiguredKeyPrefixes(t *testing.T) {
+	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
+		c.ApprovalPolicy = ApprovalPolicy{
+			ReviewerScopes:    []string{"control:approve"},
+			DeployKeyPrefixes: []string{"deploy:secure:"},
+			Required: map[domain.ApprovalAction]bool{
+				domain.ApprovalDeployProd: true,
+			},
+		}
+	})
+	ctx := context.Background()
+	expires := h.clock.Now().Add(time.Minute)
+
+	if _, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-unconfigured-prefix"}, domain.ExclusiveLease{
+		Key: "deploy:prod:api", HolderID: "deployer", FenceToken: 1, ExpiresAt: expires,
+	}); err != nil {
+		t.Fatalf("unconfigured deploy prefix must not enter the configured approval boundary: %v", err)
+	}
+	_, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-configured-prefix"}, domain.ExclusiveLease{
+		Key: "deploy:secure:api", HolderID: "deployer", FenceToken: 1, ExpiresAt: expires,
+	})
+	var approvalRequired *ApprovalRequiredError
+	if !errors.As(err, &approvalRequired) {
+		t.Fatalf("configured deploy prefix err=%v, want ApprovalRequiredError", err)
 	}
 }

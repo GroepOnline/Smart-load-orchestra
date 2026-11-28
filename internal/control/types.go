@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -16,6 +17,10 @@ import (
 // Approval record before execution.
 type ApprovalPolicy struct {
 	Required map[domain.ApprovalAction]bool
+	// DeployKeyPrefixes are the lease-key prefixes guarded by the deploy-prod
+	// approval action. They are Class-C policy data rather than transport or
+	// domain constants.
+	DeployKeyPrefixes []string
 	// ReviewerScopes are the verified token scopes allowed to approve or
 	// reject a pending Approval. They are Class-C policy data: an empty set
 	// fails closed instead of letting every authenticated writer self-approve.
@@ -25,6 +30,20 @@ type ApprovalPolicy struct {
 // Requires reports whether action requires prior approval under the policy.
 func (p ApprovalPolicy) Requires(action domain.ApprovalAction) bool {
 	return len(p.Required) > 0 && p.Required[action]
+}
+
+// GuardsDeployKey reports whether key falls under the configured deploy
+// approval boundary.
+func (p ApprovalPolicy) GuardsDeployKey(key string) bool {
+	if !p.Requires(domain.ApprovalDeployProd) {
+		return false
+	}
+	for _, prefix := range p.DeployKeyPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // AllowsReviewer reports whether granted scopes contain at least one
@@ -83,6 +102,14 @@ func (c Config) validate() error {
 	for _, scope := range c.ApprovalPolicy.ReviewerScopes {
 		if scope == "" {
 			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
+		}
+	}
+	if c.ApprovalPolicy.Requires(domain.ApprovalDeployProd) && len(c.ApprovalPolicy.DeployKeyPrefixes) == 0 {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not be empty when deploy approval is required")
+	}
+	for _, prefix := range c.ApprovalPolicy.DeployKeyPrefixes {
+		if prefix == "" {
+			return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not contain empty prefixes")
 		}
 	}
 	if err := c.ILBPolicy.Validate(); err != nil {

@@ -280,7 +280,7 @@ func (s *Service) ListExclusiveLeases(ctx context.Context, cursor string, limit 
 
 // CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for deploy:prod:* keys and acquires the lease.
 func (s *Service) CreateExclusiveLease(ctx context.Context, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
-	if strings.HasPrefix(l.Key, "deploy:prod:") {
+	if s.cfg.ApprovalPolicy.GuardsDeployKey(l.Key) {
 		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
@@ -305,7 +305,7 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 	if l.Key != cur.Key || l.HolderID != cur.HolderID || l.FenceToken != cur.FenceToken {
 		return domain.ExclusiveLease{}, 0, unprocessable(ErrCodeUnprocessable, "lease key, holder_id and fence_token are immutable", nil)
 	}
-	if strings.HasPrefix(cur.Key, "deploy:prod:") {
+	if s.cfg.ApprovalPolicy.GuardsDeployKey(cur.Key) {
 		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts.DryRun); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
