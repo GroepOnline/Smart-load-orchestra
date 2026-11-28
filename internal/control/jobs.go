@@ -67,20 +67,16 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return out, err
 	}
-	dispatchMode, dedupePolicy := s.activeDispatchAndDedupe(ctx)
+	dispatchMode, dedupePolicy, err := s.activeDispatchAndDedupe(ctx)
+	if err != nil {
+		return out, err
+	}
 
 	eventID := sagaEventID(opts, "create:job", "")
-	if recovered, ok, err := s.recoverCreatedJob(ctx, job.PoolID, assignedID, recovering); err != nil {
+	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, dispatchMode); err != nil {
 		return out, err
 	} else if ok {
-		if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
-			"job_id":        assignedID,
-			"pool_id":       recovered.PoolID,
-			"dispatch_mode": string(dispatchMode),
-		}); err != nil {
-			return out, err
-		}
-		return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, nil
+		return recovered, nil
 	}
 
 	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, dedupePolicy)
@@ -115,12 +111,30 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 }
 
-func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchMode, domain.DedupePolicy) {
-	pol, _, err := s.loadActivePolicy(ctx)
-	if err != nil {
-		return s.cfg.DefaultDispatchMode, s.cfg.DefaultDedupePolicy
+func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode) (idemOutcome[domain.Job], bool, error) {
+	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
+	if err != nil || !ok {
+		return idemOutcome[domain.Job]{}, false, err
 	}
-	return pol.DispatchMode, pol.DedupePolicy
+	if err := s.emitEventWithID(ctx, eventID, "job.queued", jobID, nil, nil, map[string]any{
+		"job_id":        jobID,
+		"pool_id":       recovered.PoolID,
+		"dispatch_mode": string(dispatchMode),
+	}); err != nil {
+		return idemOutcome[domain.Job]{}, false, err
+	}
+	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
+}
+
+func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchMode, domain.DedupePolicy, error) {
+	pol, _, err := s.loadActivePolicy(ctx)
+	if err == nil {
+		return pol.DispatchMode, pol.DedupePolicy, nil
+	}
+	if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
+		return s.cfg.DefaultDispatchMode, s.cfg.DefaultDedupePolicy, nil
+	}
+	return "", "", err
 }
 
 func (s *Service) recoverCreatedJob(ctx context.Context, poolID, jobID string, recovering bool) (domain.Job, bool, error) {

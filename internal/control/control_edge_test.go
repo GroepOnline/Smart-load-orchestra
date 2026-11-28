@@ -347,7 +347,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	newPoolID, _ := h.ids.NewEntityID(domain.KindPool)
 	now := h.clock.Now().UTC()
 	newPoolRaw, _ := json.Marshal(domain.Pool{
-		Envelope: domain.Envelope{ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Envelope: domain.Envelope{ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now},
 		Name:     "imported-pool", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementBinpack}},
 	})
 	bundle.Resources = append(bundle.Resources, newPoolRaw)
@@ -355,9 +355,15 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	if _, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-3"`)}}, bundle); err != nil || newRev != 4 {
 		t.Fatalf("ImportConfig newRev=%d err=%v", newRev, err)
 	}
+	if importedPool, importedRev, err := h.svc.GetPool(ctx, newPoolID); err != nil || importedRev != 1 || importedPool.Revision != 1 {
+		t.Fatalf("imported pool revision=%d etag=%d err=%v", importedPool.Revision, importedRev, err)
+	}
 	// Second ImportConfig uses ConfigRevision (now 4)
 	if _, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-4"`)}}, bundle); err != nil || newRev != 5 {
 		t.Fatalf("second ImportConfig newRev=%d err=%v", newRev, err)
+	}
+	if importedPool, importedRev, err := h.svc.GetPool(ctx, newPoolID); err != nil || importedRev != 2 || importedPool.Revision != 2 {
+		t.Fatalf("reimported pool revision=%d etag=%d err=%v", importedPool.Revision, importedRev, err)
 	}
 	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err == nil {
 		t.Fatal("expected 412 on stale ImportConfig")

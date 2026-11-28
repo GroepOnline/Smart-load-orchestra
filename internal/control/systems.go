@@ -309,6 +309,11 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 	// when the save later fails is benign: it only extends the expiry the
 	// same holder already owns, never the reverse divergence.
 	if !opts.DryRun {
+		validationOpts := opts
+		validationOpts.DryRun = true
+		if _, _, err := putEntity(ctx, s, domain.KindExclusiveLease, id, validationOpts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil); err != nil {
+			return domain.ExclusiveLease{}, 0, err
+		}
 		if err := translateError(s.deps.Leases.Renew(ctx, l.Key, l.HolderID, l.FenceToken, l.ExpiresAt)); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}

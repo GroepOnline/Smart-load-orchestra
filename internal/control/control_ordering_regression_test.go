@@ -129,3 +129,53 @@ func TestApproveSyncProposalRecoveryAppliesPolicy(t *testing.T) {
 		t.Fatalf("policy limit not repaired: %+v", pol.Limits)
 	}
 }
+
+// Regression: invalid preconditions or payloads are rejected before the
+// Redis lease is renewed; a failed PUT must not extend the lease as a side effect.
+func TestPutExclusiveLeaseValidationFailureDoesNotRenew(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	now := h.clock.Now().UTC()
+
+	exl, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "k-exl-val"}, domain.ExclusiveLease{
+		Key: "deploy:staging:api", HolderID: "h1", FenceToken: 1, ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := exl
+	bad.ExpiresAt = now.Add(2 * time.Minute)
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)}}, bad); err == nil {
+		t.Fatal("expected precondition failure on PutExclusiveLease")
+	}
+
+	h.store.mu.Lock()
+	lease := h.store.leases[exl.Key]
+	h.store.mu.Unlock()
+	if !lease.exp.Equal(exl.ExpiresAt) {
+		t.Fatalf("lease renewed despite rejected update: exp=%v want %v", lease.exp, exl.ExpiresAt)
+	}
+}
+
+// Regression: corrupted or unavailable policy state must fail closed instead
+// of silently downgrading dispatch/dedupe behavior to process defaults.
+func TestCreateJobCorruptPolicyFailsClosed(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	h.store.mu.Lock()
+	ent := h.store.entities[domain.KindPlatformPolicy][pol.ID]
+	ent.payload = []byte(`{"id":`)
+	h.store.entities[domain.KindPlatformPolicy][pol.ID] = ent
+	h.store.mu.Unlock()
+
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-corrupt-policy", TenantID: "t1"}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "job-corrupt-policy",
+	})
+	if err == nil {
+		t.Fatal("expected corrupt platform policy error")
+	}
+}
