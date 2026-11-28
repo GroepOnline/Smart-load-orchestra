@@ -169,6 +169,34 @@ func TestLeaseTimerBoundaries(t *testing.T) {
 	}
 }
 
+func TestNodeFrameWebSocketContract(t *testing.T) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(readFile(t, "../api/openapi/node-v1.yaml"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	paths := doc["paths"].(map[string]any)
+	channel := paths["/v1/node/{sysId}/channel"].(map[string]any)["get"].(map[string]any)
+	websocket := channel["x-websocket"].(map[string]any)
+	messageSchema := websocket["messageSchema"].(map[string]any)
+	if messageSchema["$ref"] != "#/components/schemas/NodeFrame" {
+		t.Fatalf("channel x-websocket messageSchema = %v", messageSchema["$ref"])
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	frame, ok := schemas["NodeFrame"].(map[string]any)
+	if !ok {
+		t.Fatal("NodeFrame schema missing")
+	}
+	properties := frame["properties"].(map[string]any)
+	if frame["type"] != "object" || len(properties) != 3 {
+		t.Fatalf("NodeFrame contract drifted: type=%v properties=%v", frame["type"], properties)
+	}
+	for _, field := range []string{"type", "sequence", "payload"} {
+		if _, ok := properties[field]; !ok {
+			t.Errorf("NodeFrame.%s missing", field)
+		}
+	}
+}
+
 func TestOpenAPISchemaParity(t *testing.T) {
 	seen := map[string][]string{}
 	for _, name := range []string{"control", "node", "telemetry"} {
