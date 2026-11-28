@@ -10,4 +10,8 @@ regexes = [
   '''sec_01ARZ3NDEKTSV4RRFFQ69G5FAV''',
   '''whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''',
   '''whsec_2buXeb1YzB7ZKz5xK3xKz5xK3xKz5xKz''',
+  # A fake AWS-shaped value from scripts/tests/test_cloud_agent_learn.py. The
+  # fixture no longer contains it literally, but gitleaks scans the patches of
+  # every commit in the PR range, so the commit that introduced it still matches.
+  '''AKIAABCDEFGHIJKLMNOP''',
 ]

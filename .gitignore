@@ -13,4 +13,6 @@
 
 # Build/test artifacts and OS noise
 *.out
+__pycache__/
+*.pyc
 .DS_Store
