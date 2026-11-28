@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -224,16 +225,47 @@ func decodeValidated[T any, PT validatablePtr[T]](raw json.RawMessage) (*T, erro
 	return &v, nil
 }
 
+func normalizeBundleEnvelope(raw, existing json.RawMessage, revision int64, now time.Time) (json.RawMessage, error) {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, fmt.Errorf("control: decode bundle envelope: %w", err)
+	}
+	created := now.UTC()
+	if existing != nil {
+		var env domain.Envelope
+		if err := json.Unmarshal(existing, &env); err != nil {
+			return nil, fmt.Errorf("control: decode existing bundle envelope: %w", err)
+		}
+		created = env.CreatedAt.UTC()
+	}
+	obj["revision"] = revision
+	obj["created_at"] = created.Format(time.RFC3339Nano)
+	obj["updated_at"] = now.UTC().Format(time.RFC3339Nano)
+	normalized, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
 func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundleItem) error {
 	for _, it := range items {
-		_, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
+		existing, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
 		switch {
 		case err == nil:
-			if _, err := s.deps.Entities.Save(ctx, it.kind, it.raw, curRev); err != nil {
+			normalized, err := normalizeBundleEnvelope(it.raw, existing, curRev+1, s.nowUTC())
+			if err != nil {
+				return err
+			}
+			if _, err := s.deps.Entities.Save(ctx, it.kind, normalized, curRev); err != nil {
 				return translateError(err)
 			}
 		case errors.Is(err, redisstore.ErrNotFound):
-			if err := s.deps.Entities.Create(ctx, it.kind, it.raw); err != nil {
+			normalized, err := normalizeBundleEnvelope(it.raw, nil, 1, s.nowUTC())
+			if err != nil {
+				return err
+			}
+			if err := s.deps.Entities.Create(ctx, it.kind, normalized); err != nil {
 				return translateError(err)
 			}
 		default:
