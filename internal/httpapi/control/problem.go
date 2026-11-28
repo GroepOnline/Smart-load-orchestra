@@ -25,7 +25,7 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 
 	status := http.StatusInternalServerError
 	title := http.StatusText(status)
-	code := string(controlsvc.ErrCodeInternal)
+	code := ProblemCode(controlsvc.ErrCodeInternal)
 	detail := ""
 	if ce, ok := controlsvc.AsControlError(err); ok && ce != nil {
 		if ce.StatusHint >= 400 && ce.StatusHint <= 599 {
@@ -38,7 +38,7 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 			title = http.StatusText(status)
 		}
 		if ce.Code != "" {
-			code = string(ce.Code)
+			code = ProblemCode(ce.Code)
 		}
 	}
 

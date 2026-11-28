@@ -94,7 +94,7 @@ func TestProblemErrorHandlerNormalizesInvalidControlError(t *testing.T) {
 	if uerr := json.Unmarshal(rec.Body.Bytes(), &body); uerr != nil {
 		t.Fatal(uerr)
 	}
-	if body.Code == nil || *body.Code != string(controlsvc.ErrCodeInternal) {
+	if body.Code == nil || *body.Code != ProblemCode(controlsvc.ErrCodeInternal) {
 		t.Fatalf("code=%v, want %s", body.Code, controlsvc.ErrCodeInternal)
 	}
 	if body.Detail != nil {
