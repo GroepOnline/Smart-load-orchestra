@@ -47,10 +47,17 @@ if state == 'IN_PROGRESS' and exp_ms > now_ms then
   return redis.error_reply('ERR_IDEM_INFLIGHT')
 end
 
+-- Keep the hash alive past exp_ms so a retry after inflight expiry can hit RECOVER
+-- on real Valkey/Redis instead of finding an evicted key and minting a duplicate ID.
+local key_ttl_ms = 9007199254740991
+if ttl_ms <= 4503599627370495 then
+  key_ttl_ms = ttl_ms * 2
+end
+
 if state == 'IN_PROGRESS' and exp_ms <= now_ms and prev_hash == req_hash and prev_res ~= '' then
   local new_exp = now_ms + ttl_ms
   redis.call('HSET', KEYS[1], 'exp_ms', new_exp)
-  redis.call('PEXPIRE', KEYS[1], ttl_ms)
+  redis.call('PEXPIRE', KEYS[1], key_ttl_ms)
   return { 'RECOVER', prev_res, prev_pool }
 end
 
@@ -62,5 +69,5 @@ redis.call('HSET', KEYS[1],
   'pool_id', pool_id,
   'exp_ms', new_exp)
 redis.call('HDEL', KEYS[1], 'status', 'etag', 'body')
-redis.call('PEXPIRE', KEYS[1], ttl_ms)
+redis.call('PEXPIRE', KEYS[1], key_ttl_ms)
 return { 'STARTED', resource_id, pool_id }

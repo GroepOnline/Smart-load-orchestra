@@ -10,12 +10,31 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func setServingEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("CHEF_BOOTSTRAP_CONFIG_DIR", filepath.Join("..", "..", "configs", "bootstrap"))
+	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:1")
+}
+
+func validTestContract() offlineContract {
+	return offlineContract{
+		HeartbeatIntervalMS: 5000,
+		AcceptTTLMS:         20000,
+		RunningLeaseTTLMS:   45000,
+		ReaperIntervalMS:    5000,
+		FailoverBudgetMS:    15000,
+		SelfFenceMarginMS:   5000,
+		NodeJWTMaxTTLSec:    600,
+	}
+}
 
 func TestMainAcceptsConfiguredPlanes(t *testing.T) {
 	args := os.Args
@@ -81,8 +100,9 @@ func TestServeLifecycle(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, ln, serverConfig{
-			planes: []string{"control", "node", "telemetry"},
-			level:  slog.LevelInfo,
+			planes:   []string{"control", "node", "telemetry"},
+			level:    slog.LevelInfo,
+			contract: validTestContract(),
 		})
 	}()
 
@@ -182,6 +202,7 @@ func decodeBody(t *testing.T, res *http.Response) map[string]any {
 
 func TestRunListenEnv(t *testing.T) {
 	addr := freePort(t)
+	setServingEnv(t)
 	t.Setenv("CHEF_LISTEN_ADDR", addr)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -196,6 +217,7 @@ func TestRunListenEnv(t *testing.T) {
 
 func TestRunListenFlagBeatsEnv(t *testing.T) {
 	addr := freePort(t)
+	setServingEnv(t)
 	t.Setenv("CHEF_LISTEN_ADDR", "127.0.0.1:1")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -237,6 +259,7 @@ func TestRunInvalidEnvSingle(t *testing.T) {
 		{"OTEL_EXPORTER_OTLP_ENDPOINT", "notaurl"},
 	} {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			setServingEnv(t)
 			t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
 			if tc.name == "OTEL_EXPORTER_OTLP_ENDPOINT" {
 				t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "2000")
@@ -292,6 +315,7 @@ func TestRunOTLPRequiresPositiveExportTimeout(t *testing.T) {
 		{"zero", "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			setServingEnv(t)
 			t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
 			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
 			if tc.timeout != "" {
@@ -319,6 +343,7 @@ func TestRunOTLPRequiresPositiveExportTimeout(t *testing.T) {
 
 	// Disabled OTLP with zero/unset CHEF_OTLP_EXPORT_TIMEOUT_MS remains valid.
 	addr := freePort(t)
+	setServingEnv(t)
 	t.Setenv("CHEF_LISTEN_ADDR", addr)
 	t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "0")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -348,6 +373,7 @@ func TestRunOTLPExport(t *testing.T) {
 	defer collector.Close()
 
 	addr := freePort(t)
+	setServingEnv(t)
 	t.Setenv("CHEF_LISTEN_ADDR", addr)
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
 	t.Setenv("CHEF_OTLP_EXPORT_TIMEOUT_MS", "2000")

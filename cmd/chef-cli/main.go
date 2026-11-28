@@ -40,10 +40,12 @@ var versionToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error
 
 var commands = map[string]commandFunc{
-	"version":  versionCmd,
-	"whoami":   whoamiCmd,
-	"apply":    applyCmd,
-	"validate": validateCmd,
+	"version":           versionCmd,
+	"whoami":            whoamiCmd,
+	"apply":             applyCmd,
+	"validate":          validateCmd,
+	"migrate-config":    migrateConfigCmd,
+	"import-ci-runners": importCIRunnersCmd,
 }
 
 func main() {
@@ -84,6 +86,8 @@ Commands:
   whoami     Call GET `+whoamiPath+` on the control plane
   apply      PUT a JSON document with ETag preconditions
   validate   Validate a JSON document against a JSON schema
+  migrate-config   Upgrade a config document to the current schema version (dry-run only)
+  import-ci-runners  Map source inventory documents into entities (dry-run only)
   help       Show this help
 
 Environment:

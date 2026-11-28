@@ -1,0 +1,574 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/redis/go-redis/v9"
+)
+
+type integrationClock struct{ now time.Time }
+
+func (c *integrationClock) Now() time.Time { return c.now }
+
+func a14Client(t *testing.T, cluster *valkeyCluster, user, password string) *redis.ClusterClient {
+	t.Helper()
+	client := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs:    cluster.addrs(),
+		Username: user,
+		Password: password,
+	})
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatalf("ping %s: %v", user, err)
+	}
+	return client
+}
+
+func a14Store(t *testing.T, client *redis.ClusterClient, clock *integrationClock) *redisstore.Store {
+	t.Helper()
+	store, err := redisstore.NewStore(redisstore.NewClusterPin(client), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func a14Pin() redisstore.Pin {
+	return redisstore.Pin{Local: 1, Timeout: 2 * time.Second}
+}
+
+func mustKey(t *testing.T, key string, err error) string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func keyMaker(t *testing.T) func(string, error) string {
+	t.Helper()
+	return func(key string, err error) string { return mustKey(t, key, err) }
+}
+
+func requireNoCrossSlot(t *testing.T, err error) {
+	t.Helper()
+	if err != nil && strings.Contains(strings.ToUpper(err.Error()), "CROSSSLOT") {
+		t.Fatalf("unexpected CROSSSLOT: %v", err)
+	}
+}
+
+// requireProvisionedACLRoles reads the ACL state straight from every node and
+// fails when a canonical role is missing or disabled, or when Valkey's
+// unrestricted `default` user is still enabled. It is the live-state half of
+// the least-privilege proof: it asserts what the cluster actually provisioned
+// instead of only what the harness declarations claim.
+func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
+	t.Helper()
+	ctx := t.Context()
+	for _, port := range cluster.ports {
+		node := redis.NewClient(&redis.Options{
+			Addr:     fmt.Sprintf("127.0.0.1:%d", port),
+			Username: cluster.adminUser,
+			Password: cluster.adminPassword,
+		})
+		t.Cleanup(func() { _ = node.Close() })
+		lines, err := node.Do(ctx, "ACL", "LIST").StringSlice()
+		if err != nil {
+			t.Fatalf("ACL LIST on node %d: %v", port, err)
+		}
+		state := make(map[string]string, len(lines))
+		for _, line := range lines {
+			if fields := strings.Fields(line); len(fields) >= 3 && fields[0] == "user" {
+				state[fields[1]] = fields[2]
+			}
+		}
+		for _, role := range canonicalACLRoles {
+			if state[role] != "on" {
+				t.Fatalf("node %d canonical role %q state = %q, want on", port, role, state[role])
+			}
+		}
+		if defaultState, ok := state["default"]; !ok || defaultState != "off" {
+			t.Fatalf("node %d default user state = %q (present=%t), want off", port, defaultState, ok)
+		}
+	}
+}
+
+func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	mk := keyMaker(t)
+	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	execClient := a14Client(t, cluster, "acl_exec", cluster.password(t, "acl_exec"))
+	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	relayClient := a14Client(t, cluster, "acl_relay", cluster.password(t, "acl_relay"))
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	execStore := a14Store(t, execClient, clock)
+	controlStore := a14Store(t, controlClient, clock)
+	relayStore := a14Store(t, relayClient, clock)
+	pin := a14Pin()
+
+	const poolID = "pa14"
+	const sysID = "sysa14"
+	const attemptA = "attempt-a"
+	const attemptB = "attempt-b"
+	const attemptNilFence = "attempt-nil-fence"
+	ctr := mk(redisstore.PoolCtrKey(poolID))
+	sys := mk(redisstore.PoolSystemKey(poolID, sysID))
+	attA := mk(redisstore.PoolAttemptKey(poolID, attemptA))
+	attB := mk(redisstore.PoolAttemptKey(poolID, attemptB))
+	attNilFence := mk(redisstore.PoolAttemptKey(poolID, attemptNilFence))
+	leases := mk(redisstore.PoolLeasesKey(poolID))
+	if err := admin.HSet(ctx, sys, "status", "online", "err_streak", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, attA, "state", "offered", "kind", "ci").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, attB, "state", "offered", "kind", "ci").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, attNilFence, "state", "claimed", "sys", sysID, "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptNilFence, 1, redisstore.OutcomeSucceeded, "missing fence", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("missing-fence complete error = %v, want ErrFenceMismatch", err)
+	}
+
+	fence, expiry, err := execStore.ClaimAttempt(ctx, poolID, sysID, attemptA, 20*time.Second, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	wantExpiry := clock.now.Add(20 * time.Second).UnixMilli()
+	if fence != 1 || expiry != wantExpiry {
+		t.Fatalf("claim = fence %d expiry %d, want 1/%d", fence, expiry, wantExpiry)
+	}
+	if err := admin.HSet(ctx, sys, "status", "paused").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execStore.RenewLease(ctx, poolID, sysID, attemptA, fence, 30*time.Second, pin); !errors.Is(err, redisstore.ErrSystemNotOnline) {
+		t.Fatalf("paused renew error = %v, want ErrSystemNotOnline", err)
+	}
+	if err := admin.HSet(ctx, sys, "status", "online").Err(); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(time.Second)
+	renewed, err := execStore.RenewLease(ctx, poolID, sysID, attemptA, fence, 30*time.Second, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	if renewed != clock.now.Add(30*time.Second).UnixMilli() {
+		t.Fatalf("renew expiry = %d", renewed)
+	}
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence+1, redisstore.OutcomeSucceeded, "wrong fence", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("stale complete error = %v, want ErrFenceMismatch", err)
+	}
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence, redisstore.OutcomeSucceeded, "proof", pin); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if state, err := admin.HGet(ctx, attA, "state").Result(); err != nil || state != "succeeded" {
+		t.Fatalf("terminal state = %q, %v", state, err)
+	}
+
+	clock.now = clock.now.Add(time.Second)
+	fenceB, _, err := execStore.ClaimAttempt(ctx, poolID, sysID, attemptB, time.Second, pin)
+	if err != nil {
+		t.Fatalf("claim expiring attempt: %v", err)
+	}
+	clock.now = clock.now.Add(2 * time.Second)
+	reaped, err := execStore.ReapExpiredLeases(ctx, poolID, 10, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("reap leases: %v", err)
+	}
+	if len(reaped) != 1 || reaped[0] != attemptB {
+		t.Fatalf("reaped = %v, want [%s]", reaped, attemptB)
+	}
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, "stale holder", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("reaped stale complete error = %v, want ErrFenceMismatch", err)
+	}
+
+	const budgetID = "ba14"
+	budget := mk(redisstore.BudgetKey(budgetID))
+	if err := admin.HSet(ctx, budget, "limit", 100, "spent", 0, "reserved", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	reserved, remaining, err := controlStore.BudgetReserve(ctx, budgetID, "resv-release", 40, time.Minute, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil || reserved != 40 || remaining != 60 {
+		t.Fatalf("reserve = %d/%d, %v", reserved, remaining, err)
+	}
+	ok, err := controlStore.BudgetRelease(ctx, budgetID, "resv-release", pin)
+	if err != nil || !ok {
+		t.Fatalf("release = %v, %v", ok, err)
+	}
+	ok, err = controlStore.BudgetRelease(ctx, budgetID, "resv-release", pin)
+	if err != nil || ok {
+		t.Fatalf("release replay = %v, %v", ok, err)
+	}
+	if _, _, err := controlStore.BudgetReserve(ctx, budgetID, "resv-settle", 30, time.Minute, pin); err != nil {
+		t.Fatalf("reserve settle: %v", err)
+	}
+	applied, spent, err := relayStore.BudgetSettle(ctx, budgetID, "resv-settle", 25, pin)
+	if err != nil || !applied || spent != 25 {
+		t.Fatalf("settle = %v/%d, %v", applied, spent, err)
+	}
+	applied, spent, err = relayStore.BudgetSettle(ctx, budgetID, "resv-settle", 25, pin)
+	if err != nil || applied || spent != 25 {
+		t.Fatalf("settle replay = %v/%d, %v", applied, spent, err)
+	}
+	if _, _, err := controlStore.BudgetReserve(ctx, budgetID, "resv-expire", 10, time.Second, pin); err != nil {
+		t.Fatalf("reserve expire: %v", err)
+	}
+	clock.now = clock.now.Add(2 * time.Second)
+	count, err := controlStore.ReapExpiredReservations(ctx, budgetID, 10, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil || count != 1 {
+		t.Fatalf("reap reservations = %d, %v", count, err)
+	}
+
+	families := map[string][]string{
+		"pool":   {mk(redisstore.PoolBase(poolID)), ctr, sys, attA, leases},
+		"budget": {budget, mk(redisstore.BudgetReservationsKey(budgetID)), mk(redisstore.BudgetReservationExpiryKey(budgetID)), mk(redisstore.BudgetSettledKey(budgetID))},
+		"tenant": {mk(redisstore.TenantKey("ta14"))},
+		"event":  {mk(redisstore.EventStreamKey(0))},
+		"log":    {mk(redisstore.LogKey("log-a14"))},
+	}
+	for family, keys := range families {
+		var slot int64 = -1
+		for _, key := range keys {
+			got, err := admin.ClusterKeySlot(ctx, key).Result()
+			if err != nil {
+				t.Fatalf("slot %s: %v", key, err)
+			}
+			if slot == -1 {
+				slot = got
+			} else if got != slot {
+				t.Fatalf("%s family key %q slot %d, want %d", family, key, got, slot)
+			}
+		}
+	}
+	if err := admin.MGet(ctx, "{pool:one}", "{bud:one}").Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "CROSSSLOT") {
+		t.Fatalf("explicit cross-slot error = %v, want CROSSSLOT", err)
+	}
+}
+
+func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	mk := keyMaker(t)
+	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	const poolID = "acl-pool"
+	const budgetID = "acl-budget"
+	poolKey := mk(redisstore.PoolCtrKey(poolID))
+	budgetKey := mk(redisstore.BudgetKey(budgetID))
+	cfgKey := "{cfg}:probe"
+	authKey := "{auth}:jwks:probe"
+	eventKey := mk(redisstore.EventStreamKey(0))
+	logKey := mk(redisstore.LogKey("acl-log"))
+	dlqKey := "{dlq:0}"
+	if err := admin.HSet(ctx, poolKey, "seq", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, budgetKey, "limit", 5).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, cfgKey, "state", "seed").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, authKey, "kid", "seed").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, logKey, "message", "probe").Err(); err != nil {
+		t.Fatal(err)
+	}
+	const telemetryGroup = "acl-telemetry"
+	if err := admin.XGroupCreateMkStream(ctx, eventKey, telemetryGroup, "$").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "telemetry-probe"}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The harness disables Valkey's unrestricted `default` user on every node, so
+	// the matrix below can only pass through the named roles declared in
+	// canonicalACLRoles. Without this probe a deployment that leaves `default`
+	// open would silently bypass every least-privilege assertion. The rules are
+	// the harness's declaration of the A1.4 contract (no production ACL config
+	// exists yet, see canonicalACLRoles); the probes therefore prove the declared
+	// rules are enforced, not that the service provisions them.
+	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
+	t.Cleanup(func() { _ = anonymous.Close() })
+	if err := anonymous.Ping(ctx).Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOAUTH") {
+		t.Fatalf("unauthenticated ping error = %v, want NOAUTH", err)
+	}
+	requireProvisionedACLRoles(t, cluster)
+
+	tests := []struct {
+		name      string
+		user      string
+		positive  func(context.Context, *redis.ClusterClient) error
+		negatives []func(context.Context, *redis.ClusterClient) error
+	}{
+		{
+			name: "control",
+			user: "acl_control",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.Set(ctx, "{cfg}:bootstrap:probe", "ok", 0).Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.HSet(ctx, authKey, "kid", "forbidden").Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "bad"}}).Err()
+				},
+			},
+		},
+		{
+			name: "exec",
+			user: "acl_exec",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.HGet(ctx, cfgKey, "state").Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.HSet(ctx, cfgKey, "state", "write").Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, budgetKey, "limit").Err() },
+			},
+		},
+		{
+			name: "telemetry",
+			user: "acl_telemetry",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				for _, probe := range []struct {
+					key   string
+					field string
+				}{
+					{cfgKey, "state"},
+					{poolKey, "seq"},
+					{budgetKey, "limit"},
+					{logKey, "message"},
+				} {
+					if err := c.HGet(ctx, probe.key, probe.field).Err(); err != nil {
+						return err
+					}
+				}
+				streams, err := c.XReadGroup(ctx, &redis.XReadGroupArgs{
+					Group:    telemetryGroup,
+					Consumer: "probe",
+					Streams:  []string{eventKey, ">"},
+					Count:    1,
+					Block:    time.Second,
+				}).Result()
+				if err != nil {
+					return err
+				}
+				if len(streams) != 1 || len(streams[0].Messages) != 1 {
+					return fmt.Errorf("telemetry consumed %d streams", len(streams))
+				}
+				if err := c.XAck(ctx, eventKey, telemetryGroup, streams[0].Messages[0].ID).Err(); err != nil {
+					return err
+				}
+				return c.XAdd(ctx, &redis.XAddArgs{Stream: dlqKey, Values: map[string]any{"kind": "dlq-probe"}}).Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HSet(ctx, poolKey, "seq", 3).Err() },
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, authKey, "kid").Err() },
+			},
+		},
+		{
+			name: "relay",
+			user: "acl_relay",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "probe"}}).Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.HSet(ctx, cfgKey, "state", "write").Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HSet(ctx, poolKey, "seq", 4).Err() },
+			},
+		},
+		{
+			name: "auth sync",
+			user: "acl_auth_sync",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.HSet(ctx, authKey, "kid", "test-key").Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, cfgKey, "state").Err() },
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, poolKey, "seq").Err() },
+			},
+		},
+	}
+	covered := make(map[string]bool, len(tests))
+	for _, tt := range tests {
+		if covered[tt.user] {
+			t.Fatalf("ACL matrix declares role %q twice", tt.user)
+		}
+		covered[tt.user] = true
+	}
+	for _, role := range canonicalACLRoles {
+		if !covered[role] {
+			t.Fatalf("ACL matrix has no case for canonical role %q", role)
+		}
+	}
+	if len(covered) != len(canonicalACLRoles) {
+		t.Fatalf("ACL matrix covers %d roles, want the %d A1.4 roles %v", len(covered), len(canonicalACLRoles), canonicalACLRoles)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := a14Client(t, cluster, tt.user, cluster.password(t, tt.user))
+			if err := tt.positive(ctx, client); err != nil {
+				t.Fatalf("positive probe denied: %v", err)
+			}
+			for i, negative := range tt.negatives {
+				err := negative(ctx, client)
+				if err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOPERM") {
+					t.Fatalf("negative probe %d error = %v, want NOPERM", i, err)
+				}
+			}
+		})
+	}
+}
+
+// fixtureBootstrapKey builds the throw-away fixture keyspace this suite writes
+// while no production bootstrap writer or `{cfg}` key builder exists (see the
+// GAP note on TestA14BootstrapImportFixtureRoundTrip). Keeping it in one helper
+// makes the invented layout obvious and easy to replace.
+func fixtureBootstrapKey(parts ...string) string {
+	return "{cfg}:bootstrap:" + strings.Join(parts, ":")
+}
+
+// TestA14BootstrapImportFixtureRoundTrip runs internal/bootstrap.Import on the
+// canonical fixtures and asserts three things against a real cluster: the
+// imported Pool/System/Rule entities and the four config artifacts survive a
+// write/readback through the acl_control role byte-equal, and the imported
+// System ID plus its PoolID drive a real lease claim and completion.
+//
+// GAP: the repository has no production bootstrap writer and no `{cfg}:...`
+// key builder ("{cfg}" matches only this test package), so the layout below is
+// this suite's own fixture layout and the readback is served by the same SET it
+// asserts on. This test proves import correctness, the control role's write
+// permission, byte-equal persistence and the runtime flow on imported IDs; it
+// does not prove any production consumer's key layout. Replace
+// fixtureBootstrapKey with the production builder once one ships.
+func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	mk := keyMaker(t)
+	control := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	execClient := a14Client(t, cluster, "acl_exec", cluster.password(t, "acl_exec"))
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	execStore := a14Store(t, execClient, clock)
+	pin := a14Pin()
+
+	read := func(name string) []byte {
+		data, err := os.ReadFile("../../internal/bootstrap/testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	result, err := bootstrap.Import(
+		read("workflow-routing.json"),
+		read("dynamic-ci-capacity-policy.json"),
+		read("bootstrap-mapping.json"),
+		time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Pools) == 0 || len(result.Systems) == 0 || len(result.Rules) == 0 {
+		t.Fatalf("empty bootstrap result: %+v", result)
+	}
+	writeEntity := func(kind domain.EntityKind, id string, value any) {
+		payload, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := fixtureBootstrapKey(string(kind), id)
+		if err := control.Set(ctx, key, payload, 0).Err(); err != nil {
+			t.Fatalf("write %s: %v", key, err)
+		}
+		stored, err := control.Get(ctx, key).Bytes()
+		if err != nil {
+			t.Fatalf("readback %s: %v", key, err)
+		}
+		if string(stored) != string(payload) {
+			t.Fatalf("readback %s differs", key)
+		}
+	}
+	for _, pool := range result.Pools {
+		writeEntity(domain.KindPool, pool.ID, pool)
+	}
+	for _, system := range result.Systems {
+		writeEntity(domain.KindSystem, system.ID, system)
+	}
+	for _, rule := range result.Rules {
+		writeEntity(domain.KindRule, rule.ID, rule)
+	}
+
+	writeConfig := func(name string) {
+		raw, err := os.ReadFile("../../configs/bootstrap/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		key := fixtureBootstrapKey("config", strings.TrimSuffix(name, ".json"), envelope.ID)
+		if err := control.Set(ctx, key, raw, 0).Err(); err != nil {
+			t.Fatalf("write bootstrap config %s: %v", name, err)
+		}
+		stored, err := control.Get(ctx, key).Bytes()
+		if err != nil || string(stored) != string(raw) {
+			t.Fatalf("bootstrap config %s readback = %v/different", name, err)
+		}
+	}
+	for _, name := range []string{"platform-policy.json", "pool.json", "rule.json", "system.json"} {
+		writeConfig(name)
+	}
+	system := result.Systems[0]
+	poolID := system.PoolID
+	sysKey := mk(redisstore.PoolSystemKey(poolID, system.ID))
+	if err := control.HSet(ctx, sysKey, "status", string(domain.SystemOnline), "err_streak", 0).Err(); err != nil {
+		t.Fatalf("activate imported system: %v", err)
+	}
+	if status, err := control.HGet(ctx, sysKey, "status").Result(); err != nil || status != "online" {
+		t.Fatalf("system status = %q, %v", status, err)
+	}
+	const attemptID = "bootstrap-attempt"
+	attKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
+	if err := control.HSet(ctx, attKey, "state", "offered", "kind", "ci").Err(); err != nil {
+		t.Fatal(err)
+	}
+	fence, expiry, err := execStore.ClaimAttempt(ctx, poolID, system.ID, attemptID, 20*time.Second, pin)
+	if err != nil {
+		t.Fatalf("claim imported system attempt: %v", err)
+	}
+	if expiry != clock.now.Add(20*time.Second).UnixMilli() {
+		t.Fatalf("ARGV-derived lease expiry = %d", expiry)
+	}
+	if err := execStore.CompleteAttempt(ctx, poolID, system.ID, attemptID, fence, redisstore.OutcomeSucceeded, "bootstrap proof", pin); err != nil {
+		t.Fatalf("complete imported system attempt: %v", err)
+	}
+}

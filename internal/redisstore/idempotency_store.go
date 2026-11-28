@@ -88,20 +88,35 @@ func decodeIdemBegin(reply any) (IdempotencyRecord, error) {
 		if len(items) < 3 {
 			return IdempotencyRecord{}, fmt.Errorf("redisstore: truncated idem reply len=%d", len(items))
 		}
-		resID, _ := items[1].(string)
-		poolID, _ := items[2].(string)
+		resID, ok := items[1].(string)
+		if !ok {
+			return IdempotencyRecord{}, fmt.Errorf("redisstore: malformed idem resource_id %T", items[1])
+		}
+		poolID, ok := items[2].(string)
+		if !ok {
+			return IdempotencyRecord{}, fmt.Errorf("redisstore: malformed idem pool_id %T", items[2])
+		}
 		return IdempotencyRecord{Outcome: IdempotencyOutcome(kind), ResourceID: resID, PoolID: poolID}, nil
 	case IdemReplay:
 		if len(items) < 4 {
 			return IdempotencyRecord{}, fmt.Errorf("redisstore: truncated idem replay len=%d", len(items))
 		}
-		statusStr, _ := items[1].(string)
+		statusStr, ok := items[1].(string)
+		if !ok {
+			return IdempotencyRecord{}, fmt.Errorf("redisstore: malformed idem status %T", items[1])
+		}
 		status, err := strconv.Atoi(statusStr)
 		if err != nil {
 			return IdempotencyRecord{}, fmt.Errorf("redisstore: invalid idem status %q", statusStr)
 		}
-		etag, _ := items[2].(string)
-		body, _ := items[3].(string)
+		etag, ok := items[2].(string)
+		if !ok {
+			return IdempotencyRecord{}, fmt.Errorf("redisstore: malformed idem etag %T", items[2])
+		}
+		body, ok := items[3].(string)
+		if !ok {
+			return IdempotencyRecord{}, fmt.Errorf("redisstore: malformed idem body %T", items[3])
+		}
 		return IdempotencyRecord{
 			Outcome:    IdemReplay,
 			StatusCode: status,

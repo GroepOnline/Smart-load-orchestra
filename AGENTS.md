@@ -53,4 +53,5 @@ Alle 5 fasen moeten exit-code `0` geven vóór elke PR (nooit ongefundeerde `//n
 
 ## 6. Playbooks (`.agents/skills/*/SKILL.md`)
 
-`openapi-contract` | `redis-lua-atomic` | `ilb-sim-verify` | `verify-before-pr`
+`openapi-contract` | `redis-lua-atomic` | `ilb-sim-verify` | `verify-before-pr` |
+`continual-learn` (`.agents/learn/`, `scripts/cloud-agent-learn.py`)
