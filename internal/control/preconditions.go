@@ -164,12 +164,14 @@ func executeIdempotent[T any](
 		if errors.As(err, &ar) {
 			return zero, err
 		}
-		_ = s.deps.Idempotency.Abort(ctx, tenant, scopedKey, reqHash)
+		// Once fn may have crossed a store side-effect boundary, aborting the
+		// inflight record would make a retry mint a second side effect. Keep the
+		// record for Phase 2 recovery; validation-only retries wait for the
+		// configured inflight TTL rather than trading correctness for latency.
 		return zero, err
 	}
 	body, err := json.Marshal(res.Value)
 	if err != nil {
-		_ = s.deps.Idempotency.Abort(ctx, tenant, scopedKey, reqHash)
 		return zero, err
 	}
 	etag := ""

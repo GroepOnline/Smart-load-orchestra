@@ -677,3 +677,47 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 		t.Fatal("expected 404")
 	}
 }
+
+type failingAppendOutbox struct {
+	domain.EventOutbox
+}
+
+func (f failingAppendOutbox) Append(context.Context, domain.Event) error {
+	return errors.New("outbox append failed")
+}
+
+func TestCreateFailureAfterWriteKeepsIdempotencyRecovery(t *testing.T) {
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failingAppendOutbox{EventOutbox: d.Outbox}
+	})
+	ctx := context.Background()
+	opts := MutateOptions{IdempotencyKey: "pool-outbox-failure"}
+	payload := domain.Pool{Name: "recoverable", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+
+	if _, _, err := h.svc.CreatePool(ctx, opts, payload); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if got := len(h.store.entities[domain.KindPool]); got != 1 {
+		t.Fatalf("pool count after failed append = %d, want 1", got)
+	}
+	if _, _, err := h.svc.CreatePool(ctx, opts, payload); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("retry before recovery err=%v, want 409 inflight", err)
+	}
+	if got := len(h.store.entities[domain.KindPool]); got != 1 {
+		t.Fatalf("retry before recovery duplicated pools: %d", got)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	recovered, rev, err := h.svc.CreatePool(ctx, opts, payload)
+	if err != nil {
+		t.Fatalf("recovery after inflight TTL: %v", err)
+	}
+	if rev != 1 || recovered.Name != "recoverable" {
+		t.Fatalf("recovered pool rev=%d value=%+v", rev, recovered)
+	}
+	if got := len(h.store.entities[domain.KindPool]); got != 1 {
+		t.Fatalf("recovery duplicated pools: %d", got)
+	}
+}
