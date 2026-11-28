@@ -31,18 +31,37 @@ func TestParseCanonicalACLRoles(t *testing.T) {
 }
 
 func TestParseACLRolesRejectsDuplicates(t *testing.T) {
-	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"k","commands":"c"},{"name":"x","key_patterns":"k","commands":"c"}]}`))
+	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""},{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
 	if err == nil {
 		t.Fatal("expected duplicate role error")
 	}
 }
 
 func TestParseACLRolesRejectsUnsafeRoleNameAndMultilineRule(t *testing.T) {
-	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"bad\"role","key_patterns":"k","commands":"c"}]}`)); err == nil {
+	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"bad\"role","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`)); err == nil {
 		t.Fatal("expected unsafe role name error")
 	}
-	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"k\nINJECTION","commands":"c"}]}`)); err == nil {
+	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"\nINJECTION","commands":"\"+ping\""}]}`)); err == nil {
 		t.Fatal("expected multiline key pattern error")
+	}
+}
+
+func TestParseACLRolesRejectsPrivilegeEscalationFragments(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"unquoted key token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\" ~*","commands":"\"+ping\""}]}`},
+		{"legacy universal key selector", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"~*\"","commands":"\"+ping\""}]}`},
+		{"command category", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" \"+@all\""}]}`},
+		{"unquoted command token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" +set"}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := bootstrap.ParseACLRoles([]byte(tc.raw)); err == nil {
+				t.Fatal("expected ACL fragment validation error")
+			}
+		})
 	}
 }
 

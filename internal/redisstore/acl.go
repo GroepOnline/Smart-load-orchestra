@@ -3,6 +3,7 @@ package redisstore
 import (
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // ACLRole is the transport-independent least-privilege Valkey role contract
@@ -24,10 +25,113 @@ type ACLRole struct {
 // cannot leave stale credentials or privileges active. Valkey 9 does not
 // implement the Redis resetcommands modifier, so reset is the portable form.
 func ACLSetUserRule(role ACLRole, password string) (string, error) {
-	if password == "" || strings.ContainsAny(password, " \t\r\n\"'\\") {
+	if err := ValidateACLRole(role); err != nil {
+		return "", err
+	}
+	if password == "" || strings.ContainsAny(password, " \t\r\n\v\f\"'\\") {
 		return "", fmt.Errorf("%w: unsafe ACL password encoding", ErrBadInput)
 	}
 	return fmt.Sprintf(`reset on ">%s" resetkeys %s %s`, password, role.KeyPatterns, role.Commands), nil
+}
+
+// ValidateACLRole fail-closed validates the limited ACL rule grammar this
+// renderer supports. Roles are least-privilege service lanes, so commands must
+// be explicit positive grants (never @categories) and key patterns must use
+// explicit %R/%W/%RW selectors over tagged orchestrator keyspaces.
+func ValidateACLRole(role ACLRole) error {
+	if !validACLRoleName(role.Name) {
+		return fmt.Errorf("%w: invalid ACL role name %q", ErrBadInput, role.Name)
+	}
+	keyTokens, err := aclRuleTokens(role.KeyPatterns)
+	if err != nil {
+		return fmt.Errorf("%w: invalid ACL key patterns: %v", ErrBadInput, err)
+	}
+	for _, token := range keyTokens {
+		if err := validateACLKeyToken(token); err != nil {
+			return fmt.Errorf("%w: invalid ACL key token %q: %v", ErrBadInput, token, err)
+		}
+	}
+	commandTokens, err := aclRuleTokens(role.Commands)
+	if err != nil {
+		return fmt.Errorf("%w: invalid ACL commands: %v", ErrBadInput, err)
+	}
+	for _, token := range commandTokens {
+		if err := validateACLCommandToken(token); err != nil {
+			return fmt.Errorf("%w: invalid ACL command token %q: %v", ErrBadInput, token, err)
+		}
+	}
+	return nil
+}
+
+func validACLRoleName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func aclRuleTokens(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, fmt.Errorf("empty rule fragment")
+	}
+	parts := strings.Split(raw, " ")
+	tokens := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if len(part) < 3 || part[0] != '"' || part[len(part)-1] != '"' {
+			return nil, fmt.Errorf("token %q is not a quoted single token", part)
+		}
+		token := part[1 : len(part)-1]
+		if token == "" || strings.ContainsAny(token, "\"'\\") || strings.ContainsFunc(token, unicode.IsControl) {
+			return nil, fmt.Errorf("token %q contains unsafe characters", token)
+		}
+		tokens = append(tokens, token)
+	}
+	return tokens, nil
+}
+
+func validateACLKeyToken(token string) error {
+	var pattern string
+	for _, prefix := range []string{"%RW~", "%R~", "%W~"} {
+		if strings.HasPrefix(token, prefix) {
+			pattern = strings.TrimPrefix(token, prefix)
+			break
+		}
+	}
+	if pattern == "" {
+		return fmt.Errorf("missing explicit %%R/%%W/%%RW selector")
+	}
+	if pattern == "*" {
+		return fmt.Errorf("universal key pattern is not a least-privilege lane")
+	}
+	if strings.ContainsAny(pattern, "\"'\\") || strings.ContainsFunc(pattern, unicode.IsControl) {
+		return fmt.Errorf("pattern contains unsafe characters")
+	}
+	if !strings.HasPrefix(pattern, "{") || !strings.ContainsAny(pattern, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+		return fmt.Errorf("pattern must name a tagged orchestrator keyspace")
+	}
+	return nil
+}
+
+func validateACLCommandToken(token string) error {
+	if !strings.HasPrefix(token, "+") || len(token) == 1 {
+		return fmt.Errorf("only explicit positive command grants are supported")
+	}
+	if strings.Contains(token, "@") {
+		return fmt.Errorf("command categories are not least-privilege grants")
+	}
+	for _, r := range token[1:] {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '|' || r == '_' || r == '-' {
+			continue
+		}
+		return fmt.Errorf("unsupported command character %q", r)
+	}
+	return nil
 }
 
 // BootstrapKey builds the canonical `{cfg}` bootstrap keyspace shared by the
