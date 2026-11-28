@@ -625,6 +625,18 @@ func (m *memStore) Pending(_ context.Context, shard int64, afterID string, limit
 	return out, nil
 }
 
+func (m *memStore) outboxEvents(eventType string) []domain.Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.Event
+	for _, ev := range m.outbox {
+		if ev.Type == eventType {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
 func (m *memStore) Ack(_ context.Context, ids []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
