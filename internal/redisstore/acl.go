@@ -18,11 +18,15 @@ type ACLRole struct {
 // supplied by the caller and never stored here. Because ACL rules are a
 // whitespace-delimited command language, this renderer fail-closed rejects
 // passwords that would need escaping instead of pretending to escape them.
+// Valkey treats > (password) and +cmd as additive, so the rule clears prior
+// passwords and command grants with resetpass/resetcommands before applying
+// this role's grants: re-provisioning a user is idempotent and cannot leave
+// stale credentials or privileges active.
 func ACLSetUserRule(role ACLRole, password string) (string, error) {
 	if password == "" || strings.ContainsAny(password, " \t\r\n\"'\\") {
 		return "", fmt.Errorf("%w: unsafe ACL password encoding", ErrBadInput)
 	}
-	return fmt.Sprintf(`on ">%s" resetkeys %s %s`, password, role.KeyPatterns, role.Commands), nil
+	return fmt.Sprintf(`on resetpass ">%s" resetcommands resetkeys %s %s`, password, role.KeyPatterns, role.Commands), nil
 }
 
 // BootstrapKey builds the canonical `{cfg}` bootstrap keyspace shared by the
