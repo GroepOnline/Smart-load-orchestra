@@ -1111,33 +1111,21 @@ type RateCardUnit string
 
 // Rule Ordered routing and scoring rule evaluated against incoming jobs.
 type Rule struct {
-	AllowedIsolation []string  `json:"allowed_isolation"`
-	ApplyProfile     string    `json:"apply_profile"`
-	BurstBudgetRef   *string   `json:"burst_budget_ref"`
-	CreatedAt        time.Time `json:"created_at"`
-	Id               string    `json:"id"`
-	PoolId           string    `json:"pool_id"`
-	Preemption       bool      `json:"preemption"`
-	PsiThresholds    struct {
-		CpuAvg10MicroPct    *int `json:"cpu_avg10_micro_pct,omitempty"`
-		IoAvg10MicroPct     *int `json:"io_avg10_micro_pct,omitempty"`
-		MaxAgeMs            *int `json:"max_age_ms,omitempty"`
-		MemoryAvg10MicroPct *int `json:"memory_avg10_micro_pct,omitempty"`
-	} `json:"psi_thresholds"`
-	Revision       int                    `json:"revision"`
-	SchemaVersion  RuleSchemaVersion      `json:"schema_version"`
-	Then           map[string]interface{} `json:"then"`
-	TierHysteresis float32                `json:"tier_hysteresis"`
-	UpdatedAt      time.Time              `json:"updated_at"`
-	Weights        struct {
-		Cost     *float32 `json:"cost,omitempty"`
-		Fit      *float32 `json:"fit,omitempty"`
-		Health   *float32 `json:"health,omitempty"`
-		Latency  *float32 `json:"latency,omitempty"`
-		Load     *float32 `json:"load,omitempty"`
-		Pressure *float32 `json:"pressure,omitempty"`
-	} `json:"weights"`
-	When map[string]interface{} `json:"when"`
+	AllowedIsolation []string               `json:"allowed_isolation"`
+	ApplyProfile     string                 `json:"apply_profile"`
+	BurstBudgetRef   *string                `json:"burst_budget_ref"`
+	CreatedAt        time.Time              `json:"created_at"`
+	Id               string                 `json:"id"`
+	PoolId           string                 `json:"pool_id"`
+	Preemption       bool                   `json:"preemption"`
+	PsiThresholds    map[string]int         `json:"psi_thresholds"`
+	Revision         int                    `json:"revision"`
+	SchemaVersion    RuleSchemaVersion      `json:"schema_version"`
+	Then             map[string]interface{} `json:"then"`
+	TierHysteresis   float32                `json:"tier_hysteresis"`
+	UpdatedAt        time.Time              `json:"updated_at"`
+	Weights          map[string]float32     `json:"weights"`
+	When             map[string]interface{} `json:"when"`
 }
 
 // RuleSchemaVersion defines model for Rule.SchemaVersion.

@@ -55,55 +55,35 @@
     },
     "weights": {
       "type": "object",
-      "properties": {
-        "fit": {
-          "type": "number",
-          "minimum": 0
-        },
-        "load": {
-          "type": "number",
-          "minimum": 0
-        },
-        "pressure": {
-          "type": "number",
-          "minimum": 0
-        },
-        "latency": {
-          "type": "number",
-          "minimum": 0
-        },
-        "health": {
-          "type": "number",
-          "minimum": 0
-        },
-        "cost": {
-          "type": "number",
-          "minimum": 0
-        }
+      "propertyNames": {
+        "enum": [
+          "fit",
+          "load",
+          "pressure",
+          "latency",
+          "health",
+          "cost"
+        ]
       },
-      "additionalProperties": false
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
     },
     "psi_thresholds": {
       "type": "object",
-      "properties": {
-        "cpu_avg10_micro_pct": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "memory_avg10_micro_pct": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "io_avg10_micro_pct": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "max_age_ms": {
-          "type": "integer",
-          "minimum": 0
-        }
+      "propertyNames": {
+        "enum": [
+          "cpu_avg10_micro_pct",
+          "memory_avg10_micro_pct",
+          "io_avg10_micro_pct",
+          "max_age_ms"
+        ]
       },
-      "additionalProperties": false
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
     },
     "tier_hysteresis": {
       "type": "number",
