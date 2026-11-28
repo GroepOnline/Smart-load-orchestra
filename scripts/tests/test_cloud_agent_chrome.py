@@ -11,10 +11,13 @@ files that actually exist afterwards.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import subprocess
+import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -64,6 +67,49 @@ class ChromeScriptCase(unittest.TestCase):
             cwd=str(self.tmp),
         )
 
+    def spawn_fake_chrome(self, profile: Path) -> subprocess.Popen:
+        # A real Chrome passes --user-data-dir=… as its own NUL-separated argv
+        # element; exec -a only sets argv[0], so the marker goes in as an
+        # ordinary argument.
+        process = subprocess.Popen(
+            [
+                "bash",
+                "-c",
+                'exec -a google-chrome "$@"',
+                "fake-chrome",
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                f"--user-data-dir={profile}",
+            ]
+        )
+        self.addCleanup(_stop_process, process)
+        for _ in range(60):
+            cmdline = Path(f"/proc/{process.pid}/cmdline")
+            if cmdline.exists() and b"--user-data-dir=" in cmdline.read_bytes():
+                return process
+            time.sleep(0.05)
+        self.fail("fake chrome process did not report its argv")
+
+    def write_tarball(self, path: Path, members: list[tuple[str, bytes | None, str]]) -> Path:
+        """members: (name, content for a file, link target or "" for a dir)."""
+        with tarfile.open(path, "w:gz") as archive:
+            for name, content, kind in members:
+                info = tarfile.TarInfo(name)
+                if kind == "dir":
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o700
+                    archive.addfile(info)
+                elif kind == "symlink":
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = str(content)
+                    archive.addfile(info)
+                else:
+                    data = content or b""
+                    info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
+        return path
+
     def make_tarball(self) -> Path:
         source = self.tmp / "session"
         (source / "Default").mkdir(parents=True)
@@ -99,6 +145,25 @@ class StatusTests(ChromeScriptCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertGreater(json.loads(result.stdout)["bytes"], 0)
 
+    def test_status_json_escapes_awkward_paths(self) -> None:
+        # Raw %s interpolation produced invalid JSON as soon as the path held a
+        # quote or backslash, which is what jq consumers hit.
+        awkward = self.tmp / 'quote"and\\backslash'
+        awkward.mkdir()
+        result = self.run_script("status", "--json", profile=awkward)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(str(awkward), json.loads(result.stdout)["profile"])
+
+    def test_locate_keeps_spaces_in_the_profile_path(self) -> None:
+        # Joining /proc/<pid>/cmdline with spaces and splitting it again cut
+        # "--user-data-dir=/home/u/My Profile" down to "/home/u/My".
+        spaced = self.tmp / "my profile"
+        spaced.mkdir()
+        self.spawn_fake_chrome(spaced)
+        result = self.run_script("locate", "--json")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(str(spaced), json.loads(result.stdout)["running"])
+
     def test_locate_reports_a_json_list_instead_of_failing(self) -> None:
         result = self.run_script("locate", "--json")
         self.assertEqual(0, result.returncode, result.stderr)
@@ -123,16 +188,7 @@ class ExportTests(ChromeScriptCase):
         self.assertEqual([], list(self.artifacts.iterdir()))
 
     def test_export_refuses_a_profile_in_use(self) -> None:
-        process = subprocess.Popen(
-            [
-                "bash",
-                "-c",
-                'exec -a "google-chrome --user-data-dir=$0" sleep 15',
-                str(self.profile),
-            ]
-        )
-        self.addCleanup(_stop_process, process)
-        self._wait_for_process_arg(process.pid)
+        self.spawn_fake_chrome(self.profile)
 
         result = self.run_script("export", "--yes")
 
@@ -167,14 +223,6 @@ class ExportTests(ChromeScriptCase):
         self.assertEqual(1, len(tarballs))
         self.assertEqual(0o600, tarballs[0].stat().st_mode & 0o777)
 
-    def _wait_for_process_arg(self, pid: int) -> None:
-        for _ in range(40):
-            cmdline = Path(f"/proc/{pid}/cmdline")
-            if cmdline.exists() and b"google-chrome" in cmdline.read_bytes():
-                return
-            time.sleep(0.05)
-        self.fail("fake chrome process did not report its argv")
-
 
 class ImportTests(ChromeScriptCase):
     def test_import_requires_yes(self) -> None:
@@ -194,6 +242,36 @@ class ImportTests(ChromeScriptCase):
         result = self.run_script("import", str(tarball), "--yes", profile=target)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("restored\n", (target / "Default" / "Cookies").read_text(encoding="utf-8"))
+
+    def test_import_refuses_a_symlink_member(self) -> None:
+        # tar writes through a symlink member when a later entry targets it, so a
+        # crafted tarball can place files outside the profile. Verified before
+        # the fix: a symlink to /tmp plus an entry through it created the file.
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        tarball = self.write_tarball(
+            self.tmp / "symlink.tgz",
+            [
+                ("session/", b"", "dir"),
+                ("session/Default/", b"", "dir"),
+                ("session/Default/Cookies", b"restored\n", "file"),
+                ("session/escape", outside, "symlink"),
+            ],
+        )
+        result = self.run_script("import", str(tarball), "--yes")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("unsupported member type", result.stderr)
+        self.assertFalse((self.profile / "escape").exists())
+
+    def test_import_refuses_parent_traversal(self) -> None:
+        tarball = self.write_tarball(
+            self.tmp / "traversal.tgz",
+            [("session/../escaped.txt", b"pwned\n", "file")],
+        )
+        result = self.run_script("import", str(tarball), "--yes")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("unsafe path", result.stderr)
+        self.assertFalse((self.tmp / "escaped.txt").exists())
 
     def test_export_then_import_roundtrip(self) -> None:
         exported = self.run_script("export", "--yes")

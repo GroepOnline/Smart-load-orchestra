@@ -221,9 +221,13 @@ def safe_webhook_url() -> str:
         return ""
     parsed = urllib.parse.urlparse(url)
     localhost = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
-    allow_http = os.environ.get("CHEF_LEARN_WEBHOOK_ALLOW_HTTP") == "1"
-    if parsed.scheme != "https" and not (parsed.scheme == "http" and (localhost or allow_http)):
-        raise ValueError("external webhook must use https (http only allowed for localhost/tests)")
+    # CHEF_LEARN_WEBHOOK_ALLOW_HTTP used to permit plaintext http to any host. The
+    # request carries the bearer token (Authorization) and the HMAC signature, so
+    # that opt-in put credentials on the wire; loopback is the only exception left.
+    if parsed.scheme == "http" and not localhost:
+        raise ValueError("external webhook must use https; http is only allowed for localhost")
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("external webhook must use https; http is only allowed for localhost")
     if not parsed.netloc or parsed.username or parsed.password:
         raise ValueError("external webhook URL must have a host and no embedded credentials")
     if parsed.query or parsed.fragment:

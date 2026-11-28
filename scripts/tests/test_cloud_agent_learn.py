@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "cloud-agent-learn.py"
@@ -123,7 +124,7 @@ class SecretScanTests(unittest.TestCase):
         payloads = (
             f"cgat_{'9f3ab2' * 5}",
             f"ghp_{'A' * 36}",
-            "AKIAABCDEFGHIJKLMNOP",
+            f"AKIA{'0' * 16}",  # our AKIA rule matches; no key-shaped literal in the tree
             "postgres://user:password@db.internal:5432/app",
         )
         for payload in payloads:
@@ -132,6 +133,44 @@ class SecretScanTests(unittest.TestCase):
     def test_urls_without_credentials_are_allowed(self) -> None:
         url = "https://github.com/GroepOnline/Smart-load-orchestra/pull/53"
         self.assertEqual([], self.module.scan_secrets(url))
+
+
+class WebhookPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.module = load_module()
+
+    def check(self, url: str, allow_http: str = "0"):
+        env = {
+            "CHEF_LEARN_WEBHOOK_URL": url,
+            "CHEF_HOOK_WEBHOOK_URL": "",
+            "CHEF_LEARN_WEBHOOK_ALLOW_HTTP": allow_http,
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            return self.module.safe_webhook_url()
+
+    def test_plain_http_to_a_remote_host_is_refused(self) -> None:
+        # The request carries the bearer token and the HMAC signature; the old
+        # CHEF_LEARN_WEBHOOK_ALLOW_HTTP opt-in sent both in clear text to any host,
+        # so it must stay refused even when that variable is set.
+        with self.assertRaises(ValueError):
+            self.check("http://hooks.example.com/learn", allow_http="1")
+
+    def test_plain_http_to_localhost_is_allowed(self) -> None:
+        self.assertEqual("http://127.0.0.1:9/learn", self.check("http://127.0.0.1:9/learn"))
+
+    def test_https_is_allowed(self) -> None:
+        self.assertEqual(
+            "https://hooks.example.com/learn", self.check("https://hooks.example.com/learn")
+        )
+
+    def test_embedded_credentials_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            self.check("https://user:secret@hooks.example.com/learn")
+
+    def test_query_string_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            self.check("https://hooks.example.com/learn?token=abc")
 
 
 class LayerResolutionTests(TempRepoCase):

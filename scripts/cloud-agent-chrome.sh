@@ -64,32 +64,42 @@ chrome_dirs() {
   [ -n "$PYTHON_BIN" ] || die "python3 is required to inspect running processes"
   "$PYTHON_BIN" - <<'PY'
 import os
+
 found = set()
 skip = ("cloud-agent-chrome.sh", "chrome-session.sh")
-need = ("google-chrome", "chromium", "chrome-stable", "chef-chrome ")
+need = ("google-chrome", "chromium", "chrome-stable", "chef-chrome")
 marker = "--user-data-dir="
+
 try:
     pids = os.listdir("/proc")
 except OSError:
     pids = []
+
 for pid in pids:
     if not pid.isdigit():
         continue
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as fh:
-            args = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+            raw = fh.read()
     except OSError:
         continue
-    if any(s in args for s in skip):
+    # cmdline is NUL-separated argv. Joining it with spaces and splitting again
+    # truncates a profile path that contains a space, so the argument is taken
+    # whole.
+    argv = [part.decode("utf-8", "replace") for part in raw.split(b"\x00") if part]
+    if not argv:
         continue
-    if not any(n in args for n in need):
+    if any(s in " ".join(argv) for s in skip):
         continue
-    i = args.find(marker)
-    if i < 0:
+    if not any(n in arg for arg in argv for n in need):
         continue
-    rest = args[i + len(marker):].split()
-    if rest and rest[0]:
-        found.add(rest[0])
+    for arg in argv:
+        if arg.startswith(marker):
+            value = arg[len(marker):]
+            if value:
+                found.add(value)
+            break
+
 print("\n".join(sorted(found)))
 PY
 }
@@ -110,6 +120,17 @@ chrome_running_in() {
     fi
   done <<< "$listing"
   return 1
+}
+
+json_escape() {
+  # The --json outputs are read by jq and friends; raw %s interpolation breaks
+  # them as soon as a path contains a quote, backslash or tab.
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\t'/\\t}"
+  printf '%s' "$value"
 }
 
 cmd_init() {
@@ -163,12 +184,12 @@ cmd_status() {
   if chrome_running_in "$PROFILE"; then running=1; fi
   if [ "$json" = 1 ]; then
     printf '{"profile":"%s","defaultChrome":"%s","exists":%s,"cookiesDb":%s,"bytes":%s,"running":%s,"wrapper":"%s","chromeBin":"%s","exportDir":"%s"}\n' \
-      "$PROFILE" "$DEFAULT_CHROME" \
+      "$(json_escape "$PROFILE")" "$(json_escape "$DEFAULT_CHROME")" \
       "$([ "$exists" = 1 ] && echo true || echo false)" \
       "$([ "$cookies" = 1 ] && echo true || echo false)" \
       "${size:-0}" \
       "$([ "$running" = 1 ] && echo true || echo false)" \
-      "$WRAPPER" "${CHROME_BIN:-}" "$EXPORT_DIR"
+      "$(json_escape "$WRAPPER")" "$(json_escape "${CHROME_BIN:-}")" "$(json_escape "$EXPORT_DIR")"
     return 0
   fi
   printf 'profile=%s exists=%s cookies=%s bytes=%s running=%s wrapper=%s chrome=%s export=%s\n' \
@@ -190,7 +211,7 @@ cmd_locate() {
         [ -z "$d" ] && continue
         [ "$first" = 1 ] || printf ','
         first=0
-        printf '"%s"' "$d"
+        printf '"%s"' "$(json_escape "$d")"
       done <<< "$dirs"
       printf ']}\n'
     fi
@@ -241,12 +262,46 @@ cmd_export() {
   local stamp dest
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   dest="$EXPORT_DIR/chrome-session-$stamp.tgz"
-  tar -C "$(dirname "$src")" "${TAR_EXCLUDES[@]}" -czf "$dest" "$(basename "$src")"
+  # chmod after tar would leave the cookies briefly readable (umask 022 -> 0644)
+  # in the shared export directory.
+  ( umask 077; tar -C "$(dirname "$src")" "${TAR_EXCLUDES[@]}" -czf "$dest" "$(basename "$src")" )
   chmod 600 "$dest"
   local bytes
   bytes="$(du -sb "$dest" 2>/dev/null | awk '{print $1}' || true)"
   bytes="${bytes:-0}"
   log "exported $bytes bytes -> $dest (cookies inside; do not commit, do not print contents)"
+}
+
+verify_archive_members() {
+  # Reject what a session restore should never contain: absolute or parent
+  # relative paths, and anything that is not a file or directory. tar follows a
+  # symlink member when a later entry writes through it, so a crafted tarball can
+  # create files outside the profile directory — verified with a symlink to /tmp
+  # plus an entry writing through it.
+  [ -n "$PYTHON_BIN" ] || die "python3 is required to validate the archive"
+  "$PYTHON_BIN" - "$1" <<'PY'
+import sys
+import tarfile
+
+path = sys.argv[1]
+try:
+    with tarfile.open(path, "r:gz") as archive:
+        members = archive.getmembers()
+except (tarfile.TarError, OSError) as exc:
+    print(f"cannot read archive: {exc}")
+    raise SystemExit(1)
+
+problems = []
+for member in members:
+    parts = [part for part in member.name.split("/") if part not in ("", ".")]
+    if member.name.startswith("/") or ".." in parts:
+        problems.append(f"unsafe path: {member.name}")
+    elif not (member.isfile() or member.isdir()):
+        problems.append(f"unsupported member type {member.type!r}: {member.name}")
+if problems:
+    print("\n".join(problems[:10]))
+    raise SystemExit(1)
+PY
 }
 
 cmd_import() {
@@ -267,6 +322,10 @@ cmd_import() {
   case "$PROFILE" in
     *.git|*/.git/*) die "refusing to import into a git path" ;;
   esac
+  local problems=""
+  if ! problems="$(verify_archive_members "$tarball")"; then
+    die "refusing to import $(basename "$tarball"): ${problems:-not a readable gzip tarball}"
+  fi
   mkdir -p "$PROFILE"
   # Restore into the profile directory. Does not rm -rf the profile (never wipe).
   tar -C "$PROFILE" --strip-components=1 -xzf "$tarball"
