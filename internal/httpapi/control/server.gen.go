@@ -239,6 +239,30 @@ func (e ExecutionProfileSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for JobHandoffMode.
+const (
+	JobHandoffModeCd           JobHandoffMode = "cd"
+	JobHandoffModeExternalCi   JobHandoffMode = "external-ci"
+	JobHandoffModeHttpBurst    JobHandoffMode = "http-burst"
+	JobHandoffModeJitEphemeral JobHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the JobHandoffMode enum.
+func (e JobHandoffMode) Valid() bool {
+	switch e {
+	case JobHandoffModeCd:
+		return true
+	case JobHandoffModeExternalCi:
+		return true
+	case JobHandoffModeHttpBurst:
+		return true
+	case JobHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -953,13 +977,15 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
-	BudgetId          *string   `json:"budget_id,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
-	Id                string    `json:"id"`
-	IdempotencyKey    string    `json:"idempotency_key"`
-	PoolId            string    `json:"pool_id"`
-	Priority          int       `json:"priority"`
-	ProfileId         string    `json:"profile_id"`
+	BudgetId          *string        `json:"budget_id,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
+	EstimatedUnits    int            `json:"estimated_units"`
+	HandoffMode       JobHandoffMode `json:"handoff_mode"`
+	Id                string         `json:"id"`
+	IdempotencyKey    string         `json:"idempotency_key"`
+	PoolId            string         `json:"pool_id"`
+	Priority          int            `json:"priority"`
+	ProfileId         string         `json:"profile_id"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -973,6 +999,9 @@ type Job struct {
 	TrustTier     string           `json:"trust_tier"`
 	UpdatedAt     time.Time        `json:"updated_at"`
 }
+
+// JobHandoffMode defines model for Job.HandoffMode.
+type JobHandoffMode string
 
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
@@ -1089,7 +1118,7 @@ type Rule struct {
 	Id               string                 `json:"id"`
 	PoolId           string                 `json:"pool_id"`
 	Preemption       bool                   `json:"preemption"`
-	PsiThresholds    map[string]float32     `json:"psi_thresholds"`
+	PsiThresholds    map[string]int         `json:"psi_thresholds"`
 	Revision         int                    `json:"revision"`
 	SchemaVersion    RuleSchemaVersion      `json:"schema_version"`
 	Then             map[string]interface{} `json:"then"`

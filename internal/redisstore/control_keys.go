@@ -1,0 +1,152 @@
+package redisstore
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// EntitySlotKey returns the single-slot entity hash key "{tenant:ctl-<kind>}:ent:<id>".
+func EntitySlotKey(kind domain.EntityKind, id string) (string, error) {
+	if !kind.Valid() {
+		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
+	}
+	if err := checkID("entity", id); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-" + string(kind))
+	if err != nil {
+		return "", err
+	}
+	return base + ":ent:" + id, nil
+}
+
+// EntityIndexKey returns the single-slot sorted index "{tenant:ctl-<kind>}:idx".
+func EntityIndexKey(kind domain.EntityKind) (string, error) {
+	if !kind.Valid() {
+		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
+	}
+	base, err := TenantKey("ctl-" + string(kind))
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx", nil
+}
+
+// RuleOrderSlotKey returns "{tenant:ctl-rule-order}:ent:order".
+func RuleOrderSlotKey() string { return "{tenant:ctl-rule-order}:ent:order" }
+
+// RuleOrderIndexKey returns "{tenant:ctl-rule-order}:idx".
+func RuleOrderIndexKey() string { return "{tenant:ctl-rule-order}:idx" }
+
+// RuleVersionKey returns "{tenant:ctl-rule-ver-<ruleID>}:v:<rev>".
+func RuleVersionKey(ruleID string, rev int64) (string, error) {
+	if rev < 1 {
+		return "", fmt.Errorf("%w: revision %d must be >= 1", ErrKey, rev)
+	}
+	base, err := TenantKey("ctl-rule-ver-" + ruleID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":v:" + strconv.FormatInt(rev, 10), nil
+}
+
+// RuleVersionIndexKey returns "{tenant:ctl-rule-ver-<ruleID>}:idx".
+func RuleVersionIndexKey(ruleID string) (string, error) {
+	base, err := TenantKey("ctl-rule-ver-" + ruleID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":idx", nil
+}
+
+// SchemaDocKey returns "{tenant:ctl-schema}:ent:<kind>".
+func SchemaDocKey(kind domain.EntityKind) (string, error) {
+	if !kind.Valid() {
+		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
+	}
+	return "{tenant:ctl-schema}:ent:" + string(kind), nil
+}
+
+// SchemaIndexKey returns "{tenant:ctl-schema}:idx".
+func SchemaIndexKey() string { return "{tenant:ctl-schema}:idx" }
+
+// SyncProposalDocKey returns "{tenant:ctl-sync-proposal}:ent:<id>".
+func SyncProposalDocKey(id string) (string, error) {
+	if err := checkID("sync-proposal", id); err != nil {
+		return "", err
+	}
+	return "{tenant:ctl-sync-proposal}:ent:" + id, nil
+}
+
+// SyncProposalIndexKey returns "{tenant:ctl-sync-proposal}:idx".
+func SyncProposalIndexKey() string { return "{tenant:ctl-sync-proposal}:idx" }
+
+// ConfigRevisionKey returns "{tenant:ctl-config-rev}:ent:rev".
+func ConfigRevisionKey() string { return "{tenant:ctl-config-rev}:ent:rev" }
+
+// ConfigRevisionIndexKey returns "{tenant:ctl-config-rev}:idx".
+func ConfigRevisionIndexKey() string { return "{tenant:ctl-config-rev}:idx" }
+
+// ExclusiveLeaseKey returns "{tenant:exl}:lease:<key>".
+func ExclusiveLeaseKey(key string) (string, error) {
+	if err := checkID("exclusive-lease", key); err != nil {
+		return "", err
+	}
+	return "{tenant:exl}:lease:" + key, nil
+}
+
+// ExclusiveLeaseIndexKey returns "{tenant:exl}:exp".
+func ExclusiveLeaseIndexKey() string { return "{tenant:exl}:exp" }
+
+// IdempotencySlotKey returns "{tenant:<tid>}:idem:<hex(sha256(scopedKey))>".
+func IdempotencySlotKey(tenantID, scopedKey string) (string, error) {
+	base, err := TenantKey(tenantID)
+	if err != nil {
+		return "", err
+	}
+	if scopedKey == "" {
+		return "", fmt.Errorf("%w: empty idempotency key", ErrKey)
+	}
+	sum := sha256.Sum256([]byte(scopedKey))
+	return base + ":idem:" + hex.EncodeToString(sum[:]), nil
+}
+
+// JobAdmissionCountersKey returns the per-job-slot quota counter hash.
+func JobAdmissionCountersKey() string { return "{tenant:ctl-job}:adm" }
+
+// JobAdmissionMembersKey returns the per-job-slot admission member hash.
+func JobAdmissionMembersKey() string { return "{tenant:ctl-job}:adm_members" }
+
+// PoolJobMetaKey returns "{pool:<pid>}:job:<jid>:meta".
+func PoolJobMetaKey(poolID, jobID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("job", jobID); err != nil {
+		return "", err
+	}
+	return base + ":job:" + jobID + ":meta", nil
+}
+
+// OutboxItemsKey returns "{ev:<shard>}:items".
+func OutboxItemsKey(shard int) (string, error) {
+	base, err := EventStreamKey(shard)
+	if err != nil {
+		return "", err
+	}
+	return base + ":items", nil
+}
+
+// OutboxPendingKey returns "{ev:<shard>}:pending".
+func OutboxPendingKey(shard int) (string, error) {
+	base, err := EventStreamKey(shard)
+	if err != nil {
+		return "", err
+	}
+	return base + ":pending", nil
+}

@@ -105,6 +105,19 @@
         "failed",
         "cancelled"
       ]
+    },
+    "handoff_mode": {
+      "type": "string",
+      "enum": [
+        "jit_ephemeral",
+        "external-ci",
+        "http-burst",
+        "cd"
+      ]
+    },
+    "estimated_units": {
+      "type": "integer",
+      "minimum": 1
     }
   },
   "required": [
@@ -119,6 +132,8 @@
     "profile_id",
     "priority",
     "trust_tier",
+    "handoff_mode",
+    "estimated_units",
     "idempotency_key",
     "state"
   ],

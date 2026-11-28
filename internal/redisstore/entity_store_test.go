@@ -1,0 +1,438 @@
+package redisstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func TestControlKeysAndPinProviders(t *testing.T) {
+	if _, err := EntitySlotKey("unknown", "id1"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad kind err=%v", err)
+	}
+	if _, err := EntitySlotKey(domain.KindPool, ""); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty id err=%v", err)
+	}
+	if _, err := EntitySlotKey(domain.KindPool, "bad{id"); !errors.Is(err, ErrKey) {
+		t.Fatalf("brace id err=%v", err)
+	}
+	if _, err := EntityIndexKey("unknown"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad index kind err=%v", err)
+	}
+	k1, err := EntitySlotKey(domain.KindPool, "polp_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := EntityIndexKey(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SameSlot(k1, k2) {
+		t.Fatalf("entity slot %q and index %q differ", k1, k2)
+	}
+	if !SameSlot(RuleOrderSlotKey(), RuleOrderIndexKey()) {
+		t.Fatal("RuleOrder keys differ in slot")
+	}
+	if !SameSlot(ConfigRevisionKey(), ConfigRevisionIndexKey()) {
+		t.Fatal("ConfigRevision keys differ in slot")
+	}
+	if _, err := RuleVersionKey("rul_1", 0); !errors.Is(err, ErrKey) {
+		t.Fatalf("rev 0 err=%v", err)
+	}
+	rv1, err := RuleVersionKey("rul_1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rvIdx, err := RuleVersionIndexKey("rul_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SameSlot(rv1, rvIdx) {
+		t.Fatal("RuleVersion keys differ in slot")
+	}
+	if _, err := SchemaDocKey("bad"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad schema kind err=%v", err)
+	}
+	if _, err := SyncProposalDocKey(""); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty proposal id err=%v", err)
+	}
+	if _, err := ExclusiveLeaseKey("a{b"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad lease key err=%v", err)
+	}
+	if _, err := IdempotencySlotKey("t1", ""); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty idem key err=%v", err)
+	}
+	if _, err := PoolJobMetaKey("p1", "j{1"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad job meta err=%v", err)
+	}
+	if _, err := OutboxItemsKey(-1); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad outbox shard err=%v", err)
+	}
+	if _, err := OutboxPendingKey(-1); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad outbox pending shard err=%v", err)
+	}
+
+	ctx := context.Background()
+	var nilSP *StandalonePin
+	if _, err := nilSP.Cmdable(ctx, k1); !errors.Is(err, ErrPinConfig) {
+		t.Fatalf("nil standalone Cmdable err=%v", err)
+	}
+	var nilCP *ClusterPin
+	if _, err := nilCP.Cmdable(ctx, k1); !errors.Is(err, ErrPinConfig) {
+		t.Fatalf("nil cluster Cmdable err=%v", err)
+	}
+	cpErr := &ClusterPin{resolver: stubResolver{err: errors.New("down")}}
+	if _, err := cpErr.Cmdable(ctx, ""); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty key cluster Cmdable err=%v", err)
+	}
+	if _, err := cpErr.Cmdable(ctx, k1); err == nil {
+		t.Fatal("expected resolver error")
+	}
+}
+
+func TestEntityStoreConstructors(t *testing.T) {
+	f := newFakeServer(t)
+	pin := NewStandalonePin(newClient(t, f.addr))
+	clock := newTestClock()
+	if _, err := NewEntityStore(nil, clock, Pin{}); err == nil {
+		t.Fatal("expected nil pin error")
+	}
+	if _, err := NewEntityStore(pin, nil, Pin{}); err == nil {
+		t.Fatal("expected nil clock error")
+	}
+	if _, err := NewEntityStore(pin, clock, Pin{Local: 2, Timeout: time.Second}); !errors.Is(err, ErrPinConfig) {
+		t.Fatalf("expected ErrPinConfig, got %v", err)
+	}
+}
+
+func TestEntityStoreCRUDAndScan(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	p1 := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"name":"a"}`)
+	p2 := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA2","revision":1,"name":"b"}`)
+	p3 := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA3","revision":1,"name":"c"}`)
+
+	if err := env.entities.Create(ctx, domain.KindPool, p1); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, p1); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("duplicate Create err=%v, want ErrAlreadyExists", err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, p2); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, p3); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, rev, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil || rev != 1 || string(raw) != string(p1) {
+		t.Fatalf("Load rev=%d raw=%s err=%v", rev, raw, err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing Load err=%v", err)
+	}
+
+	// Save preconditions & CAS
+	if _, err := env.entities.Save(ctx, domain.KindPool, p1, 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("ifMatch=0 err=%v", err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindPool, json.RawMessage(`{"id":"polp_missing"}`), 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing Save err=%v", err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindPool, p1, 9); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("stale Save err=%v", err)
+	}
+	p1v2 := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"name":"a2"}`)
+	newRev, err := env.entities.Save(ctx, domain.KindPool, p1v2, 1)
+	if err != nil || newRev != 2 {
+		t.Fatalf("Save newRev=%d err=%v", newRev, err)
+	}
+	loaded, rev, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil || rev != 2 {
+		t.Fatalf("post-Save Load rev=%d err=%v", rev, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(loaded, &doc); err != nil || doc["revision"] != float64(2) || doc["name"] != "a2" {
+		t.Fatalf("unexpected saved doc %v", doc)
+	}
+
+	// Scan pagination + stale index skipping
+	idxKey, _ := EntityIndexKey(domain.KindPool)
+	env.fake.mu.Lock()
+	env.fake.zset(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"] = 0 // stale member with no hash
+	env.fake.mu.Unlock()
+
+	page1, next1, err := env.entities.Scan(ctx, domain.KindPool, "", 2)
+	if err != nil || len(page1) != 2 || next1 != "polp_01ARZ3NDEKTSV4RRFFQ69G5FA2" {
+		t.Fatalf("page1 len=%d next=%q err=%v", len(page1), next1, err)
+	}
+	page2, next2, err := env.entities.Scan(ctx, domain.KindPool, next1, 2)
+	if err != nil || len(page2) != 1 || next2 != "" {
+		t.Fatalf("page2 len=%d next=%q err=%v", len(page2), next2, err)
+	}
+	if _, _, err := env.entities.Scan(ctx, domain.KindPool, "", 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("limit=0 err=%v", err)
+	}
+	if _, _, err := env.entities.Scan(ctx, domain.KindPool, "bad{cur", 2); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("bad cursor err=%v", err)
+	}
+
+	// Remove preconditions & CAS
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("remove ifMatch=0 err=%v", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("remove stale err=%v", err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("remove missing err=%v", err)
+	}
+}
+
+func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
+	f := newFakeServer(t)
+	ctx := context.Background()
+	cluster := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs: []string{f.addr},
+		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
+			return []redis.ClusterSlot{{
+				Start: 0, End: 16383,
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}},
+			}}, nil
+		},
+	})
+	t.Cleanup(func() { _ = cluster.Close() })
+
+	clock := newTestClock()
+	entities, err := NewEntityStore(NewClusterPin(cluster), clock, Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// RuleOrder
+	order1 := json.RawMessage(`{"rule_ids":["rul_1"]}`)
+	if err := entities.CreateRuleOrder(ctx, order1); err != nil {
+		t.Fatal(err)
+	}
+	gotOrder, rev, err := entities.LoadRuleOrder(ctx)
+	if err != nil || rev != 1 || string(gotOrder) != string(order1) {
+		t.Fatalf("LoadRuleOrder rev=%d err=%v", rev, err)
+	}
+	if _, err := entities.SaveRuleOrder(ctx, order1, 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("SaveRuleOrder 0 err=%v", err)
+	}
+	order2 := json.RawMessage(`{"rule_ids":["rul_2","rul_1"]}`)
+	if rev, err = entities.SaveRuleOrder(ctx, order2, 1); err != nil || rev != 2 {
+		t.Fatalf("SaveRuleOrder rev=%d err=%v", rev, err)
+	}
+
+	// RuleVersions
+	for i := int64(1); i <= 3; i++ {
+		if err := entities.RecordRuleVersion(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", i, json.RawMessage(`{"revision":`+string(rune('0'+i))+`}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v2, err := entities.GetRuleVersion(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2)
+	if err != nil || len(v2) == 0 {
+		t.Fatalf("GetRuleVersion err=%v", err)
+	}
+	if _, err := entities.GetRuleVersion(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", 99); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetRuleVersion missing err=%v", err)
+	}
+	vs1, next, err := entities.ListRuleVersions(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", "", 2)
+	if err != nil || len(vs1) != 2 || next != "2" {
+		t.Fatalf("ListRuleVersions p1 len=%d next=%q err=%v", len(vs1), next, err)
+	}
+	vs2, next2, err := entities.ListRuleVersions(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", next, 2)
+	if err != nil || len(vs2) != 1 || next2 != "" {
+		t.Fatalf("ListRuleVersions p2 len=%d next=%q err=%v", len(vs2), next2, err)
+	}
+	if _, _, err := entities.ListRuleVersions(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", "bad", 2); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("bad version cursor err=%v", err)
+	}
+
+	// Schemas
+	schemaDoc := json.RawMessage(`{"type":"object"}`)
+	if err := entities.CreateSchema(ctx, domain.KindPool, schemaDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := entities.LoadSchema(ctx, domain.KindPool); err != nil || rev != 1 {
+		t.Fatalf("LoadSchema rev=%d err=%v", rev, err)
+	}
+	if _, err := entities.SaveSchema(ctx, domain.KindPool, schemaDoc, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.RemoveSchema(ctx, domain.KindPool, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	// SyncProposal
+	sp := domain.SyncProposal{
+		ID:            "prop_1",
+		CurrentLimit:  10,
+		ProposedLimit: 20,
+		Source:        "https://example.invalid/rates",
+		ObservedAt:    clock.Now().UTC(),
+		State:         domain.ProposalPending,
+	}
+	if err := entities.CreateSyncProposal(ctx, sp); err != nil {
+		t.Fatal(err)
+	}
+	loadedSP, spRev, err := entities.LoadSyncProposal(ctx, "prop_1")
+	if err != nil || spRev != 1 || loadedSP.State != domain.ProposalPending {
+		t.Fatalf("LoadSyncProposal %+v rev=%d err=%v", loadedSP, spRev, err)
+	}
+	sp.State = domain.ProposalApproved
+	if spRev, err = entities.SaveSyncProposal(ctx, sp, 1); err != nil || spRev != 2 {
+		t.Fatalf("SaveSyncProposal rev=%d err=%v", spRev, err)
+	}
+
+	// ConfigRevision
+	if _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("initial LoadConfigRevision err=%v", err)
+	}
+	if err := entities.InitConfigRevision(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rev, err := entities.BumpConfigRevision(ctx, 1); err != nil || rev != 2 {
+		t.Fatalf("BumpConfigRevision rev=%d err=%v", rev, err)
+	}
+
+	// Projections
+	if err := entities.SyncPoolSystemStatus(ctx, "p1", "s1", "online"); err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.SyncBudgetLimit(ctx, "b1", 500); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := entities.HasPoolJobMeta(ctx, "p1", "j1"); err != nil || has {
+		t.Fatalf("HasPoolJobMeta before mark: has=%v err=%v", has, err)
+	}
+	if err := entities.MarkPoolJobMeta(ctx, "p1", "j1"); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := entities.HasPoolJobMeta(ctx, "p1", "j1"); err != nil || !has {
+		t.Fatalf("HasPoolJobMeta after mark: has=%v err=%v", has, err)
+	}
+}
+
+func TestEntityStoreEdgeErrors(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	if _, _, err := env.entities.Load(ctx, "bad", "id"); !errors.Is(err, ErrKey) {
+		t.Fatalf("Load bad kind err=%v", err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, json.RawMessage(`not-json`)); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("Create bad json err=%v", err)
+	}
+	if err := env.entities.Create(ctx, "bad", json.RawMessage(`{"id":"x"}`)); !errors.Is(err, ErrKey) {
+		t.Fatalf("Create bad kind err=%v", err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindPool, json.RawMessage(`not-json`), 1); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("Save bad json err=%v", err)
+	}
+	if _, err := env.entities.Save(ctx, "bad", json.RawMessage(`{"id":"x"}`), 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("Save bad kind err=%v", err)
+	}
+	if err := env.entities.Remove(ctx, "bad", "x", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("Remove bad kind err=%v", err)
+	}
+	if _, _, err := env.entities.Scan(ctx, "bad", "", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("Scan bad kind err=%v", err)
+	}
+	if err := env.entities.RecordRuleVersion(ctx, "bad{id", 1, json.RawMessage(`{}`)); !errors.Is(err, ErrKey) {
+		t.Fatalf("RecordRuleVersion bad id err=%v", err)
+	}
+	if err := env.entities.RecordRuleVersion(ctx, "rul_1", 0, json.RawMessage(`{}`)); !errors.Is(err, ErrKey) {
+		t.Fatalf("RecordRuleVersion rev 0 err=%v", err)
+	}
+	if _, err := env.entities.GetRuleVersion(ctx, "bad{id", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("GetRuleVersion bad id err=%v", err)
+	}
+	if _, err := env.entities.GetRuleVersion(ctx, "rul_1", 0); !errors.Is(err, ErrKey) {
+		t.Fatalf("GetRuleVersion rev 0 err=%v", err)
+	}
+	if _, _, err := env.entities.ListRuleVersions(ctx, "rul_1", "", 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("ListRuleVersions limit 0 err=%v", err)
+	}
+	if _, _, err := env.entities.ListRuleVersions(ctx, "bad{id", "", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("ListRuleVersions bad id err=%v", err)
+	}
+	if _, _, err := env.entities.LoadSchema(ctx, "bad"); !errors.Is(err, ErrKey) {
+		t.Fatalf("LoadSchema bad kind err=%v", err)
+	}
+	if err := env.entities.CreateSchema(ctx, "bad", json.RawMessage(`{}`)); !errors.Is(err, ErrKey) {
+		t.Fatalf("CreateSchema bad kind err=%v", err)
+	}
+	if _, err := env.entities.SaveSchema(ctx, domain.KindPool, json.RawMessage(`{}`), 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("SaveSchema rev 0 err=%v", err)
+	}
+	if _, err := env.entities.SaveSchema(ctx, "bad", json.RawMessage(`{}`), 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("SaveSchema bad kind err=%v", err)
+	}
+	if err := env.entities.RemoveSchema(ctx, domain.KindPool, 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("RemoveSchema rev 0 err=%v", err)
+	}
+	if err := env.entities.RemoveSchema(ctx, "bad", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("RemoveSchema bad kind err=%v", err)
+	}
+	if err := env.entities.CreateSyncProposal(ctx, domain.SyncProposal{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("CreateSyncProposal empty id err=%v", err)
+	}
+	if _, _, err := env.entities.LoadSyncProposal(ctx, ""); !errors.Is(err, ErrKey) {
+		t.Fatalf("LoadSyncProposal empty id err=%v", err)
+	}
+	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("SaveSyncProposal rev 0 err=%v", err)
+	}
+	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("SaveSyncProposal empty id err=%v", err)
+	}
+	if _, err := env.entities.BumpConfigRevision(ctx, 0); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("BumpConfigRevision rev 0 err=%v", err)
+	}
+	if err := env.entities.SyncPoolSystemStatus(ctx, "", "s1", "online"); !errors.Is(err, ErrKey) {
+		t.Fatalf("SyncPoolSystemStatus empty pool err=%v", err)
+	}
+	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SyncPoolSystemStatus empty status err=%v", err)
+	}
+	if err := env.entities.SyncBudgetLimit(ctx, "", 10); !errors.Is(err, ErrKey) {
+		t.Fatalf("SyncBudgetLimit empty id err=%v", err)
+	}
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SyncBudgetLimit 0 err=%v", err)
+	}
+	if err := env.entities.MarkPoolJobMeta(ctx, "", "j1"); !errors.Is(err, ErrKey) {
+		t.Fatalf("MarkPoolJobMeta empty pool err=%v", err)
+	}
+	if _, err := env.entities.HasPoolJobMeta(ctx, "", "j1"); !errors.Is(err, ErrKey) {
+		t.Fatalf("HasPoolJobMeta empty pool err=%v", err)
+	}
+}
+
+func TestEntityStoreRejectsRevisionAndLimitOverflow(t *testing.T) {
+	if _, err := scanBatchCount(math.MaxInt); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("scanBatchCount(MaxInt) err=%v, want ErrBadInput", err)
+	}
+	if got, err := scanBatchCount(1); err != nil || got != 2 {
+		t.Fatalf("scanBatchCount(1)=%d,%v", got, err)
+	}
+	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}`)
+	if _, err := (&EntityStore{}).Save(context.Background(), domain.KindPool, payload, math.MaxInt64); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("Save MaxInt64 err=%v, want ErrBadInput", err)
+	}
+}

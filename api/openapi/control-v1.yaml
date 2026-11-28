@@ -4941,13 +4941,27 @@ components:
             minLength: 1
         weights:
           type: object
+          propertyNames:
+            enum:
+              - fit
+              - load
+              - pressure
+              - latency
+              - health
+              - cost
           additionalProperties:
             type: number
             minimum: 0
         psi_thresholds:
           type: object
+          propertyNames:
+            enum:
+              - cpu_avg10_micro_pct
+              - memory_avg10_micro_pct
+              - io_avg10_micro_pct
+              - max_age_ms
           additionalProperties:
-            type: number
+            type: integer
             minimum: 0
         tier_hysteresis:
           type: number
@@ -5021,6 +5035,16 @@ components:
         trust_tier:
           type: string
           minLength: 1
+        handoff_mode:
+          type: string
+          enum:
+            - jit_ephemeral
+            - external-ci
+            - http-burst
+            - cd
+        estimated_units:
+          type: integer
+          minimum: 1
         resources_override:
           type: object
           properties:
@@ -5068,6 +5092,8 @@ components:
         - profile_id
         - priority
         - trust_tier
+        - handoff_mode
+        - estimated_units
         - idempotency_key
         - state
       additionalProperties: false

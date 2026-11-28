@@ -25,7 +25,7 @@ Broncontrole: 2026-11-27 UTC op `main` `587c0cfa1cf146e3823e23b43c9e13283b18d3e2
 | Auth: JWKS JWT, introspectie, SecretRef | Ja | Ja | Nee | Componenttests | Nee | Nee | `internal/auth` bestaat, maar is nog niet als verplichte middleware in `/v1` gewired. |
 | Valkey keys, Lua-single-slot primitives, DurabilityPin | Ja | Ja | Nee | M0-cluster-smoke | Nee | Nee | A1.4 met echte Valkey-cluster en vijf ACL's is nog open; M0-smoke is geen production-clusterbewijs. |
 | ILB-scoring en simulator | Ja | Ja | Nee | Simulator/unit | Nee | Nee | `internal/ilb` en M3-componenten bestaan, maar er is nog geen live dispatcher die scores gebruikt. |
-| Control plane CRUD, ETag, idempotency, dry-run, SyncProposal | Ja | Gedeeltelijk | Nee | Nee | Nee | Nee | Kernissues A2.2/A2.3/A2.4/A2.5 zijn open; er is wel niet-gemergde migratiecode. |
+| Control plane CRUD, ETag, idempotency, dry-run, SyncProposal | Ja | Ja | Nee | Nee | Nee | Nee | A2.2 levert de transportneutrale applicatieservice plus entity/idempotency/outbox/lease-storeprimitives met unit-, race- en fake-servertests; A2.3/A2.4/A2.5 HTTP-, server- en integratiewiring blijven open. |
 | Server plane lifecycle (`--planes=control,node,telemetry`) | Ja | Gedeeltelijk | Nee | Nee | Nee | Nee | Plane-validatie bestaat; echte plane-servers en lifecycle ontbreken nog. |
 | Node runtime, self-fencing primitives en `chef-runner` entrypoint | Ja | Ja | Nee | Componenttests | Nee | Nee | `internal/runtime` en A4.2-componenten bestaan; dispatch-loop en node-plane serverintegratie ontbreken. |
 | Job dispatch van control plane naar runner | Ja | Nee | Nee | Nee | Nee | Nee | Dit is de centrale ontbrekende end-to-end schakel. |
@@ -43,7 +43,7 @@ Broncontrole: 2026-11-27 UTC op `main` `587c0cfa1cf146e3823e23b43c9e13283b18d3e2
 
 | Branch | Inhoud | Compile-indicatie tijdens inventarisatie | Gebruik |
 | --- | --- | --- | --- |
-| `wip/migrated-m2-control-plane` (`b617e9c`) | `internal/control`, redisstore entity/idempotency/outbox/lease primitives en Lua | Compile-only smoke groen voor `internal/control` en `internal/redisstore` | Selectief rebasen als M2-control-storetranche. |
+| `wip/migrated-m2-control-plane` (`b617e9c`) | `internal/control`, redisstore entity/idempotency/outbox/lease primitives en Lua | Compile-only smoke groen voor `internal/control` en `internal/redisstore` | Selectief verwerkt in de A2.2-control-storetranche; na merge van die tranche opruimen. |
 | `wip/migrated-m7-e2e-chaos` (`9f761bd`) | E2E/chaos testharnas | Untagged compile van bestaande `tests` groen; tagged e2e/chaos nog niet volledig bewezen | Pas gebruiken nadat implementatievlakken bestaan. |
 
 ## Leesregels voor Linear

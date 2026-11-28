@@ -1,0 +1,646 @@
+package redisstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// EntityStore implements domain.EntityStore and auxiliary Control Plane
+// persistence (RuleOrder, RuleVersions, Schemas, SyncProposals, ConfigRevision,
+// and Pool/Budget projections) over single-slot Valkey Lua scripts.
+type EntityStore struct {
+	pin      SlotClientProvider
+	clock    domain.Clock
+	writePin Pin
+}
+
+// NewEntityStore constructs a Control Plane EntityStore backed by pin and clock.
+func NewEntityStore(pin SlotClientProvider, clock domain.Clock, writePin Pin) (*EntityStore, error) {
+	if pin == nil {
+		return nil, errors.New("redisstore: nil SlotClientProvider")
+	}
+	if clock == nil {
+		return nil, errors.New("redisstore: nil Clock")
+	}
+	if err := writePin.validate(); err != nil {
+		return nil, err
+	}
+	return &EntityStore{pin: pin, clock: clock, writePin: writePin}, nil
+}
+
+func (s *EntityStore) nowMs() int64 { return s.clock.Now().UnixMilli() }
+
+// Load reads an entity payload and revision by kind and id.
+func (s *EntityStore) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.loadDoc(ctx, entKey)
+}
+
+// Create stores a new entity (If-None-Match: * semantics, ErrAlreadyExists on conflict).
+func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return err
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return err
+	}
+	return s.createDoc(ctx, entKey, idxKey, id, payload)
+}
+
+// Save updates an existing entity if its current revision equals ifMatch.
+func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if ifMatch == math.MaxInt64 {
+		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return 0, err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	stamped, err := stampPayloadRevision(payload, ifMatch+1)
+	if err != nil {
+		return 0, err
+	}
+	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+}
+
+// Remove deletes an entity if its current revision equals ifMatch.
+func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return err
+	}
+	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
+}
+
+// Scan returns up to limit entities of kind ordered lexicographically after cursor.
+func (s *EntityStore) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	if limit < 1 {
+		return nil, "", ErrBadInput
+	}
+	if cursor != "" {
+		if err := checkID("cursor", cursor); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", ErrBadInput, err)
+		}
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.scanIndex(ctx, idxKey, cursor, limit, func(id string) (string, error) {
+		return EntitySlotKey(kind, id)
+	})
+}
+
+func (s *EntityStore) scanIndex(ctx context.Context, idxKey, cursor string, limit int, keyFor func(string) (string, error)) ([]json.RawMessage, string, error) {
+	c, err := s.pin.Cmdable(ctx, idxKey)
+	if err != nil {
+		return nil, "", err
+	}
+	batch, err := scanBatchCount(limit)
+	if err != nil {
+		return nil, "", err
+	}
+	items := make([]json.RawMessage, 0, limit)
+	cur := cursor
+	for {
+		start := "-"
+		if cur != "" {
+			start = "(" + cur
+		}
+		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+			Key:   idxKey,
+			Start: start,
+			Stop:  "+",
+			ByLex: true,
+			Count: batch,
+		}).Result()
+		if err != nil {
+			return nil, "", fmt.Errorf("redisstore: scan %q: %w", idxKey, err)
+		}
+		if len(ids) == 0 {
+			return items, "", nil
+		}
+		for _, id := range ids {
+			cur = id
+			entKey, err := keyFor(id)
+			if err != nil {
+				continue
+			}
+			raw, _, err := s.loadDoc(ctx, entKey)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, "", err
+			}
+			if len(items) == limit {
+				return items, itemsLastID(items, id), nil
+			}
+			items = append(items, raw)
+		}
+		if int64(len(ids)) < batch {
+			return items, "", nil
+		}
+	}
+}
+
+func itemsLastID(items []json.RawMessage, fallback string) string {
+	if len(items) == 0 {
+		return fallback
+	}
+	if id, err := extractPayloadID(items[len(items)-1]); err == nil {
+		return id
+	}
+	return fallback
+}
+
+func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessage, int64, error) {
+	c, err := s.pin.Cmdable(ctx, entKey)
+	if err != nil {
+		return nil, 0, err
+	}
+	vals, err := c.HMGet(ctx, entKey, "payload", "rev").Result()
+	if err != nil {
+		return nil, 0, fmt.Errorf("redisstore: load %q: %w", entKey, err)
+	}
+	if len(vals) != 2 || vals[0] == nil || vals[1] == nil {
+		return nil, 0, ErrNotFound
+	}
+	payloadStr, ok1 := vals[0].(string)
+	revStr, ok2 := vals[1].(string)
+	if !ok1 || !ok2 {
+		return nil, 0, fmt.Errorf("redisstore: malformed entity record at %q", entKey)
+	}
+	rev, err := strconv.ParseInt(revStr, 10, 64)
+	if err != nil || rev < 1 {
+		return nil, 0, fmt.Errorf("redisstore: invalid revision %q at %q", revStr, entKey)
+	}
+	return json.RawMessage(payloadStr), rev, nil
+}
+
+func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, id string, payload json.RawMessage) error {
+	_, err := s.pin.Run(ctx, ControlEntityCreate,
+		[]string{entKey, idxKey},
+		[]any{s.nowMs(), id, string(payload)},
+		s.writePin)
+	return translateControl(err)
+}
+
+func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+	reply, err := s.pin.Run(ctx, ControlEntitySave,
+		[]string{entKey, idxKey},
+		[]any{s.nowMs(), id, ifMatch, string(payload)},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+func (s *EntityStore) removeDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+	_, err := s.pin.Run(ctx, ControlEntityRemove,
+		[]string{entKey, idxKey},
+		[]any{id, ifMatch},
+		s.writePin)
+	return translateControl(err)
+}
+
+func extractPayloadID(payload json.RawMessage) (string, error) {
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil {
+		return "", fmt.Errorf("%w: invalid entity JSON: %v", ErrBadInput, err)
+	}
+	if err := checkID("entity", env.ID); err != nil {
+		return "", err
+	}
+	return env.ID, nil
+}
+
+func stampPayloadRevision(payload json.RawMessage, rev int64) (json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &obj); err != nil || obj == nil {
+		return nil, fmt.Errorf("%w: invalid entity JSON object", ErrBadInput)
+	}
+	encodedRev, err := json.Marshal(rev)
+	if err != nil {
+		return nil, err
+	}
+	obj["revision"] = encodedRev
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(out), nil
+}
+
+// CreateJobAdmission atomically admits a Job under tenant quota counters and creates its entity.
+func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+	if tenantID == "" || admissionClass == "" {
+		return ErrBadInput
+	}
+	if maxQueued < 0 || maxActive < 0 || superseded < 0 {
+		return ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return err
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, superseded},
+		s.writePin)
+	return translateControl(err)
+}
+
+// SaveJobAdmission atomically saves a Job and moves its tenant admission counters.
+func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" || newClass == "" {
+		return 0, ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return 0, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlJobSave,
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+// RemoveJobAdmission atomically deletes a Job and releases its tenant admission counter.
+func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" {
+		return ErrBadInput
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobRemove,
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]any{id, ifMatch, tenantID, oldClass},
+		s.writePin)
+	return translateControl(err)
+}
+
+// --- Auxiliary Control Plane Storage ---
+
+// LoadRuleOrder returns the singleton RuleOrder JSON and its revision.
+func (s *EntityStore) LoadRuleOrder(ctx context.Context) (json.RawMessage, int64, error) {
+	return s.loadDoc(ctx, RuleOrderSlotKey())
+}
+
+// CreateRuleOrder initializes the singleton RuleOrder document (revision 1).
+func (s *EntityStore) CreateRuleOrder(ctx context.Context, payload json.RawMessage) error {
+	return s.createDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", payload)
+}
+
+// SaveRuleOrder updates the singleton RuleOrder document with If-Match CAS.
+func (s *EntityStore) SaveRuleOrder(ctx context.Context, payload json.RawMessage, ifMatch int64) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	return s.saveDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", ifMatch, payload)
+}
+
+// RecordRuleVersion stores an immutable revision snapshot for ruleID.
+func (s *EntityStore) RecordRuleVersion(ctx context.Context, ruleID string, rev int64, payload json.RawMessage) error {
+	if err := checkID("rule", ruleID); err != nil {
+		return err
+	}
+	verKey, err := RuleVersionKey(ruleID, rev)
+	if err != nil {
+		return err
+	}
+	idxKey, err := RuleVersionIndexKey(ruleID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlRuleVersionPut,
+		[]string{verKey, idxKey},
+		[]any{s.nowMs(), rev, string(payload)},
+		s.writePin)
+	return translateControl(err)
+}
+
+// GetRuleVersion loads a single historical revision of ruleID.
+func (s *EntityStore) GetRuleVersion(ctx context.Context, ruleID string, rev int64) (json.RawMessage, error) {
+	if err := checkID("rule", ruleID); err != nil {
+		return nil, err
+	}
+	verKey, err := RuleVersionKey(ruleID, rev)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.pin.Cmdable(ctx, verKey)
+	if err != nil {
+		return nil, err
+	}
+	val, err := c.HGet(ctx, verKey, "payload").Result()
+	if errors.Is(err, redis.Nil) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: get rule version %q rev %d: %w", ruleID, rev, err)
+	}
+	return json.RawMessage(val), nil
+}
+
+func scanBatchCount(limit int) (int64, error) {
+	if limit < 1 || limit == math.MaxInt {
+		return 0, ErrBadInput
+	}
+	return int64(limit + 1), nil
+}
+
+// ListRuleVersions returns historical revisions of ruleID in ascending revision order.
+func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor string, limit int) ([]json.RawMessage, string, error) {
+	batch, err := scanBatchCount(limit)
+	if err != nil {
+		return nil, "", err
+	}
+	minScore := "-inf"
+	if cursor != "" {
+		rev, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || rev < 1 {
+			return nil, "", fmt.Errorf("%w: invalid rule version cursor %q", ErrBadInput, cursor)
+		}
+		minScore = "(" + strconv.FormatInt(rev, 10)
+	}
+	idxKey, err := RuleVersionIndexKey(ruleID)
+	if err != nil {
+		return nil, "", err
+	}
+	c, err := s.pin.Cmdable(ctx, idxKey)
+	if err != nil {
+		return nil, "", err
+	}
+	revs, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:     idxKey,
+		Start:   minScore,
+		Stop:    "+inf",
+		ByScore: true,
+		Count:   batch,
+	}).Result()
+	if err != nil {
+		return nil, "", fmt.Errorf("redisstore: list rule versions %q: %w", ruleID, err)
+	}
+	items := make([]json.RawMessage, 0, min(limit, len(revs)))
+	var next string
+	var lastRev string
+	for _, r := range revs {
+		revNum, err := strconv.ParseInt(r, 10, 64)
+		if err != nil {
+			continue
+		}
+		raw, err := s.GetRuleVersion(ctx, ruleID, revNum)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		if len(items) == limit {
+			next = lastRev
+			break
+		}
+		items = append(items, raw)
+		lastRev = r
+	}
+	return items, next, nil
+}
+
+// LoadSchema loads a stored schema document and revision for kind.
+func (s *EntityStore) LoadSchema(ctx context.Context, kind domain.EntityKind) (json.RawMessage, int64, error) {
+	docKey, err := SchemaDocKey(kind)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.loadDoc(ctx, docKey)
+}
+
+// CreateSchema stores a new schema document (If-None-Match: *).
+func (s *EntityStore) CreateSchema(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	docKey, err := SchemaDocKey(kind)
+	if err != nil {
+		return err
+	}
+	return s.createDoc(ctx, docKey, SchemaIndexKey(), string(kind), payload)
+}
+
+// SaveSchema updates an existing schema document with If-Match CAS.
+func (s *EntityStore) SaveSchema(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	docKey, err := SchemaDocKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	return s.saveDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch, payload)
+}
+
+// RemoveSchema deletes a stored schema document with If-Match CAS.
+func (s *EntityStore) RemoveSchema(ctx context.Context, kind domain.EntityKind, ifMatch int64) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	docKey, err := SchemaDocKey(kind)
+	if err != nil {
+		return err
+	}
+	return s.removeDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch)
+}
+
+type storedSyncProposal struct {
+	Proposal domain.SyncProposal  `json:"proposal"`
+	State    domain.ProposalState `json:"state"`
+}
+
+// CreateSyncProposal stores a new SyncProposal and its internal FSM state.
+func (s *EntityStore) CreateSyncProposal(ctx context.Context, p domain.SyncProposal) error {
+	docKey, err := SyncProposalDocKey(p.ID)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(storedSyncProposal{Proposal: p, State: p.State})
+	if err != nil {
+		return err
+	}
+	return s.createDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, raw)
+}
+
+// LoadSyncProposal loads a SyncProposal with its persisted ProposalState and revision.
+func (s *EntityStore) LoadSyncProposal(ctx context.Context, id string) (domain.SyncProposal, int64, error) {
+	docKey, err := SyncProposalDocKey(id)
+	if err != nil {
+		return domain.SyncProposal{}, 0, err
+	}
+	raw, rev, err := s.loadDoc(ctx, docKey)
+	if err != nil {
+		return domain.SyncProposal{}, 0, err
+	}
+	var env storedSyncProposal
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return domain.SyncProposal{}, 0, err
+	}
+	env.Proposal.State = env.State
+	return env.Proposal, rev, nil
+}
+
+// SaveSyncProposal updates a SyncProposal with If-Match CAS.
+func (s *EntityStore) SaveSyncProposal(ctx context.Context, p domain.SyncProposal, ifMatch int64) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	docKey, err := SyncProposalDocKey(p.ID)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := json.Marshal(storedSyncProposal{Proposal: p, State: p.State})
+	if err != nil {
+		return 0, err
+	}
+	return s.saveDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, ifMatch, raw)
+}
+
+// LoadConfigRevision returns the stored ConfigBundle revision, or ErrNotFound.
+func (s *EntityStore) LoadConfigRevision(ctx context.Context) (int64, error) {
+	_, rev, err := s.loadDoc(ctx, ConfigRevisionKey())
+	return rev, err
+}
+
+// InitConfigRevision creates the ConfigBundle revision record at revision 1.
+func (s *EntityStore) InitConfigRevision(ctx context.Context) error {
+	return s.createDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", json.RawMessage(`{"kind":"config_revision"}`))
+}
+
+// BumpConfigRevision atomically advances ConfigBundle revision from ifMatch to ifMatch+1.
+func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	return s.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", ifMatch, json.RawMessage(`{"kind":"config_revision"}`))
+}
+
+// --- Pool & Budget Projections ---
+
+// SyncPoolSystemStatus projects a System's status into {pool:<pid>}:sys:<sid>.
+func (s *EntityStore) SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string) error {
+	key, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return err
+	}
+	if status == "" {
+		return ErrBadInput
+	}
+	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, []any{status}, s.writePin)
+	return translateControl(err)
+}
+
+// SyncBudgetLimit projects a Budget's limit into {bud:<bid>}.
+func (s *EntityStore) SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error {
+	key, err := BudgetKey(budgetID)
+	if err != nil {
+		return err
+	}
+	if limit < 1 {
+		return ErrBadInput
+	}
+	_, err = s.pin.Run(ctx, ControlBudgetSync, []string{key}, []any{limit}, s.writePin)
+	return translateControl(err)
+}
+
+// MarkPoolJobMeta records the Phase 2 job marker {pool:<pid>}:job:<jid>:meta.
+func (s *EntityStore) MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error {
+	key, err := PoolJobMetaKey(poolID, jobID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlPoolJobMeta, []string{key}, []any{s.nowMs(), jobID}, s.writePin)
+	return translateControl(err)
+}
+
+// HasPoolJobMeta reports whether {pool:<pid>}:job:<jid>:meta exists.
+func (s *EntityStore) HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error) {
+	key, err := PoolJobMetaKey(poolID, jobID)
+	if err != nil {
+		return false, err
+	}
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	n, err := c.Exists(ctx, key).Result()
+	if err != nil {
+		return false, fmt.Errorf("redisstore: exists %q: %w", key, err)
+	}
+	return n > 0, nil
+}

@@ -55,6 +55,16 @@
     },
     "weights": {
       "type": "object",
+      "propertyNames": {
+        "enum": [
+          "fit",
+          "load",
+          "pressure",
+          "latency",
+          "health",
+          "cost"
+        ]
+      },
       "additionalProperties": {
         "type": "number",
         "minimum": 0
@@ -62,8 +72,16 @@
     },
     "psi_thresholds": {
       "type": "object",
+      "propertyNames": {
+        "enum": [
+          "cpu_avg10_micro_pct",
+          "memory_avg10_micro_pct",
+          "io_avg10_micro_pct",
+          "max_age_ms"
+        ]
+      },
       "additionalProperties": {
-        "type": "number",
+        "type": "integer",
         "minimum": 0
       }
     },

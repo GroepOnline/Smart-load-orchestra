@@ -1,0 +1,966 @@
+package control
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newTestClock() *testClock {
+	return &testClock{now: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+type schemaValidator struct {
+	byKind map[domain.EntityKind]*jsonschema.Schema
+}
+
+func newTestSchemaValidator(t *testing.T) *schemaValidator {
+	t.Helper()
+	paths, err := filepath.Glob("../../schemas/*.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != len(domain.EntityKinds()) {
+		t.Fatalf("expected %d schemas, found %d", len(domain.EntityKinds()), len(paths))
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.AssertFormat()
+	v := &schemaValidator{byKind: make(map[domain.EntityKind]*jsonschema.Schema, len(paths))}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var meta struct {
+			ID string `json:"$id"`
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := compiler.AddResource(meta.ID, doc); err != nil {
+			t.Fatal(err)
+		}
+		stem := strings.TrimSuffix(filepath.Base(p), ".schema.json")
+		compiled, err := compiler.Compile(meta.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.byKind[domain.EntityKind(stem)] = compiled
+	}
+	return v
+}
+
+func (v *schemaValidator) Validate(_ context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	s, ok := v.byKind[kind]
+	if !ok {
+		return fmt.Errorf("%w: %q", domain.ErrUnknownEntityKind, kind)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	return s.Validate(doc)
+}
+
+type memEntry struct {
+	rev     int64
+	payload json.RawMessage
+}
+
+type memIdemEntry struct {
+	state      string
+	reqHash    string
+	resourceID string
+	poolID     string
+	status     int
+	etag       string
+	body       []byte
+	exp        time.Time
+}
+
+type memLeaseEntry struct {
+	holder    string
+	fence     int64
+	lastFence int64
+	exp       time.Time
+	state     string
+}
+
+type memStore struct {
+	mu           sync.Mutex
+	clock        domain.Clock
+	writes       int
+	entities     map[domain.EntityKind]map[string]memEntry
+	ruleOrder    *memEntry
+	ruleVersions map[string]map[int64]json.RawMessage
+	schemas      map[domain.EntityKind]memEntry
+	proposals    map[string]struct {
+		prop domain.SyncProposal
+		rev  int64
+	}
+	configRev   int64
+	poolSys     map[string]string
+	poolJobMeta map[string]bool
+	budLimits   map[string]int64
+	leases      map[string]memLeaseEntry
+	outbox      []domain.Event
+	idem        map[string]memIdemEntry
+	jobAdm      map[string]map[string]int64
+}
+
+func newMemStore(clock domain.Clock) *memStore {
+	return &memStore{
+		clock:        clock,
+		entities:     make(map[domain.EntityKind]map[string]memEntry),
+		ruleVersions: make(map[string]map[int64]json.RawMessage),
+		schemas:      make(map[domain.EntityKind]memEntry),
+		proposals: make(map[string]struct {
+			prop domain.SyncProposal
+			rev  int64
+		}),
+		poolSys:     make(map[string]string),
+		poolJobMeta: make(map[string]bool),
+		budLimits:   make(map[string]int64),
+		leases:      make(map[string]memLeaseEntry),
+		idem:        make(map[string]memIdemEntry),
+		jobAdm:      make(map[string]map[string]int64),
+	}
+}
+
+func (m *memStore) Load(_ context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.entities[kind][id]
+	if !ok {
+		return nil, 0, redisstore.ErrNotFound
+	}
+	return ent.payload, ent.rev, nil
+}
+
+func (m *memStore) Create(_ context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return redisstore.ErrBadInput
+	}
+	if m.entities[kind] == nil {
+		m.entities[kind] = make(map[string]memEntry)
+	}
+	if _, exists := m.entities[kind][env.ID]; exists {
+		return redisstore.ErrAlreadyExists
+	}
+	m.entities[kind][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.writes++
+	return nil
+}
+
+func (m *memStore) Save(_ context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[kind][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	ent, ok := m.entities[kind][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[kind], id)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) jobAdmissionCounts(tenantID string) map[string]int64 {
+	counts := m.jobAdm[tenantID]
+	if counts == nil {
+		counts = make(map[string]int64)
+		m.jobAdm[tenantID] = counts
+	}
+	return counts
+}
+
+func (m *memStore) moveJobAdmissionLocked(tenantID, oldClass, newClass string) {
+	counts := m.jobAdmissionCounts(tenantID)
+	if oldClass != "none" && oldClass != newClass && counts[oldClass] > 0 {
+		counts[oldClass]--
+	}
+	if newClass != "none" && oldClass != newClass {
+		counts[newClass]++
+	}
+}
+
+func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" || tenantID == "" {
+		return redisstore.ErrBadInput
+	}
+	if admissionClass != "queued" && admissionClass != "active" {
+		return redisstore.ErrBadInput
+	}
+	if m.entities[domain.KindJob] == nil {
+		m.entities[domain.KindJob] = make(map[string]memEntry)
+	}
+	if _, exists := m.entities[domain.KindJob][env.ID]; exists {
+		return redisstore.ErrAlreadyExists
+	}
+	counts := m.jobAdmissionCounts(tenantID)
+	effectiveQueued := counts["queued"] - superseded
+	if effectiveQueued < 0 {
+		effectiveQueued = 0
+	}
+	if maxActive > 0 && counts["active"] >= maxActive {
+		return redisstore.ErrTenantQuotaExceeded
+	}
+	if admissionClass == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
+		return redisstore.ErrTenantQuotaExceeded
+	}
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	counts[admissionClass]++
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" || tenantID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[domain.KindJob][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	ent, ok := m.entities[domain.KindJob][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[domain.KindJob], id)
+	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
+	m.writes++
+	return nil
+}
+
+func (m *memStore) Scan(_ context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	if strings.ContainsAny(cursor, "{}") {
+		return nil, "", redisstore.ErrBadInput
+	}
+	byID := m.entities[kind]
+	ids := make([]string, 0, len(byID))
+	for id := range byID {
+		if cursor == "" || id > cursor {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	out := make([]json.RawMessage, 0, min(limit, len(ids)))
+	var next string
+	for i, id := range ids {
+		if i == limit {
+			next = ids[i-1]
+			break
+		}
+		out = append(out, byID[id].payload)
+	}
+	return out, next, nil
+}
+
+func (m *memStore) LoadRuleOrder(_ context.Context) (json.RawMessage, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ruleOrder == nil {
+		return nil, 0, redisstore.ErrNotFound
+	}
+	return m.ruleOrder.payload, m.ruleOrder.rev, nil
+}
+
+func (m *memStore) CreateRuleOrder(_ context.Context, payload json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ruleOrder != nil {
+		return redisstore.ErrAlreadyExists
+	}
+	m.ruleOrder = &memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveRuleOrder(_ context.Context, payload json.RawMessage, ifMatch int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ruleOrder == nil {
+		return 0, redisstore.ErrNotFound
+	}
+	if m.ruleOrder.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	m.ruleOrder.rev++
+	m.ruleOrder.payload = append(json.RawMessage(nil), payload...)
+	m.writes++
+	return m.ruleOrder.rev, nil
+}
+
+func (m *memStore) RecordRuleVersion(_ context.Context, ruleID string, rev int64, payload json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ruleVersions[ruleID] == nil {
+		m.ruleVersions[ruleID] = make(map[int64]json.RawMessage)
+	}
+	m.ruleVersions[ruleID][rev] = append(json.RawMessage(nil), payload...)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) GetRuleVersion(_ context.Context, ruleID string, rev int64) (json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	raw, ok := m.ruleVersions[ruleID][rev]
+	if !ok {
+		return nil, redisstore.ErrNotFound
+	}
+	return raw, nil
+}
+
+func (m *memStore) ListRuleVersions(_ context.Context, ruleID, cursor string, limit int) ([]json.RawMessage, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var after int64
+	if cursor != "" {
+		v, err := strconv.ParseInt(cursor, 10, 64)
+		if err != nil || v < 1 {
+			return nil, "", redisstore.ErrBadInput
+		}
+		after = v
+	}
+	vers := m.ruleVersions[ruleID]
+	revs := make([]int64, 0, len(vers))
+	for r := range vers {
+		if r > after {
+			revs = append(revs, r)
+		}
+	}
+	sort.Slice(revs, func(i, j int) bool { return revs[i] < revs[j] })
+	out := make([]json.RawMessage, 0, min(limit, len(revs)))
+	var next string
+	for i, r := range revs {
+		if i == limit {
+			next = strconv.FormatInt(revs[i-1], 10)
+			break
+		}
+		out = append(out, vers[r])
+	}
+	return out, next, nil
+}
+
+func (m *memStore) LoadSchema(_ context.Context, kind domain.EntityKind) (json.RawMessage, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.schemas[kind]
+	if !ok {
+		return nil, 0, redisstore.ErrNotFound
+	}
+	return s.payload, s.rev, nil
+}
+
+func (m *memStore) CreateSchema(_ context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.schemas[kind]; ok {
+		return redisstore.ErrAlreadyExists
+	}
+	m.schemas[kind] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveSchema(_ context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.schemas[kind]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if s.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	s.rev++
+	s.payload = append(json.RawMessage(nil), payload...)
+	m.schemas[kind] = s
+	m.writes++
+	return s.rev, nil
+}
+
+func (m *memStore) RemoveSchema(_ context.Context, kind domain.EntityKind, ifMatch int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.schemas[kind]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if s.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.schemas, kind)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) CreateSyncProposal(_ context.Context, p domain.SyncProposal) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.proposals[p.ID]; ok {
+		return redisstore.ErrAlreadyExists
+	}
+	m.proposals[p.ID] = struct {
+		prop domain.SyncProposal
+		rev  int64
+	}{prop: p, rev: 1}
+	m.writes++
+	return nil
+}
+
+func (m *memStore) LoadSyncProposal(_ context.Context, id string) (domain.SyncProposal, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.proposals[id]
+	if !ok {
+		return domain.SyncProposal{}, 0, redisstore.ErrNotFound
+	}
+	return v.prop, v.rev, nil
+}
+
+func (m *memStore) SaveSyncProposal(_ context.Context, p domain.SyncProposal, ifMatch int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, ok := m.proposals[p.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if v.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	v.prop = p
+	v.rev++
+	m.proposals[p.ID] = v
+	m.writes++
+	return v.rev, nil
+}
+
+func (m *memStore) LoadConfigRevision(_ context.Context) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.configRev == 0 {
+		return 0, redisstore.ErrNotFound
+	}
+	return m.configRev, nil
+}
+
+func (m *memStore) InitConfigRevision(_ context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.configRev != 0 {
+		return redisstore.ErrAlreadyExists
+	}
+	m.configRev = 1
+	m.writes++
+	return nil
+}
+
+func (m *memStore) BumpConfigRevision(_ context.Context, ifMatch int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.configRev == 0 {
+		return 0, redisstore.ErrNotFound
+	}
+	if m.configRev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	m.configRev++
+	m.writes++
+	return m.configRev, nil
+}
+
+func (m *memStore) SyncPoolSystemStatus(_ context.Context, poolID, sysID, status string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.poolSys[poolID+":"+sysID] = status
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SyncBudgetLimit(_ context.Context, budgetID string, limit int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.budLimits[budgetID] = limit
+	m.writes++
+	return nil
+}
+
+func (m *memStore) MarkPoolJobMeta(_ context.Context, poolID, jobID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.poolJobMeta[poolID+":"+jobID] = true
+	m.writes++
+	return nil
+}
+
+func (m *memStore) HasPoolJobMeta(_ context.Context, poolID, jobID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.poolJobMeta[poolID+":"+jobID], nil
+}
+
+func (m *memStore) Acquire(_ context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	cur := m.leases[key]
+	if cur.state == "held" && cur.exp.After(now) {
+		if cur.holder == holderID && cur.fence == fenceToken {
+			cur.exp = expiresAt
+			m.leases[key] = cur
+			m.writes++
+			return false, nil
+		}
+		if fenceToken <= cur.lastFence {
+			return false, redisstore.ErrFenceMismatch
+		}
+		return false, redisstore.ErrLeaseHeld
+	}
+	if fenceToken <= cur.lastFence {
+		return false, redisstore.ErrFenceMismatch
+	}
+	m.leases[key] = memLeaseEntry{holder: holderID, fence: fenceToken, lastFence: fenceToken, exp: expiresAt, state: "held"}
+	m.writes++
+	return true, nil
+}
+
+func (m *memStore) Renew(_ context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.leases[key]
+	if cur.state != "held" {
+		return redisstore.ErrNoLease
+	}
+	if cur.fence != fenceToken {
+		return redisstore.ErrFenceMismatch
+	}
+	if cur.holder != holderID {
+		return redisstore.ErrNotHolder
+	}
+	if !m.clock.Now().Before(cur.exp) {
+		return domain.ErrLeaseExpired
+	}
+	cur.exp = expiresAt
+	m.leases[key] = cur
+	m.writes++
+	return nil
+}
+
+func (m *memStore) Release(_ context.Context, key, holderID string, fenceToken int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.leases[key]
+	if cur.state != "held" {
+		return redisstore.ErrNoLease
+	}
+	if cur.fence != fenceToken {
+		return redisstore.ErrFenceMismatch
+	}
+	if cur.holder != holderID {
+		return redisstore.ErrNotHolder
+	}
+	if !m.clock.Now().Before(cur.exp) {
+		return domain.ErrLeaseExpired
+	}
+	cur.state = "released"
+	m.leases[key] = cur
+	m.writes++
+	return nil
+}
+
+func (m *memStore) ReapExpired(_ context.Context, now time.Time, _ int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for k, v := range m.leases {
+		if v.state == "held" && !now.Before(v.exp) {
+			v.state = "expired"
+			m.leases[k] = v
+			n++
+			m.writes++
+		}
+	}
+	return n, nil
+}
+
+func (m *memStore) Append(_ context.Context, event domain.Event) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.outbox {
+		if m.outbox[i].ID == event.ID {
+			m.outbox[i] = event
+			m.writes++
+			return nil
+		}
+	}
+	m.outbox = append(m.outbox, event)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) Pending(_ context.Context, shard int64, afterID string, limit int) ([]domain.Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.Event
+	for _, ev := range m.outbox {
+		if ev.Shard == shard && (afterID == "" || ev.ID > afterID) {
+			out = append(out, ev)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) outboxEvents(eventType string) []domain.Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.Event
+	for _, ev := range m.outbox {
+		if ev.Type == eventType {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func (m *memStore) Ack(_ context.Context, ids []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	drop := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		drop[id] = true
+	}
+	kept := m.outbox[:0]
+	for _, ev := range m.outbox {
+		if !drop[ev.ID] {
+			kept = append(kept, ev)
+		}
+	}
+	m.outbox = kept
+	m.writes++
+	return nil
+}
+
+func (m *memStore) Begin(_ context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	k := tenantID + ":" + scopedKey
+	cur, ok := m.idem[k]
+	if ok && cur.state == "DONE" && cur.exp.After(now) {
+		if cur.reqHash != reqHash {
+			return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyMismatch
+		}
+		return redisstore.IdempotencyRecord{
+			Outcome:    redisstore.IdemReplay,
+			StatusCode: cur.status,
+			ETag:       cur.etag,
+			Body:       cur.body,
+		}, nil
+	}
+	if ok && cur.state == "IN_PROGRESS" && cur.exp.After(now) {
+		if cur.reqHash != reqHash {
+			return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyMismatch
+		}
+		return redisstore.IdempotencyRecord{}, redisstore.ErrIdempotencyInflight
+	}
+	if ok && cur.state == "IN_PROGRESS" && !cur.exp.After(now) && cur.reqHash == reqHash && cur.resourceID != "" {
+		cur.exp = now.Add(ttl)
+		m.idem[k] = cur
+		m.writes++
+		return redisstore.IdempotencyRecord{
+			Outcome:    redisstore.IdemRecover,
+			ResourceID: cur.resourceID,
+			PoolID:     cur.poolID,
+		}, nil
+	}
+	m.idem[k] = memIdemEntry{
+		state:      "IN_PROGRESS",
+		reqHash:    reqHash,
+		resourceID: resourceID,
+		poolID:     poolID,
+		exp:        now.Add(ttl),
+	}
+	m.writes++
+	return redisstore.IdempotencyRecord{
+		Outcome:    redisstore.IdemStarted,
+		ResourceID: resourceID,
+		PoolID:     poolID,
+	}, nil
+}
+
+func (m *memStore) Commit(_ context.Context, tenantID, scopedKey, reqHash string, status int, etag string, body []byte, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := tenantID + ":" + scopedKey
+	m.idem[k] = memIdemEntry{
+		state:   "DONE",
+		reqHash: reqHash,
+		status:  status,
+		etag:    etag,
+		body:    append([]byte(nil), body...),
+		exp:     m.clock.Now().Add(ttl),
+	}
+	m.writes++
+	return nil
+}
+
+func (m *memStore) Abort(_ context.Context, tenantID, scopedKey, reqHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := tenantID + ":" + scopedKey
+	if cur, ok := m.idem[k]; ok && cur.state == "IN_PROGRESS" && cur.reqHash == reqHash {
+		delete(m.idem, k)
+	}
+	return nil
+}
+
+type stubPricingSource struct {
+	prop domain.SyncProposal
+	err  error
+}
+
+func (s stubPricingSource) Propose(_ context.Context, _ *domain.PlatformPolicy, now time.Time) (domain.SyncProposal, error) {
+	if s.err != nil {
+		return domain.SyncProposal{}, s.err
+	}
+	p := s.prop
+	if p.ObservedAt.IsZero() {
+		p.ObservedAt = now
+	}
+	return p, nil
+}
+
+type stubProber struct{ err error }
+
+func (p stubProber) Probe(_ context.Context, _ domain.System) error { return p.err }
+
+func defaultTestConfig() Config {
+	return Config{
+		Planes:              []string{domain.Control},
+		SchemaCount:         20,
+		IdemInflightTTL:     30 * time.Second,
+		IdemDoneTTL:         24 * time.Hour,
+		DefaultPageLimit:    20,
+		MaxPageLimit:        100,
+		EventShardCount:     16,
+		DefaultDispatchMode: domain.DispatchShadow,
+		DefaultDedupePolicy: domain.DedupeNone,
+		ApprovalPolicy:      ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
+		ILBPolicy: ilb.PolicyConfig{
+			EWMADecay:         0.2,
+			PeakDecay:         0.1,
+			UCB1Mu:            0.5,
+			DiscountGamma:     0.95,
+			Weights:           ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},
+			MaxErrorStreak:    3,
+			FitSaturation:     2,
+			MinEstimatedUnits: 1,
+		},
+	}
+}
+
+type testControlHarness struct {
+	svc   *Service
+	store *memStore
+	clock *testClock
+	ids   *domain.ULIDGenerator
+	cfg   Config
+}
+
+func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *testControlHarness {
+	t.Helper()
+	clock := newTestClock()
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := newMemStore(clock)
+	cfg := defaultTestConfig()
+	deps := Dependencies{
+		Entities:    st,
+		Aux:         st,
+		Leases:      st,
+		Outbox:      st,
+		Idempotency: st,
+		Validator:   newTestSchemaValidator(t),
+		Clock:       clock,
+		IDs:         ids,
+	}
+	for _, fn := range opts {
+		fn(&cfg, &deps)
+	}
+	svc, err := NewService(cfg, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testControlHarness{svc: svc, store: st, clock: clock, ids: ids, cfg: cfg}
+}
+
+func seedPolicy(t *testing.T, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
+	t.Helper()
+	id, err := h.ids.NewEntityID(domain.KindPlatformPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	pol := domain.PlatformPolicy{
+		Envelope: domain.Envelope{
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		HeartbeatIntervalMs:   5000,
+		AcceptTTLMs:           20000,
+		RunningLeaseTTLMs:     45000,
+		ReaperIntervalMs:      5000,
+		FailoverBudgetMs:      15000,
+		SelfFenceMarginMs:     5000,
+		OfflineLogBufferBytes: 1048576,
+		NodeJWTMaxTTLSec:      600,
+		RunnerImageMaxAgeDays: 63,
+		Limits: []domain.Limit{
+			{Name: "burst_body", Value: 104857600, Unit: "bytes"},
+		},
+		ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
+		DispatchMode:     dispatch,
+		DedupePolicy:     dedupe,
+	}
+	raw, err := json.Marshal(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(context.Background(), domain.KindPlatformPolicy, raw); err != nil {
+		t.Fatal(err)
+	}
+	return pol
+}
+
+func ptrStr(s string) *string { return &s }
+
+func approvalDecisionOptions(rev string) MutateOptions {
+	return MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(rev)},
+		Reviewer:     "reviewer-1",
+		Scopes:       []string{"control:approve"},
+	}
+}
+
+var _ = errors.Is
