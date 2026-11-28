@@ -16,11 +16,28 @@ import (
 // Approval record before execution.
 type ApprovalPolicy struct {
 	Required map[domain.ApprovalAction]bool
+	// ReviewerScopes are the verified token scopes allowed to approve or
+	// reject a pending Approval. They are Class-C policy data: an empty set
+	// fails closed instead of letting every authenticated writer self-approve.
+	ReviewerScopes []string
 }
 
 // Requires reports whether action requires prior approval under the policy.
 func (p ApprovalPolicy) Requires(action domain.ApprovalAction) bool {
 	return len(p.Required) > 0 && p.Required[action]
+}
+
+// AllowsReviewer reports whether granted scopes contain at least one
+// configured approval-reviewer scope.
+func (p ApprovalPolicy) AllowsReviewer(granted []string) bool {
+	for _, want := range p.ReviewerScopes {
+		for _, got := range granted {
+			if got == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Config carries all non-hardcoded Control Plane tunables and defaults.
@@ -59,6 +76,14 @@ func (c Config) validate() error {
 	}
 	if !c.DefaultDedupePolicy.Valid() {
 		return fmt.Errorf("control: invalid DefaultDedupePolicy %q", c.DefaultDedupePolicy)
+	}
+	if len(c.ApprovalPolicy.ReviewerScopes) == 0 {
+		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
+	}
+	for _, scope := range c.ApprovalPolicy.ReviewerScopes {
+		if scope == "" {
+			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
+		}
 	}
 	if err := c.ILBPolicy.Validate(); err != nil {
 		return fmt.Errorf("control: invalid ILBPolicy: %w", err)
@@ -184,8 +209,12 @@ type MutateOptions struct {
 	Precondition   Precondition
 	IdempotencyKey string
 	TenantID       string
-	Reviewer       string
-	DryRun         bool
+	// Reviewer is the verified principal subject. It is populated by the
+	// authenticated transport and is never trusted from the request body.
+	Reviewer string
+	// Scopes are the verified principal scopes used for privileged decisions.
+	Scopes []string
+	DryRun bool
 }
 
 // ListPage is a cursor-paginated response slice.

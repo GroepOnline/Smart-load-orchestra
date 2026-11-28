@@ -30,6 +30,14 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':v:' .. tos
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
+local existing_rev = redis.call('HGET', KEYS[1], 'rev')
+if existing_rev then
+  if tonumber(existing_rev) == rev and redis.call('HGET', KEYS[1], 'payload') == payload then
+    return 1
+  end
+  return redis.error_reply('ERR_ALREADY_EXISTS')
+end
+
 redis.call('HSET', KEYS[1],
   'rev', rev,
   'payload', payload,

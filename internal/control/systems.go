@@ -298,23 +298,28 @@ func (s *Service) GetExclusiveLease(ctx context.Context, id string) (domain.Excl
 
 // PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and deploy:prod approval.
 func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
-	if strings.HasPrefix(l.Key, "deploy:prod:") {
-		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
+	cur, _, err := getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
+	if err != nil {
+		return domain.ExclusiveLease{}, 0, err
+	}
+	if l.Key != cur.Key || l.HolderID != cur.HolderID || l.FenceToken != cur.FenceToken {
+		return domain.ExclusiveLease{}, 0, unprocessable(ErrCodeUnprocessable, "lease key, holder_id and fence_token are immutable", nil)
+	}
+	if strings.HasPrefix(cur.Key, "deploy:prod:") {
+		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts.DryRun); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}
-	// Renew the Redis lease before committing the entity update: a renewal
-	// failure (fence mismatch or expired lease) must never leave the stored
-	// entity claiming a lease state Redis does not hold. A spurious renewal
-	// when the save later fails is benign: it only extends the expiry the
-	// same holder already owns, never the reverse divergence.
+	// Renew the Redis lease before committing the entity update using only the
+	// persisted key/holder/fence tuple. Renewal is idempotent for the same
+	// expiry so a retry after a post-renew save failure can converge.
 	if !opts.DryRun {
 		validationOpts := opts
 		validationOpts.DryRun = true
 		if _, _, err := putEntity(ctx, s, domain.KindExclusiveLease, id, validationOpts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
-		if err := translateError(s.deps.Leases.Renew(ctx, l.Key, l.HolderID, l.FenceToken, l.ExpiresAt)); err != nil {
+		if err := translateError(s.deps.Leases.Renew(ctx, cur.Key, cur.HolderID, cur.FenceToken, l.ExpiresAt)); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}

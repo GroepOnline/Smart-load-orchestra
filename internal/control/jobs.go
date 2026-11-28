@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -317,8 +318,13 @@ func (s *Service) ReceiveWebhook(ctx context.Context, opts MutateOptions, source
 			if err != nil {
 				return out, err
 			}
-			if prio, ok := payload["priority"].(float64); ok && int64(prio) > src.CronPriorityCap && src.CronPriorityCap > 0 {
-				return out, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("priority %.0f exceeds source cron_priority_cap %d", prio, src.CronPriorityCap), nil)
+			if prio, ok := payload["priority"].(float64); ok {
+				if math.Trunc(prio) != prio || prio >= 9223372036854775808.0 || prio < -9223372036854775808.0 {
+					return out, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("priority %.0f is outside the signed integer range", prio), nil)
+				}
+				if int64(prio) > src.CronPriorityCap && src.CronPriorityCap > 0 {
+					return out, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("priority %.0f exceeds source cron_priority_cap %d", prio, src.CronPriorityCap), nil)
+				}
 			}
 			if !opts.DryRun {
 				now := s.nowUTC()

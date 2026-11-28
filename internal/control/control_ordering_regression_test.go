@@ -387,3 +387,128 @@ func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
 		}
 	}
 }
+
+func TestPutExclusiveLeaseRejectsMutableLeaseTupleBeforeRenew(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	now := h.clock.Now().UTC()
+	exl, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "k-exl-immutable"}, domain.ExclusiveLease{
+		Key: "deploy:staging:api", HolderID: "h1", FenceToken: 1, ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutated := exl
+	mutated.Key = "deploy:staging:other"
+	mutated.ExpiresAt = now.Add(2 * time.Minute)
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, mutated); err == nil {
+		t.Fatal("expected immutable lease tuple rejection")
+	}
+	h.store.mu.Lock()
+	lease := h.store.leases[exl.Key]
+	h.store.mu.Unlock()
+	if !lease.exp.Equal(exl.ExpiresAt) {
+		t.Fatalf("lease renewed despite immutable tuple rejection: exp=%v want %v", lease.exp, exl.ExpiresAt)
+	}
+}
+
+func TestSyncPricingCorruptPolicyFailsClosed(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	h.store.mu.Lock()
+	ent := h.store.entities[domain.KindPlatformPolicy][pol.ID]
+	ent.payload = []byte(`{"id":`)
+	h.store.entities[domain.KindPlatformPolicy][pol.ID] = ent
+	h.store.mu.Unlock()
+	if _, err := h.svc.SyncPricing(ctx, MutateOptions{IdempotencyKey: "sp-corrupt-policy"}); err == nil {
+		t.Fatal("expected corrupt platform policy error")
+	}
+}
+
+func TestReceiveWebhookRejectsOutOfRangePriority(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	_, _, _, src, _ := seedBasicInfra(t, h)
+	_, err := h.svc.ReceiveWebhook(ctx, MutateOptions{IdempotencyKey: "wh-prio-range"}, src.ID, map[string]any{"priority": 1e30})
+	if err == nil {
+		t.Fatal("expected out-of-range priority rejection")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeUnprocessable {
+		t.Fatalf("priority error=%v, want unprocessable control error", err)
+	}
+}
+
+func TestNormalizeBundleEnvelopePreservesLargeIntegers(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	raw := json.RawMessage(`{"id":"bud_01ARZ3NDEKTSV4RRFFQ69G5FAV","revision":99,"limit":9007199254740993}`)
+	normalized, err := normalizeBundleEnvelope(raw, nil, 1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(normalized, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(obj["limit"]); got != "9007199254740993" {
+		t.Fatalf("large integer normalized to %s", got)
+	}
+	if got := string(obj["revision"]); got != "1" {
+		t.Fatalf("revision normalized to %s", got)
+	}
+}
+
+func TestCreateApprovalCannotMintApprovedDecision(t *testing.T) {
+	h := newTestControlHarness(t)
+	created, _, err := h.svc.CreateApproval(context.Background(), MutateOptions{IdempotencyKey: "apr-mint"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalApproved, Reviewer: ptrStr("attacker"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != domain.ApprovalPending || created.Reviewer != nil {
+		t.Fatalf("caller minted terminal approval: status=%s reviewer=%v", created.Status, created.Reviewer)
+	}
+}
+
+func TestPutApprovalRequiresReviewerScopeAndBindsReviewer(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-scope"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apr.Status = domain.ApprovalApproved
+	apr.Reviewer = ptrStr("body-controlled")
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, apr); err == nil {
+		t.Fatal("expected approval without reviewer scope to be forbidden")
+	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeForbidden {
+		t.Fatalf("err=%v, want forbidden", err)
+	}
+	updated, rev, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev != 2 || updated.Reviewer == nil || *updated.Reviewer != "reviewer-1" {
+		t.Fatalf("approved reviewer=%v rev=%d", updated.Reviewer, rev)
+	}
+}
+
+func TestPutApprovalRejectsActionAndResourceMutation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-immutable"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apr.ResourceID = "deploy:prod:other"
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr); err == nil {
+		t.Fatal("expected immutable resource rejection")
+	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeUnprocessable {
+		t.Fatalf("err=%v, want unprocessable", err)
+	}
+}

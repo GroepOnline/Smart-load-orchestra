@@ -86,7 +86,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if curRev != pre.revision {
 		return zero, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
 	}
-	items, err := s.validateBundleItems(ctx, bundle.Resources)
+	items, err := s.validateBundleItems(ctx, bundle.Resources, opts)
 	if err != nil {
 		return zero, 0, err
 	}
@@ -146,7 +146,7 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 	return newRev, nil
 }
 
-func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage) ([]validatedBundleItem, error) {
+func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage, opts MutateOptions) ([]validatedBundleItem, error) {
 	items := make([]validatedBundleItem, 0, len(resources))
 	var activePolicyID string
 	for i, raw := range resources {
@@ -182,6 +182,11 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 		item, err := validateTypedBundleItem(kind, env.ID, raw)
 		if err != nil {
 			return nil, translateError(err)
+		}
+		if item.budget != nil {
+			if err := s.validateBudgetImportApproval(ctx, item.budget, opts.DryRun); err != nil {
+				return nil, err
+			}
 		}
 		items = append(items, item)
 	}
@@ -242,8 +247,26 @@ func decodeValidated[T any, PT validatablePtr[T]](raw json.RawMessage) (*T, erro
 	return &v, nil
 }
 
+func (s *Service) validateBudgetImportApproval(ctx context.Context, next *domain.Budget, dryRun bool) error {
+	existing, _, err := s.deps.Entities.Load(ctx, domain.KindBudget, next.ID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return nil
+		}
+		return translateError(err)
+	}
+	var cur domain.Budget
+	if err := json.Unmarshal(existing, &cur); err != nil {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("existing budget %q is invalid", next.ID), err)
+	}
+	if next.Limit > cur.Limit {
+		return s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, next.ID, dryRun)
+	}
+	return nil
+}
+
 func normalizeBundleEnvelope(raw, existing json.RawMessage, revision int64, now time.Time) (json.RawMessage, error) {
-	var obj map[string]any
+	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, fmt.Errorf("control: decode bundle envelope: %w", err)
 	}
@@ -255,14 +278,34 @@ func normalizeBundleEnvelope(raw, existing json.RawMessage, revision int64, now 
 		}
 		created = env.CreatedAt.UTC()
 	}
-	obj["revision"] = revision
-	obj["created_at"] = created.Format(time.RFC3339Nano)
-	obj["updated_at"] = now.UTC().Format(time.RFC3339Nano)
+	revisionRaw, err := json.Marshal(revision)
+	if err != nil {
+		return nil, err
+	}
+	createdRaw, err := json.Marshal(created.Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, err
+	}
+	updatedRaw, err := json.Marshal(now.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return nil, err
+	}
+	obj["revision"] = revisionRaw
+	obj["created_at"] = createdRaw
+	obj["updated_at"] = updatedRaw
 	normalized, err := json.Marshal(obj)
 	if err != nil {
 		return nil, err
 	}
 	return normalized, nil
+}
+
+func (s *Service) validateNormalizedBundleItem(ctx context.Context, kind domain.EntityKind, id string, raw json.RawMessage) error {
+	if err := s.deps.Validator.Validate(ctx, kind, raw); err != nil {
+		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("normalized %s %s: %v", kind, id, err), err)
+	}
+	_, err := validateTypedBundleItem(kind, id, raw)
+	return translateError(err)
 }
 
 func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundleItem) error {
@@ -274,12 +317,18 @@ func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundl
 			if err != nil {
 				return err
 			}
+			if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
+				return err
+			}
 			if _, err := s.deps.Entities.Save(ctx, it.kind, normalized, curRev); err != nil {
 				return translateError(err)
 			}
 		case errors.Is(err, redisstore.ErrNotFound):
 			normalized, err := normalizeBundleEnvelope(it.raw, nil, 1, s.nowUTC())
 			if err != nil {
+				return err
+			}
+			if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
 				return err
 			}
 			if err := s.deps.Entities.Create(ctx, it.kind, normalized); err != nil {
