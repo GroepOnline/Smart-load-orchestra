@@ -2,6 +2,9 @@ package bootstrap_test
 
 import (
 	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
@@ -40,5 +43,46 @@ func TestParseACLRolesRejectsUnsafeRoleNameAndMultilineRule(t *testing.T) {
 	}
 	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"k\nINJECTION","commands":"c"}]}`)); err == nil {
 		t.Fatal("expected multiline key pattern error")
+	}
+}
+
+func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var control string
+	for _, role := range roles {
+		if role.Name == "acl_control" {
+			control = role.Commands
+		}
+	}
+	if control == "" {
+		t.Fatal("acl_control missing")
+	}
+	granted := map[string]bool{}
+	for _, token := range strings.Fields(control) {
+		granted[strings.Trim(token, `"`)] = true
+	}
+	scripts, err := filepath.Glob("../redisstore/lua/control_*.lua")
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("control scripts glob=%v err=%v", scripts, err)
+	}
+	callRE := regexp.MustCompile(`redis\.call\(['"]([A-Z]+)`)
+	for _, script := range scripts {
+		body, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range callRE.FindAllStringSubmatch(string(body), -1) {
+			command := "+" + strings.ToLower(match[1])
+			if !granted[command] {
+				t.Errorf("%s uses %s but acl_control lacks %q", filepath.Base(script), match[1], command)
+			}
+		}
 	}
 }

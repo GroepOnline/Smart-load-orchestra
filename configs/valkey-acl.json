@@ -4,7 +4,7 @@
     {
       "name": "acl_control",
       "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+set\" \"+get\" \"+del\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+set\" \"+get\" \"+del\" \"+exists\" \"+pexpire\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
     },
     {
       "name": "acl_exec",

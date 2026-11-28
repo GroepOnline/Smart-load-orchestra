@@ -39,24 +39,10 @@ type aclUser struct {
 	rule     string
 }
 
-// canonicalACLRoles is derived from the Class-C production ACL contract in
-// configs/valkey-acl.json, so the harness provisions exactly what the service
-// contract declares instead of a parallel test-only role set.
-var canonicalACLRoles = func() []string {
-	raw, err := os.ReadFile("../../configs/valkey-acl.json")
-	if err != nil {
-		panic(err)
-	}
-	roles, err := bootstrap.ParseACLRoles(raw)
-	if err != nil {
-		panic(err)
-	}
-	names := make([]string, 0, len(roles))
-	for _, role := range roles {
-		names = append(names, role.Name)
-	}
-	return names
-}()
+// canonicalACLRoles is the independent A1.4 role pin. The production role
+// list is parsed from configs/valkey-acl.json in newACLUsers and compared with
+// this literal so accidental role drift in either place fails the harness.
+var canonicalACLRoles = []string{"acl_control", "acl_exec", "acl_telemetry", "acl_relay", "acl_auth_sync"}
 
 func newACLPassword(t *testing.T, name string) string {
 	t.Helper()
