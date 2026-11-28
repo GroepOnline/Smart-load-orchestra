@@ -57,9 +57,29 @@ const (
 	aclTelemetryCommands = `"+xadd" "+xack" "+xread" "+xreadgroup" "+xgroup" "+xrange" "+xlen"`
 )
 
-// aclUserDefinitions holds the five canonical least-privilege roles of the A1.4
-// contract. The repository does not ship runtime ACL provisioning config yet, so
-// the harness declares the rules here and applies them to every cluster node.
+// canonicalACLRoles is the five-role set named by the A1.4 contract
+// (Linear 1GR-1107): control, exec, telemetry, relay and auth-sync. Both the
+// provisioning list below and the least-privilege matrix are pinned to this
+// independent literal set, so adding, dropping or renaming a role in only one
+// of those places fails the suite instead of passing tautologically.
+//
+// GAP (owner: the atom that introduces Redis ACL provisioning in cmd/internal):
+// the repository ships no runtime ACL config and no production ACL/key builder
+// ("acl_control" matches only this test package), so the rules below are the
+// harness's declaration of the contract, not an imported production artifact.
+// This suite therefore proves the declared least-privilege rules are enforced
+// by a real cluster; it cannot yet prove the service provisions them. Load the
+// canonical ACL config here as soon as one exists.
+var canonicalACLRoles = []string{
+	"acl_control",
+	"acl_exec",
+	"acl_telemetry",
+	"acl_relay",
+	"acl_auth_sync",
+}
+
+// aclUserDefinitions holds the least-privilege rules the harness applies to
+// every cluster node for the roles in canonicalACLRoles.
 var aclUserDefinitions = []aclUserDefinition{
 	{
 		name: "acl_control",
@@ -104,8 +124,14 @@ func newACLPassword(t *testing.T, name string) string {
 
 func newACLUsers(t *testing.T) []aclUser {
 	t.Helper()
+	if len(aclUserDefinitions) != len(canonicalACLRoles) {
+		t.Fatalf("harness provisions %d ACL roles, want the %d A1.4 roles %v", len(aclUserDefinitions), len(canonicalACLRoles), canonicalACLRoles)
+	}
 	users := make([]aclUser, 0, len(aclUserDefinitions))
-	for _, definition := range aclUserDefinitions {
+	for i, definition := range aclUserDefinitions {
+		if definition.name != canonicalACLRoles[i] {
+			t.Fatalf("ACL role %d = %q, want canonical %q", i, definition.name, canonicalACLRoles[i])
+		}
 		password := newACLPassword(t, definition.name)
 		users = append(users, aclUser{
 			name:     definition.name,

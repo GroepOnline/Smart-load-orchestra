@@ -69,9 +69,40 @@ func requireNoCrossSlot(t *testing.T, err error) {
 	}
 }
 
-func TestA14ClusterHarness(t *testing.T) {
-	cluster := startValkeyCluster(t)
-	a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+// requireProvisionedACLRoles reads the ACL state straight from every node and
+// fails when a canonical role is missing or disabled, or when Valkey's
+// unrestricted `default` user is still enabled. It is the live-state half of
+// the least-privilege proof: it asserts what the cluster actually provisioned
+// instead of only what the harness declarations claim.
+func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
+	t.Helper()
+	ctx := t.Context()
+	for _, port := range cluster.ports {
+		node := redis.NewClient(&redis.Options{
+			Addr:     fmt.Sprintf("127.0.0.1:%d", port),
+			Username: cluster.adminUser,
+			Password: cluster.adminPassword,
+		})
+		t.Cleanup(func() { _ = node.Close() })
+		lines, err := node.Do(ctx, "ACL", "LIST").StringSlice()
+		if err != nil {
+			t.Fatalf("ACL LIST on node %d: %v", port, err)
+		}
+		state := make(map[string]string, len(lines))
+		for _, line := range lines {
+			if fields := strings.Fields(line); len(fields) >= 3 && fields[0] == "user" {
+				state[fields[1]] = fields[2]
+			}
+		}
+		for _, role := range canonicalACLRoles {
+			if state[role] != "on" {
+				t.Fatalf("node %d canonical role %q state = %q, want on", port, role, state[role])
+			}
+		}
+		if defaultState, ok := state["default"]; !ok || defaultState != "off" {
+			t.Fatalf("node %d default user state = %q (present=%t), want off", port, defaultState, ok)
+		}
+	}
 }
 
 func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
@@ -273,14 +304,18 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	}
 
 	// The harness disables Valkey's unrestricted `default` user on every node, so
-	// the matrix below can only pass through the named roles it declares. Without
-	// this probe a deployment that leaves `default` open would silently bypass
-	// every least-privilege assertion.
+	// the matrix below can only pass through the named roles declared in
+	// canonicalACLRoles. Without this probe a deployment that leaves `default`
+	// open would silently bypass every least-privilege assertion. The rules are
+	// the harness's declaration of the A1.4 contract (no production ACL config
+	// exists yet, see canonicalACLRoles); the probes therefore prove the declared
+	// rules are enforced, not that the service provisions them.
 	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
 	t.Cleanup(func() { _ = anonymous.Close() })
 	if err := anonymous.Ping(ctx).Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOAUTH") {
 		t.Fatalf("unauthenticated ping error = %v, want NOAUTH", err)
 	}
+	requireProvisionedACLRoles(t, cluster)
 
 	tests := []struct {
 		name      string
@@ -381,8 +416,20 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 			},
 		},
 	}
-	if len(tests) != len(aclUserDefinitions) {
-		t.Fatalf("ACL matrix covers %d roles, want %d", len(tests), len(aclUserDefinitions))
+	covered := make(map[string]bool, len(tests))
+	for _, tt := range tests {
+		if covered[tt.user] {
+			t.Fatalf("ACL matrix declares role %q twice", tt.user)
+		}
+		covered[tt.user] = true
+	}
+	for _, role := range canonicalACLRoles {
+		if !covered[role] {
+			t.Fatalf("ACL matrix has no case for canonical role %q", role)
+		}
+	}
+	if len(covered) != len(canonicalACLRoles) {
+		t.Fatalf("ACL matrix covers %d roles, want the %d A1.4 roles %v", len(covered), len(canonicalACLRoles), canonicalACLRoles)
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -400,7 +447,28 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	}
 }
 
-func TestA14BootstrapIntoValkeyStoreFlow(t *testing.T) {
+// fixtureBootstrapKey builds the throw-away fixture keyspace this suite writes
+// while no production bootstrap writer or `{cfg}` key builder exists (see the
+// GAP note on TestA14BootstrapImportFixtureRoundTrip). Keeping it in one helper
+// makes the invented layout obvious and easy to replace.
+func fixtureBootstrapKey(parts ...string) string {
+	return "{cfg}:bootstrap:" + strings.Join(parts, ":")
+}
+
+// TestA14BootstrapImportFixtureRoundTrip runs internal/bootstrap.Import on the
+// canonical fixtures and asserts three things against a real cluster: the
+// imported Pool/System/Rule entities and the four config artifacts survive a
+// write/readback through the acl_control role byte-equal, and the imported
+// System ID plus its PoolID drive a real lease claim and completion.
+//
+// GAP: the repository has no production bootstrap writer and no `{cfg}:...`
+// key builder ("{cfg}" matches only this test package), so the layout below is
+// this suite's own fixture layout and the readback is served by the same SET it
+// asserts on. This test proves import correctness, the control role's write
+// permission, byte-equal persistence and the runtime flow on imported IDs; it
+// does not prove any production consumer's key layout. Replace
+// fixtureBootstrapKey with the production builder once one ships.
+func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 	cluster := startValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
@@ -434,7 +502,7 @@ func TestA14BootstrapIntoValkeyStoreFlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key := fmt.Sprintf("{cfg}:bootstrap:%s:%s", kind, id)
+		key := fixtureBootstrapKey(string(kind), id)
 		if err := control.Set(ctx, key, payload, 0).Err(); err != nil {
 			t.Fatalf("write %s: %v", key, err)
 		}
@@ -467,7 +535,7 @@ func TestA14BootstrapIntoValkeyStoreFlow(t *testing.T) {
 		if err := json.Unmarshal(raw, &envelope); err != nil {
 			t.Fatal(err)
 		}
-		key := fmt.Sprintf("{cfg}:bootstrap:config:%s:%s", strings.TrimSuffix(name, ".json"), envelope.ID)
+		key := fixtureBootstrapKey("config", strings.TrimSuffix(name, ".json"), envelope.ID)
 		if err := control.Set(ctx, key, raw, 0).Err(); err != nil {
 			t.Fatalf("write bootstrap config %s: %v", name, err)
 		}
