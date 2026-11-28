@@ -37,10 +37,19 @@ func valkeyReadiness() (observability.Check, io.Closer, error) {
 	if tlsEnabled {
 		options.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13}
 	}
+	readinessTimeout, err := envMillis("CHEF_REDIS_READINESS_TIMEOUT_MS")
+	if err != nil {
+		return observability.Check{}, nil, err
+	}
 	client := redis.NewClient(options)
 	return observability.Check{
 		Name: "valkey",
 		Func: func(ctx context.Context) error {
+			if readinessTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, readinessTimeout)
+				defer cancel()
+			}
 			return client.Ping(ctx).Err()
 		},
 	}, client, nil

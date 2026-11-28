@@ -65,8 +65,13 @@ func TestMountPlanesUnavailableModuleFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `"plane":"node"`) {
-		t.Fatalf("body = %s", string(body))
+	if ct := res.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content-type = %q", ct)
+	}
+	for _, fragment := range []string{`"type":"about:blank"`, `"status":503`, `"plane":"node"`} {
+		if !strings.Contains(string(body), fragment) {
+			t.Fatalf("body = %s, missing %s", string(body), fragment)
+		}
 	}
 }
 

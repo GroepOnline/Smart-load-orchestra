@@ -44,11 +44,14 @@ func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) er
 
 func unavailablePlaneHandler(plane string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"error": "plane module unavailable",
-			"plane": plane,
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":   "about:blank",
+			"title":  "Service Unavailable",
+			"status": http.StatusServiceUnavailable,
+			"detail": "plane module unavailable",
+			"plane":  plane,
 		})
 	})
 }

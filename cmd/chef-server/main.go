@@ -96,16 +96,15 @@ func run(ctx context.Context, args []string) error {
 	defer func() { _ = ln.Close() }()
 
 	return serve(ctx, ln, serverConfig{
-		planes:       planeList,
-		level:        logLevel,
-		buckets:      buckets,
-		timeouts:     timeouts,
-		shutdown:     shutdown,
-		otlp:         otlp,
-		otlpTimeout:  otlpTimeout,
-		contract:     contract,
-		valkeyCheck:  valkeyCheck,
-		valkeyCloser: valkeyCloser,
+		planes:      planeList,
+		level:       logLevel,
+		buckets:     buckets,
+		timeouts:    timeouts,
+		shutdown:    shutdown,
+		otlp:        otlp,
+		otlpTimeout: otlpTimeout,
+		contract:    contract,
+		valkeyCheck: valkeyCheck,
 	})
 }
 
@@ -133,17 +132,16 @@ type httpTimeouts struct {
 }
 
 type serverConfig struct {
-	planes       []string
-	level        slog.Level
-	buckets      []float64
-	timeouts     httpTimeouts
-	shutdown     time.Duration
-	otlp         string
-	otlpTimeout  time.Duration
-	contract     offlineContract
-	valkeyCheck  observability.Check
-	valkeyCloser io.Closer
-	handlers     planeHandlers
+	planes      []string
+	level       slog.Level
+	buckets     []float64
+	timeouts    httpTimeouts
+	shutdown    time.Duration
+	otlp        string
+	otlpTimeout time.Duration
+	contract    offlineContract
+	valkeyCheck observability.Check
+	handlers    planeHandlers
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
