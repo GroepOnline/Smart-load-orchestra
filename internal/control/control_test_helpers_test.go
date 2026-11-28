@@ -125,6 +125,19 @@ type memLeaseEntry struct {
 	state     string
 }
 
+type memBudgetReservation struct {
+	est         int64
+	expiresAtMs int64
+}
+
+type memBudgetAccount struct {
+	limit        int64
+	spent        int64
+	reserved     int64
+	reservations map[string]memBudgetReservation
+	settled      map[string]int64
+}
+
 type memStore struct {
 	mu           sync.Mutex
 	clock        domain.Clock
@@ -141,6 +154,7 @@ type memStore struct {
 	poolSys     map[string]string
 	poolJobMeta map[string]bool
 	budLimits   map[string]int64
+	budAccounts map[string]*memBudgetAccount
 	leases      map[string]memLeaseEntry
 	outbox      []domain.Event
 	idem        map[string]memIdemEntry
@@ -160,6 +174,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		poolSys:     make(map[string]string),
 		poolJobMeta: make(map[string]bool),
 		budLimits:   make(map[string]int64),
+		budAccounts: make(map[string]*memBudgetAccount),
 		leases:      make(map[string]memLeaseEntry),
 		idem:        make(map[string]memIdemEntry),
 		jobAdm:      make(map[string]map[string]int64),
@@ -590,12 +605,89 @@ func (m *memStore) SyncPoolSystemStatus(_ context.Context, poolID, sysID, status
 	return nil
 }
 
+func (m *memStore) budgetAccountLocked(budgetID string) *memBudgetAccount {
+	account, ok := m.budAccounts[budgetID]
+	if !ok {
+		account = &memBudgetAccount{reservations: map[string]memBudgetReservation{}, settled: map[string]int64{}}
+		m.budAccounts[budgetID] = account
+	}
+	return account
+}
+
 func (m *memStore) SyncBudgetLimit(_ context.Context, budgetID string, limit int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.budLimits[budgetID] = limit
+	m.budgetAccountLocked(budgetID).limit = limit
 	m.writes++
 	return nil
+}
+
+func (m *memStore) ReserveBudget(_ context.Context, budgetID, reservationID string, estimatedUnits int64, ttl time.Duration) (int64, int64, error) {
+	if estimatedUnits < 1 || reservationID == "" || ttl < time.Millisecond {
+		return 0, 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	account := m.budgetAccountLocked(budgetID)
+	if _, exists := account.reservations[reservationID]; exists {
+		return 0, 0, redisstore.ErrDupReservation
+	}
+	if _, exists := account.settled[reservationID]; exists {
+		return 0, 0, redisstore.ErrDupReservation
+	}
+	if estimatedUnits > account.limit-account.spent-account.reserved {
+		return 0, 0, redisstore.ErrBudgetExceeded
+	}
+	account.reserved += estimatedUnits
+	account.reservations[reservationID] = memBudgetReservation{est: estimatedUnits, expiresAtMs: m.clock.Now().Add(ttl).UnixMilli()}
+	m.writes++
+	return account.reserved, account.limit - account.spent - account.reserved, nil
+}
+
+func (m *memStore) ReleaseBudget(_ context.Context, budgetID, reservationID string) (bool, error) {
+	if reservationID == "" {
+		return false, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	account := m.budgetAccountLocked(budgetID)
+	reservation, exists := account.reservations[reservationID]
+	if !exists {
+		return false, nil
+	}
+	account.reserved -= reservation.est
+	if account.reserved < 0 {
+		account.reserved = 0
+	}
+	delete(account.reservations, reservationID)
+	m.writes++
+	return true, nil
+}
+
+func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error) {
+	if actualUnits < 0 || reservationID == "" {
+		return false, 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	account := m.budgetAccountLocked(budgetID)
+	if _, exists := account.settled[reservationID]; exists {
+		return false, account.spent, nil
+	}
+	reservation, exists := account.reservations[reservationID]
+	if !exists {
+		return false, 0, redisstore.ErrNoReservation
+	}
+	account.spent += actualUnits
+	account.reserved -= reservation.est
+	if account.reserved < 0 {
+		account.reserved = 0
+	}
+	delete(account.reservations, reservationID)
+	account.settled[reservationID] = actualUnits
+	m.writes++
+	return true, account.spent, nil
 }
 
 func (m *memStore) MarkPoolJobMeta(_ context.Context, poolID, jobID string) error {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -603,6 +604,81 @@ func (s *EntityStore) SyncPoolSystemStatus(ctx context.Context, poolID, sysID, s
 	}
 	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, []any{status}, s.writePin)
 	return translateControl(err)
+}
+
+// ReserveBudget atomically reserves estimated units against {bud:<bid>}.
+// The reservation expires through the caller-supplied Class-C ttl so a crash
+// cannot hold capacity forever; settlement remains idempotent per reservation.
+func (s *EntityStore) ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits int64, ttl time.Duration) (int64, int64, error) {
+	if estimatedUnits < 1 || estimatedUnits > 1<<53-1 {
+		return 0, 0, ErrBadEstimate
+	}
+	if reservationID == "" || ttl < time.Millisecond {
+		return 0, 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return 0, 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetReserve, keys[:], []any{s.nowMs(), ttl.Milliseconds(), reservationID, estimatedUnits}, s.writePin)
+	if err != nil {
+		return 0, 0, translateControl(err)
+	}
+	reserved, err := int64At(reply, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	remaining, err := int64At(reply, 1)
+	if err != nil {
+		return 0, 0, err
+	}
+	return reserved, remaining, nil
+}
+
+// ReleaseBudget idempotently releases a live reservation and reports whether
+// one existed. A false result is not an error: crash recovery can safely retry.
+func (s *EntityStore) ReleaseBudget(ctx context.Context, budgetID, reservationID string) (bool, error) {
+	if reservationID == "" {
+		return false, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return false, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:3], []any{reservationID}, s.writePin)
+	if err != nil {
+		return false, translateControl(err)
+	}
+	released, err := int64Reply(reply)
+	return released == 1, err
+}
+
+// SettleBudget converts a reservation into actual spend. The returned applied
+// flag is false for an idempotent replay already present in the settled hash.
+func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error) {
+	if actualUnits < 0 || actualUnits > 1<<53-1 {
+		return false, 0, ErrBadActual
+	}
+	if reservationID == "" {
+		return false, 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return false, 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:4], []any{reservationID, actualUnits}, s.writePin)
+	if err != nil {
+		return false, 0, translateControl(err)
+	}
+	applied, err := int64At(reply, 0)
+	if err != nil {
+		return false, 0, err
+	}
+	spent, err := int64At(reply, 2)
+	if err != nil {
+		return false, 0, err
+	}
+	return applied == 1, spent, nil
 }
 
 // SyncBudgetLimit projects a Budget's limit into {bud:<bid>}.

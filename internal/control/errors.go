@@ -129,6 +129,9 @@ func translateError(err error) error {
 	if errors.As(err, &ar) {
 		return err
 	}
+	if mapped := translateBudgetStoreError(err); mapped != nil {
+		return mapped
+	}
 	if mapped := translateStoreError(err); mapped != nil {
 		return mapped
 	}
@@ -136,6 +139,19 @@ func translateError(err error) error {
 		return mapped
 	}
 	return err
+}
+
+func translateBudgetStoreError(err error) error {
+	switch {
+	case errors.Is(err, redisstore.ErrDupReservation):
+		return conflict(ErrCodeStateConflict, "budget reservation already exists", err)
+	case errors.Is(err, redisstore.ErrNoReservation):
+		return conflict(ErrCodeStateConflict, "budget reservation not found", err)
+	case errors.Is(err, redisstore.ErrBadEstimate), errors.Is(err, redisstore.ErrBadActual):
+		return badRequest(err.Error(), err)
+	default:
+		return nil
+	}
 }
 
 func translateStoreError(err error) error {

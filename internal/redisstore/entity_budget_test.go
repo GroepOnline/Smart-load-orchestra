@@ -1,0 +1,93 @@
+package redisstore
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestEntityStoreBudgetLifecycleAdapter(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := t.Context()
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+		t.Fatal(err)
+	}
+	reserved, remaining, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 4 || remaining != 6 {
+		t.Fatalf("reserved=%d remaining=%d", reserved, remaining)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 1, time.Minute); !errors.Is(err, ErrDupReservation) {
+		t.Fatalf("duplicate reserve err=%v", err)
+	}
+	applied, spent, err := env.entities.SettleBudget(ctx, "b1", "att_1", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !applied || spent != 3 {
+		t.Fatalf("applied=%v spent=%d", applied, spent)
+	}
+	applied, spent, err = env.entities.SettleBudget(ctx, "b1", "att_1", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied || spent != 3 {
+		t.Fatalf("replay applied=%v spent=%d", applied, spent)
+	}
+}
+
+func TestEntityStoreBudgetReleaseAdapter(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := t.Context()
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	released, err := env.entities.ReleaseBudget(ctx, "b1", "att_1")
+	if err != nil || !released {
+		t.Fatalf("released=%v err=%v", released, err)
+	}
+	released, err = env.entities.ReleaseBudget(ctx, "b1", "att_1")
+	if err != nil || released {
+		t.Fatalf("second released=%v err=%v", released, err)
+	}
+	if _, _, err := env.entities.SettleBudget(ctx, "b1", "att_1", 1); !errors.Is(err, ErrNoReservation) {
+		t.Fatalf("settle after release err=%v", err)
+	}
+}
+
+func TestEntityStoreBudgetAdapterValidation(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := t.Context()
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 0, time.Minute); !errors.Is(err, ErrBadEstimate) {
+		t.Fatalf("zero estimate err=%v", err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "", 1, time.Minute); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty reservation err=%v", err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 1, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("zero ttl err=%v", err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "bad{", "att_1", 1, time.Minute); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad reserve key err=%v", err)
+	}
+	if _, err := env.entities.ReleaseBudget(ctx, "b1", ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty release err=%v", err)
+	}
+	if _, err := env.entities.ReleaseBudget(ctx, "bad{", "att_1"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad release key err=%v", err)
+	}
+	if _, _, err := env.entities.SettleBudget(ctx, "b1", "att_1", -1); !errors.Is(err, ErrBadActual) {
+		t.Fatalf("negative actual err=%v", err)
+	}
+	if _, _, err := env.entities.SettleBudget(ctx, "b1", "", 1); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty settle err=%v", err)
+	}
+	if _, _, err := env.entities.SettleBudget(ctx, "bad{", "att_1", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad settle key err=%v", err)
+	}
+}
