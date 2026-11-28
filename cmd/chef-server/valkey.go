@@ -36,9 +36,10 @@ func valkeyClient() (*redis.Client, error) {
 	return redis.NewClient(options), nil
 }
 
-// valkeyReadiness constructs the Class-B trust-root client used only for the
-// readiness probe. Connection state is intentionally lazy: startup validates
-// configuration, while /readyz performs the actual PING.
+// valkeyReadiness constructs the Class-B trust-root client shared by the
+// readiness probe and the plane stores. Connection state is intentionally
+// lazy: startup validates configuration, while /readyz performs the actual
+// PING; ownership stays with run(), which closes the client once on shutdown.
 func valkeyReadiness() (observability.Check, *redis.Client, error) {
 	client, err := valkeyClient()
 	if err != nil {
