@@ -93,11 +93,13 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if opts.DryRun {
 		return AcceptedResult{ID: "config-import", State: "validated"}, curRev + 1, nil
 	}
-	if err := s.persistBundleItems(ctx, items); err != nil {
-		return zero, 0, err
-	}
+	// Advance the config-revision CAS before persisting bundle items so a stale
+	// or racing If-Match fails closed with 412 without partially mutating entities.
 	newRev, err := s.advanceConfigRevision(ctx, curRev, fromConfigRev)
 	if err != nil {
+		return zero, 0, err
+	}
+	if err := s.persistBundleItems(ctx, items); err != nil {
 		return zero, 0, err
 	}
 	if err := s.emitEvent(ctx, "config.imported", "config-import", nil, nil, map[string]any{
