@@ -9,10 +9,10 @@ Binaries:
 
 | Binary | Role |
 | --- | --- |
-| `cmd/chef-server` | Server binary; selects planes via `--planes=control,node,telemetry` |
+| `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry` and can serve the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`); `/v1` plane handlers land in M2 |
 | `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the dispatch loop lands in a later milestone) |
-| `cmd/chef-bridge` | Bridge adapter (entrypoint reserved) |
-| `cmd/chef-cli` | Operator CLI (entrypoint reserved) |
+| `cmd/chef-bridge` | Bridge adapter with dry-run/canary commands; not an authoritative live dispatcher yet |
+| `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply` and `validate` commands |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
 EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);
@@ -60,10 +60,11 @@ Every phase must exit 0 before any PR (never add unexplained `//nolint`):
 
 ## Interactive QA path
 
-What M0 serves today: `chef-server` parses and validates `--planes`, then exits —
-no HTTP listener is bound yet. The HTTP surface is specified in
-`api/openapi/*-v1.yaml` and lands with the M1 listener. The sequence below
-verifies exactly what exists, honestly.
+What the current base serves today: `chef-server` parses and validates
+`--planes`. Without `--listen` it exits after validation; with `--listen` it
+serves only the M0 observability endpoints `/healthz`, `/readyz` and `/metrics`.
+The `/v1` control/node/telemetry handlers are specified in `api/openapi/*-v1.yaml`
+and are not wired yet. The sequence below verifies exactly what exists, honestly.
 
 ```bash
 # 1. Start the local store and prove it answers.
@@ -73,7 +74,7 @@ docker compose exec valkey valkey-cli ping        # -> PONG
 # 2. Load the Class B environment roots.
 set -a; . ./.env; set +a
 
-# 3. Build and run the server binary.
+# 3. Build the server binary and check validation-only mode.
 CGO_ENABLED=0 go build -o /tmp/chef-server ./cmd/chef-server
 /tmp/chef-server --planes control,node,telemetry  # exit 0, no output
 
@@ -81,13 +82,22 @@ CGO_ENABLED=0 go build -o /tmp/chef-server ./cmd/chef-server
 /tmp/chef-server --planes bogus            # stderr: unknown plane "bogus"; exit 1
 /tmp/chef-server --planes control,control  # stderr: duplicate plane "control"; exit 1
 
-# 5. HTTP check: on M0 the listener is not bound, so connection refused is the
-#    correct behavior. Once the M1 listener lands, the first smoke target is
-#    GetIdentity:
-curl -sS http://127.0.0.1:8080/v1/control/whoami
-# -> curl: (7) Failed to connect ... (expected on M0)
+# 5. Start the observability listener and probe only the implemented surface.
+/tmp/chef-server --planes control,node,telemetry --listen 127.0.0.1:8080 &
+server_pid=$!
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/readyz
+curl -fsS http://127.0.0.1:8080/metrics | head
 
-# 6. Teardown.
+# 6. `/v1` is not wired yet; a HTTP 404 from this listener is the honest current
+#    behavior, not a connection refusal and not a working control plane.
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/control/whoami
+# -> 404
+
+kill "$server_pid"
+wait "$server_pid" 2>/dev/null || true
+
+# 7. Teardown.
 docker compose down       # add -v to also drop the valkey-data volume
 ```
 
@@ -115,5 +125,7 @@ runtime config loading lands in M1):
 - `AGENTS.md` — binding engineering rules: scope, zero-hardcode classes, the
   Lua/Go single-slot split, fencing and offline contracts, `make verify` gates
 - `REVIEW.md` — model-agnostic code review, context and learning protocol
+- `docs/READINESS.md` — capabilitymatrix that separates contract, component,
+  wiring, integration, E2E acceptance and cutover readiness
 - Linear `P-1GR-36` — issues and planning (leading)
 - Notion `SPEC-BUILD-EXEC-01` — the spec (v2.4 is authoritative)
