@@ -1,0 +1,54 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+type planeHandlers struct {
+	control   http.Handler
+	node      http.Handler
+	telemetry http.Handler
+}
+
+// mountPlanes wires only the selected plane subtrees into mux. Unselected
+// planes have no route at all; selected planes without a registered module fail
+// closed inside their own audience prefix rather than falling through to another
+// plane.
+func mountPlanes(mux *http.ServeMux, planes []string, handlers planeHandlers) error {
+	if err := domain.ValidatePlanes(planes); err != nil {
+		return err
+	}
+	for _, plane := range planes {
+		var handler http.Handler
+		switch plane {
+		case "control":
+			handler = handlers.control
+		case "node":
+			handler = handlers.node
+		case "telemetry":
+			handler = handlers.telemetry
+		default:
+			return fmt.Errorf("unknown plane %q", plane)
+		}
+		if handler == nil {
+			handler = unavailablePlaneHandler(plane)
+		}
+		mux.Handle("/v1/"+plane+"/", handler)
+	}
+	return nil
+}
+
+func unavailablePlaneHandler(plane string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error": "plane module unavailable",
+			"plane": plane,
+		})
+	})
+}

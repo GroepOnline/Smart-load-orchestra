@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -37,6 +38,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("chef-server", flag.ContinueOnError)
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
 	listen := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
+	configDirFlag := flags.String("config-dir", "", "bootstrap config directory (env CHEF_BOOTSTRAP_CONFIG_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -52,6 +54,14 @@ func run(ctx context.Context, args []string) error {
 	addr := envOr(*listen, "CHEF_LISTEN_ADDR")
 	if addr == "" {
 		return nil
+	}
+
+	contract, valkeyCheck, valkeyCloser, err := servingDependencies(*configDirFlag)
+	if err != nil {
+		return err
+	}
+	if valkeyCloser != nil {
+		defer func() { _ = valkeyCloser.Close() }()
 	}
 
 	logLevel, err := observability.ParseLevel(envOr(*level, "CHEF_LOG_LEVEL"))
@@ -86,14 +96,33 @@ func run(ctx context.Context, args []string) error {
 	defer func() { _ = ln.Close() }()
 
 	return serve(ctx, ln, serverConfig{
-		planes:      planeList,
-		level:       logLevel,
-		buckets:     buckets,
-		timeouts:    timeouts,
-		shutdown:    shutdown,
-		otlp:        otlp,
-		otlpTimeout: otlpTimeout,
+		planes:       planeList,
+		level:        logLevel,
+		buckets:      buckets,
+		timeouts:     timeouts,
+		shutdown:     shutdown,
+		otlp:         otlp,
+		otlpTimeout:  otlpTimeout,
+		contract:     contract,
+		valkeyCheck:  valkeyCheck,
+		valkeyCloser: valkeyCloser,
 	})
+}
+
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, io.Closer, error) {
+	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
+	if configDir == "" {
+		configDir = "configs/bootstrap"
+	}
+	contract, err := loadOfflineContract(configDir)
+	if err != nil {
+		return offlineContract{}, observability.Check{}, nil, err
+	}
+	check, closer, err := valkeyReadiness()
+	if err != nil {
+		return offlineContract{}, observability.Check{}, nil, err
+	}
+	return contract, check, closer, nil
 }
 
 type httpTimeouts struct {
@@ -104,23 +133,34 @@ type httpTimeouts struct {
 }
 
 type serverConfig struct {
-	planes      []string
-	level       slog.Level
-	buckets     []float64
-	timeouts    httpTimeouts
-	shutdown    time.Duration
-	otlp        string
-	otlpTimeout time.Duration
+	planes       []string
+	level        slog.Level
+	buckets      []float64
+	timeouts     httpTimeouts
+	shutdown     time.Duration
+	otlp         string
+	otlpTimeout  time.Duration
+	contract     offlineContract
+	valkeyCheck  observability.Check
+	valkeyCloser io.Closer
+	handlers     planeHandlers
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
 // down gracefully. All knobs arrive via serverConfig; nothing is hardcoded.
 func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	logger := observability.NewLogger(cfg.level, os.Stderr)
-	health, err := observability.NewHealth(cfg.planes, []observability.Check{{
+	checks := []observability.Check{{
 		Name: "planes",
 		Func: func(context.Context) error { return domain.ValidatePlanes(cfg.planes) },
-	}})
+	}, {
+		Name: "bootstrap_config",
+		Func: func(context.Context) error { return validateOfflineContract(cfg.contract) },
+	}}
+	if cfg.valkeyCheck.Name != "" {
+		checks = append(checks, cfg.valkeyCheck)
+	}
+	health, err := observability.NewHealth(cfg.planes, checks)
 	if err != nil {
 		return err
 	}
@@ -158,6 +198,9 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
 	mux.Handle("GET /metrics", metrics.Handler())
+	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
+		return err
+	}
 
 	handler := observability.Trace(exporter)(
 		observability.LogRequests(logger)(
