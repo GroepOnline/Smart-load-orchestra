@@ -535,7 +535,14 @@ func TestPublishMutationJournalsRestoresLostEvent(t *testing.T) {
 		t.Fatal("missing pool.updated event")
 	}
 	h.store.outbox = append(h.store.outbox[:updateIdx], h.store.outbox[updateIdx+1:]...)
-	h.store.journalPend[domain.KindPool][updateID] = true
+	var mutationID string
+	for id := range h.store.journalPend[domain.KindPool] {
+		mutationID = id
+	}
+	if mutationID == "" {
+		t.Fatal("missing mutation journal")
+	}
+	h.store.journalPend[domain.KindPool][mutationID] = true
 	published, err := h.svc.PublishMutationJournals(ctx, 10)
 	if err != nil || published != 1 {
 		t.Fatalf("published=%d err=%v", published, err)
@@ -546,7 +553,7 @@ func TestPublishMutationJournalsRestoresLostEvent(t *testing.T) {
 			found = true
 		}
 	}
-	if !found || h.store.journalPend[domain.KindPool][updateID] {
+	if !found || h.store.journalPend[domain.KindPool][mutationID] {
 		t.Fatalf("event restored=%v pending=%v", found, h.store.journalPend[domain.KindPool][updateID])
 	}
 }

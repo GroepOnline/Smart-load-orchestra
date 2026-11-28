@@ -42,6 +42,14 @@ func mutationEventID(opts MutateOptions, op string, kind domain.EntityKind, id s
 	return deterministicEventID("control-entity-mutation-v1", idempotencyTenant(opts), opScoped, id, hash), nil
 }
 
+func (s *Service) newMutationEvent(eventType, routingKey string, data map[string]any) (domain.Event, error) {
+	id, err := s.deps.IDs.NewEntityID(domain.KindEvent)
+	if err != nil {
+		return domain.Event{}, err
+	}
+	return s.newEventWithID(id, eventType, routingKey, nil, nil, data), nil
+}
+
 func mutationJournalStore(s *Service) (mutationJournalEntityStore, error) {
 	store, ok := s.deps.Entities.(mutationJournalEntityStore)
 	if !ok {
@@ -86,7 +94,7 @@ func loadEntityMutationJournal(ctx context.Context, s *Service, kind domain.Enti
 	if err := json.Unmarshal(raw, &journal); err != nil {
 		return entityMutationJournal{}, false, fmt.Errorf("control: decode mutation journal %q: %w", mutationID, err)
 	}
-	if journal.Version != 1 || journal.MutationID != mutationID || journal.Kind != string(kind) || journal.Event.ID != mutationID {
+	if journal.Version != 1 || journal.MutationID != mutationID || journal.Kind != string(kind) || journal.Event.ID == "" {
 		return entityMutationJournal{}, false, fmt.Errorf("control: malformed mutation journal %q", mutationID)
 	}
 	return journal, true, nil
@@ -113,7 +121,10 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 		return zero, 0, err
 	}
 	nextRev := curRev + 1
-	ev := s.newEventWithID(mutationID, "job.updated", id, nil, nil, map[string]any{"id": id, "revision": nextRev})
+	ev, err := s.newMutationEvent("job.updated", id, map[string]any{"id": id, "revision": nextRev})
+	if err != nil {
+		return zero, 0, err
+	}
 	journal, err := buildEntityMutationJournal(mutationID, "put", domain.KindJob, id, curRev, nextRev, prevRaw, raw, ev)
 	if err != nil {
 		return zero, 0, err
@@ -138,7 +149,10 @@ func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatc
 	if err != nil {
 		return err
 	}
-	ev := s.newEventWithID(mutationID, "job.deleted", id, nil, nil, map[string]any{"id": id})
+	ev, err := s.newMutationEvent("job.deleted", id, map[string]any{"id": id})
+	if err != nil {
+		return err
+	}
 	journal, err := buildEntityMutationJournal(mutationID, "delete", domain.KindJob, id, curRev, 0, prevRaw, nil, ev)
 	if err != nil {
 		return err
@@ -161,7 +175,10 @@ func executePutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 		return zero, 0, err
 	}
 	nextRev := curRev + 1
-	ev := s.newEventWithID(mutationID, string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": nextRev})
+	ev, err := s.newMutationEvent(string(kind)+".updated", id, map[string]any{"id": id, "revision": nextRev})
+	if err != nil {
+		return zero, 0, err
+	}
 	journal, err := buildEntityMutationJournal(mutationID, "put", kind, id, curRev, nextRev, prevRaw, raw, ev)
 	if err != nil {
 		return zero, 0, err
@@ -191,7 +208,10 @@ func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	if err != nil {
 		return err
 	}
-	ev := s.newEventWithID(mutationID, string(kind)+".deleted", id, nil, nil, map[string]any{"id": id})
+	ev, err := s.newMutationEvent(string(kind)+".deleted", id, map[string]any{"id": id})
+	if err != nil {
+		return err
+	}
 	journal, err := buildEntityMutationJournal(mutationID, "delete", kind, id, curRev, 0, prevRaw, nil, ev)
 	if err != nil {
 		return err
@@ -299,7 +319,7 @@ func (s *Service) PublishMutationJournals(ctx context.Context, limit int) (int, 
 			if err := json.Unmarshal(raw, &journal); err != nil {
 				return published, fmt.Errorf("control: decode pending mutation journal in %s: %w", kind, err)
 			}
-			if journal.Version != 1 || journal.Kind != string(kind) || journal.MutationID == "" || journal.Event.ID != journal.MutationID {
+			if journal.Version != 1 || journal.Kind != string(kind) || journal.MutationID == "" || journal.Event.ID == "" {
 				return published, fmt.Errorf("control: malformed pending mutation journal in %s", kind)
 			}
 			if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
