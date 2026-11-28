@@ -598,6 +598,13 @@ func (m *memStore) ReapExpired(_ context.Context, now time.Time, _ int64) (int64
 func (m *memStore) Append(_ context.Context, event domain.Event) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for i := range m.outbox {
+		if m.outbox[i].ID == event.ID {
+			m.outbox[i] = event
+			m.writes++
+			return nil
+		}
+	}
 	m.outbox = append(m.outbox, event)
 	m.writes++
 	return nil
