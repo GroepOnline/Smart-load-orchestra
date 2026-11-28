@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -89,6 +90,19 @@ func (v *Validator) Names() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// Validate implements domain.SchemaValidator for control-plane entity payloads.
+func (v *Validator) Validate(_ context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	schema, ok := v.byName[string(kind)]
+	if !ok {
+		return fmt.Errorf("no schema named %q", kind)
+	}
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(payload)))
+	if err != nil {
+		return err
+	}
+	return schema.Validate(doc)
 }
 
 // ValidateFile validates one JSON document against the schema whose stem

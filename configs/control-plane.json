@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "idempotency_inflight_ttl_ms": 30000,
+  "idempotency_done_ttl_ms": 86400000,
+  "default_page_limit": 20,
+  "max_page_limit": 100,
+  "event_shard_count": 16,
+  "default_dispatch_mode": "shadow",
+  "default_dedupe_policy": "none",
+  "approval_required_actions": ["systems:delete", "budgets:increase", "deploy:prod", "dlq:replay"],
+  "approval_reviewer_scopes": ["control:approve"],
+  "scopes": {
+    "read": ["control:read"],
+    "write": ["control:write"],
+    "approve": ["control:approve"]
+  },
+  "waf": {
+    "max_body_bytes": 104857600,
+    "rate_limit_requests": 600,
+    "rate_limit_window_ms": 60000
+  },
+  "waitaof": {
+    "local": 1,
+    "replicas": 0,
+    "timeout_ms": 1000
+  },
+  "auth": {
+    "audience": "chefgroep-orchestrator",
+    "jwt_max_ttl_sec": 600,
+    "introspection_timeout_ms": 2000,
+    "introspection_max_body_bytes": 1048576,
+    "jwks_timeout_ms": 2000,
+    "jwks_max_document_bytes": 1048576,
+    "jwks_max_keys": 32,
+    "jwks_min_refresh_interval_ms": 1000
+  },
+  "ilb": {
+    "ewma_decay": 0.2,
+    "peak_decay": 0.1,
+    "ucb1_mu": 0.5,
+    "discount_gamma": 0.95,
+    "weights": {"fit": 0.35, "load": 0.2, "pressure": 0.2, "latency": 0.1, "health": 0.1, "cost": 0.05},
+    "psi_limits": {"cpu_avg10_micro_pct": 50000000, "memory_avg10_micro_pct": 50000000, "io_avg10_micro_pct": 50000000, "max_age_ms": 30000},
+    "max_error_streak": 3,
+    "error_streak_cooldown_ms": 0,
+    "latency_saturation_ms": 0,
+    "cost_saturation_units": 0,
+    "fit_saturation": 2,
+    "tier_hysteresis": 0.1,
+    "top_k_per_budget": 0,
+    "max_burst_starts_per_minute": 0,
+    "source_class_caps": {},
+    "min_estimated_units": 1
+  }
+}
