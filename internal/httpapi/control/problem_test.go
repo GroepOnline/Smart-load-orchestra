@@ -10,6 +10,7 @@ import (
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	chefRuntime "github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 )
 
 func TestProblemErrorHandlerMapsControlError(t *testing.T) {
@@ -32,7 +33,7 @@ func TestProblemErrorHandlerMapsControlError(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Type != problemTypeBlank || body.Title != "Conflict" || body.Status != 409 {
+	if body.Type != chefRuntime.ProblemTypeBlank || body.Title != "Conflict" || body.Status != 409 {
 		t.Fatalf("problem=%+v", body)
 	}
 	if body.Detail == nil || *body.Detail != "same key still in flight" {
