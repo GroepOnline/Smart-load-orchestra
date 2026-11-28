@@ -82,6 +82,30 @@ func TestEntityStoreBudgetSettleCannotExceedLimit(t *testing.T) {
 	}
 }
 
+func TestEntityStoreBudgetSettleAccountsForRemainingReservations(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := t.Context()
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 5, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_2", 5, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.SettleBudget(ctx, "b1", "att_1", 10); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("settle ignoring remaining reservation err=%v, want ErrBudgetExceeded", err)
+	}
+	applied, spent, err := env.entities.SettleBudget(ctx, "b1", "att_1", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !applied || spent != 5 {
+		t.Fatalf("applied=%v spent=%d, want true/5", applied, spent)
+	}
+}
+
 func TestEntityStoreBudgetAdapterValidation(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()

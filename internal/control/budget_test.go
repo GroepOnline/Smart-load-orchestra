@@ -108,6 +108,29 @@ func TestAttemptBudgetSettleCannotExceedLimit(t *testing.T) {
 	}
 }
 
+func TestAttemptBudgetSettleAccountsForRemainingReservations(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, attempt := seedAttemptBudgetFixture(t, h)
+
+	if err := h.svc.ReserveAttemptBudget(ctx, attempt.ID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.store.ReserveBudget(ctx, bud.ID, "att_other", 6, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SettleAttemptBudget(ctx, attempt.ID, 10); !errors.Is(err, redisstore.ErrBudgetExceeded) {
+		t.Fatalf("settle ignoring remaining reservation err=%v, want ErrBudgetExceeded", err)
+	}
+	settled, err := h.svc.SettleAttemptBudget(ctx, attempt.ID, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settled) != 1 || !settled[0].Applied || settled[0].Spent != 4 {
+		t.Fatalf("settled=%+v", settled)
+	}
+}
+
 func TestAttemptBudgetReleaseIsIdempotentAndSettleFailsClosed(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

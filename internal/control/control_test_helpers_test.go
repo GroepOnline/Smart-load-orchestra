@@ -679,14 +679,15 @@ func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID strin
 	if !exists {
 		return false, 0, redisstore.ErrNoReservation
 	}
-	if actualUnits > account.limit-account.spent {
+	nextReserved := account.reserved - reservation.est
+	if nextReserved < 0 {
+		nextReserved = 0
+	}
+	if actualUnits > account.limit-account.spent-nextReserved {
 		return false, 0, redisstore.ErrBudgetExceeded
 	}
 	account.spent += actualUnits
-	account.reserved -= reservation.est
-	if account.reserved < 0 {
-		account.reserved = 0
-	}
+	account.reserved = nextReserved
 	delete(account.reservations, reservationID)
 	account.settled[reservationID] = actualUnits
 	m.writes++
