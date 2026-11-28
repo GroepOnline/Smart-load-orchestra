@@ -30,43 +30,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - name: Validate immutable tag target
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-        run: |
-          set -euo pipefail
-          tag="$INPUT_TAG"
-          if [ -z "$tag" ]; then
-            tag="$GITHUB_REF_NAME"
-          fi
-          case "$tag" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "invalid release tag: $tag" >&2; exit 1 ;;
-          esac
-          version="${tag#v}"
-          printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          # actions/checkout with fetch-depth: 0 already fetched all branch and tag
-          # history. Do not run git fetch here: persist-credentials=false means ad-hoc
-          # fetches in this private repo would be unauthenticated.
-          git rev-parse --verify --quiet "$tag^{commit}" >/dev/null
-          git rev-parse --verify --quiet origin/main >/dev/null
-          target="$(git rev-parse "$tag^{commit}")"
-          git merge-base --is-ancestor "$target" origin/main
-          git checkout --detach "$target"
-          echo "tag=$tag" >> "$GITHUB_ENV"
-          echo "version=$version" >> "$GITHUB_ENV"
-          echo "target=$target" >> "$GITHUB_ENV"
-
-      - name: Build static artifacts
-        run: tools/release-build.sh "$version" dist-release
-
-      - name: Render release notes
-        run: tools/release-notes.sh "$version" dist-release release-notes.md
-
       - name: Ensure GitHub CLI
         run: |
           set -euo pipefail
@@ -87,6 +50,78 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
           "${RUNNER_TEMP}/bin/gh" version | head -1
 
+      - name: Validate immutable tag target
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          case "$tag" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "invalid release tag: $tag" >&2; exit 1 ;;
+          esac
+          version="${tag#v}"
+          printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          # actions/checkout with fetch-depth: 0 already fetched all branch and tag
+          # history. Do not run git fetch here: persist-credentials=false means ad-hoc
+          # fetches in this private repo would be unauthenticated.
+          git rev-parse --verify --quiet "$tag^{commit}" >/dev/null
+          git rev-parse --verify --quiet origin/main >/dev/null
+          target="$(git rev-parse "$tag^{commit}")"
+          git merge-base --is-ancestor "$target" origin/main
+          checks_json="$(gh api "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100")"
+          CHECK_RUNS="$checks_json" python3 <<'PYEOF'
+          import json
+          import os
+          import sys
+
+          required = [
+              "verify",
+              "verify (amd64)",
+              "verify (arm64)",
+              "verify-cluster",
+              "Structural hygiene",
+          ]
+          runs = json.loads(os.environ["CHECK_RUNS"]).get("check_runs", [])
+          latest = {}
+          for run in runs:
+              name = run.get("name")
+              stamp = run.get("completed_at") or ""
+              if name and (name not in latest or stamp > (latest[name].get("completed_at") or "")):
+                  latest[name] = run
+          problems = []
+          for name in required:
+              run = latest.get(name)
+              if run is None:
+                  problems.append(f"{name}: missing")
+              elif run.get("status") != "completed" or run.get("conclusion") != "success":
+                  problems.append(f"{name}: status={run.get('status')} conclusion={run.get('conclusion')}")
+          if problems:
+              print("release target does not have green exact-head required checks:", file=sys.stderr)
+              for problem in problems:
+                  print(f"- {problem}", file=sys.stderr)
+              sys.exit(1)
+          print("release target required checks are green")
+          PYEOF
+          git checkout --detach "$target"
+          echo "tag=$tag" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_ENV"
+          echo "target=$target" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build static artifacts
+        run: tools/release-build.sh "$version" dist-release
+
+      - name: Render release notes
+        run: tools/release-notes.sh "$version" dist-release release-notes.md
+
       - name: Create or complete GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -97,7 +132,7 @@ jobs:
             *-*) prerelease=1 ;;
           esac
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            args=(release create "$tag" --title "$tag" --notes-file release-notes.md --target "$target")
+            args=(release create "$tag" --title "$tag" --notes-file release-notes.md --target "$target" --verify-tag)
             if [ "$prerelease" = 1 ]; then
               args+=(--prerelease)
             fi
