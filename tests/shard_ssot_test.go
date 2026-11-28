@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 )
 
 func TestEventShardSSOT(t *testing.T) {
@@ -45,5 +47,29 @@ func TestEventShardSSOT(t *testing.T) {
 	}
 	if domain.ValidEventShardCount(0) || domain.ValidEventShardCount(domain.EventShardCount+1) {
 		t.Errorf("ValidEventShardCount accepted out-of-range count outside [1, %d]", domain.EventShardCount)
+	}
+}
+
+// TestEventStreamKeyMatchesTelemetryRouter pins the two builders of the same
+// {ev:<n>} keyspace to each other. redisstore.EventStreamKey is the
+// bounds-checked writer-side builder; telemetry.Router.StreamKey is the
+// component-side builder. PR #47 centralized the bounds, so a drift in the
+// key format would silently split readers and writers across streams.
+func TestEventStreamKeyMatchesTelemetryRouter(t *testing.T) {
+	router, err := telemetry.NewRouter(telemetry.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if router.ShardCount() != domain.EventShardCount {
+		t.Fatalf("router shard count = %d, want %d", router.ShardCount(), domain.EventShardCount)
+	}
+	for shard := domain.EventShardMin; shard <= domain.EventShardMax; shard++ {
+		key, err := redisstore.EventStreamKey(shard)
+		if err != nil {
+			t.Fatalf("EventStreamKey(%d): %v", shard, err)
+		}
+		if got := router.StreamKey(shard); got != key {
+			t.Errorf("StreamKey(%d) = %q, EventStreamKey = %q", shard, got, key)
+		}
 	}
 }
