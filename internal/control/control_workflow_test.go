@@ -403,6 +403,11 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, badBundle); err == nil {
 		t.Fatal("expected 422 for Plane-2 Attempt in ConfigBundle")
 	}
+	// An imported approved Approval must not be able to bypass ApprovalPolicy gates.
+	approvalBundle := ConfigBundle{Resources: append(append([]json.RawMessage(nil), bundle.Resources...), json.RawMessage(`{"id":"apr_01ARZ3NDEKTSV4RRFFQ69G5FAV","status":"approved","action":"deploy:prod:api","reviewer":"admin"}`))}
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, approvalBundle); err == nil {
+		t.Fatal("expected 422 for Approval record in ConfigBundle")
+	}
 
 	beforeWrites := h.store.writes
 	dryImport, dryRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}, bundle)

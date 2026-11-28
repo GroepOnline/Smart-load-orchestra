@@ -26,13 +26,16 @@ var exportOrder = []domain.EntityKind{
 	domain.KindWebhookDestination,
 }
 
+// isImportAllowedKind restricts imports to the configuration kinds produced by
+// ExportConfig. An allowlist (instead of a denylist) keeps operational entities —
+// notably Approval records, which can bypass ApprovalPolicy gates — out of bundles.
 func isImportAllowedKind(kind domain.EntityKind) bool {
-	switch kind {
-	case domain.KindAttempt, domain.KindRegistration, domain.KindEvent:
-		return false
-	default:
-		return kind.Valid()
+	for _, allowed := range exportOrder {
+		if kind == allowed {
+			return true
+		}
 	}
+	return false
 }
 
 // ExportConfig exports all Control Plane configuration entities into a deterministic ConfigBundle.
