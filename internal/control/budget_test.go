@@ -116,7 +116,7 @@ func TestAttemptBudgetSettleAccountsForRemainingReservations(t *testing.T) {
 	if err := h.svc.ReserveAttemptBudget(ctx, attempt.ID, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.store.ReserveBudget(ctx, bud.ID, "att_other", 6, time.Minute); err != nil {
+	if _, _, err := h.store.ReserveBudget(ctx, bud.ID, "att_other", 6, h.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.svc.SettleAttemptBudget(ctx, attempt.ID, 10); !errors.Is(err, redisstore.ErrBudgetExceeded) {

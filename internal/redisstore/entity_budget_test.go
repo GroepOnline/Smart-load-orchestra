@@ -6,20 +6,24 @@ import (
 	"time"
 )
 
+func budgetExpiry(env *controlTestEnv) int64 {
+	return env.clock.Now().Add(time.Minute).UnixMilli()
+}
+
 func TestEntityStoreBudgetLifecycleAdapter(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
 		t.Fatal(err)
 	}
-	reserved, remaining, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, time.Minute)
+	reserved, remaining, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, budgetExpiry(env))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reserved != 4 || remaining != 6 {
 		t.Fatalf("reserved=%d remaining=%d", reserved, remaining)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 1, time.Minute); !errors.Is(err, ErrDupReservation) {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 1, budgetExpiry(env)); !errors.Is(err, ErrDupReservation) {
 		t.Fatalf("duplicate reserve err=%v", err)
 	}
 	applied, spent, err := env.entities.SettleBudget(ctx, "b1", "att_1", 3)
@@ -44,7 +48,7 @@ func TestEntityStoreBudgetReleaseAdapter(t *testing.T) {
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, time.Minute); err != nil {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, budgetExpiry(env)); err != nil {
 		t.Fatal(err)
 	}
 	released, err := env.entities.ReleaseBudget(ctx, "b1", "att_1")
@@ -66,7 +70,7 @@ func TestEntityStoreBudgetSettleCannotExceedLimit(t *testing.T) {
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, time.Minute); err != nil {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, budgetExpiry(env)); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.entities.SettleBudget(ctx, "b1", "att_1", 11); !errors.Is(err, ErrBudgetExceeded) {
@@ -88,10 +92,10 @@ func TestEntityStoreBudgetSettleAccountsForRemainingReservations(t *testing.T) {
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 5, time.Minute); err != nil {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 5, budgetExpiry(env)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_2", 5, time.Minute); err != nil {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_2", 5, budgetExpiry(env)); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.entities.SettleBudget(ctx, "b1", "att_1", 10); !errors.Is(err, ErrBudgetExceeded) {
@@ -109,16 +113,16 @@ func TestEntityStoreBudgetSettleAccountsForRemainingReservations(t *testing.T) {
 func TestEntityStoreBudgetAdapterValidation(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 0, time.Minute); !errors.Is(err, ErrBadEstimate) {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 0, budgetExpiry(env)); !errors.Is(err, ErrBadEstimate) {
 		t.Fatalf("zero estimate err=%v", err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "", 1, time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "", 1, budgetExpiry(env)); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("empty reservation err=%v", err)
 	}
 	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 1, 0); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("zero ttl err=%v", err)
+		t.Fatalf("zero expiry err=%v", err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, "bad{", "att_1", 1, time.Minute); !errors.Is(err, ErrKey) {
+	if _, _, err := env.entities.ReserveBudget(ctx, "bad{", "att_1", 1, budgetExpiry(env)); !errors.Is(err, ErrKey) {
 		t.Fatalf("bad reserve key err=%v", err)
 	}
 	if _, err := env.entities.ReleaseBudget(ctx, "b1", ""); !errors.Is(err, ErrBadInput) {

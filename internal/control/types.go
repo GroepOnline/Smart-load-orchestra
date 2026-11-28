@@ -128,7 +128,7 @@ type AuxStore interface {
 
 	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string) error
 	SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error
-	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits int64, ttl time.Duration) (reserved, remaining int64, err error)
+	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (reserved, remaining int64, err error)
 	ReleaseBudget(ctx context.Context, budgetID, reservationID string) (released bool, err error)
 	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (applied bool, spent int64, err error)
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
