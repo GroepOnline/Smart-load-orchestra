@@ -14,6 +14,7 @@
 /tools/check-coverage*          @MisterWanted @ChefGroep
 /api/vacuum-ruleset.yaml        @MisterWanted @ChefGroep
 /configs/bootstrap/             @MisterWanted @ChefGroep
+/configs/valkey-acl.json       @MisterWanted @ChefGroep
 /.githooks/                     @MisterWanted @ChefGroep
 /go.mod                         @MisterWanted @ChefGroep
 /go.sum                         @MisterWanted @ChefGroep
