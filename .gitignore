@@ -1,5 +1,6 @@
 /.bin/
 /coverage.out
+/dist-release/
 
 # Local environment files (never commit real secrets; .env.example is the template)
 .env

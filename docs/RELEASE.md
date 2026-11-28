@@ -1,0 +1,89 @@
+# Release and deployment policy
+
+This repository now uses immutable Git tags plus GitHub Releases as the canonical
+artifact-distribution mechanism for the four Smart Workload Orchestrator
+binaries. A release is evidence that a tagged source revision built and passed
+its artifact smoke checks; it is not deployment evidence and not workload-cutover
+readiness evidence.
+
+## Versioning contract
+
+- Tags use `v<MAJOR.MINOR.PATCH>[-<prerelease>]`, for example `v0.1.0-m0`.
+- Binary versions omit the leading `v`, for example `0.1.0-m0`, and are injected
+  with `-ldflags "-X main.version=<semver>"` at build time.
+- Milestone prereleases use the `-m<N>` suffix while SPEC-BUILD-EXEC-01 v2.4
+  acceptance or cutover readiness is incomplete.
+- A release tag must target a commit reachable from `main` whose exact-head
+  required checks are green. Normal releases target the current `main` head;
+  exceptional patch releases may target an older green ancestor.
+- Tags are immutable. Never delete, move or recreate a tag. A bad release is
+  superseded by a new patch or prerelease number.
+- Do not infer production readiness from a version number. Production use still
+  requires the readiness matrix, end-to-end acceptance evidence and an explicit
+  CI-03 cutover decision.
+
+## Artifact contract
+
+Release artifacts are static Linux binaries built with `CGO_ENABLED=0` and
+`-trimpath` for `linux/amd64` and `linux/arm64`:
+
+- `chef-server`
+- `chef-runner`
+- `chef-bridge`
+- `chef-cli`
+
+Each tarball contains the binaries plus this policy and the README. The release
+contains one `SHA256SUMS` file covering both tarballs. The native amd64 artifact
+is smoke-tested with:
+
+- `chef-cli version`
+- `chef-runner --version`
+- `chef-bridge version`
+- non-listening `chef-server --planes=control`
+
+The arm64 binaries are cross-compiled in the release lane. Native arm64 source
+verification remains part of the normal `verify` workflow; do not treat artifact
+publication as a substitute for that workflow.
+
+## Automated release path
+
+`.github/workflows/release.yml` runs on protected `v*` tag pushes. It validates
+the tag shape, verifies that the tagged commit is reachable from `origin/main`,
+builds both artifact archives, smoke-tests the native amd64 binaries, generates
+release notes and creates the GitHub prerelease/release. Tags containing a
+prerelease suffix produce a GitHub prerelease.
+
+The workflow is deliberately not a deploy pipeline. It needs only `contents:
+write` so it can create the GitHub Release and upload assets.
+
+## Manual fallback
+
+Use the same build and notes scripts when the workflow is unavailable or when a
+one-off controlled release must be prepared locally:
+
+```sh
+tools/release-build.sh 0.1.0-m0 dist-release
+tools/release-notes.sh 0.1.0-m0 dist-release release-notes.md
+```
+
+Run them from a clean checkout at the exact target commit. Verify the artifact
+checksums and binary versions before creating or updating a GitHub release.
+Manual publication must follow the same immutable-tag and green-main rules.
+
+## Deployment boundary
+
+There is currently no approved deployment target, host inventory, systemd or
+supervisor contract, Valkey production bootstrap, rollback plan or deploy
+pipeline for this orchestrator. Therefore this repository must not claim or
+perform a server deployment merely because a release exists. A future deploy
+atom must first define:
+
+1. target environment and host inventory;
+2. non-secret configuration and secret provisioning path;
+3. Valkey topology, ACL users and durability posture;
+4. service supervision, health/readiness checks and rollback behavior;
+5. evidence that the exact released artifact version is running;
+6. an explicit human approval gate for any production rollout.
+
+Until that exists, “deploy where possible” means publishing verifiable release
+artifacts only, not installing them on fleet or production hosts.
