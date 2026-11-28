@@ -16,6 +16,8 @@ type poolService interface {
 	DeletePool(ctx context.Context, id string, opts controlsvc.MutateOptions) error
 }
 
+var _ poolService = (*controlsvc.Service)(nil)
+
 // PoolTransport is the explicit transport/domain boundary for the Pool family.
 type PoolTransport struct {
 	svc          poolService
@@ -77,6 +79,15 @@ func domainPoolFromGenerated(p Pool) domain.Pool {
 	return out
 }
 
+func transportBadRequest(detail string) error {
+	return &controlsvc.ControlError{
+		Code:       controlsvc.ErrCodeBadRequest,
+		StatusHint: 400,
+		Title:      "Bad Request",
+		Detail:     detail,
+	}
+}
+
 func int64ToInt(v int64) (int, error) {
 	out := int(v)
 	if int64(out) != v {
@@ -115,7 +126,7 @@ func (a *PoolTransport) ListPool(ctx context.Context, request ListPoolRequestObj
 
 func (a *PoolTransport) CreatePool(ctx context.Context, request CreatePoolRequestObject) (CreatePoolResponseObject, error) {
 	if request.Body == nil {
-		return nil, fmt.Errorf("create pool body is required")
+		return nil, transportBadRequest("create pool body is required")
 	}
 	created, rev, err := a.svc.CreatePool(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), domainPoolFromGenerated(*request.Body))
 	if err != nil {
@@ -142,7 +153,7 @@ func (a *PoolTransport) GetPool(ctx context.Context, request GetPoolRequestObjec
 
 func (a *PoolTransport) PutPool(ctx context.Context, request PutPoolRequestObject) (PutPoolResponseObject, error) {
 	if request.Body == nil {
-		return nil, fmt.Errorf("put pool body is required")
+		return nil, transportBadRequest("put pool body is required")
 	}
 	updated, rev, err := a.svc.PutPool(ctx, request.Id, conditionalMutationOptions(request.Params.IfMatch, request.Params.DryRun), domainPoolFromGenerated(*request.Body))
 	if err != nil {
