@@ -143,6 +143,26 @@ def generate(source):
         "}",
         "}",
     ])
+
+    enum_lines = []
+    for enum_match in re.finditer(r'// Defines values for (\w+)\.\nconst \(\n(.*?)\n\)', source, re.S):
+        enum_type, body = enum_match.groups()
+        names = []
+        for line in body.splitlines():
+            constant = re.match(rf'\s*(\w+)\s+{re.escape(enum_type)}\s*=', line)
+            if constant:
+                names.append(constant[1])
+        if not names:
+            continue
+        enum_lines.append(f'if {enum_type}("m0-invalid").Valid() {{t.Errorf("invalid {enum_type} should be rejected")}}')
+        enum_lines.extend(
+            f'if !{name}.Valid() {{t.Errorf("{name} should be valid")}}'
+            for name in names
+        )
+    if enum_lines:
+        lines.extend(["", "func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {"])
+        lines.extend(enum_lines)
+        lines.append("}")
     return "\n".join(lines) + "\n"
 
 

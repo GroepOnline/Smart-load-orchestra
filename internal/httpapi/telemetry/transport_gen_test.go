@@ -469,3 +469,168 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if DecisionTraceSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceSchemaVersion should be rejected")
+	}
+	if !DecisionTraceSchemaVersionN10.Valid() {
+		t.Errorf("DecisionTraceSchemaVersionN10 should be valid")
+	}
+	if EventSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid EventSchemaVersion should be rejected")
+	}
+	if !EventSchemaVersionN10.Valid() {
+		t.Errorf("EventSchemaVersionN10 should be valid")
+	}
+	if ProblemCode("m0-invalid").Valid() {
+		t.Errorf("invalid ProblemCode should be rejected")
+	}
+	if !ProblemCodeERRATTEMPTNOTCLAIMABLE.Valid() {
+		t.Errorf("ProblemCodeERRATTEMPTNOTCLAIMABLE should be valid")
+	}
+	if !ProblemCodeERRATTEMPTSTATE.Valid() {
+		t.Errorf("ProblemCodeERRATTEMPTSTATE should be valid")
+	}
+	if !ProblemCodeERRBADACTUAL.Valid() {
+		t.Errorf("ProblemCodeERRBADACTUAL should be valid")
+	}
+	if !ProblemCodeERRBADEST.Valid() {
+		t.Errorf("ProblemCodeERRBADEST should be valid")
+	}
+	if !ProblemCodeERRBADINPUT.Valid() {
+		t.Errorf("ProblemCodeERRBADINPUT should be valid")
+	}
+	if !ProblemCodeERRBADOUTCOME.Valid() {
+		t.Errorf("ProblemCodeERRBADOUTCOME should be valid")
+	}
+	if !ProblemCodeERRBADREQUEST.Valid() {
+		t.Errorf("ProblemCodeERRBADREQUEST should be valid")
+	}
+	if !ProblemCodeERRBUDGETEXCEEDED.Valid() {
+		t.Errorf("ProblemCodeERRBUDGETEXCEEDED should be valid")
+	}
+	if !ProblemCodeERRCONFLICT.Valid() {
+		t.Errorf("ProblemCodeERRCONFLICT should be valid")
+	}
+	if !ProblemCodeERRDRYRUNVIOLATION.Valid() {
+		t.Errorf("ProblemCodeERRDRYRUNVIOLATION should be valid")
+	}
+	if !ProblemCodeERRDUPRESERVATION.Valid() {
+		t.Errorf("ProblemCodeERRDUPRESERVATION should be valid")
+	}
+	if !ProblemCodeERRFENCEMISMATCH.Valid() {
+		t.Errorf("ProblemCodeERRFENCEMISMATCH should be valid")
+	}
+	if !ProblemCodeERRFORBIDDEN.Valid() {
+		t.Errorf("ProblemCodeERRFORBIDDEN should be valid")
+	}
+	if !ProblemCodeERRIDEMPOTENCYCONFLICT.Valid() {
+		t.Errorf("ProblemCodeERRIDEMPOTENCYCONFLICT should be valid")
+	}
+	if !ProblemCodeERRIDEMPOTENCYINFLIGHT.Valid() {
+		t.Errorf("ProblemCodeERRIDEMPOTENCYINFLIGHT should be valid")
+	}
+	if !ProblemCodeERRIDEMPOTENCYMISMATCH.Valid() {
+		t.Errorf("ProblemCodeERRIDEMPOTENCYMISMATCH should be valid")
+	}
+	if !ProblemCodeERRINTERNAL.Valid() {
+		t.Errorf("ProblemCodeERRINTERNAL should be valid")
+	}
+	if !ProblemCodeERRLEASEEXPIRED.Valid() {
+		t.Errorf("ProblemCodeERRLEASEEXPIRED should be valid")
+	}
+	if !ProblemCodeERRMETHODNOTALLOWED.Valid() {
+		t.Errorf("ProblemCodeERRMETHODNOTALLOWED should be valid")
+	}
+	if !ProblemCodeERRNOATTEMPT.Valid() {
+		t.Errorf("ProblemCodeERRNOATTEMPT should be valid")
+	}
+	if !ProblemCodeERRNOLEASE.Valid() {
+		t.Errorf("ProblemCodeERRNOLEASE should be valid")
+	}
+	if !ProblemCodeERRNORESERVATION.Valid() {
+		t.Errorf("ProblemCodeERRNORESERVATION should be valid")
+	}
+	if !ProblemCodeERRNOTFOUND.Valid() {
+		t.Errorf("ProblemCodeERRNOTFOUND should be valid")
+	}
+	if !ProblemCodeERRNOTHOLDER.Valid() {
+		t.Errorf("ProblemCodeERRNOTHOLDER should be valid")
+	}
+	if !ProblemCodeERRPRECONDITIONFAILED.Valid() {
+		t.Errorf("ProblemCodeERRPRECONDITIONFAILED should be valid")
+	}
+	if !ProblemCodeERRPRECONDITIONREQUIRED.Valid() {
+		t.Errorf("ProblemCodeERRPRECONDITIONREQUIRED should be valid")
+	}
+	if !ProblemCodeERRQUOTAEXCEEDED.Valid() {
+		t.Errorf("ProblemCodeERRQUOTAEXCEEDED should be valid")
+	}
+	if !ProblemCodeERRRATELIMITED.Valid() {
+		t.Errorf("ProblemCodeERRRATELIMITED should be valid")
+	}
+	if !ProblemCodeERRSERVICEUNAVAILABLE.Valid() {
+		t.Errorf("ProblemCodeERRSERVICEUNAVAILABLE should be valid")
+	}
+	if !ProblemCodeERRSTATECONFLICT.Valid() {
+		t.Errorf("ProblemCodeERRSTATECONFLICT should be valid")
+	}
+	if !ProblemCodeERRSUBJECTMISMATCH.Valid() {
+		t.Errorf("ProblemCodeERRSUBJECTMISMATCH should be valid")
+	}
+	if !ProblemCodeERRSYSTEMNOTONLINE.Valid() {
+		t.Errorf("ProblemCodeERRSYSTEMNOTONLINE should be valid")
+	}
+	if !ProblemCodeERRUNAUTHORIZED.Valid() {
+		t.Errorf("ProblemCodeERRUNAUTHORIZED should be valid")
+	}
+	if !ProblemCodeERRUNPROCESSABLE.Valid() {
+		t.Errorf("ProblemCodeERRUNPROCESSABLE should be valid")
+	}
+	if !ProblemCodeERRUSERAGENT.Valid() {
+		t.Errorf("ProblemCodeERRUSERAGENT should be valid")
+	}
+	if !ProblemCodeERRVALIDATION.Valid() {
+		t.Errorf("ProblemCodeERRVALIDATION should be valid")
+	}
+	if !ProblemCodeIntrospectionUnavailable.Valid() {
+		t.Errorf("ProblemCodeIntrospectionUnavailable should be valid")
+	}
+	if !ProblemCodeInvalidSecretRef.Valid() {
+		t.Errorf("ProblemCodeInvalidSecretRef should be valid")
+	}
+	if !ProblemCodeJwksUnavailable.Valid() {
+		t.Errorf("ProblemCodeJwksUnavailable should be valid")
+	}
+	if !ProblemCodeMalformedToken.Valid() {
+		t.Errorf("ProblemCodeMalformedToken should be valid")
+	}
+	if !ProblemCodeMissingToken.Valid() {
+		t.Errorf("ProblemCodeMissingToken should be valid")
+	}
+	if !ProblemCodeSecretBindingDenied.Valid() {
+		t.Errorf("ProblemCodeSecretBindingDenied should be valid")
+	}
+	if !ProblemCodeSecretNotFound.Valid() {
+		t.Errorf("ProblemCodeSecretNotFound should be valid")
+	}
+	if !ProblemCodeSubjectMismatch.Valid() {
+		t.Errorf("ProblemCodeSubjectMismatch should be valid")
+	}
+	if !ProblemCodeTokenExpired.Valid() {
+		t.Errorf("ProblemCodeTokenExpired should be valid")
+	}
+	if !ProblemCodeTokenInactive.Valid() {
+		t.Errorf("ProblemCodeTokenInactive should be valid")
+	}
+	if !ProblemCodeTokenTtlExceeded.Valid() {
+		t.Errorf("ProblemCodeTokenTtlExceeded should be valid")
+	}
+	if !ProblemCodeUnauthenticated.Valid() {
+		t.Errorf("ProblemCodeUnauthenticated should be valid")
+	}
+	if !ProblemCodeUnknownSecretProvider.Valid() {
+		t.Errorf("ProblemCodeUnknownSecretProvider should be valid")
+	}
+}
