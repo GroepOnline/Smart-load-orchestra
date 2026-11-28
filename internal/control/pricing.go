@@ -234,6 +234,13 @@ func (s *Service) applyProposalToPolicy(ctx context.Context, prop domain.SyncPro
 	if err := s.validateRawAndDomain(ctx, domain.KindPlatformPolicy, raw, pol.Validate); err != nil {
 		return err
 	}
-	_, err = s.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, rev)
-	return translateError(err)
+	return s.saveSyncedPolicy(ctx, pol, raw, rev, prop.ID)
+}
+
+func (s *Service) saveSyncedPolicy(ctx context.Context, pol domain.PlatformPolicy, raw json.RawMessage, rev int64, proposalID string) error {
+	newRev, err := s.deps.Entities.Save(ctx, domain.KindPlatformPolicy, raw, rev)
+	if err != nil {
+		return translateError(err)
+	}
+	return s.emitEventWithID(ctx, deterministicEventID("policy-sync-apply-v1", proposalID), "platform_policy.updated", pol.ID, nil, nil, map[string]any{"id": pol.ID, "revision": newRev, "sync_proposal_id": proposalID})
 }

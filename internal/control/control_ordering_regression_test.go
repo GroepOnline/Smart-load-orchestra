@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -332,5 +333,57 @@ func TestImportConfigRejectsForeignPlatformPolicy(t *testing.T) {
 	}
 	if active.ID != pol.ID {
 		t.Fatalf("active policy hijacked: %q != %q", active.ID, pol.ID)
+	}
+}
+
+type failRuleOrderAux struct {
+	*memStore
+	err error
+}
+
+func (f failRuleOrderAux) LoadRuleOrder(context.Context) (json.RawMessage, int64, error) {
+	return nil, 0, f.err
+}
+
+// Regression: rule-order storage failures must fail closed; falling back to
+// an unordered scan can silently apply the wrong scoring/preemption policy.
+func TestEvaluateRuleFailsClosedOnRuleOrderStoreError(t *testing.T) {
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Aux = failRuleOrderAux{memStore: d.Aux.(*memStore), err: errors.New("rule order store unavailable")}
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	_, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "eval-rule-order-store-error", DryRun: true}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-rule-order-store-error-job",
+	})
+	if err == nil || !strings.Contains(err.Error(), "rule order store unavailable") {
+		t.Fatalf("expected rule-order store error, got %v", err)
+	}
+}
+
+// Regression: an approval-required response happens before the guarded side
+// effect, so its inflight idempotency record must be aborted immediately;
+// otherwise every legitimate retry is blocked for the full inflight TTL.
+func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDLQReplay: true}
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "approval-abort-job"}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "approval-abort-job-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := MutateOptions{IdempotencyKey: "dlq-needs-approval"}
+	for i := 0; i < 2; i++ {
+		_, err := h.svc.ReplayDLQ(ctx, opts, job.ID)
+		var ar *ApprovalRequiredError
+		if !errors.As(err, &ar) {
+			t.Fatalf("attempt %d err=%v, want ApprovalRequiredError", i, err)
+		}
 	}
 }

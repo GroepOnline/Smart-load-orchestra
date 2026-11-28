@@ -439,10 +439,21 @@ func (s *Service) matchRuleForPool(ctx context.Context, poolID string) (ilb.Rule
 		if err := json.Unmarshal(raw, &order); err != nil {
 			return ilb.RuleInput{}, fmt.Errorf("control: decode rule order: %w", err)
 		}
+	} else if !errors.Is(err, redisstore.ErrNotFound) {
+		return ilb.RuleInput{}, translateError(err)
 	}
 	for _, rid := range order.RuleIDs {
 		r, _, err := getEntity[domain.Rule](ctx, s, domain.KindRule, rid)
-		if err == nil && r.PoolID == poolID {
+		if err != nil {
+			if errors.Is(err, redisstore.ErrNotFound) {
+				continue
+			}
+			if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
+				continue
+			}
+			return ilb.RuleInput{}, err
+		}
+		if r.PoolID == poolID {
 			return toILBRule(r), nil
 		}
 	}

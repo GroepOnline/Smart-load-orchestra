@@ -88,7 +88,14 @@ func deterministicEventID(parts ...string) string {
 	ms := int64(binary.BigEndian.Uint64(sum[:8]) & 0x0000ffffffffffff)
 	var entropy [10]byte
 	copy(entropy[:], sum[8:18])
-	u, _ := domain.NewULID(ms, entropy)
+	var u domain.ULID
+	u[0] = byte(ms >> 40)
+	u[1] = byte(ms >> 32)
+	u[2] = byte(ms >> 24)
+	u[3] = byte(ms >> 16)
+	u[4] = byte(ms >> 8)
+	u[5] = byte(ms)
+	copy(u[6:], entropy[:])
 	return domain.KindEvent.Prefix() + "_" + u.String()
 }
 
