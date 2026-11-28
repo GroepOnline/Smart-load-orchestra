@@ -172,7 +172,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	}
 	job, _, err := svc.CreateJob(ctx, control.MutateOptions{IdempotencyKey: "e2e-job", TenantID: "t1"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "e2e-j1",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "e2e-j1",
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -531,19 +531,38 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 		PoolID:            job.PoolID,
 		SourceClass:       job.TrustTier,
 		RequiredIsolation: iso,
-		HandoffMode:       string(domain.HandoffJITEphemeral),
+		HandoffMode:       string(job.HandoffMode),
 		Resources:         ilbRes,
 		BudgetRef:         bud,
-		EstimatedUnits:    1,
+		EstimatedUnits:    job.EstimatedUnits,
 	}
 }
 
 func toILBRule(r domain.Rule) ilb.RuleInput {
 	hyst := r.TierHysteresis
-	return ilb.RuleInput{
+	out := ilb.RuleInput{
 		AllowedIsolation: slices.Clone(r.AllowedIsolation),
 		TierHysteresis:   &hyst,
 	}
+	if len(r.Weights) > 0 {
+		out.WeightOverrides = &ilb.Weights{
+			Fit:      r.Weights["fit"],
+			Load:     r.Weights["load"],
+			Pressure: r.Weights["pressure"],
+			Latency:  r.Weights["latency"],
+			Health:   r.Weights["health"],
+			Cost:     r.Weights["cost"],
+		}
+	}
+	if len(r.PsiThresholds) > 0 {
+		out.PSIOverrides = &ilb.PSILimits{
+			CPUAvg10:    int64(r.PsiThresholds["cpu_avg10_micro_pct"]),
+			MemoryAvg10: int64(r.PsiThresholds["memory_avg10_micro_pct"]),
+			IOAvg10:     int64(r.PsiThresholds["io_avg10_micro_pct"]),
+			MaxAgeMs:    int64(r.PsiThresholds["max_age_ms"]),
+		}
+	}
+	return out
 }
 
 func toDomainTrace(traceID, jobID string, tr ilb.DecisionTrace, now time.Time) domain.DecisionTrace {

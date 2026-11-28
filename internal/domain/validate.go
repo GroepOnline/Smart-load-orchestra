@@ -475,6 +475,40 @@ func (s *Source) Validate() error {
 	return nil
 }
 
+func validateRuleWeights(kind EntityKind, weights map[string]float64) error {
+	canonical := map[string]bool{
+		"fit": true, "load": true, "pressure": true,
+		"latency": true, "health": true, "cost": true,
+	}
+	return validateCanonicalFloatMap(kind, "weights", weights, canonical, false)
+}
+
+func validateRulePsiThresholds(kind EntityKind, thresholds map[string]float64) error {
+	canonical := map[string]bool{
+		"cpu_avg10_micro_pct": true, "memory_avg10_micro_pct": true,
+		"io_avg10_micro_pct": true, "max_age_ms": true,
+	}
+	return validateCanonicalFloatMap(kind, "psi_thresholds", thresholds, canonical, true)
+}
+
+func validateCanonicalFloatMap(kind EntityKind, field string, values map[string]float64, canonical map[string]bool, integer bool) error {
+	if values == nil {
+		return invalid(kind, field, "must be present")
+	}
+	for k, v := range values {
+		if !canonical[k] {
+			return invalid(kind, field+"."+k, "unknown canonical key")
+		}
+		if err := checkNonNegFloat(kind, field+"."+k, v); err != nil {
+			return err
+		}
+		if integer && math.Trunc(v) != v {
+			return invalid(kind, field+"."+k, "must be an integer micro-unit")
+		}
+	}
+	return nil
+}
+
 func (r *Rule) Validate() error {
 	const kind = KindRule
 	if err := r.validateKind(kind); err != nil {
@@ -495,18 +529,11 @@ func (r *Rule) Validate() error {
 	if err := checkStrings(kind, "allowed_isolation", r.AllowedIsolation); err != nil {
 		return err
 	}
-	for field, m := range map[string]map[string]float64{
-		"weights":        r.Weights,
-		"psi_thresholds": r.PsiThresholds,
-	} {
-		if m == nil {
-			return invalid(kind, field, "must be present")
-		}
-		for k, v := range m {
-			if err := checkNonNegFloat(kind, field+"."+k, v); err != nil {
-				return err
-			}
-		}
+	if err := validateRuleWeights(kind, r.Weights); err != nil {
+		return err
+	}
+	if err := validateRulePsiThresholds(kind, r.PsiThresholds); err != nil {
+		return err
 	}
 	if err := checkNonNegFloat(kind, "tier_hysteresis", r.TierHysteresis); err != nil {
 		return err
@@ -532,6 +559,12 @@ func (j *Job) Validate() error {
 		return err
 	}
 	if err := checkNonEmpty(kind, "trust_tier", j.TrustTier); err != nil {
+		return err
+	}
+	if !j.HandoffMode.Valid() {
+		return invalid(kind, "handoff_mode", fmt.Sprintf("invalid value %q", j.HandoffMode))
+	}
+	if err := checkPos(kind, "estimated_units", j.EstimatedUnits); err != nil {
 		return err
 	}
 	if j.ResourcesOverride != nil {

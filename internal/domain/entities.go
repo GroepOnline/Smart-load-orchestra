@@ -174,16 +174,18 @@ type Rule struct {
 // Job is a unit of ephemeral work (job_).
 type Job struct {
 	Envelope
-	TenantID          string     `json:"tenant_id"`
-	PoolID            string     `json:"pool_id"`
-	SourceID          string     `json:"source_id"`
-	ProfileID         string     `json:"profile_id"`
-	Priority          int64      `json:"priority"`
-	TrustTier         string     `json:"trust_tier"`
-	ResourcesOverride *Resources `json:"resources_override,omitempty"`
-	IdempotencyKey    string     `json:"idempotency_key"`
-	BudgetID          *string    `json:"budget_id,omitempty"`
-	State             JobState   `json:"state"`
+	TenantID          string      `json:"tenant_id"`
+	PoolID            string      `json:"pool_id"`
+	SourceID          string      `json:"source_id"`
+	ProfileID         string      `json:"profile_id"`
+	Priority          int64       `json:"priority"`
+	TrustTier         string      `json:"trust_tier"`
+	HandoffMode       HandoffMode `json:"handoff_mode"`
+	EstimatedUnits    int64       `json:"estimated_units"`
+	ResourcesOverride *Resources  `json:"resources_override,omitempty"`
+	IdempotencyKey    string      `json:"idempotency_key"`
+	BudgetID          *string     `json:"budget_id,omitempty"`
+	State             JobState    `json:"state"`
 }
 
 // Attempt is one dispatch try of a Job on a System (att_).

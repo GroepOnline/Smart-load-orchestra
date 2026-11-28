@@ -291,7 +291,7 @@ func TestEntityValidation(t *testing.T) {
 			return &Rule{
 				Envelope: env("rul"), When: map[string]any{}, Then: map[string]any{},
 				PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV", ApplyProfile: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				AllowedIsolation: []string{}, Weights: map[string]float64{"a": 0.5},
+				AllowedIsolation: []string{}, Weights: map[string]float64{"fit": 0.5},
 				PsiThresholds: map[string]float64{}, TierHysteresis: 0.1,
 				BurstBudgetRef: ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 			}
@@ -324,14 +324,14 @@ func TestEntityValidation(t *testing.T) {
 			return &Job{
 				Envelope: env("job"), TenantID: "t1", PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				SourceID: "src_01ARZ3NDEKTSV4RRFFQ69G5FAV", ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				Priority: -5, TrustTier: "trusted", IdempotencyKey: "k", State: JobQueued,
+				Priority: -5, TrustTier: "trusted", HandoffMode: HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "k", State: JobQueued,
 			}
 		}, true},
 		{"job optional refs", func() validator {
 			j := &Job{
 				Envelope: env("job"), TenantID: "t", PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 				SourceID: "src_01ARZ3NDEKTSV4RRFFQ69G5FAV", ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-				TrustTier: "t", IdempotencyKey: "k", State: JobRunning,
+				TrustTier: "t", HandoffMode: HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "k", State: JobRunning,
 				BudgetID:          ptr("bud_01ARZ3NDEKTSV4RRFFQ69G5FAV"),
 				ResourcesOverride: &Resources{CPUMillis: 1, MemoryBytes: 1},
 			}

@@ -355,7 +355,7 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	// 10. Job
 	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-job", TenantID: "t1"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, Priority: 1,
-		TrustTier: "trusted", IdempotencyKey: "job-idem-1",
+		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job-idem-1",
 	})
 	if err != nil {
 		t.Fatal(err)

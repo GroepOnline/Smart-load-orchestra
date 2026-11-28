@@ -125,7 +125,7 @@ func TestJobQuotaBudgetAndInflightConflict(t *testing.T) {
 	}
 	jBud := domain.Job{
 		TenantID: "t-quota", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "j-b1", BudgetID: &bud.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "j-b1", BudgetID: &bud.ID,
 	}
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-b1", TenantID: "t-quota"}, jBud); err == nil {
 		t.Fatal("expected 429 on exhausted budget")
@@ -141,7 +141,7 @@ func TestJobQuotaBudgetAndInflightConflict(t *testing.T) {
 	}
 	jOk := domain.Job{
 		TenantID: "t-quota", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "j-q1",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "j-q1",
 	}
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-q1", TenantID: "t-quota"}, jOk); err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 	disk := int64(1024)
 	evalJob := domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "blocked", IdempotencyKey: "ev-cov",
+		Priority: 1, TrustTier: "blocked", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "ev-cov",
 		BudgetID:          &bud.ID,
 		ResourcesOverride: &domain.Resources{CPUMillis: 100, MemoryBytes: 100, DiskBytes: &disk},
 	}
@@ -391,7 +391,7 @@ func TestAdditionalBranchesCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-dry", DryRun: true}, domain.Job{
-		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, Priority: 1, TrustTier: "trusted", IdempotencyKey: "j-dry-id",
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "j-dry-id",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +634,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	if _, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "ev-nopool"}, domain.Job{
 		TenantID: "t1", PoolID: "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", SourceID: src.ID, ProfileID: prf.ID,
-		TrustTier: "trusted", IdempotencyKey: "ev-1",
+		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "ev-1",
 	}); err == nil {
 		t.Fatal("expected 404 on missing pool")
 	}
@@ -658,7 +658,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-run-1", TenantID: "t-run"}, domain.Job{
 		TenantID: "t-run", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		TrustTier: "trusted", IdempotencyKey: "jr1", State: domain.JobRunning,
+		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "jr1", State: domain.JobRunning,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -788,7 +788,7 @@ func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 
 	_, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "corrupt-rule-order", DryRun: true}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "job-corrupt-rule-order",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job-corrupt-rule-order",
 	})
 	if err == nil {
 		t.Fatal("expected corrupt rule order decode error")

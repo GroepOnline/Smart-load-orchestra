@@ -239,6 +239,30 @@ func (e ExecutionProfileSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for JobHandoffMode.
+const (
+	JobHandoffModeCd           JobHandoffMode = "cd"
+	JobHandoffModeExternalCi   JobHandoffMode = "external-ci"
+	JobHandoffModeHttpBurst    JobHandoffMode = "http-burst"
+	JobHandoffModeJitEphemeral JobHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the JobHandoffMode enum.
+func (e JobHandoffMode) Valid() bool {
+	switch e {
+	case JobHandoffModeCd:
+		return true
+	case JobHandoffModeExternalCi:
+		return true
+	case JobHandoffModeHttpBurst:
+		return true
+	case JobHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -953,13 +977,15 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
-	BudgetId          *string   `json:"budget_id,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
-	Id                string    `json:"id"`
-	IdempotencyKey    string    `json:"idempotency_key"`
-	PoolId            string    `json:"pool_id"`
-	Priority          int       `json:"priority"`
-	ProfileId         string    `json:"profile_id"`
+	BudgetId          *string        `json:"budget_id,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
+	EstimatedUnits    int            `json:"estimated_units"`
+	HandoffMode       JobHandoffMode `json:"handoff_mode"`
+	Id                string         `json:"id"`
+	IdempotencyKey    string         `json:"idempotency_key"`
+	PoolId            string         `json:"pool_id"`
+	Priority          int            `json:"priority"`
+	ProfileId         string         `json:"profile_id"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
@@ -973,6 +999,9 @@ type Job struct {
 	TrustTier     string           `json:"trust_tier"`
 	UpdatedAt     time.Time        `json:"updated_at"`
 }
+
+// JobHandoffMode defines model for Job.HandoffMode.
+type JobHandoffMode string
 
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
@@ -1082,21 +1111,33 @@ type RateCardUnit string
 
 // Rule Ordered routing and scoring rule evaluated against incoming jobs.
 type Rule struct {
-	AllowedIsolation []string               `json:"allowed_isolation"`
-	ApplyProfile     string                 `json:"apply_profile"`
-	BurstBudgetRef   *string                `json:"burst_budget_ref"`
-	CreatedAt        time.Time              `json:"created_at"`
-	Id               string                 `json:"id"`
-	PoolId           string                 `json:"pool_id"`
-	Preemption       bool                   `json:"preemption"`
-	PsiThresholds    map[string]float32     `json:"psi_thresholds"`
-	Revision         int                    `json:"revision"`
-	SchemaVersion    RuleSchemaVersion      `json:"schema_version"`
-	Then             map[string]interface{} `json:"then"`
-	TierHysteresis   float32                `json:"tier_hysteresis"`
-	UpdatedAt        time.Time              `json:"updated_at"`
-	Weights          map[string]float32     `json:"weights"`
-	When             map[string]interface{} `json:"when"`
+	AllowedIsolation []string  `json:"allowed_isolation"`
+	ApplyProfile     string    `json:"apply_profile"`
+	BurstBudgetRef   *string   `json:"burst_budget_ref"`
+	CreatedAt        time.Time `json:"created_at"`
+	Id               string    `json:"id"`
+	PoolId           string    `json:"pool_id"`
+	Preemption       bool      `json:"preemption"`
+	PsiThresholds    struct {
+		CpuAvg10MicroPct    *int `json:"cpu_avg10_micro_pct,omitempty"`
+		IoAvg10MicroPct     *int `json:"io_avg10_micro_pct,omitempty"`
+		MaxAgeMs            *int `json:"max_age_ms,omitempty"`
+		MemoryAvg10MicroPct *int `json:"memory_avg10_micro_pct,omitempty"`
+	} `json:"psi_thresholds"`
+	Revision       int                    `json:"revision"`
+	SchemaVersion  RuleSchemaVersion      `json:"schema_version"`
+	Then           map[string]interface{} `json:"then"`
+	TierHysteresis float32                `json:"tier_hysteresis"`
+	UpdatedAt      time.Time              `json:"updated_at"`
+	Weights        struct {
+		Cost     *float32 `json:"cost,omitempty"`
+		Fit      *float32 `json:"fit,omitempty"`
+		Health   *float32 `json:"health,omitempty"`
+		Latency  *float32 `json:"latency,omitempty"`
+		Load     *float32 `json:"load,omitempty"`
+		Pressure *float32 `json:"pressure,omitempty"`
+	} `json:"weights"`
+	When map[string]interface{} `json:"when"`
 }
 
 // RuleSchemaVersion defines model for Rule.SchemaVersion.
