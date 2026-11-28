@@ -126,10 +126,12 @@ func reserveTCPPorts(t *testing.T, count int) []tcpPortReservation {
 			}
 			t.Fatal(err)
 		}
-		reservations = append(reservations, tcpPortReservation{
+		reservation := tcpPortReservation{
 			port:     listener.Addr().(*net.TCPAddr).Port,
 			listener: listener,
-		})
+		}
+		t.Cleanup(func() { _ = reservation.listener.Close() })
+		reservations = append(reservations, reservation)
 	}
 	return reservations
 }
