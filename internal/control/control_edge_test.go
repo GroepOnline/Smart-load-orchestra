@@ -771,3 +771,22 @@ func TestSystemTransitionFailureAfterWriteRecoversExactlyOnce(t *testing.T) {
 		t.Fatalf("stored status=%q, want paused", stored.Status)
 	}
 }
+
+func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	h.store.ruleOrder = &memEntry{rev: 1, payload: json.RawMessage(`{"rule_ids":`)}
+
+	_, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "corrupt-rule-order", DryRun: true}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "job-corrupt-rule-order",
+	})
+	if err == nil {
+		t.Fatal("expected corrupt rule order decode error")
+	}
+	if !strings.Contains(err.Error(), "decode rule order") {
+		t.Fatalf("err=%v, want decode rule order context", err)
+	}
+}

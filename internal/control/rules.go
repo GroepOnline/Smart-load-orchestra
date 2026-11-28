@@ -326,7 +326,9 @@ func (s *Service) collectPoolSystems(ctx context.Context, poolID string) ([]ilb.
 func (s *Service) matchRuleForPool(ctx context.Context, poolID string) (ilb.RuleInput, error) {
 	var order RuleOrder
 	if raw, _, err := s.deps.Aux.LoadRuleOrder(ctx); err == nil {
-		_ = json.Unmarshal(raw, &order)
+		if err := json.Unmarshal(raw, &order); err != nil {
+			return ilb.RuleInput{}, fmt.Errorf("control: decode rule order: %w", err)
+		}
 	}
 	for _, rid := range order.RuleIDs {
 		r, _, err := getEntity[domain.Rule](ctx, s, domain.KindRule, rid)

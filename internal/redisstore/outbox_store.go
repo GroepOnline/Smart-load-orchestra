@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/redis/go-redis/v9"
 
@@ -18,9 +17,6 @@ type OutboxStore struct {
 	clock      domain.Clock
 	shardCount int
 	writePin   Pin
-
-	mu     sync.RWMutex
-	shards map[string]int
 }
 
 var _ domain.EventOutbox = (*OutboxStore)(nil)
@@ -44,7 +40,6 @@ func NewOutboxStore(pin SlotClientProvider, clock domain.Clock, shardCount int, 
 		clock:      clock,
 		shardCount: shardCount,
 		writePin:   writePin,
-		shards:     make(map[string]int),
 	}, nil
 }
 
@@ -76,9 +71,6 @@ func (s *OutboxStore) Append(ctx context.Context, event domain.Event) error {
 	if err != nil {
 		return translateControl(err)
 	}
-	s.mu.Lock()
-	s.shards[event.ID] = shard
-	s.mu.Unlock()
 	return nil
 }
 
@@ -130,8 +122,7 @@ func (s *OutboxStore) Pending(ctx context.Context, shard int64, afterID string, 
 
 func (s *OutboxStore) decodePendingEvents(shard int, ids []string, vals []any) ([]domain.Event, error) {
 	events := make([]domain.Event, 0, len(ids))
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	_ = shard
 	for i, val := range vals {
 		raw, ok := val.(string)
 		if !ok {
@@ -141,7 +132,6 @@ func (s *OutboxStore) decodePendingEvents(shard int, ids []string, vals []any) (
 		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
 			return nil, fmt.Errorf("redisstore: decode event %q: %w", ids[i], err)
 		}
-		s.shards[ev.ID] = shard
 		events = append(events, ev)
 	}
 	return events, nil
@@ -152,38 +142,15 @@ func (s *OutboxStore) Ack(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	byShard := make(map[int][]any)
-	var unknown []string
-	s.mu.RLock()
 	for _, id := range ids {
 		if err := checkID("event_id", id); err != nil {
-			s.mu.RUnlock()
 			return fmt.Errorf("%w: %w", ErrBadInput, err)
 		}
-		if shard, ok := s.shards[id]; ok {
-			byShard[shard] = append(byShard[shard], id)
-		} else {
-			unknown = append(unknown, id)
-		}
 	}
-	s.mu.RUnlock()
-
-	for shard, args := range byShard {
-		if _, err := s.ackShard(ctx, shard, args); err != nil {
-			return err
-		}
-	}
-	if len(unknown) > 0 {
-		if err := s.ackUnknown(ctx, unknown); err != nil {
-			return err
-		}
-	}
-	s.mu.Lock()
-	for _, id := range ids {
-		delete(s.shards, id)
-	}
-	s.mu.Unlock()
-	return nil
+	// Shard membership is owned by Valkey, not by unbounded process memory. A
+	// batch scan over the configured shard count is bounded and also correct
+	// after a control-plane restart.
+	return s.ackUnknown(ctx, ids)
 }
 
 func (s *OutboxStore) ackShard(ctx context.Context, shard int, args []any) (int64, error) {
