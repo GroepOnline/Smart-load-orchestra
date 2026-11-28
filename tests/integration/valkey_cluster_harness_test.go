@@ -162,15 +162,18 @@ done`, port, bus))
 	}
 	script := "set -eu\n" + strings.Join(lines, "\n") + fmt.Sprintf(`
 valkey-cli -e --cluster create %s --cluster-yes
-for attempt in $(seq 1 60); do
-  if valkey-cli -e -p "%d" CLUSTER INFO | grep -q '^cluster_state:ok'; then break; fi
-  if [ "$attempt" = 60 ]; then exit 1; fi
-  sleep 1
+for port in %d %d %d; do
+  for attempt in $(seq 1 60); do
+    info="$(valkey-cli -e -p "$port" CLUSTER INFO)"
+    if printf '%%s\n' "$info" | grep -q '^cluster_state:ok' && printf '%%s\n' "$info" | grep -q '^cluster_slots_assigned:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_fail:0'; then break; fi
+    if [ "$attempt" = 60 ]; then exit 1; fi
+    sleep 1
+  done
 done
 %s
 echo "A14 cluster ready"
 exec tail -f /dev/null
-`, strings.Join(createArgs, " "), cluster.ports[0], strings.Join(aclLines, "\n"))
+`, strings.Join(createArgs, " "), cluster.ports[0], cluster.ports[1], cluster.ports[2], strings.Join(aclLines, "\n"))
 
 	exposed := make([]string, 0, len(cluster.ports))
 	portBindings := network.PortMap{}
