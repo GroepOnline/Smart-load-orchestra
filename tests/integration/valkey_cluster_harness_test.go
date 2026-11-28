@@ -1,0 +1,228 @@
+//go:build integration
+
+package integration
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/redis/go-redis/v9"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+const aclTestImage = "valkey/valkey@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e"
+
+type aclUser struct {
+	name     string
+	password string
+	rule     string
+}
+
+var aclUsers = []aclUser{
+	{
+		name:     "chef-control",
+		password: "pass-control",
+		rule:     `on ">pass-control" resetkeys "~{pool:*" "~{bud:*" "~{tenant:*" "~chef:bootstrap:*" "+set" "+get" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`,
+	},
+	{
+		name:     "chef-node",
+		password: "pass-node",
+		rule:     `on ">pass-node" resetkeys "~{pool:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`,
+	},
+	{
+		name:     "chef-budget",
+		password: "pass-budget",
+		rule:     `on ">pass-budget" resetkeys "~{bud:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hdel" "+hexists" "+zadd" "+zrem" "+zrangebyscore"`,
+	},
+	{
+		name:     "chef-events",
+		password: "pass-events",
+		rule:     `on ">pass-events" resetkeys "~{ev:*" "~{log:*" "+ping" "+cluster|slots" "+command" "+xadd" "+xrange" "+xlen"`,
+	},
+	{
+		name:     "chef-readonly",
+		password: "pass-readonly",
+		rule:     `on ">pass-readonly" resetkeys "~{pool:*" "~{bud:*" "+ping" "+cluster|slots" "+command" "+hget" "+hmget" "+zrange" "+zscore" "+exists"`,
+	},
+}
+
+type valkeyCluster struct {
+	container testcontainers.Container
+	ports     [3]int
+	busPorts  [3]int
+}
+
+func freeTCPPorts(t *testing.T, count int) []int {
+	t.Helper()
+	listeners := make([]net.Listener, 0, count)
+	ports := make([]int, 0, count)
+	defer func() {
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+	}()
+	for len(ports) < count {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners = append(listeners, listener)
+		ports = append(ports, listener.Addr().(*net.TCPAddr).Port)
+	}
+	return ports
+}
+
+func startValkeyCluster(t *testing.T) *valkeyCluster {
+	t.Helper()
+	all := freeTCPPorts(t, 6)
+	cluster := &valkeyCluster{
+		ports:    [3]int{all[0], all[1], all[2]},
+		busPorts: [3]int{all[3], all[4], all[5]},
+	}
+	var lines []string
+	for i, port := range cluster.ports {
+		bus := cluster.busPorts[i]
+		lines = append(lines, fmt.Sprintf(`
+mkdir "/tmp/valkey-%[1]d"
+valkey-server --port "%[1]d" --bind 0.0.0.0 --cluster-enabled yes --cluster-port "%[2]d" --cluster-announce-ip 127.0.0.1 --cluster-announce-port "%[1]d" --cluster-announce-bus-port "%[2]d" --save '' --appendonly yes --appendfsync always --dir "/tmp/valkey-%[1]d" --daemonize yes --loglevel warning
+for attempt in $(seq 1 30); do
+  if valkey-cli -e -p "%[1]d" PING 2>/dev/null | grep -q '^PONG$'; then break; fi
+  if [ "$attempt" = 30 ]; then exit 1; fi
+  sleep 1
+done`, port, bus))
+	}
+	createArgs := make([]string, 0, len(cluster.ports))
+	for _, port := range cluster.ports {
+		createArgs = append(createArgs, fmt.Sprintf("127.0.0.1:%d", port))
+	}
+	aclLines := make([]string, 0)
+	for _, port := range cluster.ports {
+		for _, user := range aclUsers {
+			aclLines = append(aclLines, fmt.Sprintf(`valkey-cli -e -p "%d" ACL SETUSER "%s" %s`, port, user.name, user.rule))
+		}
+	}
+	script := "set -eu\n" + strings.Join(lines, "\n") + fmt.Sprintf(`
+valkey-cli -e --cluster create %s --cluster-yes
+for attempt in $(seq 1 60); do
+  if valkey-cli -e -p "%d" CLUSTER INFO | grep -q '^cluster_state:ok'; then break; fi
+  if [ "$attempt" = 60 ]; then exit 1; fi
+  sleep 1
+done
+%s
+echo "A14 cluster ready"
+exec tail -f /dev/null
+`, strings.Join(createArgs, " "), cluster.ports[0], strings.Join(aclLines, "\n"))
+
+	exposed := make([]string, 0, len(cluster.ports))
+	portBindings := network.PortMap{}
+	for _, port := range cluster.ports {
+		exposedPort := strconv.Itoa(port) + "/tcp"
+		exposed = append(exposed, exposedPort)
+		portBindings[network.MustParsePort(exposedPort)] = []network.PortBinding{{HostIP: netip.MustParseAddr("127.0.0.1")}}
+	}
+	running, err := testcontainers.Run(t.Context(), aclTestImage,
+		testcontainers.WithExposedPorts(exposed...),
+		testcontainers.WithHostConfigModifier(func(hostConfig *container.HostConfig) {
+			hostConfig.PortBindings = portBindings
+		}),
+		testcontainers.WithEntrypoint("sh", "-ec"),
+		testcontainers.WithCmd(script),
+		testcontainers.WithWaitStrategy(wait.ForLog("A14 cluster ready").WithStartupTimeout(120*time.Second)),
+	)
+	testcontainers.CleanupContainer(t, running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster.container = running
+	host, err := running.Host(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range cluster.ports {
+		mapped, err := running.MappedPort(t.Context(), strconv.Itoa(port)+"/tcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		forwardTCP(t, port, net.JoinHostPort(host, mapped.Port()))
+	}
+	waitForClusterWrites(t, cluster)
+	return cluster
+}
+
+func waitForClusterWrites(t *testing.T, cluster *valkeyCluster) {
+	t.Helper()
+	probe := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
+	defer func() { _ = probe.Close() }()
+	key := fmt.Sprintf("{a14-ready:%d}:probe", cluster.ports[0])
+	var lastErr error
+	for range 100 {
+		if err := probe.Set(t.Context(), key, "1", 0).Err(); err == nil {
+			if err := probe.Del(t.Context(), key).Err(); err != nil {
+				t.Fatal(err)
+			}
+			return
+		} else {
+			lastErr = err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("cluster did not accept keyed writes: %v", lastErr)
+}
+
+func forwardTCP(t *testing.T, listenPort int, target string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(listenPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			upstream, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go proxyTCPConn(upstream, target)
+		}
+	}()
+}
+
+func proxyTCPConn(upstream net.Conn, target string) {
+	defer func() { _ = upstream.Close() }()
+	downstream, err := net.Dial("tcp", target)
+	if err != nil {
+		return
+	}
+	defer func() { _ = downstream.Close() }()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(downstream, upstream)
+		_ = downstream.Close()
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(upstream, downstream)
+		_ = upstream.Close()
+	}()
+	wg.Wait()
+}
+
+func (c *valkeyCluster) addrs() []string {
+	addrs := make([]string, 0, len(c.ports))
+	for _, port := range c.ports {
+		addrs = append(addrs, fmt.Sprintf("127.0.0.1:%d", port))
+	}
+	return addrs
+}

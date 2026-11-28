@@ -1,0 +1,457 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/redis/go-redis/v9"
+)
+
+type integrationClock struct{ now time.Time }
+
+func (c *integrationClock) Now() time.Time { return c.now }
+
+func a14Client(t *testing.T, cluster *valkeyCluster, user, password string) *redis.ClusterClient {
+	t.Helper()
+	client := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs:    cluster.addrs(),
+		Username: user,
+		Password: password,
+	})
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatalf("ping %s: %v", user, err)
+	}
+	return client
+}
+
+func a14Store(t *testing.T, client *redis.ClusterClient, clock *integrationClock) *redisstore.Store {
+	t.Helper()
+	store, err := redisstore.NewStore(redisstore.NewClusterPin(client), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func a14Pin() redisstore.Pin {
+	return redisstore.Pin{Local: 1, Timeout: 2 * time.Second}
+}
+
+func mustKey(t *testing.T, key string, err error) string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func keyMaker(t *testing.T) func(string, error) string {
+	t.Helper()
+	return func(key string, err error) string { return mustKey(t, key, err) }
+}
+
+func requireNoCrossSlot(t *testing.T, err error) {
+	t.Helper()
+	if err != nil && strings.Contains(strings.ToUpper(err.Error()), "CROSSSLOT") {
+		t.Fatalf("unexpected CROSSSLOT: %v", err)
+	}
+}
+
+func TestA14ClusterHarness(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
+	defer func() { _ = client.Close() }()
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	mk := keyMaker(t)
+	admin := a14Client(t, cluster, "", "")
+	nodeClient := a14Client(t, cluster, "chef-node", "pass-node")
+	budgetClient := a14Client(t, cluster, "chef-budget", "pass-budget")
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	nodeStore := a14Store(t, nodeClient, clock)
+	budgetStore := a14Store(t, budgetClient, clock)
+	pin := a14Pin()
+
+	const poolID = "pa14"
+	const sysID = "sysa14"
+	const attemptA = "attempt-a"
+	const attemptB = "attempt-b"
+	const attemptNilFence = "attempt-nil-fence"
+	ctr := mk(redisstore.PoolCtrKey(poolID))
+	sys := mk(redisstore.PoolSystemKey(poolID, sysID))
+	attA := mk(redisstore.PoolAttemptKey(poolID, attemptA))
+	attB := mk(redisstore.PoolAttemptKey(poolID, attemptB))
+	attNilFence := mk(redisstore.PoolAttemptKey(poolID, attemptNilFence))
+	leases := mk(redisstore.PoolLeasesKey(poolID))
+	if err := admin.HSet(ctx, sys, "status", "online", "err_streak", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, attA, "state", "offered", "kind", "ci").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, attB, "state", "offered", "kind", "ci").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, attNilFence, "state", "claimed", "sys", sysID, "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := nodeStore.CompleteAttempt(ctx, poolID, sysID, attemptNilFence, 1, redisstore.OutcomeSucceeded, "missing fence", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("missing-fence complete error = %v, want ErrFenceMismatch", err)
+	}
+
+	fence, expiry, err := nodeStore.ClaimAttempt(ctx, poolID, sysID, attemptA, 20*time.Second, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	wantExpiry := clock.now.Add(20 * time.Second).UnixMilli()
+	if fence != 1 || expiry != wantExpiry {
+		t.Fatalf("claim = fence %d expiry %d, want 1/%d", fence, expiry, wantExpiry)
+	}
+	if err := admin.HSet(ctx, sys, "status", "paused").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nodeStore.RenewLease(ctx, poolID, sysID, attemptA, fence, 30*time.Second, pin); !errors.Is(err, redisstore.ErrSystemNotOnline) {
+		t.Fatalf("paused renew error = %v, want ErrSystemNotOnline", err)
+	}
+	if err := admin.HSet(ctx, sys, "status", "online").Err(); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(time.Second)
+	renewed, err := nodeStore.RenewLease(ctx, poolID, sysID, attemptA, fence, 30*time.Second, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	if renewed != clock.now.Add(30*time.Second).UnixMilli() {
+		t.Fatalf("renew expiry = %d", renewed)
+	}
+	if err := nodeStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence+1, redisstore.OutcomeSucceeded, "wrong fence", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("stale complete error = %v, want ErrFenceMismatch", err)
+	}
+	if err := nodeStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence, redisstore.OutcomeSucceeded, "proof", pin); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if state, err := admin.HGet(ctx, attA, "state").Result(); err != nil || state != "succeeded" {
+		t.Fatalf("terminal state = %q, %v", state, err)
+	}
+
+	clock.now = clock.now.Add(time.Second)
+	fenceB, _, err := nodeStore.ClaimAttempt(ctx, poolID, sysID, attemptB, time.Second, pin)
+	if err != nil {
+		t.Fatalf("claim expiring attempt: %v", err)
+	}
+	clock.now = clock.now.Add(2 * time.Second)
+	reaped, err := nodeStore.ReapExpiredLeases(ctx, poolID, 10, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("reap leases: %v", err)
+	}
+	if len(reaped) != 1 || reaped[0] != attemptB {
+		t.Fatalf("reaped = %v, want [%s]", reaped, attemptB)
+	}
+	if err := nodeStore.CompleteAttempt(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, "stale holder", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+		t.Fatalf("reaped stale complete error = %v, want ErrFenceMismatch", err)
+	}
+
+	const budgetID = "ba14"
+	budget := mk(redisstore.BudgetKey(budgetID))
+	if err := admin.HSet(ctx, budget, "limit", 100, "spent", 0, "reserved", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	reserved, remaining, err := budgetStore.BudgetReserve(ctx, budgetID, "resv-release", 40, time.Minute, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil || reserved != 40 || remaining != 60 {
+		t.Fatalf("reserve = %d/%d, %v", reserved, remaining, err)
+	}
+	ok, err := budgetStore.BudgetRelease(ctx, budgetID, "resv-release", pin)
+	if err != nil || !ok {
+		t.Fatalf("release = %v, %v", ok, err)
+	}
+	ok, err = budgetStore.BudgetRelease(ctx, budgetID, "resv-release", pin)
+	if err != nil || ok {
+		t.Fatalf("release replay = %v, %v", ok, err)
+	}
+	if _, _, err := budgetStore.BudgetReserve(ctx, budgetID, "resv-settle", 30, time.Minute, pin); err != nil {
+		t.Fatalf("reserve settle: %v", err)
+	}
+	applied, spent, err := budgetStore.BudgetSettle(ctx, budgetID, "resv-settle", 25, pin)
+	if err != nil || !applied || spent != 25 {
+		t.Fatalf("settle = %v/%d, %v", applied, spent, err)
+	}
+	applied, spent, err = budgetStore.BudgetSettle(ctx, budgetID, "resv-settle", 25, pin)
+	if err != nil || applied || spent != 25 {
+		t.Fatalf("settle replay = %v/%d, %v", applied, spent, err)
+	}
+	if _, _, err := budgetStore.BudgetReserve(ctx, budgetID, "resv-expire", 10, time.Second, pin); err != nil {
+		t.Fatalf("reserve expire: %v", err)
+	}
+	clock.now = clock.now.Add(2 * time.Second)
+	count, err := budgetStore.ReapExpiredReservations(ctx, budgetID, 10, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil || count != 1 {
+		t.Fatalf("reap reservations = %d, %v", count, err)
+	}
+
+	families := map[string][]string{
+		"pool":   {mk(redisstore.PoolBase(poolID)), ctr, sys, attA, leases},
+		"budget": {budget, mk(redisstore.BudgetReservationsKey(budgetID)), mk(redisstore.BudgetReservationExpiryKey(budgetID)), mk(redisstore.BudgetSettledKey(budgetID))},
+		"tenant": {mk(redisstore.TenantKey("ta14"))},
+		"event":  {mk(redisstore.EventStreamKey(0))},
+		"log":    {mk(redisstore.LogKey("log-a14"))},
+	}
+	for family, keys := range families {
+		var slot int64 = -1
+		for _, key := range keys {
+			got, err := admin.ClusterKeySlot(ctx, key).Result()
+			if err != nil {
+				t.Fatalf("slot %s: %v", key, err)
+			}
+			if slot == -1 {
+				slot = got
+			} else if got != slot {
+				t.Fatalf("%s family key %q slot %d, want %d", family, key, got, slot)
+			}
+		}
+	}
+	if err := admin.MGet(ctx, "{pool:one}", "{bud:one}").Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "CROSSSLOT") {
+		t.Fatalf("explicit cross-slot error = %v, want CROSSSLOT", err)
+	}
+}
+
+func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	mk := keyMaker(t)
+	admin := a14Client(t, cluster, "", "")
+	const poolID = "acl-pool"
+	const budgetID = "acl-budget"
+	poolKey := mk(redisstore.PoolCtrKey(poolID))
+	budgetKey := mk(redisstore.BudgetKey(budgetID))
+	if err := admin.HSet(ctx, poolKey, "seq", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.HSet(ctx, budgetKey, "limit", 5).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		user      string
+		password  string
+		positive  func(context.Context, *redis.ClusterClient) error
+		negatives []func(context.Context, *redis.ClusterClient) error
+	}{
+		{
+			name:     "node runtime",
+			user:     "chef-node",
+			password: "pass-node",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.HGet(ctx, poolKey, "seq").Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.FlushAll(ctx).Err() },
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, budgetKey, "limit").Err() },
+			},
+		},
+		{
+			name:     "budget runtime",
+			user:     "chef-budget",
+			password: "pass-budget",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.HGet(ctx, budgetKey, "limit").Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.FlushAll(ctx).Err() },
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, poolKey, "seq").Err() },
+			},
+		},
+		{
+			name:     "events",
+			user:     "chef-events",
+			password: "pass-events",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.XAdd(ctx, &redis.XAddArgs{Stream: mk(redisstore.EventStreamKey(0)), Values: map[string]any{"kind": "probe"}}).Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.XAdd(ctx, &redis.XAddArgs{Stream: poolKey, Values: map[string]any{"kind": "bad"}}).Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, budgetKey, "limit").Err() },
+			},
+		},
+		{
+			name:     "readonly",
+			user:     "chef-readonly",
+			password: "pass-readonly",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.HGet(ctx, poolKey, "seq").Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HSet(ctx, poolKey, "seq", 3).Err() },
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.Eval(ctx, "return 1", nil).Err() },
+			},
+		},
+		{
+			name:     "control",
+			user:     "chef-control",
+			password: "pass-control",
+			positive: func(ctx context.Context, c *redis.ClusterClient) error {
+				return c.Set(ctx, "chef:bootstrap:probe", "ok", 0).Err()
+			},
+			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.XAdd(ctx, &redis.XAddArgs{Stream: mk(redisstore.EventStreamKey(1)), Values: map[string]any{"kind": "bad"}}).Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.FlushAll(ctx).Err() },
+			},
+		},
+	}
+	if len(tests) != len(aclUsers) {
+		t.Fatalf("ACL matrix covers %d roles, want %d", len(tests), len(aclUsers))
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := a14Client(t, cluster, tt.user, tt.password)
+			if err := tt.positive(ctx, client); err != nil {
+				t.Fatalf("positive probe denied: %v", err)
+			}
+			for i, negative := range tt.negatives {
+				err := negative(ctx, client)
+				if err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOPERM") {
+					t.Fatalf("negative probe %d error = %v, want NOPERM", i, err)
+				}
+			}
+		})
+	}
+}
+
+func TestA14BootstrapIntoValkeyStoreFlow(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	mk := keyMaker(t)
+	control := a14Client(t, cluster, "chef-control", "pass-control")
+	nodeClient := a14Client(t, cluster, "chef-node", "pass-node")
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	nodeStore := a14Store(t, nodeClient, clock)
+	pin := a14Pin()
+
+	read := func(name string) []byte {
+		data, err := os.ReadFile("../../internal/bootstrap/testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	result, err := bootstrap.Import(
+		read("workflow-routing.json"),
+		read("dynamic-ci-capacity-policy.json"),
+		read("bootstrap-mapping.json"),
+		time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Pools) == 0 || len(result.Systems) == 0 || len(result.Rules) == 0 {
+		t.Fatalf("empty bootstrap result: %+v", result)
+	}
+	writeEntity := func(kind domain.EntityKind, id string, value any) {
+		payload, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := fmt.Sprintf("chef:bootstrap:%s:%s", kind, id)
+		if err := control.Set(ctx, key, payload, 0).Err(); err != nil {
+			t.Fatalf("write %s: %v", key, err)
+		}
+		stored, err := control.Get(ctx, key).Bytes()
+		if err != nil {
+			t.Fatalf("readback %s: %v", key, err)
+		}
+		if string(stored) != string(payload) {
+			t.Fatalf("readback %s differs", key)
+		}
+	}
+	for _, pool := range result.Pools {
+		writeEntity(domain.KindPool, pool.ID, pool)
+	}
+	for _, system := range result.Systems {
+		writeEntity(domain.KindSystem, system.ID, system)
+	}
+	for _, rule := range result.Rules {
+		writeEntity(domain.KindRule, rule.ID, rule)
+	}
+
+	writeConfig := func(name string) {
+		raw, err := os.ReadFile("../../configs/bootstrap/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		key := fmt.Sprintf("chef:bootstrap:config:%s:%s", strings.TrimSuffix(name, ".json"), envelope.ID)
+		if err := control.Set(ctx, key, raw, 0).Err(); err != nil {
+			t.Fatalf("write bootstrap config %s: %v", name, err)
+		}
+		stored, err := control.Get(ctx, key).Bytes()
+		if err != nil || string(stored) != string(raw) {
+			t.Fatalf("bootstrap config %s readback = %v/different", name, err)
+		}
+	}
+	for _, name := range []string{"platform-policy.json", "pool.json", "rule.json", "system.json"} {
+		writeConfig(name)
+	}
+	var system domain.System
+	systemRaw, err := os.ReadFile("../../configs/bootstrap/system.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(systemRaw, &system); err != nil {
+		t.Fatal(err)
+	}
+	poolID := system.PoolID
+	sysKey := mk(redisstore.PoolSystemKey(poolID, system.ID))
+	if err := control.HSet(ctx, sysKey, "status", string(domain.SystemOnline), "err_streak", 0).Err(); err != nil {
+		t.Fatalf("activate imported system: %v", err)
+	}
+	if status, err := control.HGet(ctx, sysKey, "status").Result(); err != nil || status != "online" {
+		t.Fatalf("system status = %q, %v", status, err)
+	}
+	const attemptID = "bootstrap-attempt"
+	attKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
+	if err := control.HSet(ctx, attKey, "state", "offered", "kind", "ci").Err(); err != nil {
+		t.Fatal(err)
+	}
+	fence, expiry, err := nodeStore.ClaimAttempt(ctx, poolID, system.ID, attemptID, 20*time.Second, pin)
+	if err != nil {
+		t.Fatalf("claim imported system attempt: %v", err)
+	}
+	if expiry != clock.now.Add(20*time.Second).UnixMilli() {
+		t.Fatalf("ARGV-derived lease expiry = %d", expiry)
+	}
+	if err := nodeStore.CompleteAttempt(ctx, poolID, system.ID, attemptID, fence, redisstore.OutcomeSucceeded, "bootstrap proof", pin); err != nil {
+		t.Fatalf("complete imported system attempt: %v", err)
+	}
+}
