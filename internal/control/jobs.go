@@ -82,7 +82,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if drop {
 		return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
 	}
-	if err := s.checkJobAdmission(ctx, job); err != nil {
+	if err := s.checkJobAdmission(ctx, job, int64(len(superseded))); err != nil {
 		return out, err
 	}
 	if opts.DryRun {
@@ -200,7 +200,7 @@ func (s *Service) cancelSupersededJob(ctx context.Context, existing domain.Job) 
 	return s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID})
 }
 
-func (s *Service) checkJobAdmission(ctx context.Context, job domain.Job) error {
+func (s *Service) checkJobAdmission(ctx context.Context, job domain.Job, supersededQueued int64) error {
 	if job.BudgetID != nil {
 		bud, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, *job.BudgetID)
 		if err != nil {
@@ -218,7 +218,11 @@ func (s *Service) checkJobAdmission(ctx context.Context, job domain.Job) error {
 	if err != nil {
 		return err
 	}
-	if quota.MaxQueuedJobs > 0 && queued >= quota.MaxQueuedJobs {
+	effectiveQueued := queued - supersededQueued
+	if effectiveQueued < 0 {
+		effectiveQueued = 0
+	}
+	if quota.MaxQueuedJobs > 0 && effectiveQueued >= quota.MaxQueuedJobs {
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, quota.MaxQueuedJobs), nil)
 	}
 	if quota.MaxConcurrentJobs > 0 && running >= quota.MaxConcurrentJobs {
