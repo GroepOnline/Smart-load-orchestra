@@ -36,6 +36,8 @@ func (s *Service) SyncPricing(ctx context.Context, opts MutateOptions) (domain.S
 			var polPtr *domain.PlatformPolicy
 			if polErr == nil {
 				polPtr = &pol
+			} else if ce, ok := AsControlError(polErr); !ok || ce.Code != ErrCodeNotFound {
+				return out, polErr
 			}
 			prop, err := s.buildProposal(ctx, assignedID, polPtr)
 			if err != nil {

@@ -54,7 +54,10 @@ end
 if now_ms >= cur_exp then
   return redis.error_reply('ERR_LEASE_EXPIRED')
 end
-if exp_ms <= cur_exp then
+if exp_ms == cur_exp then
+  return 1
+end
+if exp_ms < cur_exp then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 

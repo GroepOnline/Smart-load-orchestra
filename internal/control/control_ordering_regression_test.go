@@ -387,3 +387,73 @@ func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
 		}
 	}
 }
+
+func TestPutExclusiveLeaseRejectsMutableLeaseTupleBeforeRenew(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	now := h.clock.Now().UTC()
+	exl, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "k-exl-immutable"}, domain.ExclusiveLease{
+		Key: "deploy:staging:api", HolderID: "h1", FenceToken: 1, ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutated := exl
+	mutated.Key = "deploy:staging:other"
+	mutated.ExpiresAt = now.Add(2 * time.Minute)
+	if _, _, err := h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, mutated); err == nil {
+		t.Fatal("expected immutable lease tuple rejection")
+	}
+	h.store.mu.Lock()
+	lease := h.store.leases[exl.Key]
+	h.store.mu.Unlock()
+	if !lease.exp.Equal(exl.ExpiresAt) {
+		t.Fatalf("lease renewed despite immutable tuple rejection: exp=%v want %v", lease.exp, exl.ExpiresAt)
+	}
+}
+
+func TestSyncPricingCorruptPolicyFailsClosed(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	h.store.mu.Lock()
+	ent := h.store.entities[domain.KindPlatformPolicy][pol.ID]
+	ent.payload = []byte(`{"id":`)
+	h.store.entities[domain.KindPlatformPolicy][pol.ID] = ent
+	h.store.mu.Unlock()
+	if _, err := h.svc.SyncPricing(ctx, MutateOptions{IdempotencyKey: "sp-corrupt-policy"}); err == nil {
+		t.Fatal("expected corrupt platform policy error")
+	}
+}
+
+func TestReceiveWebhookRejectsOutOfRangePriority(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	_, _, _, src, _ := seedBasicInfra(t, h)
+	_, err := h.svc.ReceiveWebhook(ctx, MutateOptions{IdempotencyKey: "wh-prio-range"}, src.ID, map[string]any{"priority": 1e30})
+	if err == nil {
+		t.Fatal("expected out-of-range priority rejection")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeUnprocessable {
+		t.Fatalf("priority error=%v, want unprocessable control error", err)
+	}
+}
+
+func TestNormalizeBundleEnvelopePreservesLargeIntegers(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	raw := json.RawMessage(`{"id":"bud_01ARZ3NDEKTSV4RRFFQ69G5FAV","revision":99,"limit":9007199254740993}`)
+	normalized, err := normalizeBundleEnvelope(raw, nil, 1, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(normalized, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(obj["limit"]); got != "9007199254740993" {
+		t.Fatalf("large integer normalized to %s", got)
+	}
+	if got := string(obj["revision"]); got != "1" {
+		t.Fatalf("revision normalized to %s", got)
+	}
+}

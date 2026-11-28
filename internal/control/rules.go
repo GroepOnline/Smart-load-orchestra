@@ -445,12 +445,6 @@ func (s *Service) matchRuleForPool(ctx context.Context, poolID string) (ilb.Rule
 	for _, rid := range order.RuleIDs {
 		r, _, err := getEntity[domain.Rule](ctx, s, domain.KindRule, rid)
 		if err != nil {
-			if errors.Is(err, redisstore.ErrNotFound) {
-				continue
-			}
-			if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
-				continue
-			}
 			return ilb.RuleInput{}, err
 		}
 		if r.PoolID == poolID {
