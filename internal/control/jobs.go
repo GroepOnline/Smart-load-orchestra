@@ -77,11 +77,11 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		}
 	}
 
-	existing, ok, err := s.applyJobDedupe(ctx, job, dedupePolicy, opts.DryRun)
+	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, dedupePolicy)
 	if err != nil {
 		return out, err
 	}
-	if ok {
+	if drop {
 		return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
 	}
 	if err := s.checkJobAdmission(ctx, job); err != nil {
@@ -89,6 +89,11 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}
 	if opts.DryRun {
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+	}
+	for _, sup := range superseded {
+		if err := s.cancelSupersededJob(ctx, sup); err != nil {
+			return out, err
+		}
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindJob, raw); err != nil {
 		return out, translateError(err)
@@ -137,31 +142,30 @@ func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (dom
 	return recovered, true, nil
 }
 
-func (s *Service) applyJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, dryRun bool) (domain.Job, bool, error) {
+func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, error) {
 	if policy == domain.DedupeNone {
-		return domain.Job{}, false, nil
+		return domain.Job{}, false, nil, nil
 	}
+	var superseded []domain.Job
 	cursor := ""
 	for {
 		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return domain.Job{}, false, err
+			return domain.Job{}, false, nil, err
 		}
 		for _, existing := range page.Items {
 			if existing.TenantID != job.TenantID || existing.IdempotencyKey != job.IdempotencyKey || existing.State != domain.JobQueued || existing.ID == job.ID {
 				continue
 			}
 			if policy == domain.DedupeDropIfQueued {
-				return existing, true, nil
+				return existing, true, nil, nil
 			}
-			if policy == domain.DedupeSupersedeQueue && !dryRun {
-				if err := s.cancelSupersededJob(ctx, existing); err != nil {
-					return domain.Job{}, false, err
-				}
+			if policy == domain.DedupeSupersedeQueue {
+				superseded = append(superseded, existing)
 			}
 		}
 		if page.NextCursor == "" {
-			return domain.Job{}, false, nil
+			return domain.Job{}, false, superseded, nil
 		}
 		cursor = page.NextCursor
 	}
