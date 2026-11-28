@@ -119,15 +119,20 @@ func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (dom
 	if err != nil {
 		return domain.Job{}, false, translateError(err)
 	}
-	if !has {
-		return domain.Job{}, false, nil
-	}
 	recovered, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
 			return domain.Job{}, false, nil
 		}
+		if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
+			return domain.Job{}, false, nil
+		}
 		return domain.Job{}, false, err
+	}
+	if !has {
+		if err := s.deps.Aux.MarkPoolJobMeta(ctx, poolID, jobID); err != nil {
+			return domain.Job{}, false, translateError(err)
+		}
 	}
 	return recovered, true, nil
 }
