@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -71,9 +72,21 @@ func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id s
 	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
 		return zero, badRequest(err.Error(), err)
 	}
-	res, err := runIdempotent(ctx, s, opts, "system:"+string(event), id, map[string]string{"id": id, "event": string(event)}, id, "",
-		func(ctx context.Context, _ string, _ bool) (idemOutcome[AcceptedResult], error) {
+	preRev, err := preflightSystemRevision(ctx, s, id)
+	if err != nil {
+		return zero, err
+	}
+	expectedStatus := systemTransitionTarget(event)
+	sagaToken := id + "#rev:" + strconv.FormatInt(preRev, 10)
+	res, err := runIdempotent(ctx, s, opts, "system:"+string(event), id, map[string]string{"id": id, "event": string(event)}, sagaToken, "",
+		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[AcceptedResult], error) {
 			var out idemOutcome[AcceptedResult]
+			if recovering {
+				recovered, ok, err := s.recoverSystemTransition(ctx, opts, id, assignedID, event, expectedStatus)
+				if err != nil || ok {
+					return recovered, err
+				}
+			}
 			sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
 			if err != nil {
 				return out, err
@@ -107,6 +120,61 @@ func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id s
 		return zero, err
 	}
 	return res.Value, nil
+}
+
+func preflightSystemRevision(ctx context.Context, s *Service, id string) (int64, error) {
+	_, preRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	if err != nil {
+		return 0, err
+	}
+	return preRev, nil
+}
+
+func systemTransitionTarget(event domain.SystemEvent) domain.SystemStatus {
+	switch event {
+	case domain.SystemPause:
+		return domain.SystemPaused
+	case domain.SystemResume, domain.SystemRecover, domain.SystemApprove:
+		return domain.SystemOnline
+	case domain.SystemDrain:
+		return domain.SystemDraining
+	case domain.SystemReject:
+		return domain.SystemRejected
+	case domain.SystemDecommission:
+		return domain.SystemDecommissioned
+	case domain.SystemMarkUnhealth:
+		return domain.SystemUnhealthy
+	default:
+		return ""
+	}
+}
+
+func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, transitionEvent domain.SystemEvent, expectedStatus domain.SystemStatus) (idemOutcome[AcceptedResult], bool, error) {
+	var out idemOutcome[AcceptedResult]
+	parts := strings.Split(sagaToken, "#rev:")
+	if len(parts) != 2 || parts[0] != id {
+		return out, false, nil
+	}
+	preRev, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return out, false, nil
+	}
+	sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	if err != nil {
+		return out, false, err
+	}
+	if curRev != preRev+1 || sys.Status != expectedStatus {
+		return out, false, nil
+	}
+	if !opts.DryRun {
+		if err := s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status)); err != nil {
+			return out, false, translateError(err)
+		}
+		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+			return out, false, err
+		}
+	}
+	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, true, nil
 }
 
 // PauseSystem transitions an online System to paused.

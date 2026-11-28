@@ -730,3 +730,44 @@ func TestCreateFailureAfterWriteKeepsIdempotencyRecovery(t *testing.T) {
 		t.Fatalf("recovery outbox events = %d, want exactly 1", got)
 	}
 }
+
+func TestSystemTransitionFailureAfterWriteRecoversExactlyOnce(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	_, sys, _, _, _ := seedBasicInfra(t, h)
+
+	failAppend = true
+	opts := MutateOptions{IdempotencyKey: "pause-outbox-failure"}
+	if _, err := h.svc.PauseSystem(ctx, opts, sys.ID); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if got := len(h.store.outboxEvents("system.pause")); got != 0 {
+		t.Fatalf("failed append produced %d system.pause events", got)
+	}
+	if _, err := h.svc.PauseSystem(ctx, opts, sys.ID); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	}
+
+	h.clock.Advance(31 * time.Second)
+	res, err := h.svc.PauseSystem(ctx, opts, sys.ID)
+	if err != nil {
+		t.Fatalf("recovery after inflight TTL: %v", err)
+	}
+	if res.State != string(domain.SystemPaused) {
+		t.Fatalf("recovery state=%q, want paused", res.State)
+	}
+	if got := len(h.store.outboxEvents("system.pause")); got != 1 {
+		t.Fatalf("recovery system.pause events = %d, want exactly 1", got)
+	}
+	stored, _, err := h.svc.GetSystem(ctx, sys.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != domain.SystemPaused {
+		t.Fatalf("stored status=%q, want paused", stored.Status)
+	}
+}
