@@ -143,6 +143,25 @@ func TestMigrateConfigValidationFailure(t *testing.T) {
 	}
 }
 
+func TestMigrateConfigJSONValidationFailure(t *testing.T) {
+	isolateEnv(t)
+	doc := writeTempJSON(t, `{"id":"pol_00000000000000000000000000","schema_version":"1.0"}`)
+	out, _, err := runCLI(t, []string{"migrate-config", doc, "--schema", migratePolicySchema, "--dry-run", "--json"}, "")
+	if err == nil {
+		t.Fatal("incomplete document with --json validated successfully; want non-zero error")
+	}
+	if !strings.Contains(err.Error(), "validation failed") {
+		t.Errorf("error = %v; want validation failed", err)
+	}
+	var report migrateReport
+	if uerr := json.Unmarshal([]byte(out), &report); uerr != nil {
+		t.Fatalf("report not parseable: %v\n%s", uerr, out)
+	}
+	if !report.DryRun || report.Valid || len(report.Errors) == 0 {
+		t.Errorf("unexpected failure report: %+v", report)
+	}
+}
+
 func TestMigrateConfigKindOverride(t *testing.T) {
 	isolateEnv(t)
 	// An id-less document cannot derive a kind; --kind must carry it into the

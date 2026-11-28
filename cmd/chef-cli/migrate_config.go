@@ -70,7 +70,13 @@ func migrateConfigCmd(_ context.Context, args []string, stdin io.Reader, stdout,
 		return err
 	}
 	if *asJSON {
-		return encodeMigrateReport(stdout, report)
+		if err := encodeMigrateReport(stdout, report); err != nil {
+			return err
+		}
+		if verr != nil {
+			return fmt.Errorf("validation failed: migrated %s document does not conform to %s", report.Kind, *schema)
+		}
+		return nil
 	}
 	return printMigrateReport(stdout, instancePath, *schema, report, verr)
 }
