@@ -173,7 +173,7 @@ func (a *CustomTransport) EvaluateRule(ctx context.Context, request EvaluateRule
 	if err != nil {
 		return nil, err
 	}
-	trace, err := a.svc.EvaluateRule(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), job)
+	trace, err := a.svc.EvaluateRule(ctx, mutationOptionsForTenant(request.Params.IdempotencyKey, request.Params.DryRun, job.TenantID), job)
 	if err != nil {
 		return nil, err
 	}

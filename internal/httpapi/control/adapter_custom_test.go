@@ -191,13 +191,16 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 		t.Fatalf("sync opts=%+v", stub.lastOpts)
 	}
 
-	job := Job{}
+	job := Job{TenantId: "tenant-test"}
 	evalBody := EvaluateRuleJSONRequestBody(job)
 	evalRes, err := adapter.EvaluateRule(ctx, EvaluateRuleRequestObject{Params: EvaluateRuleParams{IdempotencyKey: "eval-1", DryRun: &dry}, Body: &evalBody})
 	if err != nil {
 		t.Fatal(err)
 	}
 	requireResponse[EvaluateRule200JSONResponse](t, evalRes)
+	if stub.lastOpts.TenantID != "tenant-test" {
+		t.Fatalf("evaluate tenant=%q", stub.lastOpts.TenantID)
+	}
 
 	order := RuleOrder{RuleIds: []string{"rul_1"}}
 	orderBody := PutRuleOrderJSONRequestBody(order)

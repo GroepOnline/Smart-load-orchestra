@@ -590,7 +590,7 @@ func (a *JobTransport) CreateJob(ctx context.Context, request CreateJobRequestOb
 	if err != nil {
 		return nil, err
 	}
-	created, rev, err := a.svc.CreateJob(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
+	created, rev, err := a.svc.CreateJob(ctx, mutationOptionsForTenant(request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -1220,7 +1220,7 @@ func (a *TenantQuotaTransport) CreateTenantQuota(ctx context.Context, request Cr
 	if err != nil {
 		return nil, err
 	}
-	created, rev, err := a.svc.CreateTenantQuota(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
+	created, rev, err := a.svc.CreateTenantQuota(ctx, mutationOptionsForTenant(request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID), domainBody)
 	if err != nil {
 		return nil, err
 	}

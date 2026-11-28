@@ -85,6 +85,7 @@ func TestApprovalTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-approval" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -205,6 +206,7 @@ func TestBudgetTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-budget" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -325,6 +327,7 @@ func TestCacheStoreTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-cacheStore" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -445,6 +448,7 @@ func TestExclusiveLeaseTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-exclusiveLease" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -565,6 +569,7 @@ func TestExecutionProfileTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-executionProfile" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -670,7 +675,7 @@ func TestJobTransportCRUDMapping(t *testing.T) {
 		t.Fatalf("list cursor/limit=%q/%d", stub.lastCursor, stub.lastLimit)
 	}
 
-	body := Job{}
+	body := Job{TenantId: "tenant-test"}
 	createRes, err := adapter.CreateJob(ctx, CreateJobRequestObject{
 		Params: CreateJobParams{IdempotencyKey: "idem-job", DryRun: &dry},
 		Body:   &body,
@@ -684,6 +689,10 @@ func TestJobTransportCRUDMapping(t *testing.T) {
 	}
 	if stub.lastOpts.IdempotencyKey != "idem-job" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
+	}
+
+	if stub.lastOpts.TenantID != "tenant-test" {
+		t.Fatalf("create tenant=%q", stub.lastOpts.TenantID)
 	}
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
@@ -805,6 +814,7 @@ func TestPoolTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-pool" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -925,6 +935,7 @@ func TestRuleTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-rule" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -1045,6 +1056,7 @@ func TestSecretRefTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-secretRef" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -1165,6 +1177,7 @@ func TestSourceTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-source" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -1285,6 +1298,7 @@ func TestSystemTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-system" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}
@@ -1390,7 +1404,7 @@ func TestTenantQuotaTransportCRUDMapping(t *testing.T) {
 		t.Fatalf("list cursor/limit=%q/%d", stub.lastCursor, stub.lastLimit)
 	}
 
-	body := TenantQuota{}
+	body := TenantQuota{TenantId: "tenant-test"}
 	createRes, err := adapter.CreateTenantQuota(ctx, CreateTenantQuotaRequestObject{
 		Params: CreateTenantQuotaParams{IdempotencyKey: "idem-tenantQuota", DryRun: &dry},
 		Body:   &body,
@@ -1404,6 +1418,10 @@ func TestTenantQuotaTransportCRUDMapping(t *testing.T) {
 	}
 	if stub.lastOpts.IdempotencyKey != "idem-tenantQuota" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
+	}
+
+	if stub.lastOpts.TenantID != "tenant-test" {
+		t.Fatalf("create tenant=%q", stub.lastOpts.TenantID)
 	}
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
@@ -1525,6 +1543,7 @@ func TestWebhookDestinationTransportCRUDMapping(t *testing.T) {
 	if stub.lastOpts.IdempotencyKey != "idem-webhookDestination" || !stub.lastOpts.DryRun {
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}
+
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}

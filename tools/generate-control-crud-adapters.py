@@ -59,6 +59,9 @@ def lower_first(value: str) -> str:
 
 def adapter_impl(name: str, plural: str) -> str:
     var = lower_first(name)
+    create_opts = "mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun)"
+    if name in {"Job", "TenantQuota"}:
+        create_opts = "mutationOptionsForTenant(request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)"
     return f'''
 type {var}Service interface {{
 	List{plural}(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error)
@@ -116,7 +119,7 @@ func (a *{name}Transport) Create{name}(ctx context.Context, request Create{name}
 	if err != nil {{
 		return nil, err
 	}}
-	created, rev, err := a.svc.Create{name}(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
+	created, rev, err := a.svc.Create{name}(ctx, {create_opts}, domainBody)
 	if err != nil {{
 		return nil, err
 	}}
@@ -169,6 +172,14 @@ func (a *{name}Transport) Delete{name}(ctx context.Context, request Delete{name}
 
 def adapter_test(name: str, plural: str) -> str:
     var = lower_first(name)
+    body_init = f"{name}{{}}"
+    tenant_assert = ""
+    if name in {"Job", "TenantQuota"}:
+        body_init = f'{name}{{TenantId: "tenant-test"}}'
+        tenant_assert = '''
+	if stub.lastOpts.TenantID != "tenant-test" {
+		t.Fatalf("create tenant=%q", stub.lastOpts.TenantID)
+	}'''
     return f'''
 type stub{name}Service struct {{
 	page       controlsvc.ListPage[domain.{name}]
@@ -230,7 +241,7 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 		t.Fatalf("list cursor/limit=%q/%d", stub.lastCursor, stub.lastLimit)
 	}}
 
-	body := {name}{{}}
+	body := {body_init}
 	createRes, err := adapter.Create{name}(ctx, Create{name}RequestObject{{
 		Params: Create{name}Params{{IdempotencyKey: "idem-{var}", DryRun: &dry}},
 		Body:   &body,
@@ -245,6 +256,7 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 	if stub.lastOpts.IdempotencyKey != "idem-{var}" || !stub.lastOpts.DryRun {{
 		t.Fatalf("create opts=%+v", stub.lastOpts)
 	}}
+{tenant_assert}
 	if created.Headers.ETag == nil || *created.Headers.ETag != `"rev-1"` {{
 		t.Fatalf("create etag=%v", created.Headers.ETag)
 	}}

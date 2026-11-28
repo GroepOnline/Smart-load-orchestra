@@ -3,9 +3,14 @@ package control
 import controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 
 func mutationOptions(idempotencyKey string, dryRun *bool) controlsvc.MutateOptions {
+	return mutationOptionsForTenant(idempotencyKey, dryRun, "")
+}
+
+func mutationOptionsForTenant(idempotencyKey string, dryRun *bool, tenantID string) controlsvc.MutateOptions {
 	return controlsvc.MutateOptions{
 		IdempotencyKey: idempotencyKey,
 		DryRun:         dryRun != nil && *dryRun,
+		TenantID:       tenantID,
 	}
 }
 
