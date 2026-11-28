@@ -456,7 +456,10 @@ def cmd_add_learning(args: argparse.Namespace) -> None:
     )
     marker = "## Active\n"
     if marker not in text:
-        text = learned_skeleton(args.layer)
+        sys.exit(
+            "cloud-agent-learn: LEARNED.md has no '## Active' section; "
+            "refusing to overwrite unrecognised content — migrate it to learn-log v1 first"
+        )
     head, tail = text.split(marker, 1)
     write(path, head + marker + "\n" + entry + tail.lstrip("\n"))
     print(f"added learning to {path}")

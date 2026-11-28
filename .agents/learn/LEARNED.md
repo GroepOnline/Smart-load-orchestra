@@ -3,8 +3,16 @@
 
 wrong thing → correct thing. Evidence mandatory.
 
+## Active
+
 - [2026-11-28] (high) datadog-official copy()-findings op Go-loops die []T naar []any converteren zijn false positives: copy(dst,src) vereist identieke elementtypes; expliciete loop is correct — dismiss met bewijs — source: devin-session:2026-11-28-slo-pr-tranche
 - [2026-11-28] (high) sentry/datadog review-findings kunnen al gefixt zijn in latere commits op dezelfde PR-head: eerst tegen exacte head verifiëren, dan pas implementeren (3 van 5 findings op #48/#50 waren al verholpen) — source: devin-session:2026-11-28-slo-pr-tranche
 - [2026-11-28] (high) squash-merge van onderste stack-PR maakt de volgende PR dirty: git rebase --onto origin/main origin/<merged-base-branch> <pr-branch> + force-with-lease — source: devin-session:2026-11-28-slo-pr-tranche
 - [2026-11-28] (medium) cyclop-gate max 15: een extra for+if in executeCreateJob (16) werd opgelost door de cancel-loop te extraheren naar cancelSupersededJobs; bij ordeningsfixes meteen complexiteit meerekenen — source: devin-session:2026-11-28-slo-pr-tranche
 - [2026-11-28] (medium) parallelle ChefGroep-lanes racen op dezelfde PR-branch: git ls-remote voor elke push; eigen duplicaat laten vallen als de andere lane voor is — source: devin-session:2026-11-28-slo-pr-tranche
+
+## History
+
+<details><summary>superseded / pruned entries</summary>
+
+</details>
