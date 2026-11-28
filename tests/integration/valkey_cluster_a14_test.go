@@ -572,3 +572,47 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 		t.Fatalf("complete imported system attempt: %v", err)
 	}
 }
+
+func TestA14ControlMutationJournalRealCluster(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, a14Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"name":"a14-journal"}`)
+	if err := entities.Create(ctx, domain.KindPool, payload); err != nil {
+		t.Fatal(err)
+	}
+	journal := json.RawMessage(`{"mutation_id":"mut_a14_1","event":{"id":"evt_a14_1"}}`)
+	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"name":"a14-journal-updated"}`)
+	rev, err := entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_a14_1", journal, time.Minute)
+	requireNoCrossSlot(t, err)
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
+	}
+	pending, err := entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	requireNoCrossSlot(t, err)
+	if err != nil || len(pending) != 1 || string(pending[0]) != string(journal) {
+		t.Fatalf("pending=%d err=%v", len(pending), err)
+	}
+	if err := entities.CompleteEntityJournal(ctx, domain.KindPool, "mut_a14_1"); err != nil {
+		t.Fatal(err)
+	}
+	removeJournal := json.RawMessage(`{"mutation_id":"mut_a14_2","event":{"id":"evt_a14_2"}}`)
+	if err := entities.RemoveWithJournal(ctx, domain.KindPool, id, 2, "mut_a14_2", removeJournal, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(2 * time.Minute)
+	reaped, err := entities.ReapEntityJournals(ctx, domain.KindPool, 10)
+	requireNoCrossSlot(t, err)
+	if err != nil || reaped != 2 {
+		t.Fatalf("reaped=%d err=%v", reaped, err)
+	}
+	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_2"); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("journal after reap err=%v", err)
+	}
+}
