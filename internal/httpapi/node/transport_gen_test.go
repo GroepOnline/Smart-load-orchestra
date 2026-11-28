@@ -590,3 +590,228 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if AttemptHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptHandoffMode should be rejected")
+	}
+	if !Cd.Valid() {
+		t.Errorf("Cd should be valid")
+	}
+	if !ExternalCi.Valid() {
+		t.Errorf("ExternalCi should be valid")
+	}
+	if !HttpBurst.Valid() {
+		t.Errorf("HttpBurst should be valid")
+	}
+	if !JitEphemeral.Valid() {
+		t.Errorf("JitEphemeral should be valid")
+	}
+	if AttemptSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptSchemaVersion should be rejected")
+	}
+	if !AttemptSchemaVersionN10.Valid() {
+		t.Errorf("AttemptSchemaVersionN10 should be valid")
+	}
+	if AttemptState("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptState should be rejected")
+	}
+	if !Cancelled.Valid() {
+		t.Errorf("Cancelled should be valid")
+	}
+	if !Claimed.Valid() {
+		t.Errorf("Claimed should be valid")
+	}
+	if !Failed.Valid() {
+		t.Errorf("Failed should be valid")
+	}
+	if !Offered.Valid() {
+		t.Errorf("Offered should be valid")
+	}
+	if !Reconciling.Valid() {
+		t.Errorf("Reconciling should be valid")
+	}
+	if !Running.Valid() {
+		t.Errorf("Running should be valid")
+	}
+	if !Succeeded.Valid() {
+		t.Errorf("Succeeded should be valid")
+	}
+	if PresignRequestMethod("m0-invalid").Valid() {
+		t.Errorf("invalid PresignRequestMethod should be rejected")
+	}
+	if !GET.Valid() {
+		t.Errorf("GET should be valid")
+	}
+	if !PUT.Valid() {
+		t.Errorf("PUT should be valid")
+	}
+	if ProblemCode("m0-invalid").Valid() {
+		t.Errorf("invalid ProblemCode should be rejected")
+	}
+	if !ERRATTEMPTNOTCLAIMABLE.Valid() {
+		t.Errorf("ERRATTEMPTNOTCLAIMABLE should be valid")
+	}
+	if !ERRATTEMPTSTATE.Valid() {
+		t.Errorf("ERRATTEMPTSTATE should be valid")
+	}
+	if !ERRBADACTUAL.Valid() {
+		t.Errorf("ERRBADACTUAL should be valid")
+	}
+	if !ERRBADEST.Valid() {
+		t.Errorf("ERRBADEST should be valid")
+	}
+	if !ERRBADINPUT.Valid() {
+		t.Errorf("ERRBADINPUT should be valid")
+	}
+	if !ERRBADOUTCOME.Valid() {
+		t.Errorf("ERRBADOUTCOME should be valid")
+	}
+	if !ERRBADREQUEST.Valid() {
+		t.Errorf("ERRBADREQUEST should be valid")
+	}
+	if !ERRBUDGETEXCEEDED.Valid() {
+		t.Errorf("ERRBUDGETEXCEEDED should be valid")
+	}
+	if !ERRCONFLICT.Valid() {
+		t.Errorf("ERRCONFLICT should be valid")
+	}
+	if !ERRDRYRUNVIOLATION.Valid() {
+		t.Errorf("ERRDRYRUNVIOLATION should be valid")
+	}
+	if !ERRDUPRESERVATION.Valid() {
+		t.Errorf("ERRDUPRESERVATION should be valid")
+	}
+	if !ERRFENCEMISMATCH.Valid() {
+		t.Errorf("ERRFENCEMISMATCH should be valid")
+	}
+	if !ERRFORBIDDEN.Valid() {
+		t.Errorf("ERRFORBIDDEN should be valid")
+	}
+	if !ERRIDEMPOTENCYCONFLICT.Valid() {
+		t.Errorf("ERRIDEMPOTENCYCONFLICT should be valid")
+	}
+	if !ERRIDEMPOTENCYINFLIGHT.Valid() {
+		t.Errorf("ERRIDEMPOTENCYINFLIGHT should be valid")
+	}
+	if !ERRIDEMPOTENCYMISMATCH.Valid() {
+		t.Errorf("ERRIDEMPOTENCYMISMATCH should be valid")
+	}
+	if !ERRINTERNAL.Valid() {
+		t.Errorf("ERRINTERNAL should be valid")
+	}
+	if !ERRLEASEEXPIRED.Valid() {
+		t.Errorf("ERRLEASEEXPIRED should be valid")
+	}
+	if !ERRMETHODNOTALLOWED.Valid() {
+		t.Errorf("ERRMETHODNOTALLOWED should be valid")
+	}
+	if !ERRNOATTEMPT.Valid() {
+		t.Errorf("ERRNOATTEMPT should be valid")
+	}
+	if !ERRNOLEASE.Valid() {
+		t.Errorf("ERRNOLEASE should be valid")
+	}
+	if !ERRNORESERVATION.Valid() {
+		t.Errorf("ERRNORESERVATION should be valid")
+	}
+	if !ERRNOTFOUND.Valid() {
+		t.Errorf("ERRNOTFOUND should be valid")
+	}
+	if !ERRNOTHOLDER.Valid() {
+		t.Errorf("ERRNOTHOLDER should be valid")
+	}
+	if !ERRPRECONDITIONFAILED.Valid() {
+		t.Errorf("ERRPRECONDITIONFAILED should be valid")
+	}
+	if !ERRPRECONDITIONREQUIRED.Valid() {
+		t.Errorf("ERRPRECONDITIONREQUIRED should be valid")
+	}
+	if !ERRQUOTAEXCEEDED.Valid() {
+		t.Errorf("ERRQUOTAEXCEEDED should be valid")
+	}
+	if !ERRRATELIMITED.Valid() {
+		t.Errorf("ERRRATELIMITED should be valid")
+	}
+	if !ERRSERVICEUNAVAILABLE.Valid() {
+		t.Errorf("ERRSERVICEUNAVAILABLE should be valid")
+	}
+	if !ERRSTATECONFLICT.Valid() {
+		t.Errorf("ERRSTATECONFLICT should be valid")
+	}
+	if !ERRSUBJECTMISMATCH.Valid() {
+		t.Errorf("ERRSUBJECTMISMATCH should be valid")
+	}
+	if !ERRSYSTEMNOTONLINE.Valid() {
+		t.Errorf("ERRSYSTEMNOTONLINE should be valid")
+	}
+	if !ERRUNAUTHORIZED.Valid() {
+		t.Errorf("ERRUNAUTHORIZED should be valid")
+	}
+	if !ERRUNPROCESSABLE.Valid() {
+		t.Errorf("ERRUNPROCESSABLE should be valid")
+	}
+	if !ERRUSERAGENT.Valid() {
+		t.Errorf("ERRUSERAGENT should be valid")
+	}
+	if !ERRVALIDATION.Valid() {
+		t.Errorf("ERRVALIDATION should be valid")
+	}
+	if !IntrospectionUnavailable.Valid() {
+		t.Errorf("IntrospectionUnavailable should be valid")
+	}
+	if !InvalidSecretRef.Valid() {
+		t.Errorf("InvalidSecretRef should be valid")
+	}
+	if !JwksUnavailable.Valid() {
+		t.Errorf("JwksUnavailable should be valid")
+	}
+	if !MalformedToken.Valid() {
+		t.Errorf("MalformedToken should be valid")
+	}
+	if !MissingToken.Valid() {
+		t.Errorf("MissingToken should be valid")
+	}
+	if !SecretBindingDenied.Valid() {
+		t.Errorf("SecretBindingDenied should be valid")
+	}
+	if !SecretNotFound.Valid() {
+		t.Errorf("SecretNotFound should be valid")
+	}
+	if !SubjectMismatch.Valid() {
+		t.Errorf("SubjectMismatch should be valid")
+	}
+	if !TokenExpired.Valid() {
+		t.Errorf("TokenExpired should be valid")
+	}
+	if !TokenInactive.Valid() {
+		t.Errorf("TokenInactive should be valid")
+	}
+	if !TokenTtlExceeded.Valid() {
+		t.Errorf("TokenTtlExceeded should be valid")
+	}
+	if !Unauthenticated.Valid() {
+		t.Errorf("Unauthenticated should be valid")
+	}
+	if !UnknownSecretProvider.Valid() {
+		t.Errorf("UnknownSecretProvider should be valid")
+	}
+	if RegistrationSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid RegistrationSchemaVersion should be rejected")
+	}
+	if !RegistrationSchemaVersionN10.Valid() {
+		t.Errorf("RegistrationSchemaVersionN10 should be valid")
+	}
+	if RegistrationStatus("m0-invalid").Valid() {
+		t.Errorf("invalid RegistrationStatus should be rejected")
+	}
+	if !Approved.Valid() {
+		t.Errorf("Approved should be valid")
+	}
+	if !Pending.Valid() {
+		t.Errorf("Pending should be valid")
+	}
+	if !Rejected.Valid() {
+		t.Errorf("Rejected should be valid")
+	}
+}

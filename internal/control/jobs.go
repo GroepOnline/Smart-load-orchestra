@@ -69,12 +69,10 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}
 	dispatchMode, dedupePolicy := s.activeDispatchAndDedupe(ctx)
 
-	if recovering {
-		if recovered, ok, err := s.recoverPoolJob(ctx, job.PoolID, assignedID); err != nil {
-			return out, err
-		} else if ok {
-			return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, nil
-		}
+	if recovered, ok, err := s.recoverCreatedJob(ctx, job.PoolID, assignedID, recovering); err != nil {
+		return out, err
+	} else if ok {
+		return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, nil
 	}
 
 	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, dedupePolicy)
@@ -117,6 +115,13 @@ func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchM
 		return s.cfg.DefaultDispatchMode, s.cfg.DefaultDedupePolicy
 	}
 	return pol.DispatchMode, pol.DedupePolicy
+}
+
+func (s *Service) recoverCreatedJob(ctx context.Context, poolID, jobID string, recovering bool) (domain.Job, bool, error) {
+	if !recovering {
+		return domain.Job{}, false, nil
+	}
+	return s.recoverPoolJob(ctx, poolID, jobID)
 }
 
 func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (domain.Job, bool, error) {

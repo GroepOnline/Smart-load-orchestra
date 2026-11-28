@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // Config carries the Class-C telemetry knobs; zero fields fall back to
@@ -24,7 +26,7 @@ type Config struct {
 
 func (c Config) normalized() Config {
 	if c.ShardCount == 0 {
-		c.ShardCount = 16
+		c.ShardCount = domain.EventShardCount
 	}
 	if c.PageSize == 0 {
 		c.PageSize = 100
@@ -40,8 +42,8 @@ func (c Config) normalized() Config {
 
 func (c Config) validate() error {
 	switch {
-	case c.ShardCount < 1 || c.ShardCount > 16:
-		return fmt.Errorf("telemetry: shard count %d out of range [1,16]", c.ShardCount)
+	case !domain.ValidEventShardCount(c.ShardCount):
+		return fmt.Errorf("telemetry: shard count %d out of range [1,%d]", c.ShardCount, domain.EventShardCount)
 	case c.PageSize < 1:
 		return fmt.Errorf("telemetry: page size %d out of range", c.PageSize)
 	case c.ReadBatch < 1:
@@ -151,8 +153,8 @@ func (c Cursor) Encode() string {
 }
 
 func ParseCursor(raw string, shards int) (Cursor, error) {
-	if shards < 1 || shards > 16 {
-		return Cursor{}, fmt.Errorf("telemetry: shard count %d out of range [1,16]", shards)
+	if !domain.ValidEventShardCount(shards) {
+		return Cursor{}, fmt.Errorf("telemetry: shard count %d out of range [1,%d]", shards, domain.EventShardCount)
 	}
 	maxLen := base64.RawURLEncoding.EncodedLen(2 + shards*2*binary.MaxVarintLen64)
 	if len(raw) == 0 || len(raw) > maxLen || strings.ContainsAny(raw, "\r\n") {

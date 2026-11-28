@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.chefgroep.online/build-exec/v1/attempt.schema.json",
   "title": "Attempt",
+  "description": "Single execution attempt of a job on an assigned runner system.",
   "type": "object",
   "properties": {
     "id": {

@@ -5,6 +5,11 @@ info:
   description: Locally validated JWKS JWT only; no introspection. Tokens must target the node audience; the
     authenticated subject matches sysId (or the system bound to attId) and token TTL meets PlatformPolicy.node_jwt_max_ttl_sec.
     Claim and renew require System.status online.
+  contact:
+    name: ChefGroep Engineering
+    url: https://chefgroep.online
+  license:
+    name: Proprietary
 tags:
   - name: node
     description: node plane operations
@@ -16,6 +21,8 @@ paths:
       operationId: EnrollNode
       summary: Enroll Node
       description: Enroll Node.
+      security:
+        - BootstrapEnroll: []
       tags:
         - node
       parameters:
@@ -25,7 +32,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for EnrollNode.
         required: true
         content:
           application/json:
@@ -103,6 +112,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '200':
           description: Successful response.
@@ -175,7 +185,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for Heartbeat.
         required: true
         content:
           application/json:
@@ -223,7 +235,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for ClaimLease.
         required: true
         content:
           application/json:
@@ -277,6 +291,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
         - name: X-Fence-Token
           in: header
           description: Must equal the current attempt fence.
@@ -326,6 +341,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
         - name: X-Fence-Token
           in: header
           description: Must equal the current attempt fence.
@@ -375,6 +391,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
         - name: X-Fence-Token
           in: header
           description: Must equal the current attempt fence.
@@ -384,6 +401,7 @@ paths:
             format: int64
             minimum: 1
       requestBody:
+        description: Request payload for PresignArtifact.
         required: true
         content:
           application/json:
@@ -430,6 +448,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
         - name: X-Fence-Token
           in: header
           description: Must equal the current attempt fence.
@@ -439,6 +458,7 @@ paths:
             format: int64
             minimum: 1
       requestBody:
+        description: Request payload for AppendAttemptLogs.
         required: true
         content:
           application/json:
@@ -485,6 +505,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
         - name: X-Fence-Token
           in: header
           description: Must equal the current attempt fence.
@@ -494,6 +515,7 @@ paths:
             format: int64
             minimum: 1
       requestBody:
+        description: Request payload for CompleteAttempt.
         required: true
         content:
           application/json:
@@ -527,8 +549,14 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Bearer JWT for the node audience.
+    BootstrapEnroll:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Node-audience bootstrap enrollment JWT without sysId path binding.
   schemas:
     Problem:
+      description: RFC 9457 Problem Details error payload.
       type: object
       properties:
         type:
@@ -544,12 +572,63 @@ components:
           type: string
         code:
           type: string
+          enum:
+            - missing_token
+            - malformed_token
+            - token_expired
+            - token_ttl_exceeded
+            - subject_mismatch
+            - token_inactive
+            - jwks_unavailable
+            - introspection_unavailable
+            - unknown_secret_provider
+            - invalid_secret_ref
+            - secret_binding_denied
+            - secret_not_found
+            - unauthenticated
+            - ERR_FENCE_MISMATCH
+            - ERR_USER_AGENT
+            - ERR_UNAUTHORIZED
+            - ERR_SUBJECT_MISMATCH
+            - ERR_SYSTEM_NOT_ONLINE
+            - ERR_LEASE_EXPIRED
+            - ERR_STATE_CONFLICT
+            - ERR_IDEMPOTENCY_CONFLICT
+            - ERR_NOT_FOUND
+            - ERR_BAD_REQUEST
+            - ERR_UNPROCESSABLE
+            - ERR_INTERNAL
+            - ERR_BAD_INPUT
+            - ERR_NO_ATTEMPT
+            - ERR_ATTEMPT_NOT_CLAIMABLE
+            - ERR_ATTEMPT_STATE
+            - ERR_NO_LEASE
+            - ERR_NOT_HOLDER
+            - ERR_BAD_OUTCOME
+            - ERR_BAD_EST
+            - ERR_DUP_RESERVATION
+            - ERR_NO_RESERVATION
+            - ERR_BUDGET_EXCEEDED
+            - ERR_BAD_ACTUAL
+            - ERR_PRECONDITION_FAILED
+            - ERR_PRECONDITION_REQUIRED
+            - ERR_IDEMPOTENCY_INFLIGHT
+            - ERR_IDEMPOTENCY_MISMATCH
+            - ERR_DRY_RUN_VIOLATION
+            - ERR_FORBIDDEN
+            - ERR_METHOD_NOT_ALLOWED
+            - ERR_RATE_LIMITED
+            - ERR_QUOTA_EXCEEDED
+            - ERR_VALIDATION
+            - ERR_CONFLICT
+            - ERR_SERVICE_UNAVAILABLE
       required:
         - type
         - title
         - status
       additionalProperties: false
     Accepted:
+      description: Asynchronous operation acceptance acknowledgment.
       type: object
       properties:
         id:
@@ -561,6 +640,7 @@ components:
         - state
       additionalProperties: false
     Registration:
+      description: Runner node enrollment registration record awaiting or holding approval.
       type: object
       properties:
         id:
@@ -625,6 +705,7 @@ components:
         - capabilities
       additionalProperties: false
     Attempt:
+      description: Single execution attempt of a job on an assigned runner system.
       type: object
       properties:
         id:
@@ -703,6 +784,7 @@ components:
         - state
       additionalProperties: false
     Enrollment:
+      description: Node enrollment request advertising hardware resources and isolation capabilities.
       type: object
       properties:
         resources:
@@ -730,6 +812,7 @@ components:
         - capabilities
       additionalProperties: false
     Heartbeat:
+      description: Periodic runner capacity and slot availability report.
       type: object
       properties:
         capacity:
@@ -756,6 +839,7 @@ components:
         - available_slots
       additionalProperties: false
     Ticket:
+      description: Short-lived WebSocket authentication ticket.
       type: object
       properties:
         ticket:
@@ -763,11 +847,13 @@ components:
         expires_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - ticket
         - expires_at
       additionalProperties: false
     NodeFrame:
+      description: WebSocket control and telemetry frame exchanged on the node channel.
       type: object
       properties:
         type:
@@ -789,17 +875,8 @@ components:
         - sequence
         - payload
       additionalProperties: false
-    FenceInput:
-      type: object
-      properties:
-        fence_token:
-          type: integer
-          format: int64
-          minimum: 1
-      required:
-        - fence_token
-      additionalProperties: false
     Completion:
+      description: Attempt completion payload reporting process exit code and idempotency completion ID.
       type: object
       properties:
         exit_code:
@@ -811,6 +888,7 @@ components:
         - completion_id
       additionalProperties: false
     Credentials:
+      description: Scoped short-lived credentials reference issued for an active attempt.
       type: object
       properties:
         secret_ref:
@@ -818,11 +896,13 @@ components:
         expires_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - secret_ref
         - expires_at
       additionalProperties: false
     PresignRequest:
+      description: Request for a pre-signed artifact transfer URL.
       type: object
       properties:
         artifact_path:
@@ -837,6 +917,7 @@ components:
         - method
       additionalProperties: false
     Presign:
+      description: Pre-signed object-storage URL and UTC expiration timestamp.
       type: object
       properties:
         url:
@@ -845,11 +926,13 @@ components:
         expires_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - url
         - expires_at
       additionalProperties: false
     LogBatch:
+      description: Ordered batch of runner log lines starting at a byte or line offset.
       type: object
       properties:
         offset:

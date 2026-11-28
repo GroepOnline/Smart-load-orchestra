@@ -757,8 +757,8 @@ func (e *Event) Validate() error {
 	if err := checkNonEmpty(kind, "type", e.Type); err != nil {
 		return err
 	}
-	if e.Shard < 0 || e.Shard > 15 {
-		return invalid(kind, "shard", "must be in [0, 15]")
+	if e.Shard < int64(EventShardMin) || e.Shard > int64(EventShardMax) {
+		return invalid(kind, "shard", fmt.Sprintf("must be in [%d, %d]", EventShardMin, EventShardMax))
 	}
 	if err := checkOptRef(kind, "from_system_id", e.FromSystemID, KindSystem); err != nil {
 		return err
