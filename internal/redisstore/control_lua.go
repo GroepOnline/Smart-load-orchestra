@@ -1,0 +1,130 @@
+package redisstore
+
+import (
+	_ "embed"
+	"fmt"
+)
+
+//go:embed lua/control_entity_create.lua
+var controlEntityCreateLua string
+
+//go:embed lua/control_entity_save.lua
+var controlEntitySaveLua string
+
+//go:embed lua/control_entity_remove.lua
+var controlEntityRemoveLua string
+
+//go:embed lua/control_rule_version_put.lua
+var controlRuleVersionPutLua string
+
+//go:embed lua/control_exl_acquire.lua
+var controlExlAcquireLua string
+
+//go:embed lua/control_exl_renew.lua
+var controlExlRenewLua string
+
+//go:embed lua/control_exl_release.lua
+var controlExlReleaseLua string
+
+//go:embed lua/control_exl_reap.lua
+var controlExlReapLua string
+
+//go:embed lua/control_idem_begin.lua
+var controlIdemBeginLua string
+
+//go:embed lua/control_idem_commit.lua
+var controlIdemCommitLua string
+
+//go:embed lua/control_idem_abort.lua
+var controlIdemAbortLua string
+
+//go:embed lua/control_outbox_append.lua
+var controlOutboxAppendLua string
+
+//go:embed lua/control_outbox_ack.lua
+var controlOutboxAckLua string
+
+//go:embed lua/control_pool_sync_sys.lua
+var controlPoolSyncSysLua string
+
+//go:embed lua/control_pool_job_meta.lua
+var controlPoolJobMetaLua string
+
+//go:embed lua/control_budget_sync.lua
+var controlBudgetSyncLua string
+
+var (
+	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
+	ControlEntityCreate = newScript("control_entity_create", controlEntityCreateLua)
+	// ControlEntitySave atomically updates a control entity with If-Match revision CAS.
+	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
+	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
+	ControlEntityRemove = newScript("control_entity_remove", controlEntityRemoveLua)
+	// ControlRuleVersionPut records an immutable rule revision snapshot.
+	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
+	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
+	ControlExlAcquire = newScript("control_exl_acquire", controlExlAcquireLua)
+	// ControlExlRenew extends a held exclusive deploy lease under its fence.
+	ControlExlRenew = newScript("control_exl_renew", controlExlRenewLua)
+	// ControlExlRelease releases a held exclusive deploy lease under its fence.
+	ControlExlRelease = newScript("control_exl_release", controlExlReleaseLua)
+	// ControlExlReap expires held exclusive leases past their expiration timestamp.
+	ControlExlReap = newScript("control_exl_reap", controlExlReapLua)
+	// ControlIdemBegin begins or replays Phase 1 of an idempotency saga.
+	ControlIdemBegin = newScript("control_idem_begin", controlIdemBeginLua)
+	// ControlIdemCommit finalizes Phase 3 of an idempotency saga.
+	ControlIdemCommit = newScript("control_idem_commit", controlIdemCommitLua)
+	// ControlIdemAbort releases an inflight idempotency lock on failure.
+	ControlIdemAbort = newScript("control_idem_abort", controlIdemAbortLua)
+	// ControlOutboxAppend appends an event to its shard outbox.
+	ControlOutboxAppend = newScript("control_outbox_append", controlOutboxAppendLua)
+	// ControlOutboxAck acknowledges and deletes pending events within a shard outbox.
+	ControlOutboxAck = newScript("control_outbox_ack", controlOutboxAckLua)
+	// ControlPoolSyncSys projects a System status into {pool:<pid>}:sys:<sid>.
+	ControlPoolSyncSys = newScript("control_pool_sync_sys", controlPoolSyncSysLua)
+	// ControlPoolJobMeta records the Phase 2 job marker {pool:<pid>}:job:<jid>:meta.
+	ControlPoolJobMeta = newScript("control_pool_job_meta", controlPoolJobMetaLua)
+	// ControlBudgetSync projects a Budget limit into {bud:<bid>}.
+	ControlBudgetSync = newScript("control_budget_sync", controlBudgetSyncLua)
+)
+
+// ControlScripts lists every Control Plane embedded Lua script in a stable order.
+var ControlScripts = []*Script{
+	ControlEntityCreate,
+	ControlEntitySave,
+	ControlEntityRemove,
+	ControlRuleVersionPut,
+	ControlExlAcquire,
+	ControlExlRenew,
+	ControlExlRelease,
+	ControlExlReap,
+	ControlIdemBegin,
+	ControlIdemCommit,
+	ControlIdemAbort,
+	ControlOutboxAppend,
+	ControlOutboxAck,
+	ControlPoolSyncSys,
+	ControlPoolJobMeta,
+	ControlBudgetSync,
+}
+
+var controlScriptBySHA = func() map[string]*Script {
+	bySHA := make(map[string]*Script, len(ControlScripts))
+	for _, s := range ControlScripts {
+		bySHA[s.SHA] = s
+	}
+	return bySHA
+}()
+
+// ControlScriptBySHA resolves a control-plane script by SHA1, or nil.
+func ControlScriptBySHA(sha string) *Script { return controlScriptBySHA[sha] }
+
+// MustControlScript resolves a control-plane script by name and panics on a typo.
+func MustControlScript(name string) *Script {
+	for _, s := range ControlScripts {
+		if s.Name == name {
+			return s
+		}
+	}
+	panic(fmt.Sprintf("redisstore: unknown control script %q", name))
+}

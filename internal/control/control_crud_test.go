@@ -1,0 +1,459 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func TestIdentityCapabilitiesAndPolicy(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+
+	if _, err := h.svc.GetIdentity(ctx, nil); err == nil {
+		t.Fatal("expected 401 on nil principal")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 401 || ce.Code != ErrCodeUnauthorized {
+		t.Fatalf("err=%v, want 401 ERR_UNAUTHORIZED", err)
+	}
+
+	ident, err := h.svc.GetIdentity(ctx, &auth.Principal{Subject: "user-1", Scopes: []string{"control:write"}})
+	if err != nil || ident.Subject != "user-1" || len(ident.Scopes) != 1 {
+		t.Fatalf("GetIdentity=%+v err=%v", ident, err)
+	}
+
+	caps := h.svc.GetCapabilities(ctx)
+	if caps.SchemaCount != 20 || len(caps.Planes) != 1 || caps.Planes[0] != domain.Control {
+		t.Fatalf("GetCapabilities=%+v", caps)
+	}
+
+	if _, _, err := h.svc.GetPlatformPolicy(ctx); err == nil {
+		t.Fatal("expected 404 before policy seeded")
+	}
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	gotPol, rev, err := h.svc.GetPlatformPolicy(ctx)
+	if err != nil || rev != 1 || gotPol.ID != pol.ID {
+		t.Fatalf("GetPlatformPolicy rev=%d err=%v", rev, err)
+	}
+
+	// Dry-run policy update performs zero writes
+	beforeWrites := h.store.writes
+	pol.DispatchMode = domain.DispatchLive
+	dryPol, dryRev, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		DryRun:       true,
+	}, pol)
+	if err != nil || dryRev != 2 || dryPol.DispatchMode != domain.DispatchLive {
+		t.Fatalf("DryRun PutPlatformPolicy rev=%d err=%v", dryRev, err)
+	}
+	if h.store.writes != beforeWrites {
+		t.Fatalf("DryRun mutated store: writes %d -> %d", beforeWrites, h.store.writes)
+	}
+
+	// Invalid lease timing rejected with 422
+	badPol := pol
+	badPol.AcceptTTLMs = 100
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, badPol); err == nil {
+		t.Fatal("expected lease timer violation")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
+		t.Fatalf("bad timer err=%v, want 422", err)
+	}
+
+	// Live update increments revision
+	h.clock.Advance(time.Minute)
+	updated, newRev, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol)
+	if err != nil || newRev != 2 || updated.DispatchMode != domain.DispatchLive {
+		t.Fatalf("PutPlatformPolicy rev=%d err=%v", newRev, err)
+	}
+	// Stale revision -> 412
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol); err == nil {
+		t.Fatal("expected 412 on stale If-Match")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("stale err=%v, want 412", err)
+	}
+}
+
+func TestSchemaDualPreconditionContract(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	doc := json.RawMessage(`{"type":"object","properties":{"x":{"type":"string"}}}`)
+
+	// Neither header -> 428
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{}, doc); err == nil {
+		t.Fatal("expected 428")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 428 {
+		t.Fatalf("err=%v, want 428", err)
+	}
+	// Both headers -> 400
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`), IfNoneMatch: ptrStr("*")},
+	}, doc); err == nil {
+		t.Fatal("expected 400")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 400 {
+		t.Fatalf("err=%v, want 400", err)
+	}
+
+	// Dry-run create writes 0 times
+	before := h.store.writes
+	res, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{
+		Precondition: Precondition{IfNoneMatch: ptrStr("*")},
+		DryRun:       true,
+	}, doc)
+	if err != nil || !res.Created || res.Revision != 1 || h.store.writes != before {
+		t.Fatalf("DryRun PutSchema=%+v writes=%d/%d err=%v", res, before, h.store.writes, err)
+	}
+
+	// Live create via If-None-Match: *
+	res, err = h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{
+		Precondition: Precondition{IfNoneMatch: ptrStr("*")},
+	}, doc)
+	if err != nil || !res.Created || res.Revision != 1 {
+		t.Fatalf("Create PutSchema=%+v err=%v", res, err)
+	}
+	// Second If-None-Match: * -> 412
+	if _, err := h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{
+		Precondition: Precondition{IfNoneMatch: ptrStr("*")},
+	}, doc); err == nil {
+		t.Fatal("expected 412 on duplicate If-None-Match")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("err=%v, want 412", err)
+	}
+
+	// GetSchema + Update via If-Match + DeleteSchema
+	got, rev, err := h.svc.GetSchema(ctx, domain.KindPool)
+	if err != nil || rev != 1 || string(got) != string(doc) {
+		t.Fatalf("GetSchema rev=%d err=%v", rev, err)
+	}
+	res, err = h.svc.PutSchema(ctx, domain.KindPool, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, doc)
+	if err != nil || res.Created || res.Revision != 2 {
+		t.Fatalf("Update PutSchema=%+v err=%v", res, err)
+	}
+	if err := h.svc.DeleteSchema(ctx, domain.KindPool, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetSchema(ctx, domain.KindPool); err == nil {
+		t.Fatal("expected 404 after DeleteSchema")
+	}
+}
+
+func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	now := h.clock.Now().UTC()
+
+	// Seed an AdapterType (read-only via GetAdapterType)
+	adtID, _ := h.ids.NewEntityID(domain.KindAdapterType)
+	adt := domain.AdapterType{
+		Envelope:     domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Name:         domain.AdapterNodeDaemon,
+		ConfigSchema: map[string]any{"type": "object"},
+	}
+	adtRaw, _ := json.Marshal(adt)
+	if err := h.store.Create(ctx, domain.KindAdapterType, adtRaw); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := h.svc.GetAdapterType(ctx, adtID); err != nil || got.Name != domain.AdapterNodeDaemon {
+		t.Fatalf("GetAdapterType by ID=%+v err=%v", got, err)
+	}
+	if got, _, err := h.svc.GetAdapterType(ctx, string(domain.AdapterNodeDaemon)); err != nil || got.ID != adtID {
+		t.Fatalf("GetAdapterType by name=%+v err=%v", got, err)
+	}
+
+	// 1. Pool
+	pool, rev, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "k-pool"}, domain.Pool{
+		Name: "ci-amd64", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil || rev != 1 {
+		t.Fatalf("CreatePool rev=%d err=%v", rev, err)
+	}
+	if got, _, err := h.svc.GetPool(ctx, pool.ID); err != nil || got.Name != "ci-amd64" {
+		t.Fatalf("GetPool=%+v err=%v", got, err)
+	}
+	pool.Name = "ci-amd64-v2"
+	if pool, rev, err = h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pool); err != nil || rev != 2 {
+		t.Fatalf("PutPool rev=%d err=%v", rev, err)
+	}
+	if page, err := h.svc.ListPools(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListPools=%+v err=%v", page, err)
+	}
+
+	// 2. SecretRef
+	sec, _, err := h.svc.CreateSecretRef(ctx, MutateOptions{IdempotencyKey: "k-sec"}, domain.SecretRef{
+		Provider: domain.SecretEnv, ExternalURI: "env://TOKEN", RotationVersion: 1, AllowedBindings: []string{"cache"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec.RotationVersion = 2
+	if sec, _, err = h.svc.PutSecretRef(ctx, sec.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sec); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetSecretRef(ctx, sec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListSecretRefs(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListSecretRefs err=%v", err)
+	}
+
+	// 3. CacheStore
+	csh, _, err := h.svc.CreateCacheStore(ctx, MutateOptions{IdempotencyKey: "k-csh"}, domain.CacheStore{
+		Endpoint: "https://cache.invalid", Bucket: "b", SecretRef: sec.ID, PresignTTLSec: 60, PartSizeBytes: 5242880,
+		NamespacePolicy: domain.NamespacePolicy{Trusted: "t/", Untrusted: "u/"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csh.Bucket = "b2"
+	if csh, _, err = h.svc.PutCacheStore(ctx, csh.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, csh); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetCacheStore(ctx, csh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListCacheStores(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListCacheStores err=%v", err)
+	}
+
+	// 4. ExecutionProfile
+	prf, _, err := h.svc.CreateExecutionProfile(ctx, MutateOptions{IdempotencyKey: "k-prf"}, domain.ExecutionProfile{
+		PreferredIsolationOrder: []string{"moby-rootless"},
+		SpecsByIsolation:        map[string]map[string]any{"moby-rootless": {"image": "alpine"}},
+		DefaultResources:        domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
+		TimeoutSec:              300,
+		CachePolicy:             "read-write",
+		AllowedSecretRefs:       []string{sec.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prf.TimeoutSec = 600
+	if prf, _, err = h.svc.PutExecutionProfile(ctx, prf.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, prf); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetExecutionProfile(ctx, prf.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListExecutionProfiles(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListExecutionProfiles err=%v", err)
+	}
+
+	// 5. Source
+	src, _, err := h.svc.CreateSource(ctx, MutateOptions{IdempotencyKey: "k-src"}, domain.Source{
+		TrustTier: "trusted", SecretRef: sec.ID, CronPriorityCap: 5, LabelMapping: map[string]string{"os": "linux"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.CronPriorityCap = 10
+	if src, _, err = h.svc.PutSource(ctx, src.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, src); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetSource(ctx, src.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListSources(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListSources err=%v", err)
+	}
+
+	// 6. Budget
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "k-bud"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.store.budLimits[bud.ID] != 100 {
+		t.Fatalf("budget limit not projected: %d", h.store.budLimits[bud.ID])
+	}
+	bud.Limit = 200
+	if bud, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetBudget(ctx, bud.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListBudgets(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListBudgets err=%v", err)
+	}
+
+	// 7. TenantQuota
+	qta, _, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "k-qta"}, domain.TenantQuota{
+		TenantID: "t1", MaxConcurrentJobs: 5, MaxQueuedJobs: 10, MaxBurstSpendUSD24h: 50, MaxAPIRPS: 100, MaxActiveWSStreams: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	qta.MaxQueuedJobs = 20
+	if qta, _, err = h.svc.PutTenantQuota(ctx, qta.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, qta); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetTenantQuota(ctx, qta.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListTenantQuotas(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListTenantQuotas err=%v", err)
+	}
+
+	// 8. System
+	sys, _, err := h.svc.CreateSystem(ctx, MutateOptions{IdempotencyKey: "k-sys"}, domain.System{
+		AdapterTypeID: adtID, PoolID: pool.ID, Tier: 1,
+		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		SupportedIsolation: []string{"moby-rootless"},
+		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities:       []string{"linux"},
+		Labels:             []string{"amd64"},
+		TrustPolicy:        "trusted",
+		MaxConcurrency:     4,
+		Status:             domain.SystemOnline,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.store.poolSys[pool.ID+":"+sys.ID] != "online" {
+		t.Fatalf("pool system status not synced")
+	}
+	sys.MaxConcurrency = 8
+	if sys, _, err = h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sys); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetSystem(ctx, sys.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListSystems(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListSystems err=%v", err)
+	}
+
+	// 9. Rule
+	rul, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "k-rul"}, domain.Rule{
+		When: map[string]any{"branch": "main"}, Then: map[string]any{"tier": 1},
+		PoolID: pool.ID, ApplyProfile: prf.ID, AllowedIsolation: []string{"moby-rootless"},
+		Weights: map[string]float64{"fit": 1}, PsiThresholds: map[string]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rul.Preemption = true
+	if rul, _, err = h.svc.PutRule(ctx, rul.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rul); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetRule(ctx, rul.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListRules(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListRules err=%v", err)
+	}
+
+	// 10. Job
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "k-job", TenantID: "t1"}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, Priority: 1,
+		TrustTier: "trusted", IdempotencyKey: "job-idem-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Priority = 2
+	if job, _, err = h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, job); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetJob(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListJobs(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListJobs err=%v", err)
+	}
+
+	// 11. ExclusiveLease
+	exl, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "k-exl"}, domain.ExclusiveLease{
+		Key: "deploy:staging:api", HolderID: "h1", FenceToken: 1, ExpiresAt: now.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exl.ExpiresAt = now.Add(2 * time.Minute)
+	if exl, _, err = h.svc.PutExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, exl); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetExclusiveLease(ctx, exl.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListExclusiveLeases(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListExclusiveLeases err=%v", err)
+	}
+
+	// 12. Approval
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "k-apr"}, domain.Approval{
+		Action: domain.ApprovalSystemsDelete, ResourceID: sys.ID, Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apr.Status = domain.ApprovalApproved
+	apr.Reviewer = ptrStr("joep")
+	if apr, _, err = h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, apr); err != nil {
+		t.Fatal(err)
+	}
+	// Illegal terminal -> terminal transition rejected with 409
+	aprBad := apr
+	aprBad.Status = domain.ApprovalRejected
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, aprBad); err == nil {
+		t.Fatal("expected 409 on illegal approval transition")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("err=%v, want 409", err)
+	}
+	if _, _, err := h.svc.GetApproval(ctx, apr.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListApprovals(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListApprovals err=%v", err)
+	}
+
+	// 13. WebhookDestination
+	wh, _, err := h.svc.CreateWebhookDestination(ctx, MutateOptions{IdempotencyKey: "k-wh"}, domain.WebhookDestination{
+		Endpoint: "https://hooks.invalid/ev", SecretRefs: []string{sec.ID}, EventTypes: []string{"job.queued"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wh.EventTypes = []string{"job.queued", "system.paused"}
+	if wh, _, err = h.svc.PutWebhookDestination(ctx, wh.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, wh); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.GetWebhookDestination(ctx, wh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := h.svc.ListWebhookDestinations(ctx, "", 10); err != nil || len(page.Items) != 1 {
+		t.Fatalf("ListWebhookDestinations err=%v", err)
+	}
+
+	// Deletes across all 13 families
+	rev2 := Precondition{IfMatch: ptrStr(`"rev-2"`)}
+	for _, fn := range []func() error{
+		func() error { return h.svc.DeleteWebhookDestination(ctx, wh.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteApproval(ctx, apr.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteExclusiveLease(ctx, exl.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteJob(ctx, job.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteRule(ctx, rul.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteTenantQuota(ctx, qta.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteBudget(ctx, bud.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteSource(ctx, src.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteExecutionProfile(ctx, prf.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteCacheStore(ctx, csh.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeleteSecretRef(ctx, sec.ID, MutateOptions{Precondition: rev2}) },
+		func() error { return h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: rev2}) },
+	} {
+		if err := fn(); err != nil {
+			t.Fatalf("Delete failed: %v", err)
+		}
+	}
+	var _ = errors.Is
+}

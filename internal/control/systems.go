@@ -1,0 +1,260 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// ListSystems lists System records with cursor pagination.
+func (s *Service) ListSystems(ctx context.Context, cursor string, limit int) (ListPage[domain.System], error) {
+	return listEntities[domain.System](ctx, s, domain.KindSystem, cursor, limit)
+}
+
+// CreateSystem creates a System and projects its status into {pool:<pid>}:sys:<sid>.
+func (s *Service) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
+	return createEntity(ctx, s, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, created domain.System) error {
+			return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, created.PoolID, created.ID, string(created.Status)))
+		})
+}
+
+// GetSystem loads a System by ID.
+func (s *Service) GetSystem(ctx context.Context, id string) (domain.System, int64, error) {
+	return getEntity[domain.System](ctx, s, domain.KindSystem, id)
+}
+
+// PutSystem updates a System with If-Match CAS and syncs its pool projection.
+func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
+	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, _, next domain.System) error {
+			return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, next.PoolID, next.ID, string(next.Status)))
+		})
+}
+
+// DeleteSystem enforces ApprovalPolicy(systems:delete) and If-Match CAS, then deletes the System.
+func (s *Service) DeleteSystem(ctx context.Context, id string, opts MutateOptions) error {
+	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
+		return badRequest(err.Error(), err)
+	}
+	pre, err := parsePrecondition(opts.Precondition, false)
+	if err != nil {
+		return err
+	}
+	cur, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	if err != nil {
+		return err
+	}
+	if curRev != pre.revision {
+		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
+	}
+	if err := s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts.DryRun); err != nil {
+		return err
+	}
+	if opts.DryRun {
+		return nil
+	}
+	if err := s.deps.Entities.Remove(ctx, domain.KindSystem, id, pre.revision); err != nil {
+		return translateError(err)
+	}
+	if err := s.deps.Aux.SyncPoolSystemStatus(ctx, cur.PoolID, cur.ID, string(domain.SystemDecommissioned)); err != nil {
+		return translateError(err)
+	}
+	return s.emitEvent(ctx, "system.deleted", id, &cur.ID, nil, map[string]any{"id": id})
+}
+
+func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent) (AcceptedResult, error) {
+	var zero AcceptedResult
+	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
+		return zero, badRequest(err.Error(), err)
+	}
+	res, err := runIdempotent(ctx, s, opts, "system:"+string(event), id, map[string]string{"id": id, "event": string(event)}, id, "",
+		func(ctx context.Context, _ string, _ bool) (idemOutcome[AcceptedResult], error) {
+			var out idemOutcome[AcceptedResult]
+			sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+			if err != nil {
+				return out, err
+			}
+			if err := sys.Apply(event); err != nil {
+				return out, translateError(err)
+			}
+			sys.Revision = curRev + 1
+			sys.UpdatedAt = s.nowUTC()
+			raw, err := json.Marshal(sys)
+			if err != nil {
+				return out, err
+			}
+			if err := s.validateRawAndDomain(ctx, domain.KindSystem, raw, sys.Validate); err != nil {
+				return out, err
+			}
+			if !opts.DryRun {
+				if _, err := s.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
+					return out, translateError(err)
+				}
+				if err := s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status)); err != nil {
+					return out, translateError(err)
+				}
+				if err := s.emitEvent(ctx, "system."+string(event), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+					return out, err
+				}
+			}
+			return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, nil
+		})
+	if err != nil {
+		return zero, err
+	}
+	return res.Value, nil
+}
+
+// PauseSystem transitions an online System to paused.
+func (s *Service) PauseSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.transitionSystem(ctx, opts, id, domain.SystemPause)
+}
+
+// ResumeSystem transitions a paused System back to online.
+func (s *Service) ResumeSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.transitionSystem(ctx, opts, id, domain.SystemResume)
+}
+
+// DrainSystem transitions a System to draining.
+func (s *Service) DrainSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.transitionSystem(ctx, opts, id, domain.SystemDrain)
+}
+
+// TestSystem triggers a non-destructive probe against a registered System.
+func (s *Service) TestSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	var zero AcceptedResult
+	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
+		return zero, badRequest(err.Error(), err)
+	}
+	res, err := runIdempotent(ctx, s, opts, "system:test", id, map[string]string{"id": id}, id, "",
+		func(ctx context.Context, _ string, _ bool) (idemOutcome[AcceptedResult], error) {
+			var out idemOutcome[AcceptedResult]
+			sys, _, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+			if err != nil {
+				return out, err
+			}
+			if s.deps.Prober != nil {
+				if err := s.deps.Prober.Probe(ctx, sys); err != nil {
+					return out, unprocessable(ErrCodeUnprocessable, err.Error(), err)
+				}
+			}
+			if !opts.DryRun {
+				if err := s.emitEvent(ctx, "system.tested", id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+					return out, err
+				}
+			}
+			return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: "accepted"}, Status: 202}, nil
+		})
+	if err != nil {
+		return zero, err
+	}
+	return res.Value, nil
+}
+
+// GetSystemPricing returns the RateCard linked to System.RateCardRef.
+func (s *Service) GetSystemPricing(ctx context.Context, id string) (domain.RateCard, int64, error) {
+	var zero domain.RateCard
+	sys, _, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	if err != nil {
+		return zero, 0, err
+	}
+	if sys.RateCardRef == nil || *sys.RateCardRef == "" {
+		return zero, 0, notFound(fmt.Sprintf("system %q has no rate_card_ref", id), nil)
+	}
+	return getEntity[domain.RateCard](ctx, s, domain.KindRateCard, *sys.RateCardRef)
+}
+
+// --- Budgets ---
+
+func (s *Service) ListBudgets(ctx context.Context, cursor string, limit int) (ListPage[domain.Budget], error) {
+	return listEntities[domain.Budget](ctx, s, domain.KindBudget, cursor, limit)
+}
+func (s *Service) CreateBudget(ctx context.Context, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
+	return createEntity(ctx, s, domain.KindBudget, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, created domain.Budget) error {
+			return translateError(s.deps.Aux.SyncBudgetLimit(ctx, created.ID, created.Limit))
+		})
+}
+func (s *Service) GetBudget(ctx context.Context, id string) (domain.Budget, int64, error) {
+	return getEntity[domain.Budget](ctx, s, domain.KindBudget, id)
+}
+
+// PutBudget enforces ApprovalPolicy(budgets:increase) when limit increases, then saves and syncs {bud:<bid>}.
+func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
+	if err := domain.ValidateEntityID(domain.KindBudget, id); err != nil {
+		return domain.Budget{}, 0, badRequest(err.Error(), err)
+	}
+	prev, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, id)
+	if err == nil && b.Limit > prev.Limit {
+		if err := s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts.DryRun); err != nil {
+			return domain.Budget{}, 0, err
+		}
+	}
+	return putEntity(ctx, s, domain.KindBudget, id, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, _, next domain.Budget) error {
+			return translateError(s.deps.Aux.SyncBudgetLimit(ctx, next.ID, next.Limit))
+		})
+}
+
+func (s *Service) DeleteBudget(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntity(ctx, s, domain.KindBudget, id, opts, nil)
+}
+
+// --- ExclusiveLeases ---
+
+func (s *Service) ListExclusiveLeases(ctx context.Context, cursor string, limit int) (ListPage[domain.ExclusiveLease], error) {
+	return listEntities[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, cursor, limit)
+}
+
+// CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for deploy:prod:* keys and acquires the lease.
+func (s *Service) CreateExclusiveLease(ctx context.Context, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
+	if strings.HasPrefix(l.Key, "deploy:prod:") {
+		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
+			return domain.ExclusiveLease{}, 0, err
+		}
+	}
+	return createEntity(ctx, s, domain.KindExclusiveLease, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, created domain.ExclusiveLease) error {
+			_, err := s.deps.Leases.Acquire(ctx, created.Key, created.HolderID, created.FenceToken, created.ExpiresAt)
+			return translateError(err)
+		})
+}
+
+func (s *Service) GetExclusiveLease(ctx context.Context, id string) (domain.ExclusiveLease, int64, error) {
+	return getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
+}
+
+// PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and deploy:prod approval.
+func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
+	if strings.HasPrefix(l.Key, "deploy:prod:") {
+		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
+			return domain.ExclusiveLease{}, 0, err
+		}
+	}
+	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope },
+		func(ctx context.Context, _, next domain.ExclusiveLease) error {
+			return translateError(s.deps.Leases.Renew(ctx, next.Key, next.HolderID, next.FenceToken, next.ExpiresAt))
+		})
+}
+
+func (s *Service) DeleteExclusiveLease(ctx context.Context, id string, opts MutateOptions) error {
+	return deleteEntity(ctx, s, domain.KindExclusiveLease, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
+		var prev domain.ExclusiveLease
+		if err := json.Unmarshal(prevRaw, &prev); err != nil {
+			return err
+		}
+		err := s.deps.Leases.Release(ctx, prev.Key, prev.HolderID, prev.FenceToken)
+		if err != nil {
+			err = translateError(err)
+			if ce, ok := AsControlError(err); ok && (ce.Code == ErrCodeLeaseExpired || ce.Code == ErrCodeStateConflict) {
+				return nil
+			}
+			return err
+		}
+		return nil
+	})
+}

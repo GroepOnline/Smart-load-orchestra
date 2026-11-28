@@ -1,0 +1,417 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func seedBasicInfra(t *testing.T, h *testControlHarness) (domain.Pool, domain.System, domain.ExecutionProfile, domain.Source, domain.RateCard) {
+	t.Helper()
+	ctx := context.Background()
+	now := h.clock.Now().UTC()
+
+	adtID, _ := h.ids.NewEntityID(domain.KindAdapterType)
+	adt := domain.AdapterType{
+		Envelope: domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Name:     domain.AdapterNodeDaemon, ConfigSchema: map[string]any{},
+	}
+	rawAdt, _ := json.Marshal(adt)
+	if err := h.store.Create(ctx, domain.KindAdapterType, rawAdt); err != nil {
+		t.Fatal(err)
+	}
+
+	prcID, _ := h.ids.NewEntityID(domain.KindRateCard)
+	prc := domain.RateCard{
+		Envelope: domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Unit:     domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now,
+	}
+	rawPrc, _ := json.Marshal(prc)
+	if err := h.store.Create(ctx, domain.KindRateCard, rawPrc); err != nil {
+		t.Fatal(err)
+	}
+
+	pool, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "seed-pool"}, domain.Pool{
+		Name: "p", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec, _, err := h.svc.CreateSecretRef(ctx, MutateOptions{IdempotencyKey: "seed-sec"}, domain.SecretRef{
+		Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prf, _, err := h.svc.CreateExecutionProfile(ctx, MutateOptions{IdempotencyKey: "seed-prf"}, domain.ExecutionProfile{
+		PreferredIsolationOrder: []string{"moby-rootless"},
+		SpecsByIsolation:        map[string]map[string]any{"moby-rootless": {}},
+		DefaultResources:        domain.Resources{CPUMillis: 500, MemoryBytes: 512},
+		TimeoutSec:              60, CachePolicy: "none", AllowedSecretRefs: []string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, _, err := h.svc.CreateSource(ctx, MutateOptions{IdempotencyKey: "seed-src"}, domain.Source{
+		TrustTier: "trusted", SecretRef: sec.ID, CronPriorityCap: 5, LabelMapping: map[string]string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys, _, err := h.svc.CreateSystem(ctx, MutateOptions{IdempotencyKey: "seed-sys"}, domain.System{
+		AdapterTypeID: adtID, PoolID: pool.ID, Tier: 1,
+		Resources: domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		SupportedIsolation: []string{"moby-rootless"},
+		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities:       []string{"linux"}, Labels: []string{"amd64"},
+		TrustPolicy: "trusted", RateCardRef: &prcID, MaxConcurrency: 4, Status: domain.SystemOnline,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool, sys, prf, src, prc
+}
+
+func TestSystemActionsAndPricingSyncProposal(t *testing.T) {
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Prober = stubProber{}
+		d.Pricing = stubPricingSource{
+			prop: domain.SyncProposal{
+				CurrentLimit:  104857600,
+				ProposedLimit: 209715200,
+				Source:        "https://rates.invalid/api",
+				State:         domain.ProposalPending,
+			},
+		}
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	_, sys, _, _, prc := seedBasicInfra(t, h)
+
+	// System FSM actions
+	if res, err := h.svc.PauseSystem(ctx, MutateOptions{IdempotencyKey: "p1"}, sys.ID); err != nil || res.State != "paused" {
+		t.Fatalf("PauseSystem=%+v err=%v", res, err)
+	}
+	// Pausing a paused system -> 409
+	if _, err := h.svc.PauseSystem(ctx, MutateOptions{IdempotencyKey: "p2"}, sys.ID); err == nil {
+		t.Fatal("expected 409 on double pause")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("err=%v, want 409", err)
+	}
+	if res, err := h.svc.ResumeSystem(ctx, MutateOptions{IdempotencyKey: "r1"}, sys.ID); err != nil || res.State != "online" {
+		t.Fatalf("ResumeSystem=%+v err=%v", res, err)
+	}
+	if res, err := h.svc.TestSystem(ctx, MutateOptions{IdempotencyKey: "t1"}, sys.ID); err != nil || res.State != "accepted" {
+		t.Fatalf("TestSystem=%+v err=%v", res, err)
+	}
+	if res, err := h.svc.DrainSystem(ctx, MutateOptions{IdempotencyKey: "d1"}, sys.ID); err != nil || res.State != "draining" {
+		t.Fatalf("DrainSystem=%+v err=%v", res, err)
+	}
+	gotPrc, _, err := h.svc.GetSystemPricing(ctx, sys.ID)
+	if err != nil || gotPrc.ID != prc.ID {
+		t.Fatalf("GetSystemPricing=%+v err=%v", gotPrc, err)
+	}
+
+	// SyncPricing -> Get -> Approve -> updates PlatformPolicy.Limits
+	prop, err := h.svc.SyncPricing(ctx, MutateOptions{IdempotencyKey: "sp-1"})
+	if err != nil || prop.State != domain.ProposalPending {
+		t.Fatalf("SyncPricing=%+v err=%v", prop, err)
+	}
+	gotProp, err := h.svc.GetSyncProposal(ctx, prop.ID)
+	if err != nil || gotProp.ID != prop.ID {
+		t.Fatalf("GetSyncProposal=%+v err=%v", gotProp, err)
+	}
+	approved, err := h.svc.ApproveSyncProposal(ctx, MutateOptions{IdempotencyKey: "sp-app"}, prop.ID)
+	if err != nil || approved.State != domain.ProposalApproved {
+		t.Fatalf("ApproveSyncProposal=%+v err=%v", approved, err)
+	}
+	pol, _, err := h.svc.GetPlatformPolicy(ctx)
+	if err != nil || pol.Limits[0].Value != 209715200 {
+		t.Fatalf("policy limits not updated: %+v err=%v", pol.Limits, err)
+	}
+	// Reject after approve -> 409
+	if _, err := h.svc.RejectSyncProposal(ctx, MutateOptions{IdempotencyKey: "sp-rej"}, prop.ID); err == nil {
+		t.Fatal("expected 409 on rejecting approved proposal")
+	}
+	// Second proposal -> Reject
+	prop2, err := h.svc.SyncPricing(ctx, MutateOptions{IdempotencyKey: "sp-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected, err := h.svc.RejectSyncProposal(ctx, MutateOptions{IdempotencyKey: "sp-rej-2"}, prop2.ID)
+	if err != nil || rejected.State != domain.ProposalRejected {
+		t.Fatalf("RejectSyncProposal=%+v err=%v", rejected, err)
+	}
+}
+
+func TestRuleOrderEvaluateVersionsAndRollback(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+
+	r1, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "r1"}, domain.Rule{
+		When: map[string]any{"a": 1}, Then: map[string]any{"tier": 1},
+		PoolID: pool.ID, ApplyProfile: prf.ID, AllowedIsolation: []string{"moby-rootless"},
+		Weights: map[string]float64{"fit": 1}, PsiThresholds: map[string]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1.Preemption = true
+	if r1, _, err = h.svc.PutRule(ctx, r1.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, r1); err != nil {
+		t.Fatal(err)
+	}
+
+	// ListRuleVersions + RollbackRule
+	vers, err := h.svc.ListRuleVersions(ctx, r1.ID, "", 10)
+	if err != nil || len(vers.Items) != 2 {
+		t.Fatalf("ListRuleVersions=%+v err=%v", vers, err)
+	}
+	rolled, newRev, err := h.svc.RollbackRule(ctx, MutateOptions{IdempotencyKey: "rb-1"}, r1.ID, 1)
+	if err != nil || newRev != 3 || rolled.Preemption {
+		t.Fatalf("RollbackRule rev=%d preemption=%v err=%v", newRev, rolled.Preemption, err)
+	}
+
+	// RuleOrder
+	if err := h.store.CreateRuleOrder(ctx, json.RawMessage(`{"rule_ids":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	ord, ordRev, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, RuleOrder{RuleIDs: []string{r1.ID}})
+	if err != nil || ordRev != 2 || len(ord.RuleIDs) != 1 {
+		t.Fatalf("PutRuleOrder=%+v rev=%d err=%v", ord, ordRev, err)
+	}
+	// Duplicate rule ID -> 422
+	if _, _, err := h.svc.PutRuleOrder(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, RuleOrder{RuleIDs: []string{r1.ID, r1.ID}}); err == nil {
+		t.Fatal("expected 422 on duplicate rule ID")
+	}
+
+	// EvaluateRule (dry_run=true -> 0 writes, winner selected)
+	evalJob := domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-1",
+	}
+	before := h.store.writes
+	traceDry, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "ev-dry", DryRun: true}, evalJob)
+	if err != nil || traceDry.ToSystemID == nil || *traceDry.ToSystemID != sys.ID || h.store.writes != before {
+		t.Fatalf("DryRun EvaluateRule=%+v writes=%d/%d err=%v", traceDry, before, h.store.writes, err)
+	}
+	// Live EvaluateRule persists DecisionTrace
+	traceLive, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "ev-live"}, evalJob)
+	if err != nil || traceLive.ToSystemID == nil || *traceLive.ToSystemID != sys.ID {
+		t.Fatalf("Live EvaluateRule=%+v err=%v", traceLive, err)
+	}
+	if _, _, err := h.store.Load(ctx, domain.KindDecisionTrace, traceLive.ID); err != nil {
+		t.Fatalf("DecisionTrace not persisted: %v", err)
+	}
+
+	// DeadSelector path (pause system -> 0 eligible -> to_system_id == nil with candidates)
+	if _, err := h.svc.PauseSystem(ctx, MutateOptions{IdempotencyKey: "p-dead"}, sys.ID); err != nil {
+		t.Fatal(err)
+	}
+	traceDead, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "ev-dead", DryRun: true}, evalJob)
+	if err != nil || traceDead.ToSystemID != nil || len(traceDead.Candidates) != 1 {
+		t.Fatalf("DeadSelector EvaluateRule=%+v err=%v", traceDead, err)
+	}
+}
+
+func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	baseJob := domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "logical-k1",
+	}
+
+	// CreateJob + Idempotent replay + Payload mismatch (422)
+	j1, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-k1", TenantID: "t1"}, baseJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jReplay, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-k1", TenantID: "t1"}, baseJob)
+	if err != nil || jReplay.ID != j1.ID {
+		t.Fatalf("Replay j=%+v want %s err=%v", jReplay, j1.ID, err)
+	}
+	diffJob := baseJob
+	diffJob.Priority = 99
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-k1", TenantID: "t1"}, diffJob); err == nil {
+		t.Fatal("expected 422 on idempotency mismatch")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 || ce.Code != ErrCodeIdempotencyMismatch {
+		t.Fatalf("err=%v, want 422 ERR_IDEMPOTENCY_MISMATCH", err)
+	}
+
+	// DedupeDropIfQueued returns existing queued job under a new HTTP Idempotency-Key
+	jDup, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-k2", TenantID: "t1"}, baseJob)
+	if err != nil || jDup.ID != j1.ID {
+		t.Fatalf("DropIfQueued=%+v want %s err=%v", jDup, j1.ID, err)
+	}
+
+	// Switch to DedupeSupersedeQueue + DispatchLive
+	pol.DedupePolicy = domain.DedupeSupersedeQueue
+	pol.DispatchMode = domain.DispatchLive
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol); err != nil {
+		t.Fatal(err)
+	}
+	j2, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-k3", TenantID: "t1"}, baseJob)
+	if err != nil || j2.ID == j1.ID {
+		t.Fatalf("SupersedeQueue j2=%+v err=%v", j2, err)
+	}
+	oldJ1, _, err := h.svc.GetJob(ctx, j1.ID)
+	if err != nil || oldJ1.State != domain.JobCancelled {
+		t.Fatalf("superseded j1=%+v err=%v", oldJ1, err)
+	}
+
+	// Crash recovery after Phase 1 lock expires (>30s) when Phase 2 mark exists
+	crashJob := baseJob
+	crashJob.IdempotencyKey = "logical-crash"
+	cID, _ := h.ids.NewEntityID(domain.KindJob)
+	crashJob.ID = cID
+	reqHash, _ := canonicalRequestHash("create:job", "", crashJob)
+	scopedKey := "create:job::http-crash"
+	if _, err := h.store.Begin(ctx, "t1", scopedKey, reqHash, cID, pool.ID, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	crashJob.SchemaVersion, crashJob.Revision, crashJob.CreatedAt, crashJob.UpdatedAt, crashJob.State = domain.SchemaV1, 1, now, now, domain.JobQueued
+	rawCrash, _ := json.Marshal(crashJob)
+	if err := h.store.Create(ctx, domain.KindJob, rawCrash); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.MarkPoolJobMeta(ctx, pool.ID, cID); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(31 * time.Second)
+	crashJobArg := baseJob
+	crashJobArg.IdempotencyKey = "logical-crash"
+	crashJobArg.ID = cID
+	recovered, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-crash", TenantID: "t1"}, crashJobArg)
+	if err != nil || recovered.ID != cID {
+		t.Fatalf("recovered=%+v want %s err=%v", recovered, cID, err)
+	}
+
+	// ReceiveWebhook
+	whRes, err := h.svc.ReceiveWebhook(ctx, MutateOptions{IdempotencyKey: "wh-1"}, src.ID, map[string]any{"event": "push", "priority": 2.0})
+	if err != nil || whRes.State != "accepted" {
+		t.Fatalf("ReceiveWebhook=%+v err=%v", whRes, err)
+	}
+	if _, err := h.svc.ReceiveWebhook(ctx, MutateOptions{IdempotencyKey: "wh-2"}, src.ID, map[string]any{"priority": 99.0}); err == nil {
+		t.Fatal("expected 422 when webhook priority exceeds cron_priority_cap")
+	}
+}
+
+func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
+	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
+		c.ApprovalPolicy = ApprovalPolicy{
+			Required: map[domain.ApprovalAction]bool{
+				domain.ApprovalSystemsDelete:   true,
+				domain.ApprovalBudgetsIncrease: true,
+				domain.ApprovalDeployProd:      true,
+				domain.ApprovalDLQReplay:       true,
+			},
+		}
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+
+	// 1. Guarded DeleteSystem -> ApprovalRequiredError (202)
+	err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+	var ar *ApprovalRequiredError
+	if !errors.As(err, &ar) || ar.StatusCode() != 202 {
+		t.Fatalf("DeleteSystem err=%v, want *ApprovalRequiredError", err)
+	}
+	// Calling again while pending returns the same pending approval
+	err2 := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+	var ar2 *ApprovalRequiredError
+	if !errors.As(err2, &ar2) || ar2.Approval.ID != ar.Approval.ID {
+		t.Fatalf("second DeleteSystem err=%v", err2)
+	}
+	// Approve and retry DeleteSystem -> succeeds
+	ap := ar.Approval
+	ap.Status = domain.ApprovalApproved
+	ap.Reviewer = ptrStr("admin")
+	if _, _, err := h.svc.PutApproval(ctx, ap.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ap); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+		t.Fatalf("approved DeleteSystem err=%v", err)
+	}
+
+	// 2. Guarded Budget increase -> 202 then approve -> 200
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "b1"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud.Limit = 100
+	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud)
+	if !errors.As(err, &ar) {
+		t.Fatalf("PutBudget increase err=%v, want ApprovalRequiredError", err)
+	}
+	ap = ar.Approval
+	ap.Status = domain.ApprovalApproved
+	if _, _, err := h.svc.PutApproval(ctx, ap.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ap); err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil || rev != 2 {
+		t.Fatalf("approved PutBudget rev=%d err=%v", rev, err)
+	}
+
+	// 3. Guarded deploy:prod ExclusiveLease -> 202
+	_, _, err = h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "exl-prod"}, domain.ExclusiveLease{
+		Key: "deploy:prod:api", HolderID: "deployer", FenceToken: 1, ExpiresAt: h.clock.Now().Add(time.Minute),
+	})
+	if !errors.As(err, &ar) {
+		t.Fatalf("CreateExclusiveLease deploy:prod err=%v, want ApprovalRequiredError", err)
+	}
+
+	// 4. Guarded ReplayDLQ -> 202 then approve -> 202 accepted
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-dlq"}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "dlq-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.ReplayDLQ(ctx, MutateOptions{IdempotencyKey: "dlq-op-1"}, job.ID)
+	if !errors.As(err, &ar) {
+		t.Fatalf("ReplayDLQ err=%v, want ApprovalRequiredError", err)
+	}
+	ap = ar.Approval
+	ap.Status = domain.ApprovalApproved
+	if _, _, err := h.svc.PutApproval(ctx, ap.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ap); err != nil {
+		t.Fatal(err)
+	}
+	dlqRes, err := h.svc.ReplayDLQ(ctx, MutateOptions{IdempotencyKey: "dlq-op-2"}, job.ID)
+	if err != nil || dlqRes.State != "accepted" {
+		t.Fatalf("approved ReplayDLQ=%+v err=%v", dlqRes, err)
+	}
+
+	// 5. ExportConfig + ImportConfig (invalid bundle rejects all, dry_run writes 0, live bumps rev)
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil || len(bundle.Resources) == 0 {
+		t.Fatalf("ExportConfig len=%d err=%v", len(bundle.Resources), err)
+	}
+	badBundle := ConfigBundle{Resources: append(append([]json.RawMessage(nil), bundle.Resources...), json.RawMessage(`{"id":"att_01ARZ3NDEKTSV4RRFFQ69G5FC0"}`))}
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, badBundle); err == nil {
+		t.Fatal("expected 422 for Plane-2 Attempt in ConfigBundle")
+	}
+
+	beforeWrites := h.store.writes
+	dryImport, dryRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, DryRun: true}, bundle)
+	if err != nil || dryImport.State != "validated" || dryRev != 2 || h.store.writes != beforeWrites {
+		t.Fatalf("DryRun ImportConfig=%+v rev=%d writes=%d/%d err=%v", dryImport, dryRev, beforeWrites, h.store.writes, err)
+	}
+
+	liveImport, newRev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle)
+	if err != nil || liveImport.State != "accepted" || newRev != 2 {
+		t.Fatalf("Live ImportConfig=%+v rev=%d err=%v", liveImport, newRev, err)
+	}
+}
