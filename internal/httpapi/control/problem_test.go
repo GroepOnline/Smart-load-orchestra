@@ -79,3 +79,28 @@ func TestProblemErrorHandlerMapsApprovalRequiredToAccepted(t *testing.T) {
 		t.Fatalf("accepted body=%+v", body)
 	}
 }
+
+func TestProblemErrorHandlerNormalizesInvalidControlError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	err := &controlsvc.ControlError{
+		StatusHint: 200,
+		Detail:     "internal trace should not leak on invalid status",
+	}
+	ProblemErrorHandler(rec, nil, err)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d, want 500", rec.Code)
+	}
+	var body Problem
+	if uerr := json.Unmarshal(rec.Body.Bytes(), &body); uerr != nil {
+		t.Fatal(uerr)
+	}
+	if body.Code == nil || *body.Code != string(controlsvc.ErrCodeInternal) {
+		t.Fatalf("code=%v, want %s", body.Code, controlsvc.ErrCodeInternal)
+	}
+	if body.Detail != nil {
+		t.Fatalf("detail=%q leaked on out-of-range status", *body.Detail)
+	}
+	if body.Instance != nil {
+		t.Fatalf("nil request produced instance=%q", *body.Instance)
+	}
+}

@@ -13,7 +13,7 @@ import (
 // errors. Unknown errors intentionally lose their internal detail.
 func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	var approval *controlsvc.ApprovalRequiredError
-	if errors.As(err, &approval) {
+	if errors.As(err, &approval) && approval != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]string{
@@ -27,18 +27,19 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	title := http.StatusText(status)
 	code := string(controlsvc.ErrCodeInternal)
 	detail := ""
-	if ce, ok := controlsvc.AsControlError(err); ok {
-		status = ce.StatusHint
-		if status < 400 || status > 599 {
-			status = http.StatusInternalServerError
+	if ce, ok := controlsvc.AsControlError(err); ok && ce != nil {
+		if ce.StatusHint >= 400 && ce.StatusHint <= 599 {
+			status = ce.StatusHint
+			detail = ce.Detail
 		}
 		if ce.Title != "" {
 			title = ce.Title
 		} else {
 			title = http.StatusText(status)
 		}
-		code = string(ce.Code)
-		detail = ce.Detail
+		if ce.Code != "" {
+			code = string(ce.Code)
+		}
 	}
 
 	typeAttr := chefRuntime.ProblemTypeBlank
