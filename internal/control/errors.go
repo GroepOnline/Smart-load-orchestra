@@ -27,6 +27,7 @@ const (
 	ErrCodeUnprocessable        ErrorCode = "ERR_UNPROCESSABLE"
 	ErrCodeBudgetExceeded       ErrorCode = "ERR_BUDGET_EXCEEDED"
 	ErrCodeQuotaExceeded        ErrorCode = "ERR_QUOTA_EXCEEDED"
+	ErrCodeInternal             ErrorCode = "ERR_INTERNAL"
 )
 
 // ControlError is a transport-neutral application error carrying an HTTP

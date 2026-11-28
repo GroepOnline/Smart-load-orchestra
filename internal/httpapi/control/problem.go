@@ -8,7 +8,10 @@ import (
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
 
-const problemTypeBase = "https://chefgroep.online/problems/control/"
+// problemTypeBlank is the RFC 9457 default type for status-shaped problems.
+// source: https://www.rfc-editor.org/rfc/rfc9457#section-3.1
+// checked: 2026-11-28
+const problemTypeBlank = "about:blank"
 
 // ProblemErrorHandler is the central RFC 9457 mapper for Plane 1 strict-server
 // errors. Unknown errors intentionally lose their internal detail.
@@ -26,7 +29,7 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 
 	status := http.StatusInternalServerError
 	title := http.StatusText(status)
-	code := "ERR_INTERNAL"
+	code := string(controlsvc.ErrCodeInternal)
 	detail := ""
 	if ce, ok := controlsvc.AsControlError(err); ok {
 		status = ce.StatusHint
@@ -42,7 +45,7 @@ func ProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
 		detail = ce.Detail
 	}
 
-	typeAttr := problemTypeBase + code
+	typeAttr := problemTypeBlank
 	problem := Problem{
 		Type:   typeAttr,
 		Title:  title,
