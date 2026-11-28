@@ -114,11 +114,19 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 		return zero, badRequest("proposal id is required", nil)
 	}
 	res, err := runIdempotent(ctx, s, opts, "sync_proposal:"+string(ev), id, map[string]string{"id": id, "event": string(ev)}, id, "",
-		func(ctx context.Context, _ string, _ bool) (idemOutcome[domain.SyncProposal], error) {
+		func(ctx context.Context, _ string, recovering bool) (idemOutcome[domain.SyncProposal], error) {
 			var out idemOutcome[domain.SyncProposal]
 			prop, rev, err := s.deps.Aux.LoadSyncProposal(ctx, id)
 			if err != nil {
 				return out, translateError(err)
+			}
+			if recovering && ((ev == domain.ProposalApprove && prop.State == domain.ProposalApproved) || (ev == domain.ProposalReject && prop.State == domain.ProposalRejected)) {
+				if !opts.DryRun && ev == domain.ProposalApprove {
+					if err := s.applyProposalToPolicy(ctx, prop); err != nil {
+						return out, err
+					}
+				}
+				return idemOutcome[domain.SyncProposal]{Value: prop, Revision: rev, Status: 200}, nil
 			}
 			if err := prop.Apply(ev); err != nil {
 				return out, translateError(err)
@@ -161,6 +169,9 @@ func (s *Service) applyProposalToPolicy(ctx context.Context, prop domain.SyncPro
 	}
 	updated := false
 	for i := range pol.Limits {
+		if pol.Limits[i].SyncProposal != nil && pol.Limits[i].SyncProposal.Source == prop.Source && pol.Limits[i].Value == prop.ProposedLimit {
+			return nil
+		}
 		if pol.Limits[i].Value == prop.CurrentLimit ||
 			(pol.Limits[i].SyncProposal != nil && pol.Limits[i].SyncProposal.Source == prop.Source) {
 			pol.Limits[i].Value = prop.ProposedLimit
