@@ -47,8 +47,7 @@ def learned_text(*entries: str, history: str = EMPTY_HISTORY) -> str:
 def learning(index: int, superseded: bool = False) -> str:
     marker = " [superseded]" if superseded else ""
     return (
-        f"- [2026-01-{index:02d}] (high) lesson {index}{marker} — "
-        f"source: transcript:seed-{index}"
+        f"- [2026-01-{index:02d}] (high) lesson {index}{marker} — source: transcript:seed-{index}"
     )
 
 
@@ -110,7 +109,7 @@ class SecretScanTests(unittest.TestCase):
         # 7-hex short id, 40-hex SHA-1, 64-hex SHA-256: the evidence format the
         # log asks for. The 64-char case was refused before because the length
         # bound sat in an unreachable branch.
-        for value in ("4fa9c1d", "a" * 40, "b" * 64, "sha256:" + "c" * 64):
+        for value in ("4fa9c1d", "a" * 40, "b" * 64, f"sha256:{'c' * 64}"):
             self.assertEqual([], self.module.scan_secrets(value), value)
 
     def test_over_long_hex_is_refused(self) -> None:
@@ -122,9 +121,9 @@ class SecretScanTests(unittest.TestCase):
 
     def test_org_and_vendor_tokens_are_detected(self) -> None:
         payloads = (
-            "cgat_" + "9f3ab2" * 5,
-            "ghp_" + "A" * 36,
-            "AKIA" + "ABCDEFGHIJKLMNOP",
+            f"cgat_{'9f3ab2' * 5}",
+            f"ghp_{'A' * 36}",
+            "AKIAABCDEFGHIJKLMNOP",
             "postgres://user:password@db.internal:5432/app",
         )
         for payload in payloads:
@@ -182,9 +181,9 @@ class AddLearningTests(TempRepoCase):
 
     def test_sha256_source_is_accepted(self) -> None:
         self.seed(learned_text(learning(1)))
-        result = self.add(source="sha256:" + "a" * 64)
+        result = self.add(source=f"sha256:{'a' * 64}")
         self.assertEqual(0, result.returncode, result.stderr)
-        self.assertIn("sha256:" + "a" * 64, (self.learn_dir / "LEARNED.md").read_text(encoding="utf-8"))
+        self.assertIn(f"sha256:{'a' * 64}", (self.learn_dir / "LEARNED.md").read_text(encoding="utf-8"))
 
     def test_entry_lands_under_active_and_keeps_existing_entries(self) -> None:
         path = self.seed(learned_text(learning(1), learning(2)))
@@ -210,7 +209,7 @@ class AddLearningTests(TempRepoCase):
     def test_secret_in_insight_is_refused(self) -> None:
         path = self.seed(learned_text())
         before = path.read_text(encoding="utf-8")
-        result = self.add(insight="token cgat_" + "9f3ab2" * 5)
+        result = self.add(insight=f"token cgat_{'9f3ab2' * 5}")
         self.assertNotEqual(0, result.returncode)
         self.assertIn("secrets", result.stderr)
         self.assertEqual(before, path.read_text(encoding="utf-8"))
@@ -276,8 +275,7 @@ class LintTests(TempRepoCase):
     def test_flags_weak_evidence_in_changelog(self) -> None:
         self.learn_dir.mkdir(parents=True)
         (self.learn_dir / "CHANGELOG.md").write_text(
-            f"# Changelog\n\n{V1_HEADER}\n\n"
-            "## [2026-01-01] did a thing\nWhy: because\nEvidence: todo\n",
+            f"# Changelog\n\n{V1_HEADER}\n\n## [2026-01-01] did a thing\nWhy: because\nEvidence: todo\n",
             encoding="utf-8",
         )
         result = self.run_cli("lint", "--layer", "repo")
@@ -305,7 +303,7 @@ class OpsTests(TempRepoCase):
             "--event",
             "leak",
             "--summary",
-            "ghp_" + "A" * 36,
+            f"ghp_{'A' * 36}",
             "--defer-external",
         )
         self.assertNotEqual(0, result.returncode)
