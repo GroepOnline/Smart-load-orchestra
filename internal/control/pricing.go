@@ -197,7 +197,7 @@ func (s *Service) applyProposalToPolicy(ctx context.Context, prop domain.SyncPro
 	updated := false
 	for i := range pol.Limits {
 		if pol.Limits[i].SyncProposal != nil && pol.Limits[i].SyncProposal.Source == prop.Source && pol.Limits[i].Value == prop.ProposedLimit {
-			return nil
+			return s.emitSyncedPolicyEvent(ctx, pol.ID, pol.Revision, prop.ID)
 		}
 		if pol.Limits[i].Value == prop.CurrentLimit ||
 			(pol.Limits[i].SyncProposal != nil && pol.Limits[i].SyncProposal.Source == prop.Source) {
@@ -242,5 +242,9 @@ func (s *Service) saveSyncedPolicy(ctx context.Context, pol domain.PlatformPolic
 	if err != nil {
 		return translateError(err)
 	}
-	return s.emitEventWithID(ctx, deterministicEventID("policy-sync-apply-v1", proposalID), "platform_policy.updated", pol.ID, nil, nil, map[string]any{"id": pol.ID, "revision": newRev, "sync_proposal_id": proposalID})
+	return s.emitSyncedPolicyEvent(ctx, pol.ID, newRev, proposalID)
+}
+
+func (s *Service) emitSyncedPolicyEvent(ctx context.Context, policyID string, rev int64, proposalID string) error {
+	return s.emitEventWithID(ctx, deterministicEventID("policy-sync-apply-v1", proposalID), "platform_policy.updated", policyID, nil, nil, map[string]any{"id": policyID, "revision": rev, "sync_proposal_id": proposalID})
 }
