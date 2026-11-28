@@ -88,10 +88,8 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if opts.DryRun {
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 	}
-	for _, sup := range superseded {
-		if err := s.cancelSupersededJob(ctx, sup); err != nil {
-			return out, err
-		}
+	if err := s.cancelSupersededJobs(ctx, superseded); err != nil {
+		return out, err
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindJob, raw); err != nil {
 		return out, translateError(err)
@@ -174,6 +172,15 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 		}
 		cursor = page.NextCursor
 	}
+}
+
+func (s *Service) cancelSupersededJobs(ctx context.Context, jobs []domain.Job) error {
+	for _, sup := range jobs {
+		if err := s.cancelSupersededJob(ctx, sup); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) cancelSupersededJob(ctx context.Context, existing domain.Job) error {
