@@ -96,9 +96,9 @@ func TestPoolTransportCreateMapsOptionsAndETag(t *testing.T) {
 }
 
 func TestPoolTransportErrorPassthrough(t *testing.T) {
-	want := errors.New("store failed")
-	adapter := NewPoolTransport(&stubPoolService{err: want}, 20)
-	if _, err := adapter.ListPool(context.Background(), ListPoolRequestObject{}); !errors.Is(err, want) {
+	errWant := errors.New("store failed")
+	adapter := NewPoolTransport(&stubPoolService{err: errWant}, 20)
+	if _, err := adapter.ListPool(context.Background(), ListPoolRequestObject{}); !errors.Is(err, errWant) {
 		t.Fatalf("err=%v, want passthrough", err)
 	}
 }
