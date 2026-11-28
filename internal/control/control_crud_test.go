@@ -398,7 +398,7 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	}
 	apr.Status = domain.ApprovalApproved
 	apr.Reviewer = ptrStr("joep")
-	if apr, _, err = h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, apr); err != nil {
+	if apr, _, err = h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr); err != nil {
 		t.Fatal(err)
 	}
 	// Illegal terminal -> terminal transition rejected with 409

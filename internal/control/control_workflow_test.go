@@ -308,6 +308,7 @@ func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
 func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
 		c.ApprovalPolicy = ApprovalPolicy{
+			ReviewerScopes: []string{"control:approve"},
 			Required: map[domain.ApprovalAction]bool{
 				domain.ApprovalSystemsDelete:   true,
 				domain.ApprovalBudgetsIncrease: true,
@@ -336,7 +337,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	ap := ar.Approval
 	ap.Status = domain.ApprovalApproved
 	ap.Reviewer = ptrStr("admin")
-	if _, _, err := h.svc.PutApproval(ctx, ap.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ap); err != nil {
+	if _, _, err := h.svc.PutApproval(ctx, ap.ID, approvalDecisionOptions(`"rev-1"`), ap); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.svc.DeleteSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
@@ -357,7 +358,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	}
 	ap = ar.Approval
 	ap.Status = domain.ApprovalApproved
-	if _, _, err := h.svc.PutApproval(ctx, ap.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ap); err != nil {
+	if _, _, err := h.svc.PutApproval(ctx, ap.ID, approvalDecisionOptions(`"rev-1"`), ap); err != nil {
 		t.Fatal(err)
 	}
 	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil || rev != 2 {
@@ -386,7 +387,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	}
 	ap = ar.Approval
 	ap.Status = domain.ApprovalApproved
-	if _, _, err := h.svc.PutApproval(ctx, ap.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, ap); err != nil {
+	if _, _, err := h.svc.PutApproval(ctx, ap.ID, approvalDecisionOptions(`"rev-1"`), ap); err != nil {
 		t.Fatal(err)
 	}
 	dlqRes, err := h.svc.ReplayDLQ(ctx, MutateOptions{IdempotencyKey: "dlq-op-2"}, job.ID)

@@ -457,3 +457,58 @@ func TestNormalizeBundleEnvelopePreservesLargeIntegers(t *testing.T) {
 		t.Fatalf("revision normalized to %s", got)
 	}
 }
+
+func TestCreateApprovalCannotMintApprovedDecision(t *testing.T) {
+	h := newTestControlHarness(t)
+	created, _, err := h.svc.CreateApproval(context.Background(), MutateOptions{IdempotencyKey: "apr-mint"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalApproved, Reviewer: ptrStr("attacker"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Status != domain.ApprovalPending || created.Reviewer != nil {
+		t.Fatalf("caller minted terminal approval: status=%s reviewer=%v", created.Status, created.Reviewer)
+	}
+}
+
+func TestPutApprovalRequiresReviewerScopeAndBindsReviewer(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-scope"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apr.Status = domain.ApprovalApproved
+	apr.Reviewer = ptrStr("body-controlled")
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, apr); err == nil {
+		t.Fatal("expected approval without reviewer scope to be forbidden")
+	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeForbidden {
+		t.Fatalf("err=%v, want forbidden", err)
+	}
+	updated, rev, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev != 2 || updated.Reviewer == nil || *updated.Reviewer != "reviewer-1" {
+		t.Fatalf("approved reviewer=%v rev=%d", updated.Reviewer, rev)
+	}
+}
+
+func TestPutApprovalRejectsActionAndResourceMutation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-immutable"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apr.ResourceID = "deploy:prod:other"
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr); err == nil {
+		t.Fatal("expected immutable resource rejection")
+	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeUnprocessable {
+		t.Fatalf("err=%v, want unprocessable", err)
+	}
+}

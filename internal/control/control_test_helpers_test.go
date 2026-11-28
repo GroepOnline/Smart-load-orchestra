@@ -760,6 +760,7 @@ func defaultTestConfig() Config {
 		EventShardCount:     16,
 		DefaultDispatchMode: domain.DispatchShadow,
 		DefaultDedupePolicy: domain.DedupeNone,
+		ApprovalPolicy:      ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
 		ILBPolicy: ilb.PolicyConfig{
 			EWMADecay:         0.2,
 			PeakDecay:         0.1,
@@ -852,5 +853,13 @@ func seedPolicy(t *testing.T, h *testControlHarness, dispatch domain.DispatchMod
 }
 
 func ptrStr(s string) *string { return &s }
+
+func approvalDecisionOptions(rev string) MutateOptions {
+	return MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(rev)},
+		Reviewer:     "reviewer-1",
+		Scopes:       []string{"control:approve"},
+	}
+}
 
 var _ = errors.Is

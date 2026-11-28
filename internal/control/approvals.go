@@ -13,8 +13,12 @@ func (s *Service) ListApprovals(ctx context.Context, cursor string, limit int) (
 	return listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, limit)
 }
 
-// CreateApproval creates a new Approval record idempotently.
+// CreateApproval creates a new approval request. Terminal decision states and
+// reviewer identity cannot be minted by the caller: every user-created record
+// starts as an unreviewed pending request.
 func (s *Service) CreateApproval(ctx context.Context, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
+	a.Status = domain.ApprovalPending
+	a.Reviewer = nil
 	return createEntity(ctx, s, domain.KindApproval, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, nil)
 }
 
@@ -29,7 +33,13 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 		return domain.Approval{}, 0, badRequest(err.Error(), err)
 	}
 	prev, _, err := getEntity[domain.Approval](ctx, s, domain.KindApproval, id)
-	if err == nil && a.Status != prev.Status {
+	if err != nil {
+		return domain.Approval{}, 0, err
+	}
+	if a.Action != prev.Action || a.ResourceID != prev.ResourceID {
+		return domain.Approval{}, 0, unprocessable(ErrCodeUnprocessable, "approval action and resource_id are immutable", nil)
+	}
+	if a.Status != prev.Status {
 		check := prev
 		var ev domain.DecisionEvent
 		switch a.Status {
@@ -43,6 +53,15 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 		if err := check.Apply(ev); err != nil {
 			return domain.Approval{}, 0, translateError(err)
 		}
+		if opts.Reviewer == "" {
+			return domain.Approval{}, 0, forbidden("approval decisions require an authenticated reviewer")
+		}
+		if !s.cfg.ApprovalPolicy.AllowsReviewer(opts.Scopes) {
+			return domain.Approval{}, 0, forbidden("principal lacks an approval-reviewer scope")
+		}
+		a.Reviewer = &opts.Reviewer
+	} else {
+		a.Reviewer = prev.Reviewer
 	}
 	return putEntity(ctx, s, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, nil)
 }

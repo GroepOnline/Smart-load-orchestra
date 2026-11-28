@@ -428,6 +428,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 		c.DefaultPageLimit = 1
 		c.MaxPageLimit = 1
 		c.ApprovalPolicy = ApprovalPolicy{
+			ReviewerScopes: []string{"control:approve"},
 			Required: map[domain.ApprovalAction]bool{
 				domain.ApprovalDeployProd: true,
 			},
