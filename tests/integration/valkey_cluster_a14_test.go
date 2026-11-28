@@ -473,14 +473,7 @@ func TestA14BootstrapIntoValkeyStoreFlow(t *testing.T) {
 	for _, name := range []string{"platform-policy.json", "pool.json", "rule.json", "system.json"} {
 		writeConfig(name)
 	}
-	var system domain.System
-	systemRaw, err := os.ReadFile("../../configs/bootstrap/system.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(systemRaw, &system); err != nil {
-		t.Fatal(err)
-	}
+	system := result.Systems[0]
 	poolID := system.PoolID
 	sysKey := mk(redisstore.PoolSystemKey(poolID, system.ID))
 	if err := control.HSet(ctx, sysKey, "status", string(domain.SystemOnline), "err_streak", 0).Err(); err != nil {

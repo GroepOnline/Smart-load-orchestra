@@ -110,33 +110,37 @@ type valkeyCluster struct {
 	busPorts  [3]int
 }
 
-func freeTCPPorts(t *testing.T, count int) []int {
+type tcpPortReservation struct {
+	port     int
+	listener net.Listener
+}
+
+func reserveTCPPorts(t *testing.T, count int) []tcpPortReservation {
 	t.Helper()
-	listeners := make([]net.Listener, 0, count)
-	ports := make([]int, 0, count)
-	defer func() {
-		for _, listener := range listeners {
-			_ = listener.Close()
-		}
-	}()
-	for len(ports) < count {
+	reservations := make([]tcpPortReservation, 0, count)
+	for len(reservations) < count {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
+			for _, reservation := range reservations {
+				_ = reservation.listener.Close()
+			}
 			t.Fatal(err)
 		}
-		listeners = append(listeners, listener)
-		ports = append(ports, listener.Addr().(*net.TCPAddr).Port)
+		reservations = append(reservations, tcpPortReservation{
+			port:     listener.Addr().(*net.TCPAddr).Port,
+			listener: listener,
+		})
 	}
-	return ports
+	return reservations
 }
 
 func startValkeyCluster(t *testing.T) *valkeyCluster {
 	t.Helper()
-	all := freeTCPPorts(t, 6)
+	reservations := reserveTCPPorts(t, 6)
 	cluster := &valkeyCluster{
 		users:    newACLUsers(t),
-		ports:    [3]int{all[0], all[1], all[2]},
-		busPorts: [3]int{all[3], all[4], all[5]},
+		ports:    [3]int{reservations[0].port, reservations[1].port, reservations[2].port},
+		busPorts: [3]int{reservations[3].port, reservations[4].port, reservations[5].port},
 	}
 	var lines []string
 	for i, port := range cluster.ports {
@@ -200,12 +204,15 @@ exec tail -f /dev/null
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, port := range cluster.ports {
+	for i, port := range cluster.ports {
 		mapped, err := running.MappedPort(t.Context(), strconv.Itoa(port)+"/tcp")
 		if err != nil {
 			t.Fatal(err)
 		}
-		forwardTCP(t, port, net.JoinHostPort(host, mapped.Port()))
+		forwardTCP(t, reservations[i].listener, net.JoinHostPort(host, mapped.Port()))
+	}
+	for _, reservation := range reservations[len(cluster.ports):] {
+		_ = reservation.listener.Close()
 	}
 	waitForClusterWrites(t, cluster)
 	return cluster
@@ -231,12 +238,8 @@ func waitForClusterWrites(t *testing.T, cluster *valkeyCluster) {
 	t.Fatalf("cluster did not accept keyed writes: %v", lastErr)
 }
 
-func forwardTCP(t *testing.T, listenPort int, target string) {
+func forwardTCP(t *testing.T, listener net.Listener, target string) {
 	t.Helper()
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(listenPort)))
-	if err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() { _ = listener.Close() })
 	go func() {
 		for {
