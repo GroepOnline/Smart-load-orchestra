@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,5 +294,96 @@ func TestEvaluateRuleRecoveryReusesPersistedTrace(t *testing.T) {
 	}
 	if got := len(h.store.outboxEvents("rule.evaluated")); got != 1 {
 		t.Fatalf("evaluation events=%d, want exactly 1", got)
+	}
+}
+
+// Regression: ImportConfig must not mint a second PlatformPolicy. Because
+// loadActivePolicy scans with limit 1, a rogue policy with a different id can
+// silently replace the active dispatch/dedupe/limits configuration.
+func TestImportConfigRejectsForeignPlatformPolicy(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rogueID, err := h.ids.NewEntityID(domain.KindPlatformPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rogue := pol
+	rogue.ID = rogueID
+	rogue.DispatchMode = domain.DispatchShadow
+	rogueRaw, err := json.Marshal(rogue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Resources = append(bundle.Resources, rogueRaw)
+
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err == nil {
+		t.Fatal("expected 422 for foreign PlatformPolicy in ConfigBundle")
+	}
+	if got := len(h.store.entities[domain.KindPlatformPolicy]); got != 1 {
+		t.Fatalf("policy count=%d, want 1", got)
+	}
+	active, _, err := h.svc.GetPlatformPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ID != pol.ID {
+		t.Fatalf("active policy hijacked: %q != %q", active.ID, pol.ID)
+	}
+}
+
+type failRuleOrderAux struct {
+	*memStore
+	err error
+}
+
+func (f failRuleOrderAux) LoadRuleOrder(context.Context) (json.RawMessage, int64, error) {
+	return nil, 0, f.err
+}
+
+// Regression: rule-order storage failures must fail closed; falling back to
+// an unordered scan can silently apply the wrong scoring/preemption policy.
+func TestEvaluateRuleFailsClosedOnRuleOrderStoreError(t *testing.T) {
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Aux = failRuleOrderAux{memStore: d.Aux.(*memStore), err: errors.New("rule order store unavailable")}
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	_, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "eval-rule-order-store-error", DryRun: true}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-rule-order-store-error-job",
+	})
+	if err == nil || !strings.Contains(err.Error(), "rule order store unavailable") {
+		t.Fatalf("expected rule-order store error, got %v", err)
+	}
+}
+
+// Regression: an approval-required response happens before the guarded side
+// effect, so its inflight idempotency record must be aborted immediately;
+// otherwise every legitimate retry is blocked for the full inflight TTL.
+func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
+	h := newTestControlHarness(t, func(cfg *Config, _ *Dependencies) {
+		cfg.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDLQReplay: true}
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "approval-abort-job"}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "approval-abort-job-key",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := MutateOptions{IdempotencyKey: "dlq-needs-approval"}
+	for i := 0; i < 2; i++ {
+		_, err := h.svc.ReplayDLQ(ctx, opts, job.ID)
+		var ar *ApprovalRequiredError
+		if !errors.As(err, &ar) {
+			t.Fatalf("attempt %d err=%v, want ApprovalRequiredError", i, err)
+		}
 	}
 }

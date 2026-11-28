@@ -162,6 +162,9 @@ func executeIdempotent[T any](
 	if err != nil {
 		var ar *ApprovalRequiredError
 		if errors.As(err, &ar) {
+			if abortErr := s.deps.Idempotency.Abort(ctx, tenant, scopedKey, reqHash); abortErr != nil {
+				return zero, translateError(abortErr)
+			}
 			return zero, err
 		}
 		// Once fn may have crossed a store side-effect boundary, aborting the
