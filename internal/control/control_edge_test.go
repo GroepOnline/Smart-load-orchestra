@@ -678,17 +678,23 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 }
 
-type failingAppendOutbox struct {
+type failOnceOutbox struct {
 	domain.EventOutbox
+	fail *bool
 }
 
-func (f failingAppendOutbox) Append(context.Context, domain.Event) error {
-	return errors.New("outbox append failed")
+func (f failOnceOutbox) Append(ctx context.Context, event domain.Event) error {
+	if *f.fail {
+		*f.fail = false
+		return errors.New("outbox append failed")
+	}
+	return f.EventOutbox.Append(ctx, event)
 }
 
 func TestCreateFailureAfterWriteKeepsIdempotencyRecovery(t *testing.T) {
+	failAppend := true
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
-		d.Outbox = failingAppendOutbox{EventOutbox: d.Outbox}
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
 	})
 	ctx := context.Background()
 	opts := MutateOptions{IdempotencyKey: "pool-outbox-failure"}
@@ -719,5 +725,8 @@ func TestCreateFailureAfterWriteKeepsIdempotencyRecovery(t *testing.T) {
 	}
 	if got := len(h.store.entities[domain.KindPool]); got != 1 {
 		t.Fatalf("recovery duplicated pools: %d", got)
+	}
+	if got := len(h.store.outbox); got != 1 {
+		t.Fatalf("recovery outbox events = %d, want exactly 1", got)
 	}
 }
