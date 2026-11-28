@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -20,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/redis/go-redis/v9"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=<v>".
@@ -55,12 +55,12 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	contract, valkeyCheck, valkeyCloser, err := servingDependencies(*configDirFlag)
+	contract, valkeyCheck, valkeyClient, err := servingDependencies(*configDirFlag)
 	if err != nil {
 		return err
 	}
-	if valkeyCloser != nil {
-		defer func() { _ = valkeyCloser.Close() }()
+	if valkeyClient != nil {
+		defer func() { _ = valkeyClient.Close() }()
 	}
 
 	logLevel, err := observability.ParseLevel(envOr(*level, "CHEF_LOG_LEVEL"))
@@ -94,11 +94,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer func() { _ = ln.Close() }()
 
-	handlers, handlerClose, err := buildPlaneHandlers(planeList, contract, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"))
+	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = handlerClose.Close() }()
 
 	return serve(ctx, ln, serverConfig{
 		planes:      planeList,
@@ -125,7 +124,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 	return planes, nil
 }
 
-func servingDependencies(configDirFlag string) (offlineContract, observability.Check, io.Closer, error) {
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, *redis.Client, error) {
 	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "configs/bootstrap"

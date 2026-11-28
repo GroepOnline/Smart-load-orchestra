@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
@@ -21,6 +25,22 @@ import (
 type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+type controlWeights struct {
+	Fit      float64 `json:"fit"`
+	Load     float64 `json:"load"`
+	Pressure float64 `json:"pressure"`
+	Latency  float64 `json:"latency"`
+	Health   float64 `json:"health"`
+	Cost     float64 `json:"cost"`
+}
+
+type controlPSILimits struct {
+	CPUAvg10MicroPct    int64 `json:"cpu_avg10_micro_pct"`
+	MemoryAvg10MicroPct int64 `json:"memory_avg10_micro_pct"`
+	IOAvg10MicroPct     int64 `json:"io_avg10_micro_pct"`
+	MaxAgeMs            int64 `json:"max_age_ms"`
+}
 
 type controlPlaneFile struct {
 	SchemaVersion            int                     `json:"schema_version"`
@@ -46,6 +66,7 @@ type controlPlaneFile struct {
 	} `json:"waitaof"`
 	Auth struct {
 		Audience                  string `json:"audience"`
+		JWTMaxTTLSec              int64  `json:"jwt_max_ttl_sec"`
 		IntrospectionTimeoutMS    int64  `json:"introspection_timeout_ms"`
 		IntrospectionMaxBodyBytes int64  `json:"introspection_max_body_bytes"`
 		JWKSTimeoutMS             int64  `json:"jwks_timeout_ms"`
@@ -58,8 +79,8 @@ type controlPlaneFile struct {
 		PeakDecay               float64          `json:"peak_decay"`
 		UCB1Mu                  float64          `json:"ucb1_mu"`
 		DiscountGamma           float64          `json:"discount_gamma"`
-		Weights                 ilb.Weights      `json:"weights"`
-		PSILimits               ilb.PSILimits    `json:"psi_limits"`
+		Weights                 controlWeights   `json:"weights"`
+		PSILimits               controlPSILimits `json:"psi_limits"`
 		MaxErrorStreak          int64            `json:"max_error_streak"`
 		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
 		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
@@ -79,59 +100,63 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("read control plane config %s: %w", path, err)
 	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("parse control plane config %s: %w", path, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
 	}
 	if cfg.SchemaVersion != 1 {
 		return cfg, fmt.Errorf("control plane config schema_version must be 1")
 	}
+	for _, action := range cfg.ApprovalRequiredActions {
+		if !domain.ApprovalAction(action).Valid() {
+			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
+		}
+	}
 	return cfg, nil
 }
 
-type handlerCloser struct {
-	handler http.Handler
-	closer  interface{ Close() error }
-}
-
-func buildControlPlaneHandler(configPath, schemaDir string, contract offlineContract) (handlerCloser, error) {
+func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client) (http.Handler, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
-	client, err := valkeyClient()
-	if err != nil {
-		return handlerCloser{}, err
+	if client == nil {
+		return nil, fmt.Errorf("control plane requires a Valkey client")
 	}
 	clock := systemClock{}
 	pin := redisstore.NewStandalonePin(client)
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
 	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
 	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
 	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
 	validator, err := bootstrap.CompileSchemas(schemaDir)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
-	authenticator, err := controlAuthenticator(cfg, contract)
+	authenticator, err := controlAuthenticator(cfg)
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
 	required := map[domain.ApprovalAction]bool{}
 	for _, action := range cfg.ApprovalRequiredActions {
@@ -148,23 +173,15 @@ func buildControlPlaneHandler(configPath, schemaDir string, contract offlineCont
 		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
 		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
 		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes},
-		ILBPolicy: ilb.PolicyConfig{
-			EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
-			DiscountGamma: cfg.ILB.DiscountGamma, Weights: cfg.ILB.Weights, PSILimits: cfg.ILB.PSILimits,
-			MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
-			LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
-			FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
-			TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
-			SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
-		},
+		ILBPolicy:           controlILBPolicy(cfg),
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
 	})
 	if err != nil {
-		return handlerCloser{}, err
+		return nil, err
 	}
-	handler, err := controlhttp.NewHandler(controlhttp.HandlerConfig{
+	return controlhttp.NewHandler(controlhttp.HandlerConfig{
 		Service:          svc,
 		Authenticator:    authenticator,
 		DefaultPageLimit: cfg.DefaultPageLimit,
@@ -175,13 +192,29 @@ func buildControlPlaneHandler(configPath, schemaDir string, contract offlineCont
 			RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
 		},
 	})
-	if err != nil {
-		return handlerCloser{}, err
-	}
-	return handlerCloser{handler: handler, closer: client}, nil
 }
 
-func controlAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
+func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
+	return ilb.PolicyConfig{
+		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
+		DiscountGamma: cfg.ILB.DiscountGamma,
+		Weights: ilb.Weights{
+			Fit: cfg.ILB.Weights.Fit, Load: cfg.ILB.Weights.Load, Pressure: cfg.ILB.Weights.Pressure,
+			Latency: cfg.ILB.Weights.Latency, Health: cfg.ILB.Weights.Health, Cost: cfg.ILB.Weights.Cost,
+		},
+		PSILimits: ilb.PSILimits{
+			CPUAvg10: cfg.ILB.PSILimits.CPUAvg10MicroPct, MemoryAvg10: cfg.ILB.PSILimits.MemoryAvg10MicroPct,
+			IOAvg10: cfg.ILB.PSILimits.IOAvg10MicroPct, MaxAgeMs: cfg.ILB.PSILimits.MaxAgeMs,
+		},
+		MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
+		LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
+		FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
+		TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
+		SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
+	}
+}
+
+func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
@@ -204,7 +237,7 @@ func controlAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.
 	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
 		Audience:           cfg.Auth.Audience,
 		Issuer:             issuer,
-		MaxTokenTTL:        time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
+		MaxTokenTTL:        time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
 		MinRefreshInterval: time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
 	})
 	if err != nil {
@@ -226,7 +259,7 @@ func controlAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func buildPlaneHandlers(planes []string, contract offlineContract, controlConfig, schemaDir string) (planeHandlers, interface{ Close() error }, error) {
+func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *redis.Client) (planeHandlers, error) {
 	var handlers planeHandlers
 	for _, plane := range planes {
 		if plane != domain.Control {
@@ -238,16 +271,12 @@ func buildPlaneHandlers(planes []string, contract offlineContract, controlConfig
 		if schemaDir == "" {
 			schemaDir = "schemas"
 		}
-		built, err := buildControlPlaneHandler(controlConfig, schemaDir, contract)
+		handler, err := buildControlPlaneHandler(controlConfig, schemaDir, client)
 		if err != nil {
-			return planeHandlers{}, nil, err
+			return planeHandlers{}, err
 		}
-		handlers.control = built.handler
-		return handlers, built.closer, nil
+		handlers.control = handler
+		return handlers, nil
 	}
-	return handlers, nopCloser{}, nil
+	return handlers, nil
 }
-
-type nopCloser struct{}
-
-func (nopCloser) Close() error { return nil }

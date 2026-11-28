@@ -7,7 +7,7 @@
   "event_shard_count": 16,
   "default_dispatch_mode": "shadow",
   "default_dedupe_policy": "none",
-  "approval_required_actions": [],
+  "approval_required_actions": ["systems:delete", "budgets:increase", "deploy:prod", "dlq:replay"],
   "approval_reviewer_scopes": ["control:approve"],
   "scopes": {
     "read": ["control:read"],
@@ -26,6 +26,7 @@
   },
   "auth": {
     "audience": "chefgroep-orchestrator",
+    "jwt_max_ttl_sec": 600,
     "introspection_timeout_ms": 2000,
     "introspection_max_body_bytes": 1048576,
     "jwks_timeout_ms": 2000,
@@ -39,7 +40,7 @@
     "ucb1_mu": 0.5,
     "discount_gamma": 0.95,
     "weights": {"fit": 0.35, "load": 0.2, "pressure": 0.2, "latency": 0.1, "health": 0.1, "cost": 0.05},
-    "psi_limits": {"cpu_avg10": 50000000, "memory_avg10": 50000000, "io_avg10": 50000000, "max_age_ms": 30000},
+    "psi_limits": {"cpu_avg10_micro_pct": 50000000, "memory_avg10_micro_pct": 50000000, "io_avg10_micro_pct": 50000000, "max_age_ms": 30000},
     "max_error_streak": 3,
     "error_streak_cooldown_ms": 0,
     "latency_saturation_ms": 0,

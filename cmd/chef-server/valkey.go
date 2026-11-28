@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
 
@@ -40,7 +39,7 @@ func valkeyClient() (*redis.Client, error) {
 // valkeyReadiness constructs the Class-B trust-root client used only for the
 // readiness probe. Connection state is intentionally lazy: startup validates
 // configuration, while /readyz performs the actual PING.
-func valkeyReadiness() (observability.Check, io.Closer, error) {
+func valkeyReadiness() (observability.Check, *redis.Client, error) {
 	client, err := valkeyClient()
 	if err != nil {
 		return observability.Check{}, nil, err
