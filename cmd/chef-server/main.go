@@ -39,15 +39,14 @@ func run(ctx context.Context, args []string) error {
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
 	listen := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
 	configDirFlag := flags.String("config-dir", "", "bootstrap config directory (env CHEF_BOOTSTRAP_CONFIG_DIR)")
+	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
+	schemaDirFlag := flags.String("schema-dir", "", "domain schema directory (env CHEF_SCHEMA_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %v", flags.Args())
-	}
-	planeList := strings.Split(*planes, ",")
-	if err := domain.ValidatePlanes(planeList); err != nil {
+	planeList, err := parsePlaneList(flags, *planes)
+	if err != nil {
 		return err
 	}
 
@@ -95,8 +94,15 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer func() { _ = ln.Close() }()
 
+	handlers, handlerClose, err := buildPlaneHandlers(planeList, contract, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handlerClose.Close() }()
+
 	return serve(ctx, ln, serverConfig{
 		planes:      planeList,
+		handlers:    handlers,
 		level:       logLevel,
 		buckets:     buckets,
 		timeouts:    timeouts,
@@ -106,6 +112,17 @@ func run(ctx context.Context, args []string) error {
 		contract:    contract,
 		valkeyCheck: valkeyCheck,
 	})
+}
+
+func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
+	if flags.NArg() != 0 {
+		return nil, fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	planes := strings.Split(raw, ",")
+	if err := domain.ValidatePlanes(planes); err != nil {
+		return nil, err
+	}
+	return planes, nil
 }
 
 func servingDependencies(configDirFlag string) (offlineContract, observability.Check, io.Closer, error) {
