@@ -35,35 +35,52 @@ type aclUserDefinition struct {
 	rule func(password string) string
 }
 
+const (
+	aclClientCommands    = `"+ping" "+cluster|slots" "+command"`
+	aclScriptCommands    = `"+evalsha" "+script|load" "+waitaof"`
+	aclHashCommands      = `"+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists"`
+	aclZSetCommands      = `"+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`
+	aclBudgetCommands    = aclScriptCommands + " " + aclHashCommands + " " + aclZSetCommands
+	aclLeaseCommands     = aclBudgetCommands
+	aclControlKeys       = `"%RW~{cfg}:*" "%RW~{tenant:*" "%RW~{pool:*" "%RW~{bud:*"`
+	aclExecKeys          = `"%R~{cfg}:*" "%RW~{pool:*"`
+	aclTelemetryKeys     = `"%R~{cfg}:*" "%R~{pool:*" "%R~{bud:*" "%R~{log:*" "%RW~{ev:*" "%RW~{dlq:*"`
+	aclRelayKeys         = `"%RW~{bud:*" "%RW~{ev:*"`
+	aclAuthSyncKeys      = `"%RW~{auth}:jwks:*"`
+	aclEntityCommands    = `"+set" "+get" "+del"`
+	aclReadCommands      = `"+hget" "+hmget" "+zrange" "+zscore" "+exists"`
+	aclTelemetryCommands = `"+xadd" "+xack" "+xread" "+xreadgroup" "+xgroup" "+xrange" "+xlen"`
+)
+
 var aclUserDefinitions = []aclUserDefinition{
 	{
-		name: "chef-control",
+		name: "acl_control",
 		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys "~{pool:*" "~{bud:*" "~{tenant:*" "~chef:bootstrap:*" "+set" "+get" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`, password)
+			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s %s`, password, aclControlKeys, aclClientCommands, aclEntityCommands, aclBudgetCommands)
 		},
 	},
 	{
-		name: "chef-node",
+		name: "acl_exec",
 		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys "~{pool:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`, password)
+			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s`, password, aclExecKeys, aclClientCommands, aclLeaseCommands)
 		},
 	},
 	{
-		name: "chef-budget",
+		name: "acl_telemetry",
 		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys "~{bud:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hdel" "+hexists" "+zadd" "+zrem" "+zrangebyscore"`, password)
+			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s %s`, password, aclTelemetryKeys, aclClientCommands, aclReadCommands, aclTelemetryCommands)
 		},
 	},
 	{
-		name: "chef-events",
+		name: "acl_relay",
 		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys "~{ev:*" "~{log:*" "+ping" "+cluster|slots" "+command" "+xadd" "+xrange" "+xlen"`, password)
+			return fmt.Sprintf(`on ">%s" resetkeys %s %s "+xadd" %s`, password, aclRelayKeys, aclClientCommands, aclBudgetCommands)
 		},
 	},
 	{
-		name: "chef-readonly",
+		name: "acl_auth_sync",
 		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys "~{pool:*" "~{bud:*" "+ping" "+cluster|slots" "+command" "+hget" "+hmget" "+zrange" "+zscore" "+exists"`, password)
+			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s "+hget" "+hset"`, password, aclAuthSyncKeys, aclClientCommands, aclEntityCommands)
 		},
 	},
 }
