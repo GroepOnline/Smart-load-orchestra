@@ -83,8 +83,8 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	ctx := t.Context()
 	mk := keyMaker(t)
 	admin := a14Client(t, cluster, "", "")
-	nodeClient := a14Client(t, cluster, "chef-node", "pass-node")
-	budgetClient := a14Client(t, cluster, "chef-budget", "pass-budget")
+	nodeClient := a14Client(t, cluster, "chef-node", cluster.password(t, "chef-node"))
+	budgetClient := a14Client(t, cluster, "chef-budget", cluster.password(t, "chef-budget"))
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	nodeStore := a14Store(t, nodeClient, clock)
 	budgetStore := a14Store(t, budgetClient, clock)
@@ -263,7 +263,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 		{
 			name:     "node runtime",
 			user:     "chef-node",
-			password: "pass-node",
+			password: cluster.password(t, "chef-node"),
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
 				return c.HGet(ctx, poolKey, "seq").Err()
 			},
@@ -275,7 +275,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 		{
 			name:     "budget runtime",
 			user:     "chef-budget",
-			password: "pass-budget",
+			password: cluster.password(t, "chef-budget"),
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
 				return c.HGet(ctx, budgetKey, "limit").Err()
 			},
@@ -287,7 +287,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 		{
 			name:     "events",
 			user:     "chef-events",
-			password: "pass-events",
+			password: cluster.password(t, "chef-events"),
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
 				return c.XAdd(ctx, &redis.XAddArgs{Stream: mk(redisstore.EventStreamKey(0)), Values: map[string]any{"kind": "probe"}}).Err()
 			},
@@ -301,7 +301,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 		{
 			name:     "readonly",
 			user:     "chef-readonly",
-			password: "pass-readonly",
+			password: cluster.password(t, "chef-readonly"),
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
 				return c.HGet(ctx, poolKey, "seq").Err()
 			},
@@ -313,7 +313,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 		{
 			name:     "control",
 			user:     "chef-control",
-			password: "pass-control",
+			password: cluster.password(t, "chef-control"),
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
 				return c.Set(ctx, "chef:bootstrap:probe", "ok", 0).Err()
 			},
@@ -325,8 +325,8 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 			},
 		},
 	}
-	if len(tests) != len(aclUsers) {
-		t.Fatalf("ACL matrix covers %d roles, want %d", len(tests), len(aclUsers))
+	if len(tests) != len(aclUserDefinitions) {
+		t.Fatalf("ACL matrix covers %d roles, want %d", len(tests), len(aclUserDefinitions))
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -348,8 +348,8 @@ func TestA14BootstrapIntoValkeyStoreFlow(t *testing.T) {
 	cluster := startValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
-	control := a14Client(t, cluster, "chef-control", "pass-control")
-	nodeClient := a14Client(t, cluster, "chef-node", "pass-node")
+	control := a14Client(t, cluster, "chef-control", cluster.password(t, "chef-control"))
+	nodeClient := a14Client(t, cluster, "chef-node", cluster.password(t, "chef-node"))
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
 	nodeStore := a14Store(t, nodeClient, clock)
 	pin := a14Pin()

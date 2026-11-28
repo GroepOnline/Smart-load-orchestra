@@ -3,6 +3,8 @@
 package integration
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -28,36 +30,65 @@ type aclUser struct {
 	rule     string
 }
 
-var aclUsers = []aclUser{
+type aclUserDefinition struct {
+	name string
+	rule func(password string) string
+}
+
+var aclUserDefinitions = []aclUserDefinition{
 	{
-		name:     "chef-control",
-		password: "pass-control",
-		rule:     `on ">pass-control" resetkeys "~{pool:*" "~{bud:*" "~{tenant:*" "~chef:bootstrap:*" "+set" "+get" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`,
+		name: "chef-control",
+		rule: func(password string) string {
+			return fmt.Sprintf(`on ">%s" resetkeys "~{pool:*" "~{bud:*" "~{tenant:*" "~chef:bootstrap:*" "+set" "+get" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`, password)
+		},
 	},
 	{
-		name:     "chef-node",
-		password: "pass-node",
-		rule:     `on ">pass-node" resetkeys "~{pool:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`,
+		name: "chef-node",
+		rule: func(password string) string {
+			return fmt.Sprintf(`on ">%s" resetkeys "~{pool:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists" "+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`, password)
+		},
 	},
 	{
-		name:     "chef-budget",
-		password: "pass-budget",
-		rule:     `on ">pass-budget" resetkeys "~{bud:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hdel" "+hexists" "+zadd" "+zrem" "+zrangebyscore"`,
+		name: "chef-budget",
+		rule: func(password string) string {
+			return fmt.Sprintf(`on ">%s" resetkeys "~{bud:*" "+ping" "+cluster|slots" "+command" "+evalsha" "+script|load" "+waitaof" "+hget" "+hset" "+hmget" "+hdel" "+hexists" "+zadd" "+zrem" "+zrangebyscore"`, password)
+		},
 	},
 	{
-		name:     "chef-events",
-		password: "pass-events",
-		rule:     `on ">pass-events" resetkeys "~{ev:*" "~{log:*" "+ping" "+cluster|slots" "+command" "+xadd" "+xrange" "+xlen"`,
+		name: "chef-events",
+		rule: func(password string) string {
+			return fmt.Sprintf(`on ">%s" resetkeys "~{ev:*" "~{log:*" "+ping" "+cluster|slots" "+command" "+xadd" "+xrange" "+xlen"`, password)
+		},
 	},
 	{
-		name:     "chef-readonly",
-		password: "pass-readonly",
-		rule:     `on ">pass-readonly" resetkeys "~{pool:*" "~{bud:*" "+ping" "+cluster|slots" "+command" "+hget" "+hmget" "+zrange" "+zscore" "+exists"`,
+		name: "chef-readonly",
+		rule: func(password string) string {
+			return fmt.Sprintf(`on ">%s" resetkeys "~{pool:*" "~{bud:*" "+ping" "+cluster|slots" "+command" "+hget" "+hmget" "+zrange" "+zscore" "+exists"`, password)
+		},
 	},
+}
+
+func newACLUsers(t *testing.T) []aclUser {
+	t.Helper()
+	users := make([]aclUser, 0, len(aclUserDefinitions))
+	for _, definition := range aclUserDefinitions {
+		randomPart := make([]byte, 8)
+		if _, err := rand.Read(randomPart); err != nil {
+			t.Fatal(err)
+		}
+		password := fmt.Sprintf("a14-%s-%s", definition.name, hex.EncodeToString(randomPart))
+		users = append(users, aclUser{
+			name:     definition.name,
+			password: password,
+			rule:     definition.rule(password),
+		})
+	}
+	return users
 }
 
 type valkeyCluster struct {
 	container testcontainers.Container
+	users     []aclUser
 	ports     [3]int
 	busPorts  [3]int
 }
@@ -86,6 +117,7 @@ func startValkeyCluster(t *testing.T) *valkeyCluster {
 	t.Helper()
 	all := freeTCPPorts(t, 6)
 	cluster := &valkeyCluster{
+		users:    newACLUsers(t),
 		ports:    [3]int{all[0], all[1], all[2]},
 		busPorts: [3]int{all[3], all[4], all[5]},
 	}
@@ -107,7 +139,7 @@ done`, port, bus))
 	}
 	aclLines := make([]string, 0)
 	for _, port := range cluster.ports {
-		for _, user := range aclUsers {
+		for _, user := range cluster.users {
 			aclLines = append(aclLines, fmt.Sprintf(`valkey-cli -e -p "%d" ACL SETUSER "%s" %s`, port, user.name, user.rule))
 		}
 	}
@@ -217,6 +249,17 @@ func proxyTCPConn(upstream net.Conn, target string) {
 		_ = upstream.Close()
 	}()
 	wg.Wait()
+}
+
+func (c *valkeyCluster) password(t *testing.T, name string) string {
+	t.Helper()
+	for _, user := range c.users {
+		if user.name == name {
+			return user.password
+		}
+	}
+	t.Fatalf("unknown ACL user %q", name)
+	return ""
 }
 
 func (c *valkeyCluster) addrs() []string {
