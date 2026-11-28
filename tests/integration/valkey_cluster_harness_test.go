@@ -139,7 +139,7 @@ exec tail -f /dev/null
 		testcontainers.WithCmd(script),
 		testcontainers.WithWaitStrategy(wait.ForLog("A14 cluster ready").WithStartupTimeout(120*time.Second)),
 	)
-	testcontainers.CleanupContainer(t, running)
+	testcontainers.CleanupContainer(t, running, testcontainers.StopTimeout(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
