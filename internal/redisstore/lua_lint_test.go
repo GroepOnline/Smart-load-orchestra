@@ -107,7 +107,7 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 		"reap_expired_leases":       {"reconciling"},
 		"budget_reserve":            {"ERR_BAD_EST", "ERR_DUP_RESERVATION", "ERR_BUDGET_EXCEEDED"},
 		"budget_release":            {},
-		"budget_settle":             {"ERR_NO_RESERVATION", "ERR_BAD_ACTUAL", "settled"},
+		"budget_settle":             {"ERR_NO_RESERVATION", "ERR_BAD_ACTUAL", "ERR_BUDGET_EXCEEDED", "settled"},
 		"reap_expired_reservations": {},
 	}
 	for name, tokens := range want {
