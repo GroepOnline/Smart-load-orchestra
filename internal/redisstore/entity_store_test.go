@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -420,5 +421,18 @@ func TestEntityStoreEdgeErrors(t *testing.T) {
 	}
 	if _, err := env.entities.HasPoolJobMeta(ctx, "", "j1"); !errors.Is(err, ErrKey) {
 		t.Fatalf("HasPoolJobMeta empty pool err=%v", err)
+	}
+}
+
+func TestEntityStoreRejectsRevisionAndLimitOverflow(t *testing.T) {
+	if _, err := scanBatchCount(math.MaxInt); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("scanBatchCount(MaxInt) err=%v, want ErrBadInput", err)
+	}
+	if got, err := scanBatchCount(1); err != nil || got != 2 {
+		t.Fatalf("scanBatchCount(1)=%d,%v", got, err)
+	}
+	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}`)
+	if _, err := (&EntityStore{}).Save(context.Background(), domain.KindPool, payload, math.MaxInt64); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("Save MaxInt64 err=%v, want ErrBadInput", err)
 	}
 }

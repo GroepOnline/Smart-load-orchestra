@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/redis/go-redis/v9"
@@ -68,6 +69,9 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
+	if ifMatch == math.MaxInt64 {
+		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
+	}
 	id, err := extractPayloadID(payload)
 	if err != nil {
 		return 0, err
@@ -127,9 +131,12 @@ func (s *EntityStore) scanIndex(ctx context.Context, idxKey, cursor string, limi
 	if err != nil {
 		return nil, "", err
 	}
+	batch, err := scanBatchCount(limit)
+	if err != nil {
+		return nil, "", err
+	}
 	items := make([]json.RawMessage, 0, limit)
 	cur := cursor
-	batch := int64(limit + 1)
 	for {
 		start := "-"
 		if cur != "" {
@@ -326,10 +333,18 @@ func (s *EntityStore) GetRuleVersion(ctx context.Context, ruleID string, rev int
 	return json.RawMessage(val), nil
 }
 
+func scanBatchCount(limit int) (int64, error) {
+	if limit < 1 || limit == math.MaxInt {
+		return 0, ErrBadInput
+	}
+	return int64(limit + 1), nil
+}
+
 // ListRuleVersions returns historical revisions of ruleID in ascending revision order.
 func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor string, limit int) ([]json.RawMessage, string, error) {
-	if limit < 1 {
-		return nil, "", ErrBadInput
+	batch, err := scanBatchCount(limit)
+	if err != nil {
+		return nil, "", err
 	}
 	minScore := "-inf"
 	if cursor != "" {
@@ -352,7 +367,7 @@ func (s *EntityStore) ListRuleVersions(ctx context.Context, ruleID, cursor strin
 		Start:   minScore,
 		Stop:    "+inf",
 		ByScore: true,
-		Count:   int64(limit + 1),
+		Count:   batch,
 	}).Result()
 	if err != nil {
 		return nil, "", fmt.Errorf("redisstore: list rule versions %q: %w", ruleID, err)
