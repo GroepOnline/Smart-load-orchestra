@@ -4,6 +4,14 @@ info:
   version: 1.0.0
   description: Manage policy and ephemeral workload resources. JWTs are verified locally. When introspection
     is configured, mutations require a successful introspection result; unavailable introspection returns 503.
+  contact:
+    name: ChefGroep Engineering
+    url: https://chefgroep.online
+  license:
+    name: Proprietary
+servers:
+  - url: https://exec-control.chefgroep.online
+    description: Control plane API endpoint
 tags:
   - name: control
     description: control plane operations
@@ -109,6 +117,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutPlatformPolicy.
         required: true
         content:
           application/json:
@@ -213,6 +222,7 @@ paths:
             type: string
             const: '*'
       requestBody:
+        description: Request payload for PutSchema.
         required: true
         content:
           application/json:
@@ -392,7 +402,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreatePool.
         required: true
         content:
           application/json:
@@ -491,6 +503,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutPool.
         required: true
         content:
           application/json:
@@ -624,7 +637,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateSystem.
         required: true
         content:
           application/json:
@@ -723,6 +738,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutSystem.
         required: true
         content:
           application/json:
@@ -856,7 +872,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateExecutionProfile.
         required: true
         content:
           application/json:
@@ -955,6 +973,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutExecutionProfile.
         required: true
         content:
           application/json:
@@ -1088,7 +1107,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateCacheStore.
         required: true
         content:
           application/json:
@@ -1187,6 +1208,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutCacheStore.
         required: true
         content:
           application/json:
@@ -1320,7 +1342,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateSecretRef.
         required: true
         content:
           application/json:
@@ -1419,6 +1443,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutSecretRef.
         required: true
         content:
           application/json:
@@ -1552,7 +1577,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateRule.
         required: true
         content:
           application/json:
@@ -1651,6 +1678,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutRule.
         required: true
         content:
           application/json:
@@ -1784,7 +1812,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateJob.
         required: true
         content:
           application/json:
@@ -1883,6 +1913,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutJob.
         required: true
         content:
           application/json:
@@ -2016,7 +2047,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateSource.
         required: true
         content:
           application/json:
@@ -2115,6 +2148,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutSource.
         required: true
         content:
           application/json:
@@ -2248,7 +2282,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateBudget.
         required: true
         content:
           application/json:
@@ -2347,6 +2383,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutBudget.
         required: true
         content:
           application/json:
@@ -2480,7 +2517,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateTenantQuota.
         required: true
         content:
           application/json:
@@ -2579,6 +2618,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutTenantQuota.
         required: true
         content:
           application/json:
@@ -2712,7 +2752,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateExclusiveLease.
         required: true
         content:
           application/json:
@@ -2811,6 +2853,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutExclusiveLease.
         required: true
         content:
           application/json:
@@ -2944,7 +2987,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateApproval.
         required: true
         content:
           application/json:
@@ -3043,6 +3088,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutApproval.
         required: true
         content:
           application/json:
@@ -3176,7 +3222,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for CreateWebhookDestination.
         required: true
         content:
           application/json:
@@ -3275,6 +3323,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutWebhookDestination.
         required: true
         content:
           application/json:
@@ -3368,6 +3417,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '202':
           description: Successful response.
@@ -3411,6 +3461,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '202':
           description: Successful response.
@@ -3454,6 +3505,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '202':
           description: Successful response.
@@ -3497,6 +3549,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '202':
           description: Successful response.
@@ -3565,6 +3618,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '202':
           description: Successful response.
@@ -3639,6 +3693,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '200':
           description: Successful response.
@@ -3682,6 +3737,7 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       responses:
         '200':
           description: Successful response.
@@ -3721,6 +3777,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for PutRuleOrder.
         required: true
         content:
           application/json:
@@ -3729,6 +3786,12 @@ paths:
       responses:
         '200':
           description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
           content:
             application/json:
               schema:
@@ -3769,7 +3832,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for EvaluateRule.
         required: true
         content:
           application/json:
@@ -3865,7 +3930,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for RollbackRule.
         required: true
         content:
           application/json:
@@ -3907,6 +3974,8 @@ paths:
       operationId: ReceiveWebhook
       summary: Receive Webhook
       description: Receive Webhook.
+      security:
+        - WebhookHMAC: []
       tags:
         - control
       parameters:
@@ -3922,7 +3991,9 @@ paths:
           required: true
           schema:
             type: string
+            minLength: 1
       requestBody:
+        description: Request payload for ReceiveWebhook.
         required: true
         content:
           application/json:
@@ -3998,6 +4069,7 @@ paths:
             type: string
             pattern: ^"rev-[0-9]+"$
       requestBody:
+        description: Request payload for ImportConfig.
         required: true
         content:
           application/json:
@@ -4006,6 +4078,12 @@ paths:
       responses:
         '202':
           description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
           content:
             application/json:
               schema:
@@ -4033,8 +4111,14 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Bearer JWT for the control audience.
+    WebhookHMAC:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: Provider HMAC-SHA256 webhook signature verified against Source.secret_ref.
   schemas:
     Problem:
+      description: RFC 9457 Problem Details error payload.
       type: object
       properties:
         type:
@@ -4050,12 +4134,63 @@ components:
           type: string
         code:
           type: string
+          enum:
+            - missing_token
+            - malformed_token
+            - token_expired
+            - token_ttl_exceeded
+            - subject_mismatch
+            - token_inactive
+            - jwks_unavailable
+            - introspection_unavailable
+            - unknown_secret_provider
+            - invalid_secret_ref
+            - secret_binding_denied
+            - secret_not_found
+            - unauthenticated
+            - ERR_FENCE_MISMATCH
+            - ERR_USER_AGENT
+            - ERR_UNAUTHORIZED
+            - ERR_SUBJECT_MISMATCH
+            - ERR_SYSTEM_NOT_ONLINE
+            - ERR_LEASE_EXPIRED
+            - ERR_STATE_CONFLICT
+            - ERR_IDEMPOTENCY_CONFLICT
+            - ERR_NOT_FOUND
+            - ERR_BAD_REQUEST
+            - ERR_UNPROCESSABLE
+            - ERR_INTERNAL
+            - ERR_BAD_INPUT
+            - ERR_NO_ATTEMPT
+            - ERR_ATTEMPT_NOT_CLAIMABLE
+            - ERR_ATTEMPT_STATE
+            - ERR_NO_LEASE
+            - ERR_NOT_HOLDER
+            - ERR_BAD_OUTCOME
+            - ERR_BAD_EST
+            - ERR_DUP_RESERVATION
+            - ERR_NO_RESERVATION
+            - ERR_BUDGET_EXCEEDED
+            - ERR_BAD_ACTUAL
+            - ERR_PRECONDITION_FAILED
+            - ERR_PRECONDITION_REQUIRED
+            - ERR_IDEMPOTENCY_INFLIGHT
+            - ERR_IDEMPOTENCY_MISMATCH
+            - ERR_DRY_RUN_VIOLATION
+            - ERR_FORBIDDEN
+            - ERR_METHOD_NOT_ALLOWED
+            - ERR_RATE_LIMITED
+            - ERR_QUOTA_EXCEEDED
+            - ERR_VALIDATION
+            - ERR_CONFLICT
+            - ERR_SERVICE_UNAVAILABLE
       required:
         - type
         - title
         - status
       additionalProperties: false
     Accepted:
+      description: Asynchronous operation acceptance acknowledgment.
       type: object
       properties:
         id:
@@ -4067,6 +4202,7 @@ components:
         - state
       additionalProperties: false
     Identity:
+      description: Authenticated caller identity and granted control scopes.
       type: object
       properties:
         subject:
@@ -4080,6 +4216,7 @@ components:
         - scopes
       additionalProperties: false
     Capabilities:
+      description: Control plane schema count and enabled plane capabilities.
       type: object
       properties:
         schema_count:
@@ -4093,6 +4230,7 @@ components:
         - planes
       additionalProperties: false
     ConfigBundle:
+      description: Portable control-plane resource configuration bundle for export and import.
       type: object
       properties:
         resources:
@@ -4104,6 +4242,7 @@ components:
         - resources
       additionalProperties: false
     RuleOrder:
+      description: Ordered list of routing rule identifiers.
       type: object
       properties:
         rule_ids:
@@ -4114,6 +4253,7 @@ components:
         - rule_ids
       additionalProperties: false
     SyncProposal:
+      description: Pending limit synchronization proposal derived from external pricing or limits.
       type: object
       properties:
         id:
@@ -4130,6 +4270,7 @@ components:
         observed_at:
           type: string
           format: date-time
+          pattern: Z$
       required:
         - id
         - current_limit
@@ -4138,6 +4279,7 @@ components:
         - observed_at
       additionalProperties: false
     PlatformPolicy:
+      description: Global platform lease, fencing, retention, and payload limit policy.
       type: object
       properties:
         id:
@@ -4281,6 +4423,7 @@ components:
         - burst_cooldown_sec
       additionalProperties: false
     AdapterType:
+      description: Execution adapter type definition describing supported isolation capabilities.
       type: object
       properties:
         id:
@@ -4323,6 +4466,7 @@ components:
         - config_schema
       additionalProperties: false
     Pool:
+      description: Runner capacity pool grouping systems into ordered placement tiers.
       type: object
       properties:
         id:
@@ -4375,6 +4519,7 @@ components:
         - tiers
       additionalProperties: false
     System:
+      description: Registered runner system capacity, health status, and placement metadata.
       type: object
       properties:
         id:
@@ -4512,71 +4657,8 @@ components:
         - max_concurrency
         - status
       additionalProperties: false
-    Registration:
-      type: object
-      properties:
-        id:
-          type: string
-          minLength: 1
-          pattern: ^reg_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-        schema_version:
-          const: '1.0'
-          type: string
-        revision:
-          type: integer
-          minimum: 1
-        created_at:
-          type: string
-          minLength: 1
-          format: date-time
-          pattern: Z$
-        updated_at:
-          type: string
-          minLength: 1
-          format: date-time
-          pattern: Z$
-        status:
-          type: string
-          enum:
-            - pending
-            - approved
-            - rejected
-        resources:
-          type: object
-          properties:
-            cpu_millis:
-              type: integer
-              minimum: 1
-            memory_bytes:
-              type: integer
-              minimum: 1
-            disk_bytes:
-              type: integer
-              minimum: 0
-          required:
-            - cpu_millis
-            - memory_bytes
-          additionalProperties: false
-        capabilities:
-          type: array
-          items:
-            type: string
-            minLength: 1
-        system_id:
-          type: string
-          minLength: 1
-          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-      required:
-        - id
-        - schema_version
-        - revision
-        - created_at
-        - updated_at
-        - status
-        - resources
-        - capabilities
-      additionalProperties: false
     ExecutionProfile:
+      description: Workload execution profile specifying isolation order, resources, and secrets.
       type: object
       properties:
         id:
@@ -4650,6 +4732,7 @@ components:
         - allowed_secret_refs
       additionalProperties: false
     CacheStore:
+      description: Object-storage cache bucket configuration and trust-tier namespace policy.
       type: object
       properties:
         id:
@@ -4716,6 +4799,7 @@ components:
         - namespace_policy
       additionalProperties: false
     SecretRef:
+      description: Named reference to an external secret and its allowed consumer bindings.
       type: object
       properties:
         id:
@@ -4768,6 +4852,7 @@ components:
         - allowed_bindings
       additionalProperties: false
     Source:
+      description: Inbound event or webhook source with trust tier and label mapping.
       type: object
       properties:
         id:
@@ -4817,6 +4902,7 @@ components:
         - label_mapping
       additionalProperties: false
     Rule:
+      description: Ordered routing and scoring rule evaluated against incoming jobs.
       type: object
       properties:
         id:
@@ -4895,6 +4981,7 @@ components:
         - burst_budget_ref
       additionalProperties: false
     Job:
+      description: Queued or dispatched workload request targeting a pool and execution profile.
       type: object
       properties:
         id:
@@ -4987,85 +5074,8 @@ components:
         - idempotency_key
         - state
       additionalProperties: false
-    Attempt:
-      type: object
-      properties:
-        id:
-          type: string
-          minLength: 1
-          pattern: ^att_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-        schema_version:
-          const: '1.0'
-          type: string
-        revision:
-          type: integer
-          minimum: 1
-        created_at:
-          type: string
-          minLength: 1
-          format: date-time
-          pattern: Z$
-        updated_at:
-          type: string
-          minLength: 1
-          format: date-time
-          pattern: Z$
-        job_id:
-          type: string
-          minLength: 1
-          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-        system_id:
-          type: string
-          minLength: 1
-          pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-        fence_token:
-          type: integer
-          minimum: 1
-        lease_expires_at_ms:
-          type: integer
-          minimum: 1
-        handoff_mode:
-          type: string
-          enum:
-            - jit_ephemeral
-            - external-ci
-            - http-burst
-            - cd
-        isolation_class:
-          type: string
-          minLength: 1
-        estimated_units:
-          type: integer
-          minimum: 1
-        measured_usage:
-          type: integer
-          minimum: 0
-        state:
-          type: string
-          enum:
-            - offered
-            - claimed
-            - running
-            - reconciling
-            - succeeded
-            - failed
-            - cancelled
-      required:
-        - id
-        - schema_version
-        - revision
-        - created_at
-        - updated_at
-        - job_id
-        - system_id
-        - fence_token
-        - lease_expires_at_ms
-        - handoff_mode
-        - isolation_class
-        - estimated_units
-        - state
-      additionalProperties: false
     DecisionTrace:
+      description: Deterministic ILB candidate scoring and selection trace for a job.
       type: object
       properties:
         id:
@@ -5145,6 +5155,7 @@ components:
         - tier_escalation
       additionalProperties: false
     Budget:
+      description: Resource or cost budget enforcing spend and reservation limits.
       type: object
       properties:
         id:
@@ -5202,6 +5213,7 @@ components:
         - spent
       additionalProperties: false
     RateCard:
+      description: Provider billing rate card mapping execution units to cost.
       type: object
       properties:
         id:
@@ -5262,6 +5274,7 @@ components:
         - effective_at
       additionalProperties: false
     TenantQuota:
+      description: Per-tenant concurrency, queue depth, spend, and stream rate quotas.
       type: object
       properties:
         id:
@@ -5316,6 +5329,7 @@ components:
         - max_active_ws_streams
       additionalProperties: false
     Approval:
+      description: Human approval gate record for guarded control-plane actions.
       type: object
       properties:
         id:
@@ -5368,6 +5382,7 @@ components:
         - status
       additionalProperties: false
     ExclusiveLease:
+      description: Exclusive deployment serialization lock for a deploy target key.
       type: object
       properties:
         id:
@@ -5417,6 +5432,7 @@ components:
         - expires_at
       additionalProperties: false
     WebhookDestination:
+      description: Outbound webhook subscription endpoint and subscribed event types.
       type: object
       properties:
         id:
@@ -5463,62 +5479,6 @@ components:
         - endpoint
         - secret_refs
         - event_types
-      additionalProperties: false
-    Event:
-      type: object
-      properties:
-        id:
-          type: string
-          minLength: 1
-          pattern: ^evt_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-        schema_version:
-          const: '1.0'
-          type: string
-        revision:
-          type: integer
-          minimum: 1
-        created_at:
-          type: string
-          minLength: 1
-          format: date-time
-          pattern: Z$
-        updated_at:
-          type: string
-          minLength: 1
-          format: date-time
-          pattern: Z$
-        type:
-          type: string
-          minLength: 1
-        shard:
-          type: integer
-          minimum: 0
-          maximum: 15
-        from_system_id:
-          anyOf:
-            - type: string
-              minLength: 1
-              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-            - type: 'null'
-        to_system_id:
-          anyOf:
-            - type: string
-              minLength: 1
-              pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
-            - type: 'null'
-        data:
-          type: object
-      required:
-        - id
-        - schema_version
-        - revision
-        - created_at
-        - updated_at
-        - type
-        - shard
-        - from_system_id
-        - to_system_id
-        - data
       additionalProperties: false
   responses:
     BadRequest:

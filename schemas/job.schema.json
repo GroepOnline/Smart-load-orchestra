@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.chefgroep.online/build-exec/v1/job.schema.json",
   "title": "Job",
+  "description": "Queued or dispatched workload request targeting a pool and execution profile.",
   "type": "object",
   "properties": {
     "id": {

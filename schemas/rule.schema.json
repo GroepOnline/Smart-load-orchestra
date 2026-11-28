@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.chefgroep.online/build-exec/v1/rule.schema.json",
   "title": "Rule",
+  "description": "Ordered routing and scoring rule evaluated against incoming jobs.",
   "type": "object",
   "properties": {
     "id": {

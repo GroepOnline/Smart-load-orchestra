@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func newStore(t *testing.T, cfg Config) *MemoryShardStore {
@@ -148,7 +150,7 @@ func TestRingEvictsOldest(t *testing.T) {
 func TestMergeDeterministicTotalOrder(t *testing.T) {
 	store := newStore(t, Config{})
 	var want []StreamEvent
-	for shard := 0; shard < 16; shard++ {
+	for shard := 0; shard < domain.EventShardCount; shard++ {
 		for _, ms := range []int64{int64(shard), 50, 50, 100 + int64(shard)} {
 			id := appendAt(t, store, shard, ms, fmt.Sprintf("s%02d-%d", shard, ms))
 			want = append(want, StreamEvent{EventID: id.String(), Shard: shard, ID: id})
@@ -164,7 +166,7 @@ func TestMergeDeterministicTotalOrder(t *testing.T) {
 		return int(a.ID.Seq - b.ID.Seq)
 	})
 	m := newMerger(t, store, Config{})
-	page, err := m.Merge(context.Background(), NewCursor(16), 0)
+	page, err := m.Merge(context.Background(), NewCursor(domain.EventShardCount), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +194,7 @@ func TestMergeDeterministicTotalOrder(t *testing.T) {
 func TestMergePaginationNoDuplicatesNoGaps(t *testing.T) {
 	store := newStore(t, Config{})
 	total := 0
-	for shard := 0; shard < 16; shard++ {
+	for shard := 0; shard < domain.EventShardCount; shard++ {
 		for i := 0; i <= shard%4; i++ {
 			appendAt(t, store, shard, int64(100+10*i+shard), fmt.Sprintf("s%02d-e%d", shard, i))
 			total++
@@ -201,7 +203,7 @@ func TestMergePaginationNoDuplicatesNoGaps(t *testing.T) {
 	m := newMerger(t, store, Config{PageSize: 7})
 	seen := map[string]bool{}
 	var prev *StreamEvent
-	cursor := NewCursor(16)
+	cursor := NewCursor(domain.EventShardCount)
 	pages := 0
 	for {
 		page, err := m.Merge(context.Background(), cursor, 0)
@@ -253,7 +255,7 @@ func TestMergeResumeCursors(t *testing.T) {
 		}
 	}
 	m := newMerger(t, store, Config{})
-	first, err := m.Merge(context.Background(), NewCursor(16), 5)
+	first, err := m.Merge(context.Background(), NewCursor(domain.EventShardCount), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +268,7 @@ func TestMergeResumeCursors(t *testing.T) {
 	if first.Next.At(first.Events[4].Shard) != first.Events[4].ID {
 		t.Fatalf("Next mark = %v, want last event %v", first.Next, first.Events[4].ID)
 	}
-	decoded, err := ParseCursor(first.Resume[0].Encode(), 16)
+	decoded, err := ParseCursor(first.Resume[0].Encode(), domain.EventShardCount)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +292,7 @@ func TestMergePartialAndEmptyShards(t *testing.T) {
 	store := newStore(t, Config{})
 	appendAt(t, store, 5, 20, "only")
 	m := newMerger(t, store, Config{})
-	page, err := m.Merge(context.Background(), NewCursor(16), 0)
+	page, err := m.Merge(context.Background(), NewCursor(domain.EventShardCount), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,14 +314,14 @@ func TestMergeLimitClamps(t *testing.T) {
 		appendAt(t, store, 0, i+1, fmt.Sprintf("e%d", i))
 	}
 	m := newMerger(t, store, Config{PageSize: 6})
-	page, err := m.Merge(context.Background(), NewCursor(16), 100)
+	page, err := m.Merge(context.Background(), NewCursor(domain.EventShardCount), 100)
 	if err != nil || len(page.Events) != 6 {
 		t.Fatalf("limit clamp = %d events, %v", len(page.Events), err)
 	}
 	if _, err := m.Merge(context.Background(), NewCursor(0), 0); err == nil {
 		t.Error("cursor with no shards should fail")
 	}
-	if _, err := m.Merge(cancelledCtx(), NewCursor(16), 0); err == nil {
+	if _, err := m.Merge(cancelledCtx(), NewCursor(domain.EventShardCount), 0); err == nil {
 		t.Error("cancelled context should fail")
 	}
 }
@@ -336,7 +338,7 @@ func TestMergePropagatesReaderError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Merge(context.Background(), NewCursor(16), 0); err == nil || err.Error() != want.Error() {
+	if _, err := m.Merge(context.Background(), NewCursor(domain.EventShardCount), 0); err == nil || err.Error() != want.Error() {
 		t.Fatalf("Merge err = %v, want %v", err, want)
 	}
 	if _, err := NewMerger(nil, Config{}); err == nil {
@@ -351,7 +353,7 @@ func TestStoreConcurrentAccess(t *testing.T) {
 	store := newStore(t, Config{})
 	m := newMerger(t, store, Config{PageSize: 1000})
 	var wg sync.WaitGroup
-	for shard := 0; shard < 16; shard++ {
+	for shard := 0; shard < domain.EventShardCount; shard++ {
 		wg.Add(1)
 		go func(shard int) {
 			defer wg.Done()
@@ -368,17 +370,17 @@ func TestStoreConcurrentAccess(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 20; i++ {
-			_, _ = m.Merge(context.Background(), NewCursor(16), 10)
+			_, _ = m.Merge(context.Background(), NewCursor(domain.EventShardCount), 10)
 			_ = store.Tails()
 		}
 	}()
 	wg.Wait()
-	page, err := m.Merge(context.Background(), NewCursor(16), 1000)
+	page, err := m.Merge(context.Background(), NewCursor(domain.EventShardCount), 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Events) != 640 {
-		t.Fatalf("merged %d events, want 640", len(page.Events))
+	if len(page.Events) != 40*domain.EventShardCount {
+		t.Fatalf("merged %d events, want %d", len(page.Events), 40*domain.EventShardCount)
 	}
 }
 

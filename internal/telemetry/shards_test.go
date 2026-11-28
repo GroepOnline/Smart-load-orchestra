@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func TestNewRouterValidation(t *testing.T) {
@@ -16,13 +18,13 @@ func TestNewRouterValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ShardCount() != 16 {
-		t.Fatalf("default shard count = %d, want 16", r.ShardCount())
+	if r.ShardCount() != domain.EventShardCount {
+		t.Fatalf("default shard count = %d, want %d", r.ShardCount(), domain.EventShardCount)
 	}
 	if r, err = NewRouter(Config{ShardCount: 8}); err != nil || r.ShardCount() != 8 {
 		t.Fatalf("explicit shard count = %v, %v", r, err)
 	}
-	for _, n := range []int{-1, 17, 200} {
+	for _, n := range []int{-1, domain.EventShardCount + 1, 200} {
 		if _, err := NewRouter(Config{ShardCount: n}); err == nil {
 			t.Errorf("NewRouter(%d) should fail", n)
 		}
@@ -40,10 +42,10 @@ func TestRouterDeterministicMapping(t *testing.T) {
 		shard := r.ShardFor(id)
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(id))
-		if want := int(h.Sum32() % 16); shard != want {
+		if want := int(h.Sum32() % uint32(domain.EventShardCount)); shard != want {
 			t.Fatalf("ShardFor(%q) = %d, want %d", id, shard, want)
 		}
-		if shard < 0 || shard >= 16 {
+		if !domain.ValidEventShard(shard) {
 			t.Fatalf("ShardFor(%q) = %d out of range", id, shard)
 		}
 		if r.ShardFor(id) != shard {
@@ -61,7 +63,7 @@ func TestRouterStreamKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for shard := 0; shard < 16; shard++ {
+	for shard := domain.EventShardMin; shard <= domain.EventShardMax; shard++ {
 		if key := r.StreamKey(shard); key != fmt.Sprintf("{ev:%d}", shard) {
 			t.Errorf("StreamKey(%d) = %q", shard, key)
 		}
@@ -186,7 +188,7 @@ func TestConfigValidation(t *testing.T) {
 	}{
 		{Config{}, false},
 		{Config{ShardCount: -1}, true},
-		{Config{ShardCount: 17}, true},
+		{Config{ShardCount: domain.EventShardCount + 1}, true},
 		{Config{PageSize: -5}, true},
 		{Config{ReadBatch: -1}, true},
 		{Config{RingCapacity: -2}, true},
@@ -199,11 +201,11 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestCursorConfiguredBounds(t *testing.T) {
-	raw := NewCursor(16).Encode()
-	if _, err := ParseCursor(raw, 16); err != nil {
+	raw := NewCursor(domain.EventShardCount).Encode()
+	if _, err := ParseCursor(raw, domain.EventShardCount); err != nil {
 		t.Fatal(err)
 	}
-	for _, count := range []int{0, 15, 17} {
+	for _, count := range []int{0, domain.EventShardCount - 1, domain.EventShardCount + 1} {
 		if _, err := ParseCursor(raw, count); err == nil {
 			t.Errorf("accepted cursor for %d shards", count)
 		}

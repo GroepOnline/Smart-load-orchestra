@@ -148,7 +148,7 @@ type ReplayPage struct {
 	Done   bool
 }
 
-// Merger drains up to 16 shard streams through a min-heap ordered by
+// Merger drains up to domain.EventShardCount shard streams through a min-heap ordered by
 // (timestamp_ms, shard_id, sequence_id), bit-identical on amd64 and arm64.
 type Merger struct {
 	reader ShardReader

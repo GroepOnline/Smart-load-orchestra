@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // Key builders for the single-slot keyspace. Every key carries a {tag} so a
@@ -107,12 +109,10 @@ func BudgetSettledKey(budgetID string) (string, error) {
 // TenantKey returns the {tenant:<tid>} tenant slot base.
 func TenantKey(tenantID string) (string, error) { return tagged("tenant", tenantID) }
 
-// EventStreamKey returns the {ev:<n>} event-stream slot base for a shard.
-// The shard count is Class-C data (telemetry.Config.ShardCount) and the
-// Event schema caps the shard index, so the key builder only rejects indexes
-// that cannot name a shard at all; it must not pin a second, diverging bound.
+// EventStreamKey returns the {ev:<n>} event-stream slot base for a shard,
+// enforcing the domain event-shard bounds [domain.EventShardMin, domain.EventShardMax].
 func EventStreamKey(shard int) (string, error) {
-	if shard < 0 {
+	if !domain.ValidEventShard(shard) {
 		return "", fmt.Errorf("%w: event shard %d", errBadID, shard)
 	}
 	return "{ev:" + strconv.Itoa(shard) + "}", nil
