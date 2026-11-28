@@ -39,10 +39,10 @@ func TestPutExclusiveLeaseRenewFailureLeavesEntityUnchanged(t *testing.T) {
 	}
 }
 
-// Regression: under DedupeSupersedeQueue the superseded job may only be
-// cancelled after admission succeeds; a rejected admission must leave the
-// previously queued job untouched.
-func TestSupersedeDedupeDoesNotCancelWhenAdmissionFails(t *testing.T) {
+// Regression: under DedupeSupersedeQueue the queued job being superseded
+// frees its quota slot before admission, while cancellation still happens only
+// after admission succeeds.
+func TestSupersedeDedupeFreesQueuedQuotaBeforeAdmission(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeSupersedeQueue)
@@ -63,19 +63,19 @@ func TestSupersedeDedupeDoesNotCancelWhenAdmissionFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Same logical idempotency key, fresh HTTP key: dedupe scan matches j1,
-	// but admission must fail first because the queued quota is saturated.
-	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-ord-2", TenantID: "t-ord"}, j1); err == nil {
-		t.Fatal("expected 429 on saturated max_queued_jobs")
-	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 429 || ce.Code != ErrCodeQuotaExceeded {
-		t.Fatalf("err=%v, want 429 ERR_QUOTA_EXCEEDED", err)
+	j2created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-ord-2", TenantID: "t-ord"}, j1)
+	if err != nil {
+		t.Fatalf("superseding create rejected despite freed queued quota: %v", err)
+	}
+	if j2created.ID == j1created.ID {
+		t.Fatal("superseding create reused the old job id")
 	}
 
 	after, _, err := h.svc.GetJob(ctx, j1created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.State != domain.JobQueued {
-		t.Fatalf("superseded-cancelled job despite failed admission: state=%s", after.State)
+	if after.State != domain.JobCancelled {
+		t.Fatalf("superseded job state=%s; want cancelled", after.State)
 	}
 }
