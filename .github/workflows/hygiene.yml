@@ -85,5 +85,7 @@ jobs:
       - name: Validate YAML configs
         run: |
           "${RUNNER_TEMP}/bin/yq" '.' .pre-commit-config.yaml >/dev/null
-          "${RUNNER_TEMP}/bin/yq" '.' .github/workflows/hygiene.yml >/dev/null
+          for file in .github/workflows/*.yml; do
+            "${RUNNER_TEMP}/bin/yq" '.' "$file" >/dev/null
+          done
           echo "YAML OK"

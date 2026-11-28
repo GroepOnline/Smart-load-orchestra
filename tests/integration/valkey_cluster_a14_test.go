@@ -447,12 +447,13 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	}
 }
 
-// fixtureBootstrapKey builds the throw-away fixture keyspace this suite writes
-// while no production bootstrap writer or `{cfg}` key builder exists (see the
-// GAP note on TestA14BootstrapImportFixtureRoundTrip). Keeping it in one helper
-// makes the invented layout obvious and easy to replace.
+// fixtureBootstrapKey uses the production `{cfg}` bootstrap key builder.
 func fixtureBootstrapKey(parts ...string) string {
-	return "{cfg}:bootstrap:" + strings.Join(parts, ":")
+	key, err := redisstore.BootstrapKey(parts...)
+	if err != nil {
+		panic(err)
+	}
+	return key
 }
 
 // TestA14BootstrapImportFixtureRoundTrip runs internal/bootstrap.Import on the
@@ -461,13 +462,11 @@ func fixtureBootstrapKey(parts ...string) string {
 // write/readback through the acl_control role byte-equal, and the imported
 // System ID plus its PoolID drive a real lease claim and completion.
 //
-// GAP: the repository has no production bootstrap writer and no `{cfg}:...`
-// key builder ("{cfg}" matches only this test package), so the layout below is
-// this suite's own fixture layout and the readback is served by the same SET it
-// asserts on. This test proves import correctness, the control role's write
-// permission, byte-equal persistence and the runtime flow on imported IDs; it
-// does not prove any production consumer's key layout. Replace
-// fixtureBootstrapKey with the production builder once one ships.
+// Remaining gap: the repository has no production bootstrap writer yet. This
+// test now uses the production `{cfg}` key builder, so it proves import
+// correctness, canonical key layout, control-role write permission, byte-equal
+// persistence and the runtime flow on imported IDs; it still does not prove an
+// automated production writer.
 func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 	cluster := startValkeyCluster(t)
 	ctx := t.Context()

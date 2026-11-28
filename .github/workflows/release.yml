@@ -1,0 +1,158 @@
+name: Release artifacts
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Immutable release tag to build (for example v0.1.0-m0)
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release artifacts
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Ensure GitHub CLI
+        run: |
+          set -euo pipefail
+          if command -v gh >/dev/null 2>&1; then
+            gh version | head -1
+            exit 0
+          fi
+          version="2.106.0"
+          sha256="a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          asset="gh_${version}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${version}/${asset}" -o "$tmpdir/$asset"
+          printf '%s  %s\n' "$sha256" "$tmpdir/$asset" | sha256sum -c -
+          tar -xzf "$tmpdir/$asset" -C "$tmpdir" "gh_${version}_linux_amd64/bin/gh"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          install -m 0755 "$tmpdir/gh_${version}_linux_amd64/bin/gh" "${RUNNER_TEMP}/bin/gh"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+          "${RUNNER_TEMP}/bin/gh" version | head -1
+
+      - name: Validate immutable tag target
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$INPUT_TAG"
+          if [ -z "$tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          case "$tag" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "invalid release tag: $tag" >&2; exit 1 ;;
+          esac
+          version="${tag#v}"
+          printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          # actions/checkout with fetch-depth: 0 already fetched all branch and tag
+          # history. Do not run git fetch here: persist-credentials=false means ad-hoc
+          # fetches in this private repo would be unauthenticated.
+          git rev-parse --verify --quiet "$tag^{commit}" >/dev/null
+          git rev-parse --verify --quiet origin/main >/dev/null
+          target="$(git rev-parse "$tag^{commit}")"
+          git merge-base --is-ancestor "$target" origin/main
+          checks_json="$(gh api "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100")"
+          CHECK_RUNS="$checks_json" python3 <<'PYEOF'
+          import json
+          import os
+          import sys
+
+          required = [
+              "verify",
+              "verify (amd64)",
+              "verify (arm64)",
+              "verify-cluster",
+              "Structural hygiene",
+          ]
+          runs = json.loads(os.environ["CHECK_RUNS"]).get("check_runs", [])
+          latest = {}
+          for run in runs:
+              name = run.get("name")
+              stamp = run.get("completed_at") or run.get("started_at") or run.get("created_at") or ""
+              if name and (name not in latest or stamp > (latest[name].get("completed_at") or latest[name].get("started_at") or latest[name].get("created_at") or "")):
+                  latest[name] = run
+          problems = []
+          for name in required:
+              run = latest.get(name)
+              if run is None:
+                  problems.append(f"{name}: missing")
+              elif run.get("status") != "completed" or run.get("conclusion") != "success":
+                  problems.append(f"{name}: status={run.get('status')} conclusion={run.get('conclusion')}")
+          if problems:
+              print("release target does not have green exact-head required checks:", file=sys.stderr)
+              for problem in problems:
+                  print(f"- {problem}", file=sys.stderr)
+              sys.exit(1)
+          print("release target required checks are green")
+          PYEOF
+          git checkout --detach "$target"
+          echo "tag=$tag" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_ENV"
+          echo "target=$target" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build static artifacts
+        run: tools/release-build.sh "$version" dist-release
+
+      - name: Render release notes
+        run: tools/release-notes.sh "$version" dist-release release-notes.md
+
+      - name: Create or complete GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          prerelease=0
+          case "$version" in
+            *-*) prerelease=1 ;;
+          esac
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            args=(release create "$tag" --title "$tag" --notes-file release-notes.md --target "$target" --verify-tag)
+            if [ "$prerelease" = 1 ]; then
+              args+=(--prerelease)
+            fi
+            gh "${args[@]}" \
+              dist-release/chef-orchestrator_"$version"_linux_amd64.tar.gz \
+              dist-release/chef-orchestrator_"$version"_linux_arm64.tar.gz \
+              dist-release/SHA256SUMS
+            exit 0
+          fi
+
+          echo "release $tag already exists; uploading only missing assets without overwriting immutable artifacts"
+          existing="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          for file in \
+            dist-release/chef-orchestrator_"$version"_linux_amd64.tar.gz \
+            dist-release/chef-orchestrator_"$version"_linux_arm64.tar.gz \
+            dist-release/SHA256SUMS; do
+            name="$(basename "$file")"
+            if printf '%s\n' "$existing" | grep -Fxq "$name"; then
+              echo "asset already present: $name"
+            else
+              gh release upload "$tag" "$file"
+            fi
+          done

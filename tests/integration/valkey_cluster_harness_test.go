@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 const aclTestImage = "valkey/valkey@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e"
@@ -31,83 +35,10 @@ type aclUser struct {
 	rule     string
 }
 
-type aclUserDefinition struct {
-	name string
-	rule func(password string) string
-}
-
-const (
-	aclClientCommands    = `"+ping" "+cluster|slots" "+command"`
-	aclScriptCommands    = `"+evalsha" "+script|load" "+waitaof"`
-	aclHashCommands      = `"+hget" "+hset" "+hmget" "+hincrby" "+hdel" "+hexists"`
-	aclZSetCommands      = `"+zadd" "+zrem" "+zscore" "+zrange" "+zrangebyscore"`
-	aclBudgetCommands    = aclScriptCommands + " " + aclHashCommands + " " + aclZSetCommands
-	aclLeaseCommands     = aclBudgetCommands
-	aclControlKeys       = `"%RW~{cfg}:*" "%RW~{tenant:*" "%RW~{pool:*" "%RW~{bud:*"`
-	aclExecKeys          = `"%R~{cfg}:*" "%RW~{pool:*"`
-	aclTelemetryKeys     = `"%R~{cfg}:*" "%R~{pool:*" "%R~{bud:*" "%R~{log:*" "%RW~{ev:*" "%RW~{dlq:*"`
-	aclRelayKeys         = `"%RW~{bud:*" "%RW~{ev:*"`
-	aclAuthSyncKeys      = `"%RW~{auth}:jwks:*"`
-	aclEntityCommands    = `"+set" "+get" "+del"`
-	aclReadCommands      = `"+hget" "+hmget" "+zrange" "+zscore" "+exists"`
-	aclTelemetryCommands = `"+xadd" "+xack" "+xread" "+xreadgroup" "+xgroup" "+xrange" "+xlen"`
-)
-
-// canonicalACLRoles is the five-role set named by the A1.4 contract
-// (Linear 1GR-1107): control, exec, telemetry, relay and auth-sync. Both the
-// provisioning list below and the least-privilege matrix are pinned to this
-// independent literal set, so adding, dropping or renaming a role in only one
-// of those places fails the suite instead of passing tautologically.
-//
-// GAP (owner: the atom that introduces Redis ACL provisioning in cmd/internal):
-// the repository ships no runtime ACL config and no production ACL/key builder
-// ("acl_control" matches only this test package), so the rules below are the
-// harness's declaration of the contract, not an imported production artifact.
-// This suite therefore proves the declared least-privilege rules are enforced
-// by a real cluster; it cannot yet prove the service provisions them. Load the
-// canonical ACL config here as soon as one exists.
-var canonicalACLRoles = []string{
-	"acl_control",
-	"acl_exec",
-	"acl_telemetry",
-	"acl_relay",
-	"acl_auth_sync",
-}
-
-// aclUserDefinitions holds the least-privilege rules the harness applies to
-// every cluster node for the roles in canonicalACLRoles.
-var aclUserDefinitions = []aclUserDefinition{
-	{
-		name: "acl_control",
-		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s %s`, password, aclControlKeys, aclClientCommands, aclEntityCommands, aclBudgetCommands)
-		},
-	},
-	{
-		name: "acl_exec",
-		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s`, password, aclExecKeys, aclClientCommands, aclLeaseCommands)
-		},
-	},
-	{
-		name: "acl_telemetry",
-		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s %s`, password, aclTelemetryKeys, aclClientCommands, aclReadCommands, aclTelemetryCommands)
-		},
-	},
-	{
-		name: "acl_relay",
-		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys %s %s "+xadd" %s`, password, aclRelayKeys, aclClientCommands, aclBudgetCommands)
-		},
-	},
-	{
-		name: "acl_auth_sync",
-		rule: func(password string) string {
-			return fmt.Sprintf(`on ">%s" resetkeys %s %s %s "+hget" "+hset"`, password, aclAuthSyncKeys, aclClientCommands, aclEntityCommands)
-		},
-	},
-}
+// canonicalACLRoles is the independent A1.4 role pin. The production role
+// list is parsed from configs/valkey-acl.json in newACLUsers and compared with
+// this literal so accidental role drift in either place fails the harness.
+var canonicalACLRoles = []string{"acl_control", "acl_exec", "acl_telemetry", "acl_relay", "acl_auth_sync"}
 
 func newACLPassword(t *testing.T, name string) string {
 	t.Helper()
@@ -120,19 +51,31 @@ func newACLPassword(t *testing.T, name string) string {
 
 func newACLUsers(t *testing.T) []aclUser {
 	t.Helper()
-	if len(aclUserDefinitions) != len(canonicalACLRoles) {
-		t.Fatalf("harness provisions %d ACL roles, want the %d A1.4 roles %v", len(aclUserDefinitions), len(canonicalACLRoles), canonicalACLRoles)
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	users := make([]aclUser, 0, len(aclUserDefinitions))
-	for i, definition := range aclUserDefinitions {
-		if definition.name != canonicalACLRoles[i] {
-			t.Fatalf("ACL role %d = %q, want canonical %q", i, definition.name, canonicalACLRoles[i])
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roles) != len(canonicalACLRoles) {
+		t.Fatalf("harness provisions %d ACL roles, want the %d A1.4 roles %v", len(roles), len(canonicalACLRoles), canonicalACLRoles)
+	}
+	users := make([]aclUser, 0, len(roles))
+	for i, role := range roles {
+		if role.Name != canonicalACLRoles[i] {
+			t.Fatalf("ACL role %d = %q, want canonical %q", i, role.Name, canonicalACLRoles[i])
 		}
-		password := newACLPassword(t, definition.name)
+		password := newACLPassword(t, role.Name)
+		rule, err := redisstore.ACLSetUserRule(role, password)
+		if err != nil {
+			t.Fatal(err)
+		}
 		users = append(users, aclUser{
-			name:     definition.name,
+			name:     role.Name,
 			password: password,
-			rule:     definition.rule(password),
+			rule:     rule,
 		})
 	}
 	return users
