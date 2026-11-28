@@ -21,8 +21,14 @@ func (s *Service) SyncPricing(ctx context.Context, opts MutateOptions) (domain.S
 	res, err := runIdempotent(ctx, s, opts, "pricing:sync", "", map[string]string{"op": "sync"}, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.SyncProposal], error) {
 			var out idemOutcome[domain.SyncProposal]
+			eventID := sagaEventID(opts, "pricing:sync", "")
 			if recovering {
 				if existing, rev, loadErr := s.deps.Aux.LoadSyncProposal(ctx, assignedID); loadErr == nil {
+					if !opts.DryRun {
+						if err := s.emitEventWithID(ctx, eventID, "pricing.sync_proposed", existing.ID, nil, nil, map[string]any{"proposal_id": existing.ID}); err != nil {
+							return out, err
+						}
+					}
 					return idemOutcome[domain.SyncProposal]{Value: existing, Revision: rev, Status: 202}, nil
 				}
 			}
@@ -42,7 +48,7 @@ func (s *Service) SyncPricing(ctx context.Context, opts MutateOptions) (domain.S
 				if err := s.deps.Aux.CreateSyncProposal(ctx, prop); err != nil {
 					return out, translateError(err)
 				}
-				if err := s.emitEvent(ctx, "pricing.sync_proposed", prop.ID, nil, nil, map[string]any{"proposal_id": prop.ID}); err != nil {
+				if err := s.emitEventWithID(ctx, eventID, "pricing.sync_proposed", prop.ID, nil, nil, map[string]any{"proposal_id": prop.ID}); err != nil {
 					return out, err
 				}
 			}
@@ -120,8 +126,10 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 			if err != nil {
 				return out, translateError(err)
 			}
+			op := "sync_proposal:" + string(ev)
+			eventID := sagaEventID(opts, op, id)
 			if recovering {
-				if recovered, ok, err := s.recoverSyncProposalDecision(ctx, prop, rev, ev, opts.DryRun); err != nil || ok {
+				if recovered, ok, err := s.recoverSyncProposalDecision(ctx, prop, rev, ev, opts.DryRun, eventID); err != nil || ok {
 					return recovered, err
 				}
 			}
@@ -137,7 +145,7 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 						return out, err
 					}
 				}
-				if err := s.emitEvent(ctx, "pricing.sync_"+string(prop.State), id, nil, nil, map[string]any{
+				if err := s.emitEventWithID(ctx, eventID, "pricing.sync_"+string(prop.State), id, nil, nil, map[string]any{
 					"proposal_id":    id,
 					"proposed_limit": prop.ProposedLimit,
 					"state":          string(prop.State),
@@ -153,13 +161,22 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 	return res.Value, nil
 }
 
-func (s *Service) recoverSyncProposalDecision(ctx context.Context, prop domain.SyncProposal, rev int64, ev domain.ProposalEvent, dryRun bool) (idemOutcome[domain.SyncProposal], bool, error) {
+func (s *Service) recoverSyncProposalDecision(ctx context.Context, prop domain.SyncProposal, rev int64, ev domain.ProposalEvent, dryRun bool, eventID string) (idemOutcome[domain.SyncProposal], bool, error) {
 	matched := (ev == domain.ProposalApprove && prop.State == domain.ProposalApproved) || (ev == domain.ProposalReject && prop.State == domain.ProposalRejected)
 	if !matched {
 		return idemOutcome[domain.SyncProposal]{}, false, nil
 	}
-	if !dryRun && ev == domain.ProposalApprove {
-		if err := s.applyProposalToPolicy(ctx, prop); err != nil {
+	if !dryRun {
+		if ev == domain.ProposalApprove {
+			if err := s.applyProposalToPolicy(ctx, prop); err != nil {
+				return idemOutcome[domain.SyncProposal]{}, false, err
+			}
+		}
+		if err := s.emitEventWithID(ctx, eventID, "pricing.sync_"+string(prop.State), prop.ID, nil, nil, map[string]any{
+			"proposal_id":    prop.ID,
+			"proposed_limit": prop.ProposedLimit,
+			"state":          string(prop.State),
+		}); err != nil {
 			return idemOutcome[domain.SyncProposal]{}, false, err
 		}
 	}

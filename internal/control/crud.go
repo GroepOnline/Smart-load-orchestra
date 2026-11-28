@@ -2,9 +2,12 @@ package control
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -40,6 +43,10 @@ func (s *Service) emitEvent(ctx context.Context, eventType, routingKey string, f
 	if err != nil {
 		return err
 	}
+	return s.emitEventWithID(ctx, id, eventType, routingKey, fromSys, toSys, data)
+}
+
+func (s *Service) emitEventWithID(ctx context.Context, id, eventType, routingKey string, fromSys, toSys *string, data map[string]any) error {
 	now := s.nowUTC()
 	if data == nil {
 		data = map[string]any{}
@@ -59,6 +66,24 @@ func (s *Service) emitEvent(ctx context.Context, eventType, routingKey string, f
 		Data:         data,
 	}
 	return translateError(s.deps.Outbox.Append(ctx, ev))
+}
+
+// sagaEventID derives a stable Event ULID for one Idempotency-Key saga. The
+// outbox is keyed by event id, so Phase-2 recovery can safely republish a
+// missing event without creating a duplicate when the first append did land.
+func sagaEventID(opts MutateOptions, op, target string) string {
+	return deterministicEventID("control-saga-event-v1", idempotencyTenant(opts), op, target, opts.IdempotencyKey)
+}
+
+func deterministicEventID(parts ...string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(strings.Join(parts, "\x00")))
+	sum := h.Sum(nil)
+	ms := int64(binary.BigEndian.Uint64(sum[:8]) & 0x0000ffffffffffff)
+	var entropy [10]byte
+	copy(entropy[:], sum[8:18])
+	u, _ := domain.NewULID(ms, entropy)
+	return domain.KindEvent.Prefix() + "_" + u.String()
 }
 
 func (s *Service) validateRawAndDomain(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, v func() error) error {
