@@ -120,13 +120,10 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 			if err != nil {
 				return out, translateError(err)
 			}
-			if recovering && ((ev == domain.ProposalApprove && prop.State == domain.ProposalApproved) || (ev == domain.ProposalReject && prop.State == domain.ProposalRejected)) {
-				if !opts.DryRun && ev == domain.ProposalApprove {
-					if err := s.applyProposalToPolicy(ctx, prop); err != nil {
-						return out, err
-					}
+			if recovering {
+				if recovered, ok, err := s.recoverSyncProposalDecision(ctx, prop, rev, ev, opts.DryRun); err != nil || ok {
+					return recovered, err
 				}
-				return idemOutcome[domain.SyncProposal]{Value: prop, Revision: rev, Status: 200}, nil
 			}
 			if err := prop.Apply(ev); err != nil {
 				return out, translateError(err)
@@ -154,6 +151,19 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 		return zero, err
 	}
 	return res.Value, nil
+}
+
+func (s *Service) recoverSyncProposalDecision(ctx context.Context, prop domain.SyncProposal, rev int64, ev domain.ProposalEvent, dryRun bool) (idemOutcome[domain.SyncProposal], bool, error) {
+	matched := (ev == domain.ProposalApprove && prop.State == domain.ProposalApproved) || (ev == domain.ProposalReject && prop.State == domain.ProposalRejected)
+	if !matched {
+		return idemOutcome[domain.SyncProposal]{}, false, nil
+	}
+	if !dryRun && ev == domain.ProposalApprove {
+		if err := s.applyProposalToPolicy(ctx, prop); err != nil {
+			return idemOutcome[domain.SyncProposal]{}, false, err
+		}
+	}
+	return idemOutcome[domain.SyncProposal]{Value: prop, Revision: rev, Status: 200}, true, nil
 }
 
 func (s *Service) applyProposalToPolicy(ctx context.Context, prop domain.SyncProposal) error {
