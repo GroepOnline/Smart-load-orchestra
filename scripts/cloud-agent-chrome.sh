@@ -67,8 +67,19 @@ import os
 
 found = set()
 skip = ("cloud-agent-chrome.sh", "chrome-session.sh")
-need = ("google-chrome", "chromium", "chrome-stable", "chef-chrome")
 marker = "--user-data-dir="
+
+
+def looks_like_chrome(argv):
+    # Basename match instead of a fixed list: the binary is
+    # /opt/google/chrome/chrome on many images, "google-chrome" elsewhere, and
+    # "chef-chrome" for the wrapper. A helper that merely mentions a path with
+    # "chrome" in it is filtered by the skip list above.
+    for arg in argv:
+        base = os.path.basename(arg).lower()
+        if "chrome" in base or "chromium" in base:
+            return True
+    return False
 
 try:
     pids = os.listdir("/proc")
@@ -91,7 +102,7 @@ for pid in pids:
         continue
     if any(s in " ".join(argv) for s in skip):
         continue
-    if not any(n in arg for arg in argv for n in need):
+    if not looks_like_chrome(argv):
         continue
     for arg in argv:
         if arg.startswith(marker):
@@ -279,11 +290,12 @@ verify_archive_members() {
   # create files outside the profile directory — verified with a symlink to /tmp
   # plus an entry writing through it.
   [ -n "$PYTHON_BIN" ] || die "python3 is required to validate the archive"
-  "$PYTHON_BIN" - "$1" <<'PY'
+  "$PYTHON_BIN" - "$1" "$PROFILE" <<'PY'
+import os
 import sys
 import tarfile
 
-path = sys.argv[1]
+path, profile = sys.argv[1], sys.argv[2]
 try:
     with tarfile.open(path, "r:gz") as archive:
         members = archive.getmembers()
@@ -296,8 +308,25 @@ for member in members:
     parts = [part for part in member.name.split("/") if part not in ("", ".")]
     if member.name.startswith("/") or ".." in parts:
         problems.append(f"unsafe path: {member.name}")
-    elif not (member.isfile() or member.isdir()):
+        continue
+    if not (member.isfile() or member.isdir()):
         problems.append(f"unsupported member type {member.type!r}: {member.name}")
+        continue
+    # The extraction uses --strip-components=1, so mirror that here: the path an
+    # entry really lands on is parts[1:], and only that path's existing
+    # components matter. A directory that already exists inside the profile can
+    # be a symlink elsewhere.
+    if len(parts) < 2:
+        continue
+    current = profile
+    for part in parts[1:-1]:
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            problems.append(f"symlinked profile directory in the way: {current}")
+            break
+        if os.path.exists(current) and not os.path.isdir(current):
+            problems.append(f"profile path is not a directory: {current}")
+            break
 if problems:
     print("\n".join(problems[:10]))
     raise SystemExit(1)

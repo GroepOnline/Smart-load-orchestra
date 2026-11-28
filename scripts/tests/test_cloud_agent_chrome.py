@@ -67,7 +67,7 @@ class ChromeScriptCase(unittest.TestCase):
             cwd=str(self.tmp),
         )
 
-    def spawn_fake_chrome(self, profile: Path) -> subprocess.Popen:
+    def spawn_fake_chrome(self, profile: Path, argv0: str = "google-chrome") -> subprocess.Popen:
         # A real Chrome passes --user-data-dir=… as its own NUL-separated argv
         # element; exec -a only sets argv[0], so the marker goes in as an
         # ordinary argument.
@@ -75,7 +75,7 @@ class ChromeScriptCase(unittest.TestCase):
             [
                 "bash",
                 "-c",
-                'exec -a google-chrome "$@"',
+                f'exec -a {argv0} "$@"',
                 "fake-chrome",
                 sys.executable,
                 "-c",
@@ -168,6 +168,17 @@ class StatusTests(ChromeScriptCase):
         result = self.run_script("locate", "--json")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIsInstance(json.loads(result.stdout)["running"], list)
+
+
+    def test_locate_recognises_the_opt_chrome_binary(self) -> None:
+        # /opt/google/chrome/chrome is the real binary on many images and matches
+        # none of the old fixed names, which made the guard answer "not running".
+        spaced = self.tmp / "opt profile"
+        spaced.mkdir()
+        self.spawn_fake_chrome(spaced, argv0="/opt/google/chrome/chrome")
+        result = self.run_script("locate", "--json")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn(str(spaced), json.loads(result.stdout)["running"])
 
 
 class ExportTests(ChromeScriptCase):
@@ -272,6 +283,26 @@ class ImportTests(ChromeScriptCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("unsafe path", result.stderr)
         self.assertFalse((self.tmp / "escaped.txt").exists())
+
+    def test_import_refuses_a_symlinked_profile_subdirectory(self) -> None:
+        # Validating member names is not enough: if Default/ already points
+        # outside, a perfectly normal "Default/Cookies" entry lands out there.
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (self.profile / "Default").rename(self.tmp / "old-default")
+        os.symlink(outside, self.profile / "Default")
+        tarball = self.write_tarball(
+            self.tmp / "plain.tgz",
+            [
+                ("session/", b"", "dir"),
+                ("session/Default/", b"", "dir"),
+                ("session/Default/Cookies", b"restored\n", "file"),
+            ],
+        )
+        result = self.run_script("import", str(tarball), "--yes")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("symlinked profile directory", result.stderr)
+        self.assertFalse((outside / "Cookies").exists())
 
     def test_export_then_import_roundtrip(self) -> None:
         exported = self.run_script("export", "--yes")
