@@ -21,14 +21,82 @@ func (s *Service) GetJob(ctx context.Context, id string) (domain.Job, int64, err
 	return getEntity[domain.Job](ctx, s, domain.KindJob, id)
 }
 
-// PutJob updates a Job with If-Match CAS.
+// PutJob updates a Job with If-Match CAS and moves tenant admission counters atomically.
 func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j domain.Job) (domain.Job, int64, error) {
-	return putEntity(ctx, s, domain.KindJob, id, opts, j, func(v *domain.Job) *domain.Envelope { return &v.Envelope }, nil)
+	var zero domain.Job
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return zero, 0, badRequest(err.Error(), err)
+	}
+	pre, err := parsePrecondition(opts.Precondition, false)
+	if err != nil {
+		return zero, 0, err
+	}
+	if j.ID != "" && j.ID != id {
+		return zero, 0, badRequest(fmt.Sprintf("path id %q does not match payload id %q", id, j.ID), nil)
+	}
+	prevRaw, curRev, err := s.deps.Entities.Load(ctx, domain.KindJob, id)
+	if err != nil {
+		return zero, 0, translateError(err)
+	}
+	if curRev != pre.revision {
+		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
+	}
+	var prev domain.Job
+	if err := json.Unmarshal(prevRaw, &prev); err != nil {
+		return zero, 0, fmt.Errorf("control: decode existing job %q: %w", id, err)
+	}
+	j.ID = id
+	j.SchemaVersion = domain.SchemaV1
+	j.Revision = curRev + 1
+	j.CreatedAt = prev.CreatedAt
+	j.UpdatedAt = s.nowUTC()
+	raw, err := json.Marshal(j)
+	if err != nil {
+		return zero, 0, err
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, j.Validate); err != nil {
+		return zero, 0, err
+	}
+	if opts.DryRun {
+		return j, curRev + 1, nil
+	}
+	newRev, err := s.deps.Aux.SaveJobAdmission(ctx, raw, pre.revision, j.TenantID, jobAdmissionClass(prev.State), jobAdmissionClass(j.State))
+	if err != nil {
+		return zero, 0, translateError(err)
+	}
+	if err := s.emitEvent(ctx, string(domain.KindJob)+".updated", id, nil, nil, map[string]any{"id": id, "revision": newRev}); err != nil {
+		return zero, 0, err
+	}
+	return j, newRev, nil
 }
 
-// DeleteJob deletes a Job with If-Match CAS.
+// DeleteJob deletes a Job with If-Match CAS and releases its tenant admission counter atomically.
 func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindJob, id, opts, nil)
+	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+		return badRequest(err.Error(), err)
+	}
+	pre, err := parsePrecondition(opts.Precondition, false)
+	if err != nil {
+		return err
+	}
+	prevRaw, curRev, err := s.deps.Entities.Load(ctx, domain.KindJob, id)
+	if err != nil {
+		return translateError(err)
+	}
+	if curRev != pre.revision {
+		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
+	}
+	if opts.DryRun {
+		return nil
+	}
+	var prev domain.Job
+	if err := json.Unmarshal(prevRaw, &prev); err != nil {
+		return fmt.Errorf("control: decode existing job %q: %w", id, err)
+	}
+	if err := s.deps.Aux.RemoveJobAdmission(ctx, id, pre.revision, prev.TenantID, jobAdmissionClass(prev.State)); err != nil {
+		return translateError(err)
+	}
+	return s.emitEvent(ctx, string(domain.KindJob)+".deleted", id, nil, nil, map[string]any{"id": id})
 }
 
 // CreateJob creates and queues a Job using the 2-phase Idempotency-Key saga
@@ -87,20 +155,18 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if drop {
 		return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
 	}
-	if err := s.checkJobAdmission(ctx, job, int64(len(superseded))); err != nil {
+	maxQueued, maxActive, err := s.jobAdmissionLimits(ctx, job)
+	if err != nil {
 		return out, err
 	}
 	if opts.DryRun {
+		if err := s.checkJobAdmissionDryRun(ctx, job, int64(len(superseded)), maxQueued, maxActive); err != nil {
+			return out, err
+		}
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 	}
-	if err := s.cancelSupersededJobs(ctx, superseded); err != nil {
+	if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
 		return out, err
-	}
-	if err := s.deps.Entities.Create(ctx, domain.KindJob, raw); err != nil {
-		return out, translateError(err)
-	}
-	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, assignedID); err != nil {
-		return out, translateError(err)
 	}
 	if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
 		"job_id":        assignedID,
@@ -110,6 +176,19 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+}
+
+func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
+	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, int64(len(superseded))); err != nil {
+		return translateError(err)
+	}
+	if err := s.cancelSupersededJobs(ctx, superseded); err != nil {
+		return err
+	}
+	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
+		return translateError(err)
+	}
+	return nil
 }
 
 func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode) (idemOutcome[domain.Job], bool, error) {
@@ -217,26 +296,41 @@ func (s *Service) cancelSupersededJob(ctx context.Context, existing domain.Job) 
 	if err != nil {
 		return err
 	}
-	if _, err := s.deps.Entities.Save(ctx, domain.KindJob, raw, prevRev); err != nil {
+	if _, err := s.deps.Aux.SaveJobAdmission(ctx, raw, prevRev, existing.TenantID, jobAdmissionClass(domain.JobQueued), jobAdmissionClass(existing.State)); err != nil {
 		return translateError(err)
 	}
 	return s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID})
 }
 
-func (s *Service) checkJobAdmission(ctx context.Context, job domain.Job, supersededQueued int64) error {
+func jobAdmissionClass(state domain.JobState) string {
+	switch state {
+	case domain.JobQueued:
+		return "queued"
+	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+		return "active"
+	default:
+		return "none"
+	}
+}
+
+func (s *Service) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQueued, maxActive int64, err error) {
 	if job.BudgetID != nil {
 		bud, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, *job.BudgetID)
 		if err != nil {
-			return err
+			return 0, 0, err
 		}
-		if bud.Spent+bud.Reserved >= bud.Limit {
-			return tooManyRequests(ErrCodeBudgetExceeded, fmt.Sprintf("budget %q exhausted", bud.ID), redisstore.ErrBudgetExceeded)
+		if bud.Spent+bud.Reserved+job.EstimatedUnits > bud.Limit {
+			return 0, 0, tooManyRequests(ErrCodeBudgetExceeded, fmt.Sprintf("budget %q exhausted", bud.ID), redisstore.ErrBudgetExceeded)
 		}
 	}
 	quota, found, err := s.findTenantQuota(ctx, job.TenantID)
 	if err != nil || !found {
-		return err
+		return 0, 0, err
 	}
+	return quota.MaxQueuedJobs, quota.MaxConcurrentJobs, nil
+}
+
+func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, supersededQueued, maxQueued, maxActive int64) error {
 	queued, running, err := s.countTenantJobs(ctx, job.TenantID)
 	if err != nil {
 		return err
@@ -245,11 +339,11 @@ func (s *Service) checkJobAdmission(ctx context.Context, job domain.Job, superse
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
-	if quota.MaxQueuedJobs > 0 && effectiveQueued >= quota.MaxQueuedJobs {
-		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, quota.MaxQueuedJobs), nil)
+	if maxQueued > 0 && effectiveQueued >= maxQueued {
+		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, maxQueued), nil)
 	}
-	if quota.MaxConcurrentJobs > 0 && running >= quota.MaxConcurrentJobs {
-		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_concurrent_jobs (%d) exceeded", job.TenantID, quota.MaxConcurrentJobs), nil)
+	if maxActive > 0 && running >= maxActive {
+		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_concurrent_jobs (%d) exceeded", job.TenantID, maxActive), nil)
 	}
 	return nil
 }

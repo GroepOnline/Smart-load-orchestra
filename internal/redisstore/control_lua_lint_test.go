@@ -46,8 +46,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 16 {
-		t.Fatalf("len(ControlScripts)=%d, want 16", len(ControlScripts))
+	if len(ControlScripts) != 19 {
+		t.Fatalf("len(ControlScripts)=%d, want 19", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

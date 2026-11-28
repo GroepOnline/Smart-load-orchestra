@@ -14,6 +14,15 @@ var controlEntitySaveLua string
 //go:embed lua/control_entity_remove.lua
 var controlEntityRemoveLua string
 
+//go:embed lua/control_job_admission_create.lua
+var controlJobAdmissionCreateLua string
+
+//go:embed lua/control_job_save.lua
+var controlJobSaveLua string
+
+//go:embed lua/control_job_remove.lua
+var controlJobRemoveLua string
+
 //go:embed lua/control_rule_version_put.lua
 var controlRuleVersionPutLua string
 
@@ -60,6 +69,12 @@ var (
 	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
 	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
 	ControlEntityRemove = newScript("control_entity_remove", controlEntityRemoveLua)
+	// ControlJobAdmissionCreate atomically admits and creates a Job with tenant quota counters.
+	ControlJobAdmissionCreate = newScript("control_job_admission_create", controlJobAdmissionCreateLua)
+	// ControlJobSave atomically saves a Job and moves its tenant admission counters.
+	ControlJobSave = newScript("control_job_save", controlJobSaveLua)
+	// ControlJobRemove atomically deletes a Job and releases its tenant admission counter.
+	ControlJobRemove = newScript("control_job_remove", controlJobRemoveLua)
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
 	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
@@ -93,6 +108,9 @@ var ControlScripts = []*Script{
 	ControlEntityCreate,
 	ControlEntitySave,
 	ControlEntityRemove,
+	ControlJobAdmissionCreate,
+	ControlJobSave,
+	ControlJobRemove,
 	ControlRuleVersionPut,
 	ControlExlAcquire,
 	ControlExlRenew,

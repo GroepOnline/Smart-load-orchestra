@@ -158,6 +158,8 @@ func translateStoreError(err error) error {
 		return forbidden("caller is not the lease holder")
 	case errors.Is(err, redisstore.ErrBudgetExceeded):
 		return tooManyRequests(ErrCodeBudgetExceeded, "budget exceeded", err)
+	case errors.Is(err, redisstore.ErrTenantQuotaExceeded):
+		return tooManyRequests(ErrCodeQuotaExceeded, "tenant quota exceeded", err)
 	case errors.Is(err, redisstore.ErrBadInput), errors.Is(err, redisstore.ErrKey):
 		return badRequest(err.Error(), err)
 	default:
