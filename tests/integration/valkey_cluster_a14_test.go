@@ -71,18 +71,14 @@ func requireNoCrossSlot(t *testing.T, err error) {
 
 func TestA14ClusterHarness(t *testing.T) {
 	cluster := startValkeyCluster(t)
-	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
-	defer func() { _ = client.Close() }()
-	if err := client.Ping(t.Context()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
 }
 
 func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	cluster := startValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
-	admin := a14Client(t, cluster, "", "")
+	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
 	execClient := a14Client(t, cluster, "acl_exec", cluster.password(t, "acl_exec"))
 	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
 	relayClient := a14Client(t, cluster, "acl_relay", cluster.password(t, "acl_relay"))
@@ -243,7 +239,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	cluster := startValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
-	admin := a14Client(t, cluster, "", "")
+	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
 	const poolID = "acl-pool"
 	const budgetID = "acl-budget"
 	poolKey := mk(redisstore.PoolCtrKey(poolID))
@@ -274,6 +270,16 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	}
 	if err := admin.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "telemetry-probe"}}).Err(); err != nil {
 		t.Fatal(err)
+	}
+
+	// The harness disables Valkey's unrestricted `default` user on every node, so
+	// the matrix below can only pass through the named roles it declares. Without
+	// this probe a deployment that leaves `default` open would silently bypass
+	// every least-privilege assertion.
+	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
+	t.Cleanup(func() { _ = anonymous.Close() })
+	if err := anonymous.Ping(ctx).Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOAUTH") {
+		t.Fatalf("unauthenticated ping error = %v, want NOAUTH", err)
 	}
 
 	tests := []struct {
