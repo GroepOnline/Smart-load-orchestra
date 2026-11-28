@@ -113,6 +113,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutPlatformPolicy.
         required: true
@@ -211,6 +218,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
         - name: If-None-Match
           in: header
           description: Use '*' to register a schema only if the kind does not exist.
@@ -289,6 +303,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -499,6 +520,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutPool.
         required: true
@@ -555,6 +583,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -734,6 +769,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutSystem.
         required: true
@@ -790,6 +832,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -969,6 +1018,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutExecutionProfile.
         required: true
@@ -1025,6 +1081,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -1204,6 +1267,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutCacheStore.
         required: true
@@ -1260,6 +1330,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -1439,6 +1516,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutSecretRef.
         required: true
@@ -1495,6 +1579,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -1674,6 +1765,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutRule.
         required: true
@@ -1730,6 +1828,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -1909,6 +2014,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutJob.
         required: true
@@ -1965,6 +2077,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -2144,6 +2263,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutSource.
         required: true
@@ -2200,6 +2326,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -2379,6 +2512,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutBudget.
         required: true
@@ -2435,6 +2575,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -2614,6 +2761,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutTenantQuota.
         required: true
@@ -2670,6 +2824,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -2849,6 +3010,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutExclusiveLease.
         required: true
@@ -2905,6 +3073,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -3084,6 +3259,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutApproval.
         required: true
@@ -3140,6 +3322,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -3319,6 +3508,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutWebhookDestination.
         required: true
@@ -3375,6 +3571,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       responses:
         '204':
           description: Request completed without a response body.
@@ -3773,6 +3976,13 @@ paths:
           schema:
             type: string
             pattern: ^"rev-[0-9]+"$
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key.
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         description: Request payload for PutRuleOrder.
         required: true

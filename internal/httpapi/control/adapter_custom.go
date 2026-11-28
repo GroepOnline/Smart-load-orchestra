@@ -94,7 +94,7 @@ func (a *CustomTransport) ImportConfig(ctx context.Context, request ImportConfig
 	if err != nil {
 		return nil, err
 	}
-	result, rev, err := a.svc.ImportConfig(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), bundle)
+	result, rev, err := a.svc.ImportConfig(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, "", request.Params.DryRun), bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (a *CustomTransport) PutPlatformPolicy(ctx context.Context, request PutPlat
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutPlatformPolicy(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), policy)
+	updated, rev, err := a.svc.PutPlatformPolicy(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), policy)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (a *CustomTransport) PutRuleOrder(ctx context.Context, request PutRuleOrder
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutRuleOrder(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, nil), order)
+	updated, rev, err := a.svc.PutRuleOrder(ctx, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil), order)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (a *CustomTransport) GetSchema(ctx context.Context, request GetSchemaReques
 }
 
 func putSchemaOptions(params PutSchemaParams) controlsvc.MutateOptions {
-	opts := controlsvc.MutateOptions{}
+	opts := controlsvc.MutateOptions{IdempotencyKey: params.IdempotencyKey}
 	if params.IfMatch != nil {
 		opts.Precondition.IfMatch = params.IfMatch
 	}
@@ -285,7 +285,7 @@ func (a *CustomTransport) PutSchema(ctx context.Context, request PutSchemaReques
 }
 
 func (a *CustomTransport) DeleteSchema(ctx context.Context, request DeleteSchemaRequestObject) (DeleteSchemaResponseObject, error) {
-	if err := a.svc.DeleteSchema(ctx, schemaKind(request.Kind), conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteSchema(ctx, schemaKind(request.Kind), conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteSchema204Response{}, nil

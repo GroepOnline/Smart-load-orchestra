@@ -103,7 +103,7 @@ func TestApprovalTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutApproval(ctx, PutApprovalRequestObject{
 		Id:     "id-2",
-		Params: PutApprovalParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutApprovalParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-approval", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -112,13 +112,13 @@ func TestApprovalTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutApproval200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-approval" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteApproval(ctx, DeleteApprovalRequestObject{
 		Id:     "id-3",
-		Params: DeleteApprovalParams{IfMatch: `"rev-1"`},
+		Params: DeleteApprovalParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-approval"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestApprovalTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteApproval204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-approval" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -224,7 +224,7 @@ func TestBudgetTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutBudget(ctx, PutBudgetRequestObject{
 		Id:     "id-2",
-		Params: PutBudgetParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutBudgetParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-budget", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -233,13 +233,13 @@ func TestBudgetTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutBudget200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-budget" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteBudget(ctx, DeleteBudgetRequestObject{
 		Id:     "id-3",
-		Params: DeleteBudgetParams{IfMatch: `"rev-1"`},
+		Params: DeleteBudgetParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-budget"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestBudgetTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteBudget204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-budget" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -345,7 +345,7 @@ func TestCacheStoreTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutCacheStore(ctx, PutCacheStoreRequestObject{
 		Id:     "id-2",
-		Params: PutCacheStoreParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutCacheStoreParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-cacheStore", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -354,13 +354,13 @@ func TestCacheStoreTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutCacheStore200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-cacheStore" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteCacheStore(ctx, DeleteCacheStoreRequestObject{
 		Id:     "id-3",
-		Params: DeleteCacheStoreParams{IfMatch: `"rev-1"`},
+		Params: DeleteCacheStoreParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-cacheStore"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +368,7 @@ func TestCacheStoreTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteCacheStore204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-cacheStore" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -466,7 +466,7 @@ func TestExclusiveLeaseTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutExclusiveLease(ctx, PutExclusiveLeaseRequestObject{
 		Id:     "id-2",
-		Params: PutExclusiveLeaseParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutExclusiveLeaseParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-exclusiveLease", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -475,13 +475,13 @@ func TestExclusiveLeaseTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutExclusiveLease200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-exclusiveLease" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteExclusiveLease(ctx, DeleteExclusiveLeaseRequestObject{
 		Id:     "id-3",
-		Params: DeleteExclusiveLeaseParams{IfMatch: `"rev-1"`},
+		Params: DeleteExclusiveLeaseParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-exclusiveLease"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -489,7 +489,7 @@ func TestExclusiveLeaseTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteExclusiveLease204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-exclusiveLease" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -587,7 +587,7 @@ func TestExecutionProfileTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutExecutionProfile(ctx, PutExecutionProfileRequestObject{
 		Id:     "id-2",
-		Params: PutExecutionProfileParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutExecutionProfileParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-executionProfile", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -596,13 +596,13 @@ func TestExecutionProfileTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutExecutionProfile200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-executionProfile" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteExecutionProfile(ctx, DeleteExecutionProfileRequestObject{
 		Id:     "id-3",
-		Params: DeleteExecutionProfileParams{IfMatch: `"rev-1"`},
+		Params: DeleteExecutionProfileParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-executionProfile"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -610,7 +610,7 @@ func TestExecutionProfileTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteExecutionProfile204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-executionProfile" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -711,7 +711,7 @@ func TestJobTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutJob(ctx, PutJobRequestObject{
 		Id:     "id-2",
-		Params: PutJobParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutJobParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-job", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -720,13 +720,13 @@ func TestJobTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutJob200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-job" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteJob(ctx, DeleteJobRequestObject{
 		Id:     "id-3",
-		Params: DeleteJobParams{IfMatch: `"rev-1"`},
+		Params: DeleteJobParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-job"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -734,7 +734,7 @@ func TestJobTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteJob204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-job" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -832,7 +832,7 @@ func TestPoolTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutPool(ctx, PutPoolRequestObject{
 		Id:     "id-2",
-		Params: PutPoolParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutPoolParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-pool", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -841,13 +841,13 @@ func TestPoolTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutPool200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-pool" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeletePool(ctx, DeletePoolRequestObject{
 		Id:     "id-3",
-		Params: DeletePoolParams{IfMatch: `"rev-1"`},
+		Params: DeletePoolParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-pool"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -855,7 +855,7 @@ func TestPoolTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeletePool204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-pool" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -953,7 +953,7 @@ func TestRuleTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutRule(ctx, PutRuleRequestObject{
 		Id:     "id-2",
-		Params: PutRuleParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutRuleParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-rule", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -962,13 +962,13 @@ func TestRuleTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutRule200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-rule" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteRule(ctx, DeleteRuleRequestObject{
 		Id:     "id-3",
-		Params: DeleteRuleParams{IfMatch: `"rev-1"`},
+		Params: DeleteRuleParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-rule"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -976,7 +976,7 @@ func TestRuleTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteRule204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-rule" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -1074,7 +1074,7 @@ func TestSecretRefTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutSecretRef(ctx, PutSecretRefRequestObject{
 		Id:     "id-2",
-		Params: PutSecretRefParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutSecretRefParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-secretRef", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -1083,13 +1083,13 @@ func TestSecretRefTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutSecretRef200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-secretRef" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteSecretRef(ctx, DeleteSecretRefRequestObject{
 		Id:     "id-3",
-		Params: DeleteSecretRefParams{IfMatch: `"rev-1"`},
+		Params: DeleteSecretRefParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-secretRef"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1097,7 +1097,7 @@ func TestSecretRefTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteSecretRef204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-secretRef" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -1195,7 +1195,7 @@ func TestSourceTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutSource(ctx, PutSourceRequestObject{
 		Id:     "id-2",
-		Params: PutSourceParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutSourceParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-source", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -1204,13 +1204,13 @@ func TestSourceTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutSource200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-source" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteSource(ctx, DeleteSourceRequestObject{
 		Id:     "id-3",
-		Params: DeleteSourceParams{IfMatch: `"rev-1"`},
+		Params: DeleteSourceParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-source"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1218,7 +1218,7 @@ func TestSourceTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteSource204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-source" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -1316,7 +1316,7 @@ func TestSystemTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutSystem(ctx, PutSystemRequestObject{
 		Id:     "id-2",
-		Params: PutSystemParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutSystemParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-system", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -1325,13 +1325,13 @@ func TestSystemTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutSystem200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-system" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteSystem(ctx, DeleteSystemRequestObject{
 		Id:     "id-3",
-		Params: DeleteSystemParams{IfMatch: `"rev-1"`},
+		Params: DeleteSystemParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-system"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1339,7 +1339,7 @@ func TestSystemTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteSystem204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-system" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -1440,7 +1440,7 @@ func TestTenantQuotaTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutTenantQuota(ctx, PutTenantQuotaRequestObject{
 		Id:     "id-2",
-		Params: PutTenantQuotaParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutTenantQuotaParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-tenantQuota", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -1449,13 +1449,13 @@ func TestTenantQuotaTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutTenantQuota200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-tenantQuota" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteTenantQuota(ctx, DeleteTenantQuotaRequestObject{
 		Id:     "id-3",
-		Params: DeleteTenantQuotaParams{IfMatch: `"rev-1"`},
+		Params: DeleteTenantQuotaParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-tenantQuota"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1463,7 +1463,7 @@ func TestTenantQuotaTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteTenantQuota204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-tenantQuota" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }
@@ -1561,7 +1561,7 @@ func TestWebhookDestinationTransportCRUDMapping(t *testing.T) {
 
 	putRes, err := adapter.PutWebhookDestination(ctx, PutWebhookDestinationRequestObject{
 		Id:     "id-2",
-		Params: PutWebhookDestinationParams{IfMatch: `"rev-1"`, DryRun: &dry},
+		Params: PutWebhookDestinationParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-webhookDestination", DryRun: &dry},
 		Body:   &body,
 	})
 	if err != nil {
@@ -1570,13 +1570,13 @@ func TestWebhookDestinationTransportCRUDMapping(t *testing.T) {
 	if _, ok := putRes.(PutWebhookDestination200JSONResponse); !ok {
 		t.Fatalf("put response type=%T", putRes)
 	}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-webhookDestination" {
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}
 
 	deleteRes, err := adapter.DeleteWebhookDestination(ctx, DeleteWebhookDestinationRequestObject{
 		Id:     "id-3",
-		Params: DeleteWebhookDestinationParams{IfMatch: `"rev-1"`},
+		Params: DeleteWebhookDestinationParams{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-webhookDestination"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1584,7 +1584,7 @@ func TestWebhookDestinationTransportCRUDMapping(t *testing.T) {
 	if _, ok := deleteRes.(DeleteWebhookDestination204Response); !ok {
 		t.Fatalf("delete response type=%T", deleteRes)
 	}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-webhookDestination" {
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}
 }

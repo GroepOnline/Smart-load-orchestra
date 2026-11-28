@@ -20,14 +20,14 @@ func TestMutationOptions(t *testing.T) {
 
 func TestConditionalMutationOptions(t *testing.T) {
 	dry := false
-	opts := conditionalMutationOptions(context.Background(), `"rev-7"`, &dry)
+	opts := conditionalMutationOptions(context.Background(), `"rev-7"`, "idem-1", &dry)
 	if opts.Precondition.IfMatch == nil || *opts.Precondition.IfMatch != `"rev-7"` {
 		t.Fatalf("if-match=%v", opts.Precondition.IfMatch)
 	}
 	if opts.DryRun {
 		t.Fatalf("false dry_run became true")
 	}
-	if empty := conditionalMutationOptions(context.Background(), "", nil); empty.Precondition.IfMatch != nil {
+	if empty := conditionalMutationOptions(context.Background(), "", "", nil); empty.Precondition.IfMatch != nil {
 		t.Fatalf("empty if-match was smuggled into precondition: %v", empty.Precondition.IfMatch)
 	}
 }

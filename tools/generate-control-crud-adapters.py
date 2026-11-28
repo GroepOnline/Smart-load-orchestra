@@ -150,7 +150,7 @@ func (a *{name}Transport) Put{name}(ctx context.Context, request Put{name}Reques
 	if err != nil {{
 		return nil, err
 	}}
-	updated, rev, err := a.svc.Put{name}(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.Put{name}(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {{
 		return nil, err
 	}}
@@ -162,7 +162,7 @@ func (a *{name}Transport) Put{name}(ctx context.Context, request Put{name}Reques
 }}
 
 func (a *{name}Transport) Delete{name}(ctx context.Context, request Delete{name}RequestObject) (Delete{name}ResponseObject, error) {{
-	if err := a.svc.Delete{name}(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {{
+	if err := a.svc.Delete{name}(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {{
 		return nil, err
 	}}
 	return Delete{name}204Response{{}}, nil
@@ -274,7 +274,7 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 
 	putRes, err := adapter.Put{name}(ctx, Put{name}RequestObject{{
 		Id:     "id-2",
-		Params: Put{name}Params{{IfMatch: `"rev-1"`, DryRun: &dry}},
+		Params: Put{name}Params{{IfMatch: `"rev-1"`, IdempotencyKey: "idem-put-{var}", DryRun: &dry}},
 		Body:   &body,
 	}})
 	if err != nil {{
@@ -283,13 +283,13 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 	if _, ok := putRes.(Put{name}200JSONResponse); !ok {{
 		t.Fatalf("put response type=%T", putRes)
 	}}
-	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {{
+	if stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` || stub.lastOpts.IdempotencyKey != "idem-put-{var}" {{
 		t.Fatalf("put opts=%+v", stub.lastOpts)
 	}}
 
 	deleteRes, err := adapter.Delete{name}(ctx, Delete{name}RequestObject{{
 		Id:     "id-3",
-		Params: Delete{name}Params{{IfMatch: `"rev-1"`}},
+		Params: Delete{name}Params{{IfMatch: `"rev-1"`, IdempotencyKey: "idem-delete-{var}"}},
 	}})
 	if err != nil {{
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 	if _, ok := deleteRes.(Delete{name}204Response); !ok {{
 		t.Fatalf("delete response type=%T", deleteRes)
 	}}
-	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil {{
+	if stub.lastID != "id-3" || stub.lastOpts.Precondition.IfMatch == nil || stub.lastOpts.IdempotencyKey != "idem-delete-{var}" {{
 		t.Fatalf("delete id/opts=%q/%+v", stub.lastID, stub.lastOpts)
 	}}
 }}

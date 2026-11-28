@@ -173,13 +173,16 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 	}
 	policy := PlatformPolicy{}
 	putPolicyBody := PutPlatformPolicyJSONRequestBody(policy)
-	policyRes, err := adapter.PutPlatformPolicy(ctx, PutPlatformPolicyRequestObject{Params: PutPlatformPolicyParams{IfMatch: `"rev-3"`, DryRun: &dry}, Body: &putPolicyBody})
+	policyRes, err := adapter.PutPlatformPolicy(ctx, PutPlatformPolicyRequestObject{Params: PutPlatformPolicyParams{IfMatch: `"rev-3"`, IdempotencyKey: "put-policy-1", DryRun: &dry}, Body: &putPolicyBody})
 	if err != nil {
 		t.Fatal(err)
 	}
 	putPolicy := requireResponse[PutPlatformPolicy200JSONResponse](t, policyRes)
 	if putPolicy.Headers.ETag == nil || *putPolicy.Headers.ETag != `"rev-4"` {
 		t.Fatalf("policy etag=%v", putPolicy.Headers.ETag)
+	}
+	if stub.lastOpts.IdempotencyKey != "put-policy-1" {
+		t.Fatalf("policy opts=%+v", stub.lastOpts)
 	}
 
 	pricing, err := adapter.SyncPricing(ctx, SyncPricingRequestObject{Params: SyncPricingParams{IdempotencyKey: "sync-1"}})
@@ -204,11 +207,14 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 
 	order := RuleOrder{RuleIds: []string{"rul_1"}}
 	orderBody := PutRuleOrderJSONRequestBody(order)
-	orderRes, err := adapter.PutRuleOrder(ctx, PutRuleOrderRequestObject{Params: PutRuleOrderParams{IfMatch: `"rev-4"`}, Body: &orderBody})
+	orderRes, err := adapter.PutRuleOrder(ctx, PutRuleOrderRequestObject{Params: PutRuleOrderParams{IfMatch: `"rev-4"`, IdempotencyKey: "put-order-1"}, Body: &orderBody})
 	if err != nil {
 		t.Fatal(err)
 	}
 	requireResponse[PutRuleOrder200JSONResponse](t, orderRes)
+	if stub.lastOpts.IdempotencyKey != "put-order-1" {
+		t.Fatalf("rule order opts=%+v", stub.lastOpts)
+	}
 
 	versions, err := adapter.ListRuleVersions(ctx, ListRuleVersionsRequestObject{Id: "rul_1"})
 	if err != nil {
@@ -232,13 +238,19 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 		t.Fatalf("schema=%+v", got)
 	}
 	schemaDoc := PutSchemaJSONRequestBody{"type": "object"}
-	putSchema, err := adapter.PutSchema(ctx, PutSchemaRequestObject{Kind: "pool", Params: PutSchemaParams{IfMatch: ptr(`"rev-7"`)}, Body: &schemaDoc})
+	putSchema, err := adapter.PutSchema(ctx, PutSchemaRequestObject{Kind: "pool", Params: PutSchemaParams{IfMatch: ptr(`"rev-7"`), IdempotencyKey: "put-schema-1"}, Body: &schemaDoc})
 	if err != nil {
 		t.Fatal(err)
 	}
 	requireResponse[PutSchema201JSONResponse](t, putSchema)
-	if _, err := adapter.DeleteSchema(ctx, DeleteSchemaRequestObject{Kind: "pool", Params: DeleteSchemaParams{IfMatch: `"rev-8"`}}); err != nil {
+	if stub.lastOpts.IdempotencyKey != "put-schema-1" {
+		t.Fatalf("put schema opts=%+v", stub.lastOpts)
+	}
+	if _, err := adapter.DeleteSchema(ctx, DeleteSchemaRequestObject{Kind: "pool", Params: DeleteSchemaParams{IfMatch: `"rev-8"`, IdempotencyKey: "delete-schema-1"}}); err != nil {
 		t.Fatal(err)
+	}
+	if stub.lastOpts.IdempotencyKey != "delete-schema-1" {
+		t.Fatalf("delete schema opts=%+v", stub.lastOpts)
 	}
 
 	proposal, err := adapter.GetSyncProposal(ctx, GetSyncProposalRequestObject{Id: "prop-1"})

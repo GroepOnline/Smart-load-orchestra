@@ -96,7 +96,7 @@ func (a *ApprovalTransport) PutApproval(ctx context.Context, request PutApproval
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutApproval(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutApproval(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func (a *ApprovalTransport) PutApproval(ctx context.Context, request PutApproval
 }
 
 func (a *ApprovalTransport) DeleteApproval(ctx context.Context, request DeleteApprovalRequestObject) (DeleteApprovalResponseObject, error) {
-	if err := a.svc.DeleteApproval(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteApproval(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteApproval204Response{}, nil
@@ -201,7 +201,7 @@ func (a *BudgetTransport) PutBudget(ctx context.Context, request PutBudgetReques
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutBudget(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutBudget(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (a *BudgetTransport) PutBudget(ctx context.Context, request PutBudgetReques
 }
 
 func (a *BudgetTransport) DeleteBudget(ctx context.Context, request DeleteBudgetRequestObject) (DeleteBudgetResponseObject, error) {
-	if err := a.svc.DeleteBudget(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteBudget(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteBudget204Response{}, nil
@@ -306,7 +306,7 @@ func (a *CacheStoreTransport) PutCacheStore(ctx context.Context, request PutCach
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutCacheStore(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutCacheStore(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +318,7 @@ func (a *CacheStoreTransport) PutCacheStore(ctx context.Context, request PutCach
 }
 
 func (a *CacheStoreTransport) DeleteCacheStore(ctx context.Context, request DeleteCacheStoreRequestObject) (DeleteCacheStoreResponseObject, error) {
-	if err := a.svc.DeleteCacheStore(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteCacheStore(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteCacheStore204Response{}, nil
@@ -411,7 +411,7 @@ func (a *ExclusiveLeaseTransport) PutExclusiveLease(ctx context.Context, request
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutExclusiveLease(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutExclusiveLease(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (a *ExclusiveLeaseTransport) PutExclusiveLease(ctx context.Context, request
 }
 
 func (a *ExclusiveLeaseTransport) DeleteExclusiveLease(ctx context.Context, request DeleteExclusiveLeaseRequestObject) (DeleteExclusiveLeaseResponseObject, error) {
-	if err := a.svc.DeleteExclusiveLease(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteExclusiveLease(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteExclusiveLease204Response{}, nil
@@ -516,7 +516,7 @@ func (a *ExecutionProfileTransport) PutExecutionProfile(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutExecutionProfile(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutExecutionProfile(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -528,7 +528,7 @@ func (a *ExecutionProfileTransport) PutExecutionProfile(ctx context.Context, req
 }
 
 func (a *ExecutionProfileTransport) DeleteExecutionProfile(ctx context.Context, request DeleteExecutionProfileRequestObject) (DeleteExecutionProfileResponseObject, error) {
-	if err := a.svc.DeleteExecutionProfile(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteExecutionProfile(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteExecutionProfile204Response{}, nil
@@ -621,7 +621,7 @@ func (a *JobTransport) PutJob(ctx context.Context, request PutJobRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutJob(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutJob(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +633,7 @@ func (a *JobTransport) PutJob(ctx context.Context, request PutJobRequestObject) 
 }
 
 func (a *JobTransport) DeleteJob(ctx context.Context, request DeleteJobRequestObject) (DeleteJobResponseObject, error) {
-	if err := a.svc.DeleteJob(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteJob(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteJob204Response{}, nil
@@ -726,7 +726,7 @@ func (a *PoolTransport) PutPool(ctx context.Context, request PutPoolRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutPool(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutPool(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -738,7 +738,7 @@ func (a *PoolTransport) PutPool(ctx context.Context, request PutPoolRequestObjec
 }
 
 func (a *PoolTransport) DeletePool(ctx context.Context, request DeletePoolRequestObject) (DeletePoolResponseObject, error) {
-	if err := a.svc.DeletePool(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeletePool(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeletePool204Response{}, nil
@@ -831,7 +831,7 @@ func (a *RuleTransport) PutRule(ctx context.Context, request PutRuleRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutRule(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutRule(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +843,7 @@ func (a *RuleTransport) PutRule(ctx context.Context, request PutRuleRequestObjec
 }
 
 func (a *RuleTransport) DeleteRule(ctx context.Context, request DeleteRuleRequestObject) (DeleteRuleResponseObject, error) {
-	if err := a.svc.DeleteRule(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteRule(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteRule204Response{}, nil
@@ -936,7 +936,7 @@ func (a *SecretRefTransport) PutSecretRef(ctx context.Context, request PutSecret
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutSecretRef(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutSecretRef(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -948,7 +948,7 @@ func (a *SecretRefTransport) PutSecretRef(ctx context.Context, request PutSecret
 }
 
 func (a *SecretRefTransport) DeleteSecretRef(ctx context.Context, request DeleteSecretRefRequestObject) (DeleteSecretRefResponseObject, error) {
-	if err := a.svc.DeleteSecretRef(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteSecretRef(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteSecretRef204Response{}, nil
@@ -1041,7 +1041,7 @@ func (a *SourceTransport) PutSource(ctx context.Context, request PutSourceReques
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutSource(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutSource(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -1053,7 +1053,7 @@ func (a *SourceTransport) PutSource(ctx context.Context, request PutSourceReques
 }
 
 func (a *SourceTransport) DeleteSource(ctx context.Context, request DeleteSourceRequestObject) (DeleteSourceResponseObject, error) {
-	if err := a.svc.DeleteSource(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteSource(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteSource204Response{}, nil
@@ -1146,7 +1146,7 @@ func (a *SystemTransport) PutSystem(ctx context.Context, request PutSystemReques
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutSystem(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutSystem(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -1158,7 +1158,7 @@ func (a *SystemTransport) PutSystem(ctx context.Context, request PutSystemReques
 }
 
 func (a *SystemTransport) DeleteSystem(ctx context.Context, request DeleteSystemRequestObject) (DeleteSystemResponseObject, error) {
-	if err := a.svc.DeleteSystem(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteSystem(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteSystem204Response{}, nil
@@ -1251,7 +1251,7 @@ func (a *TenantQuotaTransport) PutTenantQuota(ctx context.Context, request PutTe
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutTenantQuota(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutTenantQuota(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -1263,7 +1263,7 @@ func (a *TenantQuotaTransport) PutTenantQuota(ctx context.Context, request PutTe
 }
 
 func (a *TenantQuotaTransport) DeleteTenantQuota(ctx context.Context, request DeleteTenantQuotaRequestObject) (DeleteTenantQuotaResponseObject, error) {
-	if err := a.svc.DeleteTenantQuota(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteTenantQuota(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteTenantQuota204Response{}, nil
@@ -1356,7 +1356,7 @@ func (a *WebhookDestinationTransport) PutWebhookDestination(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	updated, rev, err := a.svc.PutWebhookDestination(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.DryRun), domainBody)
+	updated, rev, err := a.svc.PutWebhookDestination(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -1368,7 +1368,7 @@ func (a *WebhookDestinationTransport) PutWebhookDestination(ctx context.Context,
 }
 
 func (a *WebhookDestinationTransport) DeleteWebhookDestination(ctx context.Context, request DeleteWebhookDestinationRequestObject) (DeleteWebhookDestinationResponseObject, error) {
-	if err := a.svc.DeleteWebhookDestination(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, nil)); err != nil {
+	if err := a.svc.DeleteWebhookDestination(ctx, request.Id, conditionalMutationOptions(ctx, request.Params.IfMatch, request.Params.IdempotencyKey, nil)); err != nil {
 		return nil, err
 	}
 	return DeleteWebhookDestination204Response{}, nil

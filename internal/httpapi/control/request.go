@@ -25,8 +25,8 @@ func mutationOptionsForTenant(ctx context.Context, idempotencyKey string, dryRun
 	return opts
 }
 
-func conditionalMutationOptions(ctx context.Context, ifMatch string, dryRun *bool) controlsvc.MutateOptions {
-	opts := mutationOptions(ctx, "", dryRun)
+func conditionalMutationOptions(ctx context.Context, ifMatch, idempotencyKey string, dryRun *bool) controlsvc.MutateOptions {
+	opts := mutationOptions(ctx, idempotencyKey, dryRun)
 	if ifMatch != "" {
 		opts.Precondition.IfMatch = &ifMatch
 	}
