@@ -1,0 +1,145 @@
+package control
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+)
+
+// ScopePolicy carries the Class-C authorization scopes for the Control Plane
+// boundary. Every list must be non-empty: omitting a scope family fails closed
+// instead of silently allowing every authenticated principal.
+type ScopePolicy struct {
+	Read    []string
+	Write   []string
+	Approve []string
+}
+
+func (p ScopePolicy) validate() error {
+	for name, scopes := range map[string][]string{"read": p.Read, "write": p.Write, "approve": p.Approve} {
+		if len(scopes) == 0 {
+			return errors.New("httpapi control: scope policy " + name + " scopes are required")
+		}
+		for _, scope := range scopes {
+			if scope == "" {
+				return errors.New("httpapi control: scope policy " + name + " contains an empty scope")
+			}
+		}
+	}
+	return nil
+}
+
+// HandlerConfig carries the externally configured Control Plane HTTP boundary.
+type HandlerConfig struct {
+	Service          *controlsvc.Service
+	Authenticator    auth.Authenticator
+	DefaultPageLimit int
+	Scopes           ScopePolicy
+	WAF              WAFConfig
+}
+
+// NewStrictHTTPHandler wires the strict interface to the generated HTTP router
+// and maps both bind failures and application errors through RFC 9457.
+func NewStrictHTTPHandler(ssi StrictServerInterface) http.Handler {
+	strict := NewStrictHandlerWithOptions(ssi, nil, StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  requestProblemErrorHandler,
+		ResponseErrorHandlerFunc: ProblemErrorHandler,
+	})
+	return HandlerWithOptions(strict, StdHTTPServerOptions{ErrorHandlerFunc: requestProblemErrorHandler})
+}
+
+func requestProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
+	var maxBytes *http.MaxBytesError
+	if errors.As(err, &maxBytes) {
+		ProblemErrorHandler(w, r, &controlsvc.ControlError{
+			Code:       controlsvc.ErrCodeBadRequest,
+			StatusHint: http.StatusRequestEntityTooLarge,
+			Title:      http.StatusText(http.StatusRequestEntityTooLarge),
+			Detail:     "request body exceeds configured limit",
+			Err:        err,
+		})
+		return
+	}
+	ProblemErrorHandler(w, r, &controlsvc.ControlError{
+		Code:       controlsvc.ErrCodeBadRequest,
+		StatusHint: http.StatusBadRequest,
+		Title:      "Bad Request",
+		Detail:     "request does not match the OpenAPI contract",
+		Err:        err,
+	})
+}
+
+// NewHandler composes the production Plane 1 chain: WAF outside, bearer
+// authentication inside, then the generated strict-server router.
+func NewHandler(cfg HandlerConfig) (http.Handler, error) {
+	if cfg.Service == nil {
+		return nil, errors.New("httpapi control: service is required")
+	}
+	if cfg.Authenticator == nil {
+		return nil, errors.New("httpapi control: authenticator is required")
+	}
+	if cfg.DefaultPageLimit < 1 {
+		return nil, errors.New("httpapi control: default page limit must be positive")
+	}
+	if err := cfg.Scopes.validate(); err != nil {
+		return nil, err
+	}
+	if err := cfg.WAF.validate(); err != nil {
+		return nil, err
+	}
+	core := NewStrictHTTPHandler(NewTransport(cfg.Service, cfg.DefaultPageLimit))
+	scoped := RequireScopeAuthorization(cfg.Scopes, core)
+	authed := auth.RequireAuthentication(cfg.Authenticator, scoped)
+	return NewWAFMiddleware(cfg.WAF, authed)
+}
+
+func hasAnyScope(granted, required []string) bool {
+	for _, want := range required {
+		for _, got := range granted {
+			if got == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requiredScopes(policy ScopePolicy, r *http.Request) []string {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return policy.Read
+	}
+	if isApprovalDecision(r.Method, r.URL.Path) {
+		return policy.Approve
+	}
+	return policy.Write
+}
+
+// isApprovalDecision reports whether the request is an approval decision that
+// applies a privileged outcome: deciding an approval, or approving/rejecting a
+// sync proposal (which mutates PlatformPolicy).
+func isApprovalDecision(method, path string) bool {
+	return (method == http.MethodPut && strings.HasPrefix(path, "/v1/control/approvals/")) ||
+		(method == http.MethodPost && strings.HasPrefix(path, "/v1/control/sync-proposals/") &&
+			(strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/reject")))
+}
+
+// RequireScopeAuthorization enforces the authenticated principal's scopes at
+// the transport boundary. Approval decisions require the privileged approval
+// scope family; ordinary reads and mutations use their own scope families.
+func RequireScopeAuthorization(policy ScopePolicy, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := auth.PrincipalFromContext(r.Context())
+		if !ok || principal == nil {
+			ProblemErrorHandler(w, r, &controlsvc.ControlError{Code: controlsvc.ErrCodeForbidden, StatusHint: http.StatusForbidden, Title: "Forbidden", Detail: "missing authenticated principal"})
+			return
+		}
+		if !hasAnyScope(principal.Scopes, requiredScopes(policy, r)) {
+			ProblemErrorHandler(w, r, &controlsvc.ControlError{Code: controlsvc.ErrCodeForbidden, StatusHint: http.StatusForbidden, Title: "Forbidden", Detail: "principal lacks the required control scope"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

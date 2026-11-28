@@ -1,0 +1,315 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+type customStubService struct {
+	principal *auth.Principal
+	lastOpts  controlsvc.MutateOptions
+	lastID    string
+}
+
+func (s *customStubService) GetAdapterType(context.Context, string) (domain.AdapterType, int64, error) {
+	return domain.AdapterType{}, 1, nil
+}
+func (s *customStubService) ExportConfig(context.Context) (controlsvc.ConfigBundle, error) {
+	return controlsvc.ConfigBundle{Resources: []json.RawMessage{json.RawMessage(`{"id":"polp_1"}`)}}, nil
+}
+func (s *customStubService) ImportConfig(_ context.Context, opts controlsvc.MutateOptions, _ controlsvc.ConfigBundle) (controlsvc.AcceptedResult, int64, error) {
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: "config-import", State: "accepted"}, 2, nil
+}
+func (s *customStubService) GetCapabilities(context.Context) controlsvc.CapabilitiesInfo {
+	return controlsvc.CapabilitiesInfo{SchemaCount: 20, Planes: []string{"control"}}
+}
+func (s *customStubService) GetIdentity(_ context.Context, principal *auth.Principal) (controlsvc.IdentityInfo, error) {
+	s.principal = principal
+	return controlsvc.IdentityInfo{Subject: principal.Subject, Scopes: principal.Scopes}, nil
+}
+func (s *customStubService) GetPlatformPolicy(context.Context) (domain.PlatformPolicy, int64, error) {
+	return domain.PlatformPolicy{}, 3, nil
+}
+func (s *customStubService) PutPlatformPolicy(_ context.Context, opts controlsvc.MutateOptions, policy domain.PlatformPolicy) (domain.PlatformPolicy, int64, error) {
+	s.lastOpts = opts
+	return policy, 4, nil
+}
+func (s *customStubService) SyncPricing(_ context.Context, opts controlsvc.MutateOptions) (domain.SyncProposal, error) {
+	s.lastOpts = opts
+	return domain.SyncProposal{}, nil
+}
+func (s *customStubService) EvaluateRule(_ context.Context, opts controlsvc.MutateOptions, _ domain.Job) (domain.DecisionTrace, error) {
+	s.lastOpts = opts
+	return domain.DecisionTrace{}, nil
+}
+func (s *customStubService) PutRuleOrder(_ context.Context, opts controlsvc.MutateOptions, order controlsvc.RuleOrder) (controlsvc.RuleOrder, int64, error) {
+	s.lastOpts = opts
+	return order, 5, nil
+}
+func (s *customStubService) ListRuleVersions(_ context.Context, id, _ string, _ int) (controlsvc.ListPage[domain.Rule], error) {
+	s.lastID = id
+	return controlsvc.ListPage[domain.Rule]{Items: []domain.Rule{{}}, NextCursor: "next"}, nil
+}
+func (s *customStubService) RollbackRule(_ context.Context, opts controlsvc.MutateOptions, id string, _ int64) (domain.Rule, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return domain.Rule{}, 6, nil
+}
+func (s *customStubService) DeleteSchema(_ context.Context, _ domain.EntityKind, opts controlsvc.MutateOptions) error {
+	s.lastOpts = opts
+	return nil
+}
+func (s *customStubService) GetSchema(context.Context, domain.EntityKind) (json.RawMessage, int64, error) {
+	return json.RawMessage(`{"type":"object"}`), 7, nil
+}
+func (s *customStubService) PutSchema(_ context.Context, _ domain.EntityKind, opts controlsvc.MutateOptions, doc json.RawMessage) (controlsvc.SchemaResult, error) {
+	s.lastOpts = opts
+	return controlsvc.SchemaResult{Document: doc, Revision: 8, Created: true}, nil
+}
+func (s *customStubService) GetSyncProposal(_ context.Context, id string) (domain.SyncProposal, error) {
+	s.lastID = id
+	return domain.SyncProposal{}, nil
+}
+func (s *customStubService) ApproveSyncProposal(_ context.Context, opts controlsvc.MutateOptions, id string) (domain.SyncProposal, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return domain.SyncProposal{}, nil
+}
+func (s *customStubService) RejectSyncProposal(_ context.Context, opts controlsvc.MutateOptions, id string) (domain.SyncProposal, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return domain.SyncProposal{}, nil
+}
+func (s *customStubService) DrainSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "draining"}, nil
+}
+func (s *customStubService) PauseSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "paused"}, nil
+}
+func (s *customStubService) GetSystemPricing(_ context.Context, id string) (domain.RateCard, int64, error) {
+	s.lastID = id
+	return domain.RateCard{}, 9, nil
+}
+func (s *customStubService) ResumeSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "online"}, nil
+}
+func (s *customStubService) TestSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "accepted"}, nil
+}
+func (s *customStubService) ReceiveWebhook(_ context.Context, opts controlsvc.MutateOptions, id string, _ map[string]any) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: "evt_1", State: "accepted"}, nil
+}
+
+func requireResponse[T any](t *testing.T, got any) T {
+	t.Helper()
+	res, ok := got.(T)
+	if !ok {
+		t.Fatalf("response type=%T", got)
+	}
+	return res
+}
+
+func TestCustomTransportHappyPaths(t *testing.T) {
+	stub := &customStubService{}
+	adapter := NewCustomTransport(stub, 20)
+	ctx := context.Background()
+
+	if _, err := adapter.GetAdapterType(ctx, GetAdapterTypeRequestObject{Type: "jit_ephemeral"}); err != nil {
+		t.Fatal(err)
+	}
+	exported, err := adapter.ExportConfig(ctx, ExportConfigRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[ExportConfig200JSONResponse](t, exported)
+
+	dry := true
+	bundle := ConfigBundle{Resources: []map[string]any{{"id": "polp_1"}}}
+	importBody := ImportConfigJSONRequestBody(bundle)
+	imported, err := adapter.ImportConfig(ctx, ImportConfigRequestObject{Params: ImportConfigParams{IfMatch: `"rev-1"`, DryRun: &dry}, Body: &importBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[ImportConfig202JSONResponse](t, imported)
+	if stub.lastOpts.Precondition.IfMatch == nil || !stub.lastOpts.DryRun {
+		t.Fatalf("import opts=%+v", stub.lastOpts)
+	}
+
+	caps, err := adapter.GetCapabilities(ctx, GetCapabilitiesRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[GetCapabilities200JSONResponse](t, caps); got.SchemaCount != 20 {
+		t.Fatalf("capabilities=%+v", got)
+	}
+
+	authed := auth.WithPrincipal(ctx, &auth.Principal{Subject: "sub", Scopes: []string{"control"}})
+	identity, err := adapter.GetIdentity(authed, GetIdentityRequestObject{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[GetIdentity200JSONResponse](t, identity); got.Subject != "sub" || stub.principal == nil {
+		t.Fatalf("identity=%+v principal=%+v", got, stub.principal)
+	}
+
+	if _, err := adapter.GetPlatformPolicy(ctx, GetPlatformPolicyRequestObject{}); err != nil {
+		t.Fatal(err)
+	}
+	policy := PlatformPolicy{}
+	putPolicyBody := PutPlatformPolicyJSONRequestBody(policy)
+	policyRes, err := adapter.PutPlatformPolicy(ctx, PutPlatformPolicyRequestObject{Params: PutPlatformPolicyParams{IfMatch: `"rev-3"`, DryRun: &dry}, Body: &putPolicyBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putPolicy := requireResponse[PutPlatformPolicy200JSONResponse](t, policyRes)
+	if putPolicy.Headers.ETag == nil || *putPolicy.Headers.ETag != `"rev-4"` {
+		t.Fatalf("policy etag=%v", putPolicy.Headers.ETag)
+	}
+
+	pricing, err := adapter.SyncPricing(ctx, SyncPricingRequestObject{Params: SyncPricingParams{IdempotencyKey: "sync-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[SyncPricing202JSONResponse](t, pricing)
+	if stub.lastOpts.IdempotencyKey != "sync-1" {
+		t.Fatalf("sync opts=%+v", stub.lastOpts)
+	}
+
+	job := Job{TenantId: "tenant-test"}
+	evalBody := EvaluateRuleJSONRequestBody(job)
+	evalRes, err := adapter.EvaluateRule(ctx, EvaluateRuleRequestObject{Params: EvaluateRuleParams{IdempotencyKey: "eval-1", DryRun: &dry}, Body: &evalBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[EvaluateRule200JSONResponse](t, evalRes)
+	if stub.lastOpts.TenantID != "tenant-test" {
+		t.Fatalf("evaluate tenant=%q", stub.lastOpts.TenantID)
+	}
+
+	order := RuleOrder{RuleIds: []string{"rul_1"}}
+	orderBody := PutRuleOrderJSONRequestBody(order)
+	orderRes, err := adapter.PutRuleOrder(ctx, PutRuleOrderRequestObject{Params: PutRuleOrderParams{IfMatch: `"rev-4"`}, Body: &orderBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[PutRuleOrder200JSONResponse](t, orderRes)
+
+	versions, err := adapter.ListRuleVersions(ctx, ListRuleVersionsRequestObject{Id: "rul_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[ListRuleVersions200JSONResponse](t, versions); len(got.Items) != 1 || got.NextCursor == nil {
+		t.Fatalf("versions=%+v", got)
+	}
+	rollbackBody := RollbackRuleJSONRequestBody{Revision: 2}
+	rollback, err := adapter.RollbackRule(ctx, RollbackRuleRequestObject{Id: "rul_1", Params: RollbackRuleParams{IdempotencyKey: "rb-1"}, Body: &rollbackBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[RollbackRule200JSONResponse](t, rollback)
+
+	schema, err := adapter.GetSchema(ctx, GetSchemaRequestObject{Kind: "pool"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[GetSchema200JSONResponse](t, schema); got.Body["type"] != "object" {
+		t.Fatalf("schema=%+v", got)
+	}
+	schemaDoc := PutSchemaJSONRequestBody{"type": "object"}
+	putSchema, err := adapter.PutSchema(ctx, PutSchemaRequestObject{Kind: "pool", Params: PutSchemaParams{IfMatch: ptr(`"rev-7"`)}, Body: &schemaDoc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[PutSchema201JSONResponse](t, putSchema)
+	if _, err := adapter.DeleteSchema(ctx, DeleteSchemaRequestObject{Kind: "pool", Params: DeleteSchemaParams{IfMatch: `"rev-8"`}}); err != nil {
+		t.Fatal(err)
+	}
+
+	proposal, err := adapter.GetSyncProposal(ctx, GetSyncProposalRequestObject{Id: "prop-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[GetSyncProposal200JSONResponse](t, proposal)
+	if _, err := adapter.ApproveSyncProposal(ctx, ApproveSyncProposalRequestObject{Id: "prop-1", Params: ApproveSyncProposalParams{IdempotencyKey: "ap-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.RejectSyncProposal(ctx, RejectSyncProposalRequestObject{Id: "prop-1", Params: RejectSyncProposalParams{IdempotencyKey: "rj-1"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, call := range map[string]func() error{
+		"drain": func() error {
+			_, err := adapter.DrainSystem(ctx, DrainSystemRequestObject{Id: "sys_1", Params: DrainSystemParams{IdempotencyKey: "d-1"}})
+			return err
+		},
+		"pause": func() error {
+			_, err := adapter.PauseSystem(ctx, PauseSystemRequestObject{Id: "sys_1", Params: PauseSystemParams{IdempotencyKey: "p-1"}})
+			return err
+		},
+		"resume": func() error {
+			_, err := adapter.ResumeSystem(ctx, ResumeSystemRequestObject{Id: "sys_1", Params: ResumeSystemParams{IdempotencyKey: "r-1"}})
+			return err
+		},
+		"test": func() error {
+			_, err := adapter.TestSystem(ctx, TestSystemRequestObject{Id: "sys_1", Params: TestSystemParams{IdempotencyKey: "t-1"}})
+			return err
+		},
+	} {
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+
+	pricingCard, err := adapter.GetSystemPricing(ctx, GetSystemPricingRequestObject{Id: "sys_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireResponse[GetSystemPricing200JSONResponse](t, pricingCard)
+	webhookBody := ReceiveWebhookJSONRequestBody{"priority": float64(1)}
+	webhook, err := adapter.ReceiveWebhook(ctx, ReceiveWebhookRequestObject{SourceId: "src_1", Params: ReceiveWebhookParams{IdempotencyKey: "wh-1"}, Body: &webhookBody})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[ReceiveWebhook202JSONResponse](t, webhook); got.Id != "evt_1" {
+		t.Fatalf("webhook=%+v", got)
+	}
+}
+
+func TestCustomTransportRequiresBodies(t *testing.T) {
+	adapter := NewCustomTransport(&customStubService{}, 20)
+	ctx := context.Background()
+	if _, err := adapter.ImportConfig(ctx, ImportConfigRequestObject{}); err == nil {
+		t.Fatal("import without body succeeded")
+	}
+	if _, err := adapter.EvaluateRule(ctx, EvaluateRuleRequestObject{}); err == nil {
+		t.Fatal("evaluate without body succeeded")
+	}
+	if _, err := adapter.PutSchema(ctx, PutSchemaRequestObject{Kind: "pool"}); err == nil {
+		t.Fatal("schema without body succeeded")
+	}
+	if _, err := adapter.ReceiveWebhook(ctx, ReceiveWebhookRequestObject{SourceId: "src_1"}); err == nil {
+		t.Fatal("webhook without body succeeded")
+	}
+}
+
+func TestTransportComposition(t *testing.T) {
+	var _ StrictServerInterface = (*Transport)(nil)
+}
+
+func ptr[T any](v T) *T { return &v }

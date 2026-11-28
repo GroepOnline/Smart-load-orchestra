@@ -24,9 +24,11 @@ const (
 	ErrCodeLeaseExpired         ErrorCode = "ERR_LEASE_EXPIRED"
 	ErrCodePreconditionFailed   ErrorCode = "ERR_PRECONDITION_FAILED"
 	ErrCodePreconditionRequired ErrorCode = "ERR_PRECONDITION_REQUIRED"
+	ErrCodeRateLimited          ErrorCode = "ERR_RATE_LIMITED"
 	ErrCodeUnprocessable        ErrorCode = "ERR_UNPROCESSABLE"
 	ErrCodeBudgetExceeded       ErrorCode = "ERR_BUDGET_EXCEEDED"
 	ErrCodeQuotaExceeded        ErrorCode = "ERR_QUOTA_EXCEEDED"
+	ErrCodeInternal             ErrorCode = "ERR_INTERNAL"
 )
 
 // ControlError is a transport-neutral application error carrying an HTTP
