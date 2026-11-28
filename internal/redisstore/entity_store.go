@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -607,20 +606,26 @@ func (s *EntityStore) SyncPoolSystemStatus(ctx context.Context, poolID, sysID, s
 }
 
 // ReserveBudget atomically reserves estimated units against {bud:<bid>}.
-// The reservation expires through the caller-supplied Class-C ttl so a crash
-// cannot hold capacity forever; settlement remains idempotent per reservation.
-func (s *EntityStore) ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits int64, ttl time.Duration) (int64, int64, error) {
+// The caller's validated absolute expiresAtMs is authoritative: translate it
+// to the script's relative TTL on the store clock so the stored expiry is
+// exactly that value instead of an independently derived one.
+func (s *EntityStore) ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (int64, int64, error) {
 	if estimatedUnits < 1 || estimatedUnits > 1<<53-1 {
 		return 0, 0, ErrBadEstimate
 	}
-	if reservationID == "" || ttl < time.Millisecond {
+	if reservationID == "" || expiresAtMs < 1 {
 		return 0, 0, ErrBadInput
 	}
 	keys, err := budgetKeys(budgetID)
 	if err != nil {
 		return 0, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetReserve, keys[:], []any{s.nowMs(), ttl.Milliseconds(), reservationID, estimatedUnits}, s.writePin)
+	nowMs := s.nowMs()
+	ttlMs := expiresAtMs - nowMs
+	if ttlMs < 1 {
+		return 0, 0, ErrBadInput
+	}
+	reply, err := s.pin.Run(ctx, BudgetReserve, keys[:], []any{nowMs, ttlMs, reservationID, estimatedUnits}, s.writePin)
 	if err != nil {
 		return 0, 0, translateControl(err)
 	}

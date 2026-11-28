@@ -623,8 +623,8 @@ func (m *memStore) SyncBudgetLimit(_ context.Context, budgetID string, limit int
 	return nil
 }
 
-func (m *memStore) ReserveBudget(_ context.Context, budgetID, reservationID string, estimatedUnits int64, ttl time.Duration) (int64, int64, error) {
-	if estimatedUnits < 1 || reservationID == "" || ttl < time.Millisecond {
+func (m *memStore) ReserveBudget(_ context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (int64, int64, error) {
+	if estimatedUnits < 1 || reservationID == "" || expiresAtMs < 1 {
 		return 0, 0, redisstore.ErrBadInput
 	}
 	m.mu.Lock()
@@ -640,7 +640,7 @@ func (m *memStore) ReserveBudget(_ context.Context, budgetID, reservationID stri
 		return 0, 0, redisstore.ErrBudgetExceeded
 	}
 	account.reserved += estimatedUnits
-	account.reservations[reservationID] = memBudgetReservation{est: estimatedUnits, expiresAtMs: m.clock.Now().Add(ttl).UnixMilli()}
+	account.reservations[reservationID] = memBudgetReservation{est: estimatedUnits, expiresAtMs: expiresAtMs}
 	m.writes++
 	return account.reserved, account.limit - account.spent - account.reserved, nil
 }

@@ -38,7 +38,7 @@ func (s *Service) ReserveAttemptBudget(ctx context.Context, attemptID string, tt
 		if err := reservation.Validate(); err != nil {
 			return badRequest(err.Error(), err)
 		}
-		if _, _, err := s.deps.Aux.ReserveBudget(ctx, budgetID, reservation.ID, reservation.EstimatedUnits, ttl); err != nil {
+		if _, _, err := s.deps.Aux.ReserveBudget(ctx, budgetID, reservation.ID, reservation.EstimatedUnits, reservation.ExpiresAtMs); err != nil {
 			return translateError(err)
 		}
 	}
