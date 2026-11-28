@@ -268,6 +268,13 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	if err := admin.HSet(ctx, logKey, "message", "probe").Err(); err != nil {
 		t.Fatal(err)
 	}
+	const telemetryGroup = "acl-telemetry"
+	if err := admin.XGroupCreateMkStream(ctx, eventKey, telemetryGroup, "$").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "telemetry-probe"}}).Err(); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name      string
@@ -307,7 +314,33 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 			name: "telemetry",
 			user: "acl_telemetry",
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
-				if err := c.HGet(ctx, logKey, "message").Err(); err != nil {
+				for _, probe := range []struct {
+					key   string
+					field string
+				}{
+					{cfgKey, "state"},
+					{poolKey, "seq"},
+					{budgetKey, "limit"},
+					{logKey, "message"},
+				} {
+					if err := c.HGet(ctx, probe.key, probe.field).Err(); err != nil {
+						return err
+					}
+				}
+				streams, err := c.XReadGroup(ctx, &redis.XReadGroupArgs{
+					Group:    telemetryGroup,
+					Consumer: "probe",
+					Streams:  []string{eventKey, ">"},
+					Count:    1,
+					Block:    time.Second,
+				}).Result()
+				if err != nil {
+					return err
+				}
+				if len(streams) != 1 || len(streams[0].Messages) != 1 {
+					return fmt.Errorf("telemetry consumed %d streams", len(streams))
+				}
+				if err := c.XAck(ctx, eventKey, telemetryGroup, streams[0].Messages[0].ID).Err(); err != nil {
 					return err
 				}
 				return c.XAdd(ctx, &redis.XAddArgs{Stream: dlqKey, Values: map[string]any{"kind": "dlq-probe"}}).Err()
