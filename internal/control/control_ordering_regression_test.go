@@ -79,3 +79,53 @@ func TestSupersedeDedupeFreesQueuedQuotaBeforeAdmission(t *testing.T) {
 		t.Fatalf("superseded job state=%s; want cancelled", after.State)
 	}
 }
+
+// Regression: when the SyncProposal approval saga crashes after saving the
+// approved proposal but before applying PlatformPolicy, Phase-2 recovery must
+// repair the policy application instead of failing on the terminal transition.
+func TestApproveSyncProposalRecoveryAppliesPolicy(t *testing.T) {
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Pricing = stubPricingSource{prop: domain.SyncProposal{
+			CurrentLimit: 104857600, ProposedLimit: 209715200, Source: "https://rates.invalid/api", State: domain.ProposalPending,
+		}}
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	prop, err := h.svc.SyncPricing(ctx, MutateOptions{IdempotencyKey: "sp-recovery-create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashed := prop
+	if err := crashed.Apply(domain.ProposalApprove); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.SaveSyncProposal(ctx, crashed, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	reqHash, err := canonicalRequestHash("sync_proposal:approve", prop.ID, map[string]string{"id": prop.ID, "event": string(domain.ProposalApprove)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedKey := "sync_proposal:approve:" + prop.ID + ":sp-recovery-approve"
+	if _, err := h.store.Begin(ctx, "default", scopedKey, reqHash, prop.ID, "", 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(31 * time.Second)
+
+	got, err := h.svc.ApproveSyncProposal(ctx, MutateOptions{IdempotencyKey: "sp-recovery-approve"}, prop.ID)
+	if err != nil {
+		t.Fatalf("recovery approve err=%v", err)
+	}
+	if got.State != domain.ProposalApproved {
+		t.Fatalf("recovered proposal state=%s", got.State)
+	}
+	pol, _, err := h.svc.GetPlatformPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pol.Limits) == 0 || pol.Limits[0].Value != prop.ProposedLimit {
+		t.Fatalf("policy limit not repaired: %+v", pol.Limits)
+	}
+}

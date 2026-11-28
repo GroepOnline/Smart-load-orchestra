@@ -114,11 +114,16 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 		return zero, badRequest("proposal id is required", nil)
 	}
 	res, err := runIdempotent(ctx, s, opts, "sync_proposal:"+string(ev), id, map[string]string{"id": id, "event": string(ev)}, id, "",
-		func(ctx context.Context, _ string, _ bool) (idemOutcome[domain.SyncProposal], error) {
+		func(ctx context.Context, _ string, recovering bool) (idemOutcome[domain.SyncProposal], error) {
 			var out idemOutcome[domain.SyncProposal]
 			prop, rev, err := s.deps.Aux.LoadSyncProposal(ctx, id)
 			if err != nil {
 				return out, translateError(err)
+			}
+			if recovering {
+				if recovered, ok, err := s.recoverSyncProposalDecision(ctx, prop, rev, ev, opts.DryRun); err != nil || ok {
+					return recovered, err
+				}
 			}
 			if err := prop.Apply(ev); err != nil {
 				return out, translateError(err)
@@ -148,6 +153,19 @@ func (s *Service) decideSyncProposal(ctx context.Context, opts MutateOptions, id
 	return res.Value, nil
 }
 
+func (s *Service) recoverSyncProposalDecision(ctx context.Context, prop domain.SyncProposal, rev int64, ev domain.ProposalEvent, dryRun bool) (idemOutcome[domain.SyncProposal], bool, error) {
+	matched := (ev == domain.ProposalApprove && prop.State == domain.ProposalApproved) || (ev == domain.ProposalReject && prop.State == domain.ProposalRejected)
+	if !matched {
+		return idemOutcome[domain.SyncProposal]{}, false, nil
+	}
+	if !dryRun && ev == domain.ProposalApprove {
+		if err := s.applyProposalToPolicy(ctx, prop); err != nil {
+			return idemOutcome[domain.SyncProposal]{}, false, err
+		}
+	}
+	return idemOutcome[domain.SyncProposal]{Value: prop, Revision: rev, Status: 200}, true, nil
+}
+
 func (s *Service) applyProposalToPolicy(ctx context.Context, prop domain.SyncProposal) error {
 	pol, rev, err := s.loadActivePolicy(ctx)
 	if err != nil {
@@ -161,6 +179,9 @@ func (s *Service) applyProposalToPolicy(ctx context.Context, prop domain.SyncPro
 	}
 	updated := false
 	for i := range pol.Limits {
+		if pol.Limits[i].SyncProposal != nil && pol.Limits[i].SyncProposal.Source == prop.Source && pol.Limits[i].Value == prop.ProposedLimit {
+			return nil
+		}
 		if pol.Limits[i].Value == prop.CurrentLimit ||
 			(pol.Limits[i].SyncProposal != nil && pol.Limits[i].SyncProposal.Source == prop.Source) {
 			pol.Limits[i].Value = prop.ProposedLimit
