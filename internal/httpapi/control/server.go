@@ -121,14 +121,9 @@ func requiredScopes(policy ScopePolicy, r *http.Request) []string {
 // applies a privileged outcome: deciding an approval, or approving/rejecting a
 // sync proposal (which mutates PlatformPolicy).
 func isApprovalDecision(method, path string) bool {
-	if method == http.MethodPut && strings.HasPrefix(path, "/v1/control/approvals/") {
-		return true
-	}
-	if method == http.MethodPost && strings.HasPrefix(path, "/v1/control/sync-proposals/") &&
-		(strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/reject")) {
-		return true
-	}
-	return false
+	return (method == http.MethodPut && strings.HasPrefix(path, "/v1/control/approvals/")) ||
+		(method == http.MethodPost && strings.HasPrefix(path, "/v1/control/sync-proposals/") &&
+			(strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/reject")))
 }
 
 // RequireScopeAuthorization enforces the authenticated principal's scopes at
