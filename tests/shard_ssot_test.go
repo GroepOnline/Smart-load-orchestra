@@ -11,18 +11,24 @@ func TestEventShardSSOT(t *testing.T) {
 	var eventSchema struct {
 		Properties struct {
 			Shard struct {
-				Minimum int `json:"minimum"`
-				Maximum int `json:"maximum"`
+				Minimum *int `json:"minimum"`
+				Maximum *int `json:"maximum"`
 			} `json:"shard"`
 		} `json:"properties"`
 	}
 	if err := json.Unmarshal(readFile(t, "../schemas/event.schema.json"), &eventSchema); err != nil {
 		t.Fatal(err)
 	}
-	if got := eventSchema.Properties.Shard.Minimum; got != domain.EventShardMin {
+	if eventSchema.Properties.Shard.Minimum == nil {
+		t.Fatal("schemas/event.schema.json shard.minimum is missing")
+	}
+	if eventSchema.Properties.Shard.Maximum == nil {
+		t.Fatal("schemas/event.schema.json shard.maximum is missing")
+	}
+	if got := *eventSchema.Properties.Shard.Minimum; got != domain.EventShardMin {
 		t.Errorf("schemas/event.schema.json shard.minimum = %d, want domain.EventShardMin (%d)", got, domain.EventShardMin)
 	}
-	if got := eventSchema.Properties.Shard.Maximum; got != domain.EventShardMax {
+	if got := *eventSchema.Properties.Shard.Maximum; got != domain.EventShardMax {
 		t.Errorf("schemas/event.schema.json shard.maximum = %d, want domain.EventShardMax (%d)", got, domain.EventShardMax)
 	}
 	if wantCount := domain.EventShardMax - domain.EventShardMin + 1; domain.EventShardCount != wantCount {

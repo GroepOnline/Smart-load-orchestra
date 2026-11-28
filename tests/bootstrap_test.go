@@ -169,30 +169,54 @@ func TestLeaseTimerBoundaries(t *testing.T) {
 	}
 }
 
+func requireMapField(t *testing.T, parent map[string]any, key string) map[string]any {
+	t.Helper()
+	val, ok := parent[key].(map[string]any)
+	if !ok {
+		t.Fatalf("expected map field %q, got %T", key, parent[key])
+	}
+	return val
+}
+
 func TestNodeFrameWebSocketContract(t *testing.T) {
 	var doc map[string]any
 	if err := yaml.Unmarshal(readFile(t, "../api/openapi/node-v1.yaml"), &doc); err != nil {
 		t.Fatal(err)
 	}
-	paths := doc["paths"].(map[string]any)
-	channel := paths["/v1/node/{sysId}/channel"].(map[string]any)["get"].(map[string]any)
-	websocket := channel["x-websocket"].(map[string]any)
-	messageSchema := websocket["messageSchema"].(map[string]any)
+	paths := requireMapField(t, doc, "paths")
+	channelPath := requireMapField(t, paths, "/v1/node/{sysId}/channel")
+	channel := requireMapField(t, channelPath, "get")
+	websocket := requireMapField(t, channel, "x-websocket")
+	messageSchema := requireMapField(t, websocket, "messageSchema")
 	if messageSchema["$ref"] != "#/components/schemas/NodeFrame" {
 		t.Fatalf("channel x-websocket messageSchema = %v", messageSchema["$ref"])
 	}
-	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
-	frame, ok := schemas["NodeFrame"].(map[string]any)
-	if !ok {
-		t.Fatal("NodeFrame schema missing")
-	}
-	properties := frame["properties"].(map[string]any)
+	components := requireMapField(t, doc, "components")
+	schemas := requireMapField(t, components, "schemas")
+	frame := requireMapField(t, schemas, "NodeFrame")
+	properties := requireMapField(t, frame, "properties")
 	if frame["type"] != "object" || len(properties) != 3 {
 		t.Fatalf("NodeFrame contract drifted: type=%v properties=%v", frame["type"], properties)
 	}
+	if closed, ok := frame["additionalProperties"].(bool); !ok || closed {
+		t.Fatalf("NodeFrame additionalProperties = %v, want false", frame["additionalProperties"])
+	}
+	reqRaw, ok := frame["required"].([]any)
+	if !ok {
+		t.Fatalf("NodeFrame.required missing or non-list: %T", frame["required"])
+	}
+	reqSet := make(map[string]bool, len(reqRaw))
+	for _, item := range reqRaw {
+		if s, ok := item.(string); ok {
+			reqSet[s] = true
+		}
+	}
 	for _, field := range []string{"type", "sequence", "payload"} {
 		if _, ok := properties[field]; !ok {
-			t.Errorf("NodeFrame.%s missing", field)
+			t.Errorf("NodeFrame.%s missing from properties", field)
+		}
+		if !reqSet[field] {
+			t.Errorf("NodeFrame.%s missing from required", field)
 		}
 	}
 }
@@ -236,6 +260,9 @@ func TestOpenAPISchemaParity(t *testing.T) {
 						}
 					}
 					continue
+				}
+				if name == "control" && (schema == "attempt" || schema == "registration" || schema == "event") {
+					t.Errorf("non-control schema %s must not be embedded in Control", title)
 				}
 				seen[schema] = append(seen[schema], name)
 				delete(def, "title")
