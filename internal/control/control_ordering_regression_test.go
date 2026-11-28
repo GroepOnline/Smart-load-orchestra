@@ -295,3 +295,42 @@ func TestEvaluateRuleRecoveryReusesPersistedTrace(t *testing.T) {
 		t.Fatalf("evaluation events=%d, want exactly 1", got)
 	}
 }
+
+// Regression: ImportConfig must not mint a second PlatformPolicy. Because
+// loadActivePolicy scans with limit 1, a rogue policy with a different id can
+// silently replace the active dispatch/dedupe/limits configuration.
+func TestImportConfigRejectsForeignPlatformPolicy(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rogueID, err := h.ids.NewEntityID(domain.KindPlatformPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rogue := pol
+	rogue.ID = rogueID
+	rogue.DispatchMode = domain.DispatchShadow
+	rogueRaw, err := json.Marshal(rogue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Resources = append(bundle.Resources, rogueRaw)
+
+	if _, _, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err == nil {
+		t.Fatal("expected 422 for foreign PlatformPolicy in ConfigBundle")
+	}
+	if got := len(h.store.entities[domain.KindPlatformPolicy]); got != 1 {
+		t.Fatalf("policy count=%d, want 1", got)
+	}
+	active, _, err := h.svc.GetPlatformPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ID != pol.ID {
+		t.Fatalf("active policy hijacked: %q != %q", active.ID, pol.ID)
+	}
+}

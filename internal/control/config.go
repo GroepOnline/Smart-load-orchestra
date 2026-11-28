@@ -148,6 +148,7 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 
 func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage) ([]validatedBundleItem, error) {
 	items := make([]validatedBundleItem, 0, len(resources))
+	var activePolicyID string
 	for i, raw := range resources {
 		var env struct {
 			ID string `json:"id"`
@@ -158,6 +159,22 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 		kind, err := domain.KindForID(env.ID)
 		if err != nil || !isImportAllowedKind(kind) {
 			return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("resources[%d]: unsupported entity id %q", i, env.ID), err)
+		}
+		if kind == domain.KindPlatformPolicy {
+			// PlatformPolicy is a singleton: loadActivePolicy scans with limit 1,
+			// so a second policy with a different (e.g. earlier-ULID) id would
+			// silently hijack the active dispatch/dedupe/limits configuration.
+			if activePolicyID == "" {
+				active, _, loadErr := s.loadActivePolicy(ctx)
+				if loadErr != nil {
+					return nil, translateError(loadErr)
+				}
+				activePolicyID = active.ID
+			}
+			if env.ID != activePolicyID {
+				return nil, unprocessable(ErrCodeUnprocessable,
+					fmt.Sprintf("resources[%d]: platform policy id %q does not match active policy %q", i, env.ID, activePolicyID), nil)
+			}
 		}
 		if err := s.deps.Validator.Validate(ctx, kind, raw); err != nil {
 			return nil, unprocessable(ErrCodeUnprocessable, fmt.Sprintf("resources[%d] (%s): %v", i, kind, err), err)
