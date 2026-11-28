@@ -27,6 +27,17 @@ func NewStrictHTTPHandler(ssi StrictServerInterface) http.Handler {
 }
 
 func requestProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
+	var maxBytes *http.MaxBytesError
+	if errors.As(err, &maxBytes) {
+		ProblemErrorHandler(w, r, &controlsvc.ControlError{
+			Code:       controlsvc.ErrCodeBadRequest,
+			StatusHint: http.StatusRequestEntityTooLarge,
+			Title:      http.StatusText(http.StatusRequestEntityTooLarge),
+			Detail:     "request body exceeds configured limit",
+			Err:        err,
+		})
+		return
+	}
 	ProblemErrorHandler(w, r, &controlsvc.ControlError{
 		Code:       controlsvc.ErrCodeBadRequest,
 		StatusHint: http.StatusBadRequest,

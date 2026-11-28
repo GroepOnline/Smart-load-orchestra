@@ -123,6 +123,7 @@ func TestWAFMiddlewareRateLimitAndBodyLimit(t *testing.T) {
 	}
 
 	cfg.MaxBodyBytes = 2
+	cfg.RateLimitRequests = 100
 	handler, _ = testControlChain(t, cfg)
 	oversized := httptest.NewRequest(http.MethodPost, "/v1/control/rules/evaluate", strings.NewReader(`{}x`))
 	oversized.Header.Set("Authorization", "Bearer token")
@@ -131,6 +132,17 @@ func TestWAFMiddlewareRateLimitAndBodyLimit(t *testing.T) {
 	handler.ServeHTTP(rec, oversized)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	chunked := httptest.NewRequest(http.MethodPost, "/v1/control/rules/evaluate", strings.NewReader(`{"a":1}`))
+	chunked.ContentLength = -1
+	chunked.Header.Set("Authorization", "Bearer token")
+	chunked.Header.Set("Idempotency-Key", "eval-test")
+	chunked.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, chunked)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("chunked oversized status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
