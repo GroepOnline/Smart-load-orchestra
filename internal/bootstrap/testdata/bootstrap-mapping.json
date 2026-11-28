@@ -73,12 +73,18 @@
     "planned_not_live": "shadow"
   },
   "weights": {
-    "capacity_fit": 0.4,
-    "freshness": 0.3,
-    "locality": 0.3
+    "fit": 0.35,
+    "load": 0.2,
+    "pressure": 0.2,
+    "latency": 0.1,
+    "health": 0.1,
+    "cost": 0.05
   },
   "psi_thresholds": {
-    "score_drift": 0.25
+    "cpu_avg10_micro_pct": 50000000,
+    "memory_avg10_micro_pct": 50000000,
+    "io_avg10_micro_pct": 50000000,
+    "max_age_ms": 30000
   },
   "tier_hysteresis": 0.1,
   "preemption": false,

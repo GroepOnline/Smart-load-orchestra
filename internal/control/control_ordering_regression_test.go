@@ -59,7 +59,7 @@ func TestSupersedeDedupeFreesQueuedQuotaBeforeAdmission(t *testing.T) {
 
 	j1 := domain.Job{
 		TenantID: "t-ord", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "logical-ord",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-ord",
 	}
 	j1created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-ord-1", TenantID: "t-ord"}, j1)
 	if err != nil {
@@ -176,7 +176,7 @@ func TestCreateJobCorruptPolicyFailsClosed(t *testing.T) {
 
 	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-corrupt-policy", TenantID: "t1"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "job-corrupt-policy",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job-corrupt-policy",
 	})
 	if err == nil {
 		t.Fatal("expected corrupt platform policy error")
@@ -262,7 +262,7 @@ func TestEvaluateRuleRecoveryReusesPersistedTrace(t *testing.T) {
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	job := domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-rec-job",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "eval-rec-job",
 	}
 	opts := MutateOptions{IdempotencyKey: "eval-rec"}
 
@@ -355,7 +355,7 @@ func TestEvaluateRuleFailsClosedOnRuleOrderStoreError(t *testing.T) {
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	_, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "eval-rule-order-store-error", DryRun: true}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-rule-order-store-error-job",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "eval-rule-order-store-error-job",
 	})
 	if err == nil || !strings.Contains(err.Error(), "rule order store unavailable") {
 		t.Fatalf("expected rule-order store error, got %v", err)
@@ -373,7 +373,7 @@ func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "approval-abort-job"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "approval-abort-job-key",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "approval-abort-job-key",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -510,5 +510,42 @@ func TestPutApprovalRejectsActionAndResourceMutation(t *testing.T) {
 		t.Fatal("expected immutable resource rejection")
 	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeUnprocessable {
 		t.Fatalf("err=%v, want unprocessable", err)
+	}
+}
+
+// Regression: the canonical Rule/Job contract is what reaches ILB evaluation;
+// no jit/one-unit defaults or unmapped scoring overrides may be reintroduced.
+func TestCanonicalRuleJobContractMapsToILB(t *testing.T) {
+	rule := domain.Rule{
+		Weights: map[string]float64{
+			"fit": 0.35, "load": 0.2, "pressure": 0.2,
+			"latency": 0.1, "health": 0.1, "cost": 0.05,
+		},
+		PsiThresholds: map[string]float64{
+			"cpu_avg10_micro_pct": 51000000, "memory_avg10_micro_pct": 52000000,
+			"io_avg10_micro_pct": 53000000, "max_age_ms": 30000,
+		},
+		TierHysteresis: 0.1,
+	}
+	mappedRule := toILBRule(rule)
+	if mappedRule.WeightOverrides == nil || mappedRule.WeightOverrides.Fit != 0.35 || mappedRule.WeightOverrides.Cost != 0.05 {
+		t.Fatalf("weights not mapped canonically: %+v", mappedRule.WeightOverrides)
+	}
+	if mappedRule.PSIOverrides == nil || mappedRule.PSIOverrides.CPUAvg10 != 51000000 || mappedRule.PSIOverrides.MaxAgeMs != 30000 {
+		t.Fatalf("PSI thresholds not mapped canonically: %+v", mappedRule.PSIOverrides)
+	}
+
+	disk := int64(1024)
+	job := domain.Job{
+		PoolID: "pool", TrustTier: "trusted", HandoffMode: domain.HandoffExternalCI, EstimatedUnits: 7,
+		ResourcesOverride: &domain.Resources{CPUMillis: 250, MemoryBytes: 2048, DiskBytes: &disk},
+	}
+	profile := domain.ExecutionProfile{
+		PreferredIsolationOrder: []string{"oci_arc_partial_pod"},
+		DefaultResources:        domain.Resources{CPUMillis: 100, MemoryBytes: 1024},
+	}
+	mappedJob := toILBJob(job, profile)
+	if mappedJob.HandoffMode != string(domain.HandoffExternalCI) || mappedJob.EstimatedUnits != 7 {
+		t.Fatalf("job dispatch contract not mapped: %+v", mappedJob)
 	}
 }

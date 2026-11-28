@@ -4112,6 +4112,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !ExecutionProfileSchemaVersionN10.Valid() {
 		t.Errorf("ExecutionProfileSchemaVersionN10 should be valid")
 	}
+	if JobHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobHandoffMode should be rejected")
+	}
+	if !JobHandoffModeCd.Valid() {
+		t.Errorf("JobHandoffModeCd should be valid")
+	}
+	if !JobHandoffModeExternalCi.Valid() {
+		t.Errorf("JobHandoffModeExternalCi should be valid")
+	}
+	if !JobHandoffModeHttpBurst.Valid() {
+		t.Errorf("JobHandoffModeHttpBurst should be valid")
+	}
+	if !JobHandoffModeJitEphemeral.Valid() {
+		t.Errorf("JobHandoffModeJitEphemeral should be valid")
+	}
 	if JobSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid JobSchemaVersion should be rejected")
 	}

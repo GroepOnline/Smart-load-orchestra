@@ -55,17 +55,55 @@
     },
     "weights": {
       "type": "object",
-      "additionalProperties": {
-        "type": "number",
-        "minimum": 0
-      }
+      "properties": {
+        "fit": {
+          "type": "number",
+          "minimum": 0
+        },
+        "load": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pressure": {
+          "type": "number",
+          "minimum": 0
+        },
+        "latency": {
+          "type": "number",
+          "minimum": 0
+        },
+        "health": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cost": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "psi_thresholds": {
       "type": "object",
-      "additionalProperties": {
-        "type": "number",
-        "minimum": 0
-      }
+      "properties": {
+        "cpu_avg10_micro_pct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "memory_avg10_micro_pct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "io_avg10_micro_pct": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_age_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
     },
     "tier_hysteresis": {
       "type": "number",

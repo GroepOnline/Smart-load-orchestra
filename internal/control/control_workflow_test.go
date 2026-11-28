@@ -192,7 +192,7 @@ func TestRuleOrderEvaluateVersionsAndRollback(t *testing.T) {
 	// EvaluateRule (dry_run=true -> 0 writes, winner selected)
 	evalJob := domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-1",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "eval-1",
 	}
 	before := h.store.writes
 	traceDry, err := h.svc.EvaluateRule(ctx, MutateOptions{IdempotencyKey: "ev-dry", DryRun: true}, evalJob)
@@ -226,7 +226,7 @@ func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
 
 	baseJob := domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "logical-k1",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-k1",
 	}
 
 	// CreateJob + Idempotent replay + Payload mismatch (422)
@@ -376,7 +376,7 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	// 4. Guarded ReplayDLQ -> 202 then approve -> 202 accepted
 	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-dlq"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", IdempotencyKey: "dlq-1",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "dlq-1",
 	})
 	if err != nil {
 		t.Fatal(err)
