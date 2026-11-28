@@ -44,13 +44,22 @@ LAYERS = ("repo", "org")
 SECRET_PATTERNS = [
     (re.compile(r"tskey-[A-Za-z0-9-]{6,}"), "tailscale key (tskey-)"),
     (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "github token (gh?_)"),
+    # Detection pattern for ChefGroep's own agent-token format. REVIEW.md §2
+    # forbids literal `cgat_` prefixes in Go auth code so the check cannot be
+    # satisfied by a token string; this is the opposite use — refusing to store
+    # one — and it lives in tooling, not in the auth path.
+    (re.compile(r"\bcgat_[A-Za-z0-9_-]{16,}"), "chefgroep agent token (cgat_)"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "api key (sk-)"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "aws access key (AKIA)"),
     (re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^@\s]+@"), "DSN with credentials"),
 ]
 URL_RE = re.compile(r"https?://\S+")
 BLOB_RE = re.compile(r"[A-Za-z0-9+/=]{41,}")
-HEX_RE = re.compile(r"^[0-9a-f]+$")
+# A git object id is the evidence format this log asks for (short SHA .. 40-hex
+# SHA-1 .. 64-hex SHA-256). The length bound belongs in this regex: bounding a
+# `{41,}` match with a separate `len(blob) <= 40` check is unreachable, and that
+# is how this exemption silently stopped accepting SHA-256 evidence.
+HEX_EVIDENCE_RE = re.compile(r"^[0-9a-f]{7,64}$")
 ENTRY_RE = re.compile(r"^## \[(\d{4}-\d{2}-\d{2})\] (.+)$")
 LEARN_RE = re.compile(
     r"^- \[(\d{4}-\d{2}-\d{2})\] \((high|medium|low)\) (.+) — source: (.+)$",
@@ -73,7 +82,7 @@ def scan_secrets(text: str) -> list[str]:
             findings.append(label)
     stripped = URL_RE.sub(" ", text)
     for blob in BLOB_RE.findall(stripped):
-        if HEX_RE.match(blob) and len(blob) <= 40:
+        if HEX_EVIDENCE_RE.match(blob):
             continue
         findings.append("long secret-like blob")
         break
@@ -137,9 +146,16 @@ def embedded_org_dir() -> Path | None:
 def layer_md_dir(layer: str) -> Path:
     if layer == "repo":
         root = repo_root()
-        if (root / ".agents").is_dir() or not (root / ".cursor").is_dir():
-            return root / ".agents" / "learn"
-        return root / ".cursor" / "learn"
+        agents = root / ".agents" / "learn"
+        if agents.is_dir():
+            return agents
+        legacy = root / ".cursor" / "learn"
+        if legacy.is_dir():
+            # An existing `.cursor/learn` is where this repo's learnings already
+            # are. A repo that has a `.agents/` directory for skills but never
+            # migrated would otherwise silently start a second, empty history.
+            return legacy
+        return agents
     if layer == "org":
         env = os.environ.get("CHEF_LEARN_ORG_ROOT")
         if env:
@@ -359,6 +375,30 @@ def split_learned(text: str) -> tuple[str, list[str], str, str]:
     return pre, entries, hbody, hend
 
 
+LEARNED_SECTIONS = ("## Active", "## History")
+
+
+def missing_sections(text: str) -> list[str]:
+    """Sections a learn-log v1 file needs before this CLI may rewrite it.
+
+    Both rewriting commands (`add-learning`, `prune`) rebuild the file from the
+    parsed sections. On a file without them the parse is empty, so rewriting
+    would drop whatever the author actually wrote — refuse instead.
+    """
+    return [section for section in LEARNED_SECTIONS if f"{section}\n" not in text]
+
+
+def refuse_unrecognised(path: Path, text: str) -> None:
+    missing = missing_sections(text)
+    if missing:
+        sys.exit(
+            f"cloud-agent-learn: {path.name} has no "
+            + " / ".join(repr(section) for section in missing)
+            + " section; refusing to rewrite unrecognised content — "
+            "migrate it to learn-log v1 first"
+        )
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     layers = LAYERS if args.layer == "all" else (args.layer,)
     for layer in layers:
@@ -454,14 +494,13 @@ def cmd_add_learning(args: argparse.Namespace) -> None:
     entry = (
         f"- [{today()}] ({args.confidence}) {args.insight.strip()} — source: {src}\n"
     )
-    marker = "## Active\n"
-    if marker not in text:
-        sys.exit(
-            "cloud-agent-learn: LEARNED.md has no '## Active' section; "
-            "refusing to overwrite unrecognised content — migrate it to learn-log v1 first"
-        )
-    head, tail = text.split(marker, 1)
-    write(path, head + marker + "\n" + entry + tail.lstrip("\n"))
+    refuse_unrecognised(path, text)
+    head, tail = text.split("## Active\n", 1)
+    rest = tail.lstrip("\n")
+    # Keep the section break when Active is empty: the entry line already ends
+    # in a newline, but History needs its blank line to stay a block boundary.
+    spacer = "\n" if not rest.startswith("- [") else ""
+    write(path, f"{head}## Active\n\n{entry}{spacer}{rest}")
     print(f"added learning to {path}")
 
 
@@ -471,6 +510,7 @@ def cmd_prune(args: argparse.Namespace) -> None:
         print(f"nothing to prune, {path} does not exist")
         return
     text = path.read_text(encoding="utf-8")
+    refuse_unrecognised(path, text)
     pre, entries, hbody, hend = split_learned(text)
     keep, moved = [], []
     for e in entries:
@@ -529,7 +569,21 @@ def lint_layer(layer: str) -> list[str]:
         text = lpath.read_text(encoding="utf-8")
         if scan_secrets(text):
             errors.append(f"{layer} LEARNED.md: secret-like content (details omitted)")
+        if FORMAT_MARKER in text:
+            # A file that claims learn-log v1 and lacks a section would be
+            # refused by add-learning/prune at use time; the gate must say so
+            # now, not after someone's first attempt to record a lesson.
+            for section in missing_sections(text):
+                errors.append(
+                    f"{layer} LEARNED.md: declares learn-log v1 but has no "
+                    f"{section!r} section"
+                )
         _pre, entries, _hbody, _hend = split_learned(text)
+        if len(entries) > ACTIVE_CAP:
+            errors.append(
+                f"{layer} LEARNED.md: {len(entries)} active entries exceed "
+                f"the cap of {ACTIVE_CAP} — run prune"
+            )
         for e in entries:
             first = " ".join(l.strip() for l in e.splitlines())
             if not LEARN_RE.match(first):

@@ -32,6 +32,10 @@ if [ -z "$CHROME_BIN" ]; then
     if [ -x "$c" ]; then CHROME_BIN="$c"; break; fi
   done
 fi
+PYTHON_BIN=""
+if command -v python3 >/dev/null 2>&1; then
+  PYTHON_BIN="$(command -v python3)"
+fi
 
 usage() {
   cat <<'EOF'
@@ -50,18 +54,61 @@ Cookies/logins never go in git. Do not use incognito when continuity matters.
 EOF
 }
 
+chrome_dirs() {
+  # Print one user-data-dir per line for running Chrome-like processes.
+  #
+  # Reads /proc directly instead of pgrep+ps: neither is guaranteed on an agent
+  # VM (the DSH container has neither), and a missing tool used to make the
+  # "is Chrome running?" answer a silent "no". The export then tars a live
+  # SQLite/WAL profile, exits 0, and the restore on the next VM is broken.
+  [ -n "$PYTHON_BIN" ] || die "python3 is required to inspect running processes"
+  "$PYTHON_BIN" - <<'PY'
+import os
+found = set()
+skip = ("cloud-agent-chrome.sh", "chrome-session.sh")
+need = ("google-chrome", "chromium", "chrome-stable", "chef-chrome ")
+marker = "--user-data-dir="
+try:
+    pids = os.listdir("/proc")
+except OSError:
+    pids = []
+for pid in pids:
+    if not pid.isdigit():
+        continue
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            args = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+    except OSError:
+        continue
+    if any(s in args for s in skip):
+        continue
+    if not any(n in args for n in need):
+        continue
+    i = args.find(marker)
+    if i < 0:
+        continue
+    rest = args[i + len(marker):].split()
+    if rest and rest[0]:
+        found.add(rest[0])
+print("\n".join(sorted(found)))
+PY
+}
+
 chrome_running_in() {
-  local dir="$1"
-  local resolved pid comm
+  local dir="$1" resolved found listing
   resolved="$(readlink -f "$dir" 2>/dev/null || printf '%s' "$dir")"
-  # Do not pgrep for "chrome" — helper scripts and $TMP/chrome paths self-match.
-  for pid in $(pgrep -f -- "--user-data-dir=${resolved}" 2>/dev/null || true); do
-    comm="$(ps -p "$pid" -o args= 2>/dev/null || true)"
-    case "$comm" in
-      *cloud-agent-chrome.sh*|*chrome-session.sh*|*pgrep*|*grep*) continue ;;
-      *google-chrome*|*chromium*|*chrome-stable*|*chef-chrome\ *) return 0 ;;
-    esac
-  done
+  # This function is called from an `if`, where `set -e` is suppressed, so a
+  # failed probe would silently answer "not running" and let the caller export
+  # a live profile. Check the status explicitly and fail closed.
+  if ! listing="$(chrome_dirs)"; then
+    die "could not inspect running processes; refusing to guess whether Chrome is using $dir"
+  fi
+  while IFS= read -r found; do
+    [ -n "$found" ] || continue
+    if [ "$(readlink -f "$found" 2>/dev/null || printf '%s' "$found")" = "$resolved" ]; then
+      return 0
+    fi
+  done <<< "$listing"
   return 1
 }
 
@@ -108,7 +155,9 @@ cmd_status() {
     cookies=1
   fi
   if [ -d "$PROFILE" ]; then
-    size="$(du -sb "$PROFILE" 2>/dev/null | awk '{print $1}')"
+    # `du` returns non-zero for any unreadable entry; under `set -euo pipefail`
+    # an unguarded command substitution would end the whole status report.
+    size="$(du -sb "$PROFILE" 2>/dev/null | awk '{print $1}' || true)"
     size="${size:-0}"
   fi
   if chrome_running_in "$PROFILE"; then running=1; fi
@@ -130,37 +179,7 @@ cmd_locate() {
   local json=0
   [ "${1:-}" = "--json" ] && json=1
   local dirs=""
-  dirs="$(python3 - <<'PY'
-import os
-found = set()
-skip = ("cloud-agent-chrome.sh", "chrome-session.sh")
-need = ("google-chrome", "chromium", "chrome-stable", "chef-chrome ")
-marker = "--user-data-dir="
-try:
-    pids = os.listdir("/proc")
-except OSError:
-    pids = []
-for pid in pids:
-    if not pid.isdigit():
-        continue
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as fh:
-            args = fh.read().replace(b"\x00", b" ").decode("utf-8", "replace")
-    except OSError:
-        continue
-    if any(s in args for s in skip):
-        continue
-    if not any(n in args for n in need):
-        continue
-    i = args.find(marker)
-    if i < 0:
-        continue
-    rest = args[i + len(marker):].split()
-    if rest and rest[0]:
-        found.add(rest[0])
-print("\n".join(sorted(found)))
-PY
-)"
+  dirs="$(chrome_dirs)"
   if [ "$json" = 1 ]; then
     if [ -z "$dirs" ]; then
       printf '{"running":[]}\n'
@@ -204,11 +223,11 @@ cmd_export() {
     case "$1" in
       --yes) yes=1; shift ;;
       --from-running)
-        shift
-        local found
-        found="$(cmd_locate | head -n 1 || true)"
-        [ -n "$found" ] || die "no running chrome profile to export"
-        src="$found"
+        # This flag used to locate a live profile and then immediately die on
+        # the consistency check below, so it never worked. A running Chrome
+        # keeps SQLite/WAL files half-written: the tarball restores broken
+        # logins, which is worse than refusing. Close Chrome and export.
+        die "--from-running is not supported: a live profile exports inconsistent cookies; close Chrome, then run '$0 export --yes'"
         ;;
       *) die "unknown export flag: $1" ;;
     esac
@@ -225,7 +244,8 @@ cmd_export() {
   tar -C "$(dirname "$src")" "${TAR_EXCLUDES[@]}" -czf "$dest" "$(basename "$src")"
   chmod 600 "$dest"
   local bytes
-  bytes="$(du -sb "$dest" | awk '{print $1}')"
+  bytes="$(du -sb "$dest" 2>/dev/null | awk '{print $1}' || true)"
+  bytes="${bytes:-0}"
   log "exported $bytes bytes -> $dest (cookies inside; do not commit, do not print contents)"
 }
 
