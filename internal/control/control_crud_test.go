@@ -361,14 +361,26 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 		t.Fatal(err)
 	}
 	job.Priority = 2
-	if job, _, err = h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, job); err != nil {
+	putJobInput := job
+	putJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if job, _, err = h.svc.PutJob(ctx, job.ID, putJobOpts, job); err != nil {
 		t.Fatal(err)
+	}
+	if replayed, replayRev, err := h.svc.PutJob(ctx, job.ID, putJobOpts, putJobInput); err != nil || replayRev != 2 || replayed.Priority != 2 {
+		t.Fatalf("PutJob replay rev=%d value=%+v err=%v", replayRev, replayed, err)
 	}
 	if _, _, err := h.svc.GetJob(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
 	if page, err := h.svc.ListJobs(ctx, "", 10); err != nil || len(page.Items) != 1 {
 		t.Fatalf("ListJobs err=%v", err)
+	}
+	deleteJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	if err := h.svc.DeleteJob(ctx, job.ID, deleteJobOpts); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.DeleteJob(ctx, job.ID, deleteJobOpts); err != nil {
+		t.Fatalf("DeleteJob replay err=%v", err)
 	}
 
 	// 11. ExclusiveLease

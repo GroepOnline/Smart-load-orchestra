@@ -478,6 +478,61 @@ func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int6
 	return nil
 }
 
+func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	if tenantID == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, redisstore.ErrBadInput
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[domain.KindJob][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
+	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[domain.KindJob][mutationID] = true
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	if tenantID == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[domain.KindJob][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[domain.KindJob], id)
+	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
+	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[domain.KindJob][mutationID] = true
+	m.writes++
+	return nil
+}
+
 func (m *memStore) Scan(_ context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -29,6 +29,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_admission_create":  mirrorControlJobAdmissionCreate,
 	"control_job_save":              mirrorControlJobSave,
 	"control_job_remove":            mirrorControlJobRemove,
+	"control_job_save_journal":      mirrorControlJobSaveJournal,
+	"control_job_remove_journal":    mirrorControlJobRemoveJournal,
 	"control_rule_version_put":      mirrorControlRuleVersionPut,
 	"control_exl_acquire":           mirrorControlExlAcquire,
 	"control_exl_renew":             mirrorControlExlRenew,
@@ -114,16 +116,26 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	return int64(1), nil
 }
 
-func writeEntityJournal(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string) bool {
-	if mutationID == "" || journal == "" || ttlMs < 1 || keys[2] != base+":outbox:items" || keys[3] != base+":outbox:pending" || keys[4] != base+":outbox:expires" || keys[5] != base+":outbox:meta" {
+func validEntityJournalAt(base, mutationID, journal string, ttlMs int64, keys []string, at int) bool {
+	return len(keys) >= at+4 && mutationID != "" && journal != "" && ttlMs >= 1 &&
+		keys[at] == base+":outbox:items" && keys[at+1] == base+":outbox:pending" &&
+		keys[at+2] == base+":outbox:expires" && keys[at+3] == base+":outbox:meta"
+}
+
+func writeEntityJournalAt(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string, at int) bool {
+	if !validEntityJournalAt(base, mutationID, journal, ttlMs, keys, at) {
 		return false
 	}
-	seq := atoi(f.hash(keys[5])["seq"]) + 1
-	f.hash(keys[5])["seq"] = strconv.FormatInt(seq, 10)
-	f.hash(keys[2])[mutationID] = journal
-	f.zset(keys[3])[mutationID] = int64(seq)
-	f.zset(keys[4])[mutationID] = nowMs + ttlMs
+	seq := atoi(f.hash(keys[at+3])["seq"]) + 1
+	f.hash(keys[at+3])["seq"] = strconv.FormatInt(seq, 10)
+	f.hash(keys[at])[mutationID] = journal
+	f.zset(keys[at+1])[mutationID] = int64(seq)
+	f.zset(keys[at+2])[mutationID] = nowMs + ttlMs
 	return true
+}
+
+func writeEntityJournal(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string) bool {
+	return writeEntityJournalAt(f, base, mutationID, journal, nowMs, ttlMs, keys, 2)
 }
 
 func entityJournalBase(keys []string) (string, bool) {
@@ -181,12 +193,15 @@ func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *r
 	if len(keys) < 6 || len(args) < 7 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[6]), keys, 2) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
 	if rerr != nil {
 		return nil, rerr
 	}
-	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || !writeEntityJournal(f, base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys) {
+	if !writeEntityJournal(f, base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return res, nil
@@ -196,12 +211,15 @@ func mirrorControlEntityRemoveJournal(f *fakeServer, keys, args []string) (any, 
 	if len(keys) < 6 || len(args) < 6 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[5]), keys, 2) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
 	if rerr != nil {
 		return nil, rerr
 	}
-	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || !writeEntityJournal(f, base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys) {
+	if !writeEntityJournal(f, base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return res, nil
@@ -346,6 +364,42 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 		delete(f.hash(keys[3]), tenantKey+":"+id)
 	}
 	return int64(1), nil
+}
+
+func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 8 || len(args) < 10 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := controlJobBase(keys)
+	if !ok || !validEntityJournalAt(base, args[7], args[8], atoi(args[9]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlJobSave(f, keys[:4], args[:7])
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !writeEntityJournalAt(f, base, args[7], args[8], atoi(args[0]), atoi(args[9]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
+}
+
+func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 8 || len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := controlJobBase(keys)
+	if !ok || !validEntityJournalAt(base, args[5], args[6], atoi(args[7]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlJobRemove(f, keys[:4], args[:4])
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !writeEntityJournalAt(f, base, args[5], args[6], atoi(args[4]), atoi(args[7]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
 }
 
 func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *replyError) {

@@ -27,18 +27,23 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
 	}
-	pre, err := parsePrecondition(opts.Precondition, false)
+	pre, mutationID, err := preparePutEntity(s, domain.KindJob, id, opts, j, func(v *domain.Job) *domain.Envelope { return &v.Envelope })
 	if err != nil {
 		return zero, 0, err
 	}
-	if j.ID != "" && j.ID != id {
-		return zero, 0, badRequest(fmt.Sprintf("path id %q does not match payload id %q", id, j.ID), nil)
-	}
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, domain.KindJob, id)
 	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			if recovered, rev, ok, recErr := recoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+				return recovered, rev, recErr
+			}
+		}
 		return zero, 0, translateError(err)
 	}
 	if curRev != pre.revision {
+		if recovered, rev, ok, recErr := recoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+			return recovered, rev, recErr
+		}
 		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
 	var prev domain.Job
@@ -60,14 +65,7 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	if opts.DryRun {
 		return j, curRev + 1, nil
 	}
-	newRev, err := s.deps.Aux.SaveJobAdmission(ctx, raw, pre.revision, j.TenantID, jobAdmissionClass(prev.State), jobAdmissionClass(j.State))
-	if err != nil {
-		return zero, 0, translateError(err)
-	}
-	if err := s.emitEvent(ctx, string(domain.KindJob)+".updated", id, nil, nil, map[string]any{"id": id, "revision": newRev}); err != nil {
-		return zero, 0, err
-	}
-	return j, newRev, nil
+	return executeJobPutMutation(ctx, s, id, pre.revision, curRev, prevRaw, raw, mutationID, prev, j)
 }
 
 // DeleteJob deletes a Job with If-Match CAS and releases its tenant admission counter atomically.
@@ -79,11 +77,23 @@ func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) 
 	if err != nil {
 		return err
 	}
+	mutationID, err := mutationEventID(opts, "delete", domain.KindJob, id, pre.revision, struct{}{})
+	if err != nil {
+		return err
+	}
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, domain.KindJob, id)
 	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+				return recErr
+			}
+		}
 		return translateError(err)
 	}
 	if curRev != pre.revision {
+		if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+			return recErr
+		}
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
 	if opts.DryRun {
@@ -93,10 +103,7 @@ func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) 
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
 		return fmt.Errorf("control: decode existing job %q: %w", id, err)
 	}
-	if err := s.deps.Aux.RemoveJobAdmission(ctx, id, pre.revision, prev.TenantID, jobAdmissionClass(prev.State)); err != nil {
-		return translateError(err)
-	}
-	return s.emitEvent(ctx, string(domain.KindJob)+".deleted", id, nil, nil, map[string]any{"id": id})
+	return executeJobDeleteMutation(ctx, s, id, pre.revision, curRev, prevRaw, mutationID, prev)
 }
 
 // CreateJob creates and queues a Job using the 2-phase Idempotency-Key saga

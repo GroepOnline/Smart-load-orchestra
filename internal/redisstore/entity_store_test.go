@@ -487,3 +487,31 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 		t.Fatalf("remove journal=%s err=%v", got, err)
 	}
 }
+
+func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"tenant_id":"t1","state":"queued"}`)
+	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, 0); err != nil {
+		t.Fatal(err)
+	}
+	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"tenant_id":"t1","state":"active"}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_job_1"}`)
+	rev, err := env.entities.SaveJobAdmissionWithJournal(ctx, updated, 1, "t1", "queued", "active", "mut_job_1", journal, time.Minute)
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveJobAdmissionWithJournal rev=%d err=%v", rev, err)
+	}
+	pending, err := env.entities.PendingEntityJournals(ctx, domain.KindJob, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("job pending=%d err=%v", len(pending), err)
+	}
+	removeJournal := json.RawMessage(`{"mutation_id":"mut_job_2"}`)
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, id, 2, "t1", "active", "mut_job_2", removeJournal, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.entities.LoadEntityJournal(ctx, domain.KindJob, "mut_job_2")
+	if err != nil || string(got) != string(removeJournal) {
+		t.Fatalf("job remove journal=%s err=%v", got, err)
+	}
+}

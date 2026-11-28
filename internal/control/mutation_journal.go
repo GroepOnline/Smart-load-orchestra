@@ -92,6 +92,68 @@ func loadEntityMutationJournal(ctx context.Context, s *Service, kind domain.Enti
 	return journal, true, nil
 }
 
+type jobMutationJournalStore interface {
+	SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error)
+	RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error
+	CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error
+}
+
+func jobMutationStore(s *Service) (jobMutationJournalStore, error) {
+	store, ok := s.deps.Aux.(jobMutationJournalStore)
+	if !ok {
+		return nil, fmt.Errorf("control: aux store does not support job mutation journals")
+	}
+	return store, nil
+}
+
+func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID string, prev, next domain.Job) (domain.Job, int64, error) {
+	var zero domain.Job
+	store, err := jobMutationStore(s)
+	if err != nil {
+		return zero, 0, err
+	}
+	nextRev := curRev + 1
+	ev := s.newEventWithID(mutationID, "job.updated", id, nil, nil, map[string]any{"id": id, "revision": nextRev})
+	journal, err := buildEntityMutationJournal(mutationID, "put", domain.KindJob, id, curRev, nextRev, prevRaw, raw, ev)
+	if err != nil {
+		return zero, 0, err
+	}
+	newRev, err := store.SaveJobAdmissionWithJournal(ctx, raw, ifMatch, next.TenantID, jobAdmissionClass(prev.State), jobAdmissionClass(next.State), mutationID, journal, s.cfg.MutationJournalTTL)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			if recovered, rev, ok, recErr := recoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+				return recovered, rev, recErr
+			}
+		}
+		return zero, 0, translateError(err)
+	}
+	if err := publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev}); err != nil {
+		return zero, 0, err
+	}
+	return next, newRev, nil
+}
+
+func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID string, prev domain.Job) error {
+	store, err := jobMutationStore(s)
+	if err != nil {
+		return err
+	}
+	ev := s.newEventWithID(mutationID, "job.deleted", id, nil, nil, map[string]any{"id": id})
+	journal, err := buildEntityMutationJournal(mutationID, "delete", domain.KindJob, id, curRev, 0, prevRaw, nil, ev)
+	if err != nil {
+		return err
+	}
+	if err := store.RemoveJobAdmissionWithJournal(ctx, id, ifMatch, prev.TenantID, jobAdmissionClass(prev.State), mutationID, journal, s.cfg.MutationJournalTTL); err != nil {
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+				return recErr
+			}
+		}
+		return translateError(err)
+	}
+	return publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev})
+}
+
 func executePutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID string, prev, mutationNext T, afterSave func(ctx context.Context, prev, next T) error) (T, int64, error) {
 	var zero T
 	store, err := mutationJournalStore(s)
@@ -150,7 +212,9 @@ func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	return publishJournalEvent(ctx, s, store, kind, entityMutationJournal{MutationID: mutationID, Event: ev})
 }
 
-func publishJournalEvent(ctx context.Context, s *Service, store mutationJournalEntityStore, kind domain.EntityKind, journal entityMutationJournal) error {
+func publishJournalEvent(ctx context.Context, s *Service, store interface {
+	CompleteEntityJournal(context.Context, domain.EntityKind, string) error
+}, kind domain.EntityKind, journal entityMutationJournal) error {
 	if err := s.appendEvent(ctx, journal.Event); err != nil {
 		return err
 	}

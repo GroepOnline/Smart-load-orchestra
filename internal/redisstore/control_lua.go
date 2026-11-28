@@ -35,6 +35,12 @@ var controlJobSaveLua string
 //go:embed lua/control_job_remove.lua
 var controlJobRemoveLua string
 
+//go:embed lua/control_job_save_journal.lua
+var controlJobSaveJournalLua string
+
+//go:embed lua/control_job_remove_journal.lua
+var controlJobRemoveJournalLua string
+
 //go:embed lua/control_rule_version_put.lua
 var controlRuleVersionPutLua string
 
@@ -95,6 +101,10 @@ var (
 	ControlJobSave = newScript("control_job_save", controlJobSaveLua)
 	// ControlJobRemove atomically deletes a Job and releases its tenant admission counter.
 	ControlJobRemove = newScript("control_job_remove", controlJobRemoveLua)
+	// ControlJobSaveJournal atomically saves a Job, moves admission counters, and writes its mutation journal.
+	ControlJobSaveJournal = newScript("control_job_save_journal", controlJobSaveJournalLua)
+	// ControlJobRemoveJournal atomically deletes a Job, releases admission, and writes its mutation journal.
+	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
 	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
@@ -135,6 +145,8 @@ var ControlScripts = []*Script{
 	ControlJobAdmissionCreate,
 	ControlJobSave,
 	ControlJobRemove,
+	ControlJobSaveJournal,
+	ControlJobRemoveJournal,
 	ControlRuleVersionPut,
 	ControlExlAcquire,
 	ControlExlRenew,

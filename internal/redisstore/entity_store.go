@@ -526,6 +526,79 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 	return int64Reply(reply)
 }
 
+func jobAdmissionJournalKeys(id string) ([]string, error) {
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return nil, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	itemsKey, err := EntityOutboxItemsKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	metaKey, err := EntityOutboxMetaKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	return []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), itemsKey, pendingKey, expiresKey, metaKey}, nil
+}
+
+// SaveJobAdmissionWithJournal atomically saves a Job, moves tenant admission counters, and writes its mutation journal.
+func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" || newClass == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	keys, err := jobAdmissionJournalKeys(id)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
+		keys,
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+// RemoveJobAdmissionWithJournal atomically deletes a Job, releases admission, and writes its mutation journal.
+func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return ErrBadInput
+	}
+	keys, err := jobAdmissionJournalKeys(id)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
+		keys,
+		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	return translateControl(err)
+}
+
 // RemoveJobAdmission atomically deletes a Job and releases its tenant admission counter.
 func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
 	if ifMatch < 1 {
