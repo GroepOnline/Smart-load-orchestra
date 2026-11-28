@@ -5,11 +5,55 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
+
+// Regression: concurrent admissions must serialize through the Job slot's
+// tenant counters; two racing creators cannot both pass a max_queued_jobs=1 quota.
+func TestConcurrentJobAdmissionCannotExceedTenantQuota(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	if _, _, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "q-race"}, domain.TenantQuota{
+		TenantID: "t-race", MaxConcurrentJobs: 10, MaxQueuedJobs: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _, errs[i] = h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "race-create-" + string(rune('a'+i)), TenantID: "t-race"}, domain.Job{
+				TenantID: "t-race", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+				Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+				EstimatedUnits: 1, IdempotencyKey: "race-job-" + string(rune('a'+i)),
+			})
+		}(i)
+	}
+	wg.Wait()
+
+	succeeded := 0
+	quotaRejected := 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+			continue
+		}
+		if ce, ok := AsControlError(err); ok && ce.StatusHint == 429 && ce.Code == ErrCodeQuotaExceeded {
+			quotaRejected++
+		}
+	}
+	if succeeded != 1 || quotaRejected != 1 {
+		t.Fatalf("concurrent admission succeeded=%d quotaRejected=%d errs=%v", succeeded, quotaRejected, errs)
+	}
+}
 
 // Regression: a failing lease renewal (fence mismatch) must abort the
 // ExclusiveLease entity update instead of leaving the stored entity ahead of

@@ -18,6 +18,7 @@ var (
 	ErrIdempotencyInflight  = errors.New("redisstore: idempotency key inflight")
 	ErrIdempotencyMismatch  = errors.New("redisstore: idempotency payload mismatch")
 	ErrLeaseHeld            = errors.New("redisstore: exclusive lease held by another holder")
+	ErrTenantQuotaExceeded  = errors.New("redisstore: tenant quota exceeded")
 )
 
 var controlScriptErrorSentinels = []struct {
@@ -30,6 +31,7 @@ var controlScriptErrorSentinels = []struct {
 	{"ERR_IDEM_INFLIGHT", ErrIdempotencyInflight},
 	{"ERR_IDEM_MISMATCH", ErrIdempotencyMismatch},
 	{"ERR_LEASE_HELD", ErrLeaseHeld},
+	{"ERR_QUOTA_EXCEEDED", ErrTenantQuotaExceeded},
 	{"ERR_LEASE_EXPIRED", domain.ErrLeaseExpired},
 }
 

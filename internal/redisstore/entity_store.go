@@ -270,6 +270,86 @@ func stampPayloadRevision(payload json.RawMessage, rev int64) (json.RawMessage, 
 	return json.RawMessage(out), nil
 }
 
+// CreateJobAdmission atomically admits a Job under tenant quota counters and creates its entity.
+func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+	if tenantID == "" || admissionClass == "" {
+		return ErrBadInput
+	}
+	if maxQueued < 0 || maxActive < 0 || superseded < 0 {
+		return ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return err
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, superseded},
+		s.writePin)
+	return translateControl(err)
+}
+
+// SaveJobAdmission atomically saves a Job and moves its tenant admission counters.
+func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" || newClass == "" {
+		return 0, ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return 0, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlJobSave,
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+// RemoveJobAdmission atomically deletes a Job and releases its tenant admission counter.
+func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" {
+		return ErrBadInput
+	}
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobRemove,
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]any{id, ifMatch, tenantID, oldClass},
+		s.writePin)
+	return translateControl(err)
+}
+
 // --- Auxiliary Control Plane Storage ---
 
 // LoadRuleOrder returns the singleton RuleOrder JSON and its revision.

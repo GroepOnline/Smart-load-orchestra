@@ -119,6 +119,9 @@ type AuxStore interface {
 	SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
 	HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error)
+	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error
+	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
+	RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

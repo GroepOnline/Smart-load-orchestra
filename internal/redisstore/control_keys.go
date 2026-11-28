@@ -115,6 +115,12 @@ func IdempotencySlotKey(tenantID, scopedKey string) (string, error) {
 	return base + ":idem:" + hex.EncodeToString(sum[:]), nil
 }
 
+// JobAdmissionCountersKey returns the per-job-slot quota counter hash.
+func JobAdmissionCountersKey() string { return "{tenant:ctl-job}:adm" }
+
+// JobAdmissionMembersKey returns the per-job-slot admission member hash.
+func JobAdmissionMembersKey() string { return "{tenant:ctl-job}:adm_members" }
+
 // PoolJobMetaKey returns "{pool:<pid>}:job:<jid>:meta".
 func PoolJobMetaKey(poolID, jobID string) (string, error) {
 	base, err := PoolBase(poolID)

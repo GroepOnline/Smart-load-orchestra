@@ -1,6 +1,7 @@
 package redisstore
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,22 +19,25 @@ func init() {
 }
 
 var controlScriptImpls = map[string]scriptImpl{
-	"control_entity_create":    mirrorControlEntityCreate,
-	"control_entity_save":      mirrorControlEntitySave,
-	"control_entity_remove":    mirrorControlEntityRemove,
-	"control_rule_version_put": mirrorControlRuleVersionPut,
-	"control_exl_acquire":      mirrorControlExlAcquire,
-	"control_exl_renew":        mirrorControlExlRenew,
-	"control_exl_release":      mirrorControlExlRelease,
-	"control_exl_reap":         mirrorControlExlReap,
-	"control_idem_begin":       mirrorControlIdemBegin,
-	"control_idem_commit":      mirrorControlIdemCommit,
-	"control_idem_abort":       mirrorControlIdemAbort,
-	"control_outbox_append":    mirrorControlOutboxAppend,
-	"control_outbox_ack":       mirrorControlOutboxAck,
-	"control_pool_sync_sys":    mirrorControlPoolSyncSys,
-	"control_pool_job_meta":    mirrorControlPoolJobMeta,
-	"control_budget_sync":      mirrorControlBudgetSync,
+	"control_entity_create":        mirrorControlEntityCreate,
+	"control_entity_save":          mirrorControlEntitySave,
+	"control_entity_remove":        mirrorControlEntityRemove,
+	"control_job_admission_create": mirrorControlJobAdmissionCreate,
+	"control_job_save":             mirrorControlJobSave,
+	"control_job_remove":           mirrorControlJobRemove,
+	"control_rule_version_put":     mirrorControlRuleVersionPut,
+	"control_exl_acquire":          mirrorControlExlAcquire,
+	"control_exl_renew":            mirrorControlExlRenew,
+	"control_exl_release":          mirrorControlExlRelease,
+	"control_exl_reap":             mirrorControlExlReap,
+	"control_idem_begin":           mirrorControlIdemBegin,
+	"control_idem_commit":          mirrorControlIdemCommit,
+	"control_idem_abort":           mirrorControlIdemAbort,
+	"control_outbox_append":        mirrorControlOutboxAppend,
+	"control_outbox_ack":           mirrorControlOutboxAck,
+	"control_pool_sync_sys":        mirrorControlPoolSyncSys,
+	"control_pool_job_meta":        mirrorControlPoolJobMeta,
+	"control_budget_sync":          mirrorControlBudgetSync,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -103,6 +107,147 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
+	return int64(1), nil
+}
+
+func controlJobBase(keys []string) (string, bool) {
+	if len(keys) < 4 {
+		return "", false
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || keys[2] != base+":adm" || keys[3] != base+":adm_members" {
+		return "", false
+	}
+	return base, true
+}
+
+func controlTenantField(tenant string) (string, bool) {
+	raw, err := json.Marshal(tenant)
+	if err != nil || tenant == "" {
+		return "", false
+	}
+	return string(raw), true
+}
+
+func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
+	maxQueued, maxActive, superseded := atoi(args[5]), atoi(args[6]), atoi(args[7])
+	base, ok := controlJobBase(keys)
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id ||
+		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	tenantKey, ok := controlTenantField(tenant)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; exists {
+		return nil, errReply("ERR_ALREADY_EXISTS")
+	}
+	queued, _ := fakeGet(f, keys[2], tenantKey+":queued")
+	active, _ := fakeGet(f, keys[2], tenantKey+":active")
+	effectiveQueued := atoi(queued) - superseded
+	if effectiveQueued < 0 {
+		effectiveQueued = 0
+	}
+	if maxActive > 0 && atoi(active) >= maxActive {
+		return nil, errReply("ERR_QUOTA_EXCEEDED")
+	}
+	if class == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
+		return nil, errReply("ERR_QUOTA_EXCEEDED")
+	}
+	h := f.hash(keys[0])
+	h["id"] = id
+	h["rev"] = "1"
+	h["payload"] = payload
+	h["created_ms"] = strconv.FormatInt(nowMs, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[id] = 0
+	f.hash(keys[2])[tenantKey+":"+class] = strconv.FormatInt(atoi(f.hash(keys[2])[tenantKey+":"+class])+1, 10)
+	f.hash(keys[3])[tenantKey+":"+id] = class
+	return int64(1), nil
+}
+
+func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
+	tenant, oldClass, newClass := args[4], args[5], args[6]
+	base, ok := controlJobBase(keys)
+	validClass := func(v string) bool { return v == "queued" || v == "active" || v == "none" }
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	tenantKey, ok := controlTenantField(tenant)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur, ok := fakeGet(f, keys[0], "rev")
+	if !ok {
+		return nil, errReply("ERR_NOT_FOUND")
+	}
+	if atoi(cur) != ifMatch {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	nextRev := ifMatch + 1
+	h := f.hash(keys[0])
+	h["rev"] = strconv.FormatInt(nextRev, 10)
+	h["payload"] = payload
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[id] = 0
+	memberKey := tenantKey + ":" + id
+	if oldClass != "none" && oldClass != newClass {
+		field := tenantKey + ":" + oldClass
+		if n := atoi(f.hash(keys[2])[field]); n > 0 {
+			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+		}
+	}
+	if newClass != "none" && oldClass != newClass {
+		field := tenantKey + ":" + newClass
+		f.hash(keys[2])[field] = strconv.FormatInt(atoi(f.hash(keys[2])[field])+1, 10)
+	}
+	if newClass == "none" {
+		delete(f.hash(keys[3]), memberKey)
+	} else {
+		f.hash(keys[3])[memberKey] = newClass
+	}
+	return nextRev, nil
+}
+
+func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
+	base, ok := controlJobBase(keys)
+	if !ok || id == "" || keys[0] != base+":ent:"+id || ifMatch < 1 ||
+		(oldClass != "queued" && oldClass != "active" && oldClass != "none") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur, ok := fakeGet(f, keys[0], "rev")
+	if !ok {
+		return nil, errReply("ERR_NOT_FOUND")
+	}
+	if atoi(cur) != ifMatch {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	delete(f.db, keys[0])
+	delete(f.zsets[keys[1]], id)
+	if oldClass != "none" {
+		tenantKey, ok := controlTenantField(tenant)
+		if !ok {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		field := tenantKey + ":" + oldClass
+		if n := atoi(f.hash(keys[2])[field]); n > 0 {
+			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+		}
+		delete(f.hash(keys[3]), tenantKey+":"+id)
+	}
 	return int64(1), nil
 }
 

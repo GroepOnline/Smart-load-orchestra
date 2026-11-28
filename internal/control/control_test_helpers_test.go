@@ -144,6 +144,7 @@ type memStore struct {
 	leases      map[string]memLeaseEntry
 	outbox      []domain.Event
 	idem        map[string]memIdemEntry
+	jobAdm      map[string]map[string]int64
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -161,6 +162,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		budLimits:   make(map[string]int64),
 		leases:      make(map[string]memLeaseEntry),
 		idem:        make(map[string]memIdemEntry),
+		jobAdm:      make(map[string]map[string]int64),
 	}
 }
 
@@ -233,6 +235,105 @@ func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, 
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) jobAdmissionCounts(tenantID string) map[string]int64 {
+	counts := m.jobAdm[tenantID]
+	if counts == nil {
+		counts = make(map[string]int64)
+		m.jobAdm[tenantID] = counts
+	}
+	return counts
+}
+
+func (m *memStore) moveJobAdmissionLocked(tenantID, oldClass, newClass string) {
+	counts := m.jobAdmissionCounts(tenantID)
+	if oldClass != "none" && oldClass != newClass && counts[oldClass] > 0 {
+		counts[oldClass]--
+	}
+	if newClass != "none" && oldClass != newClass {
+		counts[newClass]++
+	}
+}
+
+func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" || tenantID == "" {
+		return redisstore.ErrBadInput
+	}
+	if admissionClass != "queued" && admissionClass != "active" {
+		return redisstore.ErrBadInput
+	}
+	if m.entities[domain.KindJob] == nil {
+		m.entities[domain.KindJob] = make(map[string]memEntry)
+	}
+	if _, exists := m.entities[domain.KindJob][env.ID]; exists {
+		return redisstore.ErrAlreadyExists
+	}
+	counts := m.jobAdmissionCounts(tenantID)
+	effectiveQueued := counts["queued"] - superseded
+	if effectiveQueued < 0 {
+		effectiveQueued = 0
+	}
+	if maxActive > 0 && counts["active"] >= maxActive {
+		return redisstore.ErrTenantQuotaExceeded
+	}
+	if admissionClass == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
+		return redisstore.ErrTenantQuotaExceeded
+	}
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	counts[admissionClass]++
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" || tenantID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[domain.KindJob][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int64, tenantID, oldClass string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	ent, ok := m.entities[domain.KindJob][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[domain.KindJob], id)
+	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
 	m.writes++
 	return nil
 }
