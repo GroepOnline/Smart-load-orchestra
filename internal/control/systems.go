@@ -97,7 +97,7 @@ func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id s
 				if err := s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status)); err != nil {
 					return out, translateError(err)
 				}
-				if err := s.emitEvent(ctx, "system."+string(event), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+				if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
 					return out, err
 				}
 			}
@@ -143,7 +143,7 @@ func (s *Service) TestSystem(ctx context.Context, opts MutateOptions, id string)
 				}
 			}
 			if !opts.DryRun {
-				if err := s.emitEvent(ctx, "system.tested", id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+				if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:test", id), "system.tested", id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
 					return out, err
 				}
 			}

@@ -5,12 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
-	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 type validatablePtr[T any] interface {
@@ -77,7 +78,12 @@ func sagaEventID(opts MutateOptions, op, target string) string {
 
 func deterministicEventID(parts ...string) string {
 	h := sha256.New()
-	_, _ = h.Write([]byte(strings.Join(parts, "\x00")))
+	for _, part := range parts {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+		_, _ = h.Write(size[:])
+		_, _ = h.Write([]byte(part))
+	}
 	sum := h.Sum(nil)
 	ms := int64(binary.BigEndian.Uint64(sum[:8]) & 0x0000ffffffffffff)
 	var entropy [10]byte
@@ -180,11 +186,11 @@ func createEntity[T any, PT validatablePtr[T]](
 				return idemOutcome[T]{Value: cur, Revision: 1, Status: 201}, nil
 			}
 			if recovering {
-				if existing, rev, loadErr := s.deps.Entities.Load(ctx, kind, assignedID); loadErr == nil {
-					var recovered T
-					if err := json.Unmarshal(existing, &recovered); err == nil {
-						return idemOutcome[T]{Value: recovered, Revision: rev, Status: 201}, nil
-					}
+				eventID := sagaEventID(opts, "create:"+string(kind), "")
+				if recovered, rev, ok, err := recoverCreatedEntity(ctx, s, kind, assignedID, afterCreate, eventID); err != nil {
+					return out, err
+				} else if ok {
+					return idemOutcome[T]{Value: recovered, Revision: rev, Status: 201}, nil
 				}
 			}
 			if err := s.deps.Entities.Create(ctx, kind, raw); err != nil {
@@ -195,7 +201,7 @@ func createEntity[T any, PT validatablePtr[T]](
 					return out, err
 				}
 			}
-			if err := s.emitEvent(ctx, string(kind)+".created", assignedID, nil, nil, map[string]any{"id": assignedID}); err != nil {
+			if err := s.emitEventWithID(ctx, sagaEventID(opts, "create:"+string(kind), ""), string(kind)+".created", assignedID, nil, nil, map[string]any{"id": assignedID}); err != nil {
 				return out, err
 			}
 			return idemOutcome[T]{Value: cur, Revision: 1, Status: 201}, nil
@@ -204,6 +210,37 @@ func createEntity[T any, PT validatablePtr[T]](
 		return zero, 0, err
 	}
 	return res.Value, res.Revision, nil
+}
+
+func recoverCreatedEntity[T any](
+	ctx context.Context,
+	s *Service,
+	kind domain.EntityKind,
+	assignedID string,
+	afterCreate func(context.Context, T) error,
+	eventID string,
+) (T, int64, bool, error) {
+	var zero T
+	existing, rev, err := s.deps.Entities.Load(ctx, kind, assignedID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return zero, 0, false, nil
+		}
+		return zero, 0, false, translateError(err)
+	}
+	var recovered T
+	if err := json.Unmarshal(existing, &recovered); err != nil {
+		return zero, 0, false, fmt.Errorf("control: decode recovered %s %q: %w", kind, assignedID, err)
+	}
+	if afterCreate != nil {
+		if err := afterCreate(ctx, recovered); err != nil {
+			return zero, 0, false, err
+		}
+	}
+	if err := s.emitEventWithID(ctx, eventID, string(kind)+".created", assignedID, nil, nil, map[string]any{"id": assignedID}); err != nil {
+		return zero, 0, false, err
+	}
+	return recovered, rev, true, nil
 }
 
 func putEntity[T any, PT validatablePtr[T]](

@@ -69,9 +69,17 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}
 	dispatchMode, dedupePolicy := s.activeDispatchAndDedupe(ctx)
 
+	eventID := sagaEventID(opts, "create:job", "")
 	if recovered, ok, err := s.recoverCreatedJob(ctx, job.PoolID, assignedID, recovering); err != nil {
 		return out, err
 	} else if ok {
+		if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
+			"job_id":        assignedID,
+			"pool_id":       recovered.PoolID,
+			"dispatch_mode": string(dispatchMode),
+		}); err != nil {
+			return out, err
+		}
 		return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, nil
 	}
 
@@ -97,7 +105,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, assignedID); err != nil {
 		return out, translateError(err)
 	}
-	if err := s.emitEvent(ctx, "job.queued", assignedID, nil, nil, map[string]any{
+	if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
 		"job_id":        assignedID,
 		"pool_id":       job.PoolID,
 		"dispatch_mode": string(dispatchMode),

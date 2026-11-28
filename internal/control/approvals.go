@@ -131,7 +131,7 @@ func (s *Service) createPendingApproval(ctx context.Context, pending domain.Appr
 	if err := s.deps.Entities.Create(ctx, domain.KindApproval, raw); err != nil {
 		return translateError(err)
 	}
-	return s.emitEvent(ctx, "approval.requested", pending.ID, nil, nil, map[string]any{
+	return s.emitEventWithID(ctx, deterministicEventID("approval-requested-v1", pending.ID), "approval.requested", pending.ID, nil, nil, map[string]any{
 		"approval_id": pending.ID,
 		"action":      string(pending.Action),
 		"resource_id": pending.ResourceID,
@@ -154,7 +154,7 @@ func (s *Service) ReplayDLQ(ctx context.Context, opts MutateOptions, jobID strin
 				return out, err
 			}
 			if !opts.DryRun {
-				if err := s.emitEvent(ctx, "dlq.replayed", jobID, nil, nil, map[string]any{"job_id": jobID}); err != nil {
+				if err := s.emitEventWithID(ctx, sagaEventID(opts, "dlq_replay", jobID), "dlq.replayed", jobID, nil, nil, map[string]any{"job_id": jobID}); err != nil {
 					return out, err
 				}
 			}

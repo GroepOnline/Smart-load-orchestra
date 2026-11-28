@@ -185,7 +185,7 @@ func (s *Service) RollbackRule(ctx context.Context, opts MutateOptions, ruleID s
 			if err := s.deps.Aux.RecordRuleVersion(ctx, ruleID, newRev, raw); err != nil {
 				return out, translateError(err)
 			}
-			if err := s.emitEvent(ctx, "rule.rolled_back", ruleID, nil, nil, map[string]any{"id": ruleID, "revision": newRev, "from_revision": targetRevision}); err != nil {
+			if err := s.emitEventWithID(ctx, sagaEventID(opts, "rule:rollback", ruleID), "rule.rolled_back", ruleID, nil, nil, map[string]any{"id": ruleID, "revision": newRev, "from_revision": targetRevision}); err != nil {
 				return out, err
 			}
 			return idemOutcome[domain.Rule]{Value: target, Revision: newRev, Status: 200}, nil
@@ -231,7 +231,7 @@ func (s *Service) EvaluateRule(ctx context.Context, opts MutateOptions, job doma
 				if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 					return out, translateError(err)
 				}
-				if err := s.emitEvent(ctx, "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": preparedJob.ID}); err != nil {
+				if err := s.emitEventWithID(ctx, sagaEventID(opts, "rule:evaluate", ""), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": preparedJob.ID}); err != nil {
 					return out, err
 				}
 			}
