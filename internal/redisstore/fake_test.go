@@ -800,6 +800,9 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 	if !ok {
 		return nil, errReply("ERR_NO_RESERVATION")
 	}
+	if int64(actual) > atoi(bud["limit"])-atoi(bud["spent"]) {
+		return nil, errReply("ERR_BUDGET_EXCEEDED")
+	}
 	spent := atoi(bud["spent"]) + int64(actual)
 	reserved := atoi(bud["reserved"]) - atoi(raw)
 	if reserved < 0 {

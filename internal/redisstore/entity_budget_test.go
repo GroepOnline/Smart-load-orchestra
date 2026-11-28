@@ -60,6 +60,28 @@ func TestEntityStoreBudgetReleaseAdapter(t *testing.T) {
 	}
 }
 
+func TestEntityStoreBudgetSettleCannotExceedLimit(t *testing.T) {
+	env := newControlTestEnv(t, 4)
+	ctx := t.Context()
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.SettleBudget(ctx, "b1", "att_1", 11); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("over-limit settle err=%v, want ErrBudgetExceeded", err)
+	}
+	// A rejected settle must leave the reservation and the ledger intact.
+	applied, spent, err := env.entities.SettleBudget(ctx, "b1", "att_1", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !applied || spent != 4 {
+		t.Fatalf("applied=%v spent=%d, want true/4", applied, spent)
+	}
+}
+
 func TestEntityStoreBudgetAdapterValidation(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()

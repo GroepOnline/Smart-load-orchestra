@@ -84,6 +84,30 @@ func TestAttemptBudgetReserveSettleIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestAttemptBudgetSettleCannotExceedLimit(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, attempt := seedAttemptBudgetFixture(t, h)
+
+	if err := h.svc.ReserveAttemptBudget(ctx, attempt.ID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SettleAttemptBudget(ctx, attempt.ID, 11); !errors.Is(err, redisstore.ErrBudgetExceeded) {
+		t.Fatalf("over-limit settle err=%v, want ErrBudgetExceeded", err)
+	}
+	account := h.store.budAccounts[bud.ID]
+	if account.reserved != 4 || account.spent != 0 {
+		t.Fatalf("rejected settle mutated account=%+v", account)
+	}
+	settled, err := h.svc.SettleAttemptBudget(ctx, attempt.ID, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settled) != 1 || !settled[0].Applied || settled[0].Spent != 3 {
+		t.Fatalf("settled=%+v", settled)
+	}
+}
+
 func TestAttemptBudgetReleaseIsIdempotentAndSettleFailsClosed(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

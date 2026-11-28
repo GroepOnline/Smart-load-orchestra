@@ -3,6 +3,8 @@
 -- Idempotent through the 'settled' hash: a repeated settle returns the
 -- recorded actual without applying the delta twice.
 -- Single slot: every key shares the {bud:<bid>} hash tag.
+-- A settle never pushes spent past the budget limit; an actual above the
+-- reservation estimate is fine only while the limit still holds.
 -- KEYS[1] = {bud:<bid>}           hash: limit, spent, reserved
 -- KEYS[2] = {bud:<bid>}:resv      hash: reservation_id -> est
 -- KEYS[3] = {bud:<bid>}:resv_exp  zset: reservation_id -> expiry_ms
@@ -31,11 +33,15 @@ if est == nil then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
 
-local bud = redis.call('HMGET', KEYS[1], 'spent', 'reserved')
-local spent = tonumber(bud[1]) or 0
-local reserved = tonumber(bud[2]) or 0
+local bud = redis.call('HMGET', KEYS[1], 'limit', 'spent', 'reserved')
+local limit = tonumber(bud[1]) or 0
+local spent = tonumber(bud[2]) or 0
+local reserved = tonumber(bud[3]) or 0
 if spent < 0 or actual > 9007199254740991 - spent then
   return redis.error_reply('ERR_BAD_ACTUAL')
+end
+if actual > limit - spent then
+  return redis.error_reply('ERR_BUDGET_EXCEEDED')
 end
 spent = spent + actual
 reserved = reserved - est
