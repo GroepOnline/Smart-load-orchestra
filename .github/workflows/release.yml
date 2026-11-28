@@ -90,8 +90,8 @@ jobs:
           latest = {}
           for run in runs:
               name = run.get("name")
-              stamp = run.get("completed_at") or ""
-              if name and (name not in latest or stamp > (latest[name].get("completed_at") or "")):
+              stamp = run.get("completed_at") or run.get("started_at") or run.get("created_at") or ""
+              if name and (name not in latest or stamp > (latest[name].get("completed_at") or latest[name].get("started_at") or latest[name].get("created_at") or "")):
                   latest[name] = run
           problems = []
           for name in required:
