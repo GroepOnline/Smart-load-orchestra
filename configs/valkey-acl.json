@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "roles": [
+    {
+      "name": "acl_control",
+      "key_patterns": "\"%RW~{cfg}:*\" \"%RW~{tenant:*\" \"%RW~{pool:*\" \"%RW~{bud:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+set\" \"+get\" \"+del\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+    },
+    {
+      "name": "acl_exec",
+      "key_patterns": "\"%R~{cfg}:*\" \"%RW~{pool:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+    },
+    {
+      "name": "acl_telemetry",
+      "key_patterns": "\"%R~{cfg}:*\" \"%R~{pool:*\" \"%R~{bud:*\" \"%R~{log:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+hget\" \"+hmget\" \"+zrange\" \"+zscore\" \"+exists\" \"+xadd\" \"+xack\" \"+xread\" \"+xreadgroup\" \"+xgroup\" \"+xrange\" \"+xlen\""
+    },
+    {
+      "name": "acl_relay",
+      "key_patterns": "\"%RW~{bud:*\" \"%RW~{ev:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+xadd\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+    },
+    {
+      "name": "acl_auth_sync",
+      "key_patterns": "\"%RW~{auth}:jwks:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+set\" \"+get\" \"+del\" \"+hget\" \"+hset\""
+    }
+  ]
+}
