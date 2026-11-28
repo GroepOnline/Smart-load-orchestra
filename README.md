@@ -58,6 +58,15 @@ Every phase must exit 0 before any PR (never add unexplained `//nolint`):
 
 `make build` is `CGO_ENABLED=0 go build ./cmd/...` (static release binaries).
 
+## Releases
+
+Immutable `v*` tags and GitHub Releases are the canonical artifact-distribution
+path for `chef-server`, `chef-runner`, `chef-bridge` and `chef-cli`. Binary
+versions omit the leading `v`; milestone builds use a SemVer prerelease suffix
+such as `0.1.0-m0`. Artifact publication is not deployment or production
+cutover evidence. The exact versioning, artifact, immutable-tag and deployment
+boundary policy lives in `docs/RELEASE.md`.
+
 ## Interactive QA path
 
 What the current base serves today: `chef-server` parses and validates
