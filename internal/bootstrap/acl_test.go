@@ -74,24 +74,33 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var control string
+	var control, controlKeys string
 	for _, role := range roles {
 		if role.Name == "acl_control" {
 			control = role.Commands
+			controlKeys = role.KeyPatterns
 		}
 	}
-	if control == "" {
+	if control == "" || controlKeys == "" {
 		t.Fatal("acl_control missing")
 	}
 	granted := map[string]bool{}
 	for _, token := range strings.Fields(control) {
 		granted[strings.Trim(token, `"`)] = true
 	}
+	writable := map[string]bool{}
+	writeKeyRE := regexp.MustCompile(`^%(?:RW|W)~\{([a-z][a-z0-9]*)`)
+	for _, token := range strings.Fields(controlKeys) {
+		if match := writeKeyRE.FindStringSubmatch(strings.Trim(token, `"`)); match != nil {
+			writable[match[1]] = true
+		}
+	}
 	scripts, err := filepath.Glob("../redisstore/lua/control_*.lua")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("control scripts glob=%v err=%v", scripts, err)
 	}
 	callRE := regexp.MustCompile(`redis\.call\(['"]([A-Z]+)`)
+	keyspaceRE := regexp.MustCompile(`\{([a-z][a-z0-9]*)[^}\n]*\}`)
 	for _, script := range scripts {
 		body, err := os.ReadFile(script)
 		if err != nil {
@@ -101,6 +110,11 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 			command := "+" + strings.ToLower(match[1])
 			if !granted[command] {
 				t.Errorf("%s uses %s but acl_control lacks %q", filepath.Base(script), match[1], command)
+			}
+		}
+		for _, match := range keyspaceRE.FindAllStringSubmatch(string(body), -1) {
+			if !writable[match[1]] {
+				t.Errorf("%s uses keyspace {%s:*} but acl_control lacks a write grant", filepath.Base(script), match[1])
 			}
 		}
 	}
