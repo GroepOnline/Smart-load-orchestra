@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -177,5 +179,119 @@ func TestCreateJobCorruptPolicyFailsClosed(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected corrupt platform policy error")
+	}
+}
+
+type failOnceRuleVersionAux struct {
+	*memStore
+	armed bool
+	fired bool
+}
+
+func (f *failOnceRuleVersionAux) RecordRuleVersion(ctx context.Context, ruleID string, rev int64, payload json.RawMessage) error {
+	if f.armed && !f.fired {
+		f.fired = true
+		return errors.New("record rule version failed")
+	}
+	return f.memStore.RecordRuleVersion(ctx, ruleID, rev, payload)
+}
+
+// Regression: rollback recovery uses the durable saga token to recognize its
+// exact partial save, then completes the missing version projection and event
+// without minting another revision.
+func TestRollbackRuleRecoveryCompletesProjectionExactlyOnce(t *testing.T) {
+	var aux *failOnceRuleVersionAux
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		aux = &failOnceRuleVersionAux{memStore: d.Aux.(*memStore)}
+		d.Aux = aux
+	})
+	ctx := context.Background()
+	pool, _, prf, _, _ := seedBasicInfra(t, h)
+
+	rule, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "rb-rec-rule"}, domain.Rule{
+		When: map[string]any{}, Then: map[string]any{}, PoolID: pool.ID, ApplyProfile: prf.ID,
+		AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{}, PsiThresholds: map[string]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule.Preemption = true
+	if rule, _, err = h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rule); err != nil {
+		t.Fatal(err)
+	}
+
+	aux.armed = true
+	opts := MutateOptions{IdempotencyKey: "rb-crash"}
+	if _, _, err := h.svc.RollbackRule(ctx, opts, rule.ID, 1); err == nil {
+		t.Fatal("expected record version failure")
+	}
+	cur, rev, err := h.svc.GetRule(ctx, rule.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev != 3 || cur.Preemption {
+		t.Fatalf("partial rollback state rev=%d preemption=%v", rev, cur.Preemption)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	recovered, recoveredRev, err := h.svc.RollbackRule(ctx, opts, rule.ID, 1)
+	if err != nil {
+		t.Fatalf("rollback recovery err=%v", err)
+	}
+	if recoveredRev != 3 || recovered.Preemption {
+		t.Fatalf("recovery rev=%d preemption=%v", recoveredRev, recovered.Preemption)
+	}
+	if raw, err := h.store.GetRuleVersion(ctx, rule.ID, 3); err != nil || len(raw) == 0 {
+		t.Fatalf("rule version 3 missing after recovery: %v", err)
+	}
+	if got := len(h.store.outboxEvents("rule.rolled_back")); got != 1 {
+		t.Fatalf("rollback events=%d, want exactly 1", got)
+	}
+}
+
+// Regression: evaluation recovery must reuse the persisted DecisionTrace when
+// the post-create event emission crashes, completing the deterministic event
+// without minting a replacement trace.
+func TestEvaluateRuleRecoveryReusesPersistedTrace(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job := domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", IdempotencyKey: "eval-rec-job",
+	}
+	opts := MutateOptions{IdempotencyKey: "eval-rec"}
+
+	failAppend = true
+	if _, err := h.svc.EvaluateRule(ctx, opts, job); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if got := len(h.store.entities[domain.KindDecisionTrace]); got != 1 {
+		t.Fatalf("trace count after failed append = %d, want 1", got)
+	}
+	h.clock.Advance(31 * time.Second)
+	recovered, err := h.svc.EvaluateRule(ctx, opts, job)
+	if err != nil {
+		t.Fatalf("evaluation recovery err=%v", err)
+	}
+	if got := len(h.store.entities[domain.KindDecisionTrace]); got != 1 {
+		t.Fatalf("recovery duplicated traces: %d", got)
+	}
+	storedRaw, _, err := h.store.Load(ctx, domain.KindDecisionTrace, recovered.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored domain.DecisionTrace
+	if err := json.Unmarshal(storedRaw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.CreatedAt.Equal(recovered.CreatedAt) || !stored.UpdatedAt.Equal(recovered.UpdatedAt) {
+		t.Fatalf("recovery returned recomputed trace timestamps: stored=%v/%v got=%v/%v", stored.CreatedAt, stored.UpdatedAt, recovered.CreatedAt, recovered.UpdatedAt)
+	}
+	if got := len(h.store.outboxEvents("rule.evaluated")); got != 1 {
+		t.Fatalf("evaluation events=%d, want exactly 1", got)
 	}
 }
