@@ -1,0 +1,21 @@
+tests/integration/valkey_cluster_a14_test.go
+  s_e56537fab650ad::t_d0fbba6e74878a 74,81,242,275-284
+tests/integration/valkey_cluster_harness_test.go
+  s_e56537fab650ad::t_d45eb35feff2ed 27-31,60-62,96-104,109,120-125,158-162,185-191,249-253
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e05e4666ccca845a6b3fb4377031fdbd4909c853",
+  "prompts": {},
+  "sessions": {
+    "s_e56537fab650ad": {
+      "agent_id": {
+        "tool": "droid",
+        "id": "e6e38ff6-6ae3-4bb2-8a11-3a1dc877711c",
+        "model": "unknown"
+      },
+      "human_author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
