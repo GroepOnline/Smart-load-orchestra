@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func TestKeyBuildersSingleSlot(t *testing.T) {
@@ -66,16 +68,15 @@ func TestKeyBuilderValidation(t *testing.T) {
 	}
 }
 
-// The shard count is configured data, so the key builder must not reject an
-// index above any compiled-in bound; only a negative index is unroutable.
+// EventStreamKey enforces the domain event-shard bounds [domain.EventShardMin, domain.EventShardMax].
 func TestEventStreamKeyShardRange(t *testing.T) {
-	for _, n := range []int{0, 15, 16, 1 << 20} {
+	for n := domain.EventShardMin; n <= domain.EventShardMax; n++ {
 		k, err := EventStreamKey(n)
 		if err != nil || HashTag(k) != "ev:"+strconv.Itoa(n) {
 			t.Fatalf("shard %d: key=%q err=%v", n, k, err)
 		}
 	}
-	for _, n := range []int{-1, -1 << 20} {
+	for _, n := range []int{domain.EventShardMin - 1, -1 << 20, domain.EventShardMax + 1, 1 << 20} {
 		if _, err := EventStreamKey(n); !errors.Is(err, ErrKey) {
 			t.Fatalf("shard %d err=%v, want ErrKey", n, err)
 		}

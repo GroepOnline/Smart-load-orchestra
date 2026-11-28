@@ -377,6 +377,165 @@ func (e PoolTiersPlacement) Valid() bool {
 	}
 }
 
+// Defines values for ProblemCode.
+const (
+	ProblemCodeERRATTEMPTNOTCLAIMABLE   ProblemCode = "ERR_ATTEMPT_NOT_CLAIMABLE"
+	ProblemCodeERRATTEMPTSTATE          ProblemCode = "ERR_ATTEMPT_STATE"
+	ProblemCodeERRBADACTUAL             ProblemCode = "ERR_BAD_ACTUAL"
+	ProblemCodeERRBADEST                ProblemCode = "ERR_BAD_EST"
+	ProblemCodeERRBADINPUT              ProblemCode = "ERR_BAD_INPUT"
+	ProblemCodeERRBADOUTCOME            ProblemCode = "ERR_BAD_OUTCOME"
+	ProblemCodeERRBADREQUEST            ProblemCode = "ERR_BAD_REQUEST"
+	ProblemCodeERRBUDGETEXCEEDED        ProblemCode = "ERR_BUDGET_EXCEEDED"
+	ProblemCodeERRCONFLICT              ProblemCode = "ERR_CONFLICT"
+	ProblemCodeERRDRYRUNVIOLATION       ProblemCode = "ERR_DRY_RUN_VIOLATION"
+	ProblemCodeERRDUPRESERVATION        ProblemCode = "ERR_DUP_RESERVATION"
+	ProblemCodeERRFENCEMISMATCH         ProblemCode = "ERR_FENCE_MISMATCH"
+	ProblemCodeERRFORBIDDEN             ProblemCode = "ERR_FORBIDDEN"
+	ProblemCodeERRIDEMPOTENCYCONFLICT   ProblemCode = "ERR_IDEMPOTENCY_CONFLICT"
+	ProblemCodeERRIDEMPOTENCYINFLIGHT   ProblemCode = "ERR_IDEMPOTENCY_INFLIGHT"
+	ProblemCodeERRIDEMPOTENCYMISMATCH   ProblemCode = "ERR_IDEMPOTENCY_MISMATCH"
+	ProblemCodeERRINTERNAL              ProblemCode = "ERR_INTERNAL"
+	ProblemCodeERRLEASEEXPIRED          ProblemCode = "ERR_LEASE_EXPIRED"
+	ProblemCodeERRMETHODNOTALLOWED      ProblemCode = "ERR_METHOD_NOT_ALLOWED"
+	ProblemCodeERRNOATTEMPT             ProblemCode = "ERR_NO_ATTEMPT"
+	ProblemCodeERRNOLEASE               ProblemCode = "ERR_NO_LEASE"
+	ProblemCodeERRNORESERVATION         ProblemCode = "ERR_NO_RESERVATION"
+	ProblemCodeERRNOTFOUND              ProblemCode = "ERR_NOT_FOUND"
+	ProblemCodeERRNOTHOLDER             ProblemCode = "ERR_NOT_HOLDER"
+	ProblemCodeERRPRECONDITIONFAILED    ProblemCode = "ERR_PRECONDITION_FAILED"
+	ProblemCodeERRPRECONDITIONREQUIRED  ProblemCode = "ERR_PRECONDITION_REQUIRED"
+	ProblemCodeERRQUOTAEXCEEDED         ProblemCode = "ERR_QUOTA_EXCEEDED"
+	ProblemCodeERRRATELIMITED           ProblemCode = "ERR_RATE_LIMITED"
+	ProblemCodeERRSERVICEUNAVAILABLE    ProblemCode = "ERR_SERVICE_UNAVAILABLE"
+	ProblemCodeERRSTATECONFLICT         ProblemCode = "ERR_STATE_CONFLICT"
+	ProblemCodeERRSUBJECTMISMATCH       ProblemCode = "ERR_SUBJECT_MISMATCH"
+	ProblemCodeERRSYSTEMNOTONLINE       ProblemCode = "ERR_SYSTEM_NOT_ONLINE"
+	ProblemCodeERRUNAUTHORIZED          ProblemCode = "ERR_UNAUTHORIZED"
+	ProblemCodeERRUNPROCESSABLE         ProblemCode = "ERR_UNPROCESSABLE"
+	ProblemCodeERRUSERAGENT             ProblemCode = "ERR_USER_AGENT"
+	ProblemCodeERRVALIDATION            ProblemCode = "ERR_VALIDATION"
+	ProblemCodeIntrospectionUnavailable ProblemCode = "introspection_unavailable"
+	ProblemCodeInvalidSecretRef         ProblemCode = "invalid_secret_ref"
+	ProblemCodeJwksUnavailable          ProblemCode = "jwks_unavailable"
+	ProblemCodeMalformedToken           ProblemCode = "malformed_token"
+	ProblemCodeMissingToken             ProblemCode = "missing_token"
+	ProblemCodeSecretBindingDenied      ProblemCode = "secret_binding_denied"
+	ProblemCodeSecretNotFound           ProblemCode = "secret_not_found"
+	ProblemCodeSubjectMismatch          ProblemCode = "subject_mismatch"
+	ProblemCodeTokenExpired             ProblemCode = "token_expired"
+	ProblemCodeTokenInactive            ProblemCode = "token_inactive"
+	ProblemCodeTokenTtlExceeded         ProblemCode = "token_ttl_exceeded"
+	ProblemCodeUnauthenticated          ProblemCode = "unauthenticated"
+	ProblemCodeUnknownSecretProvider    ProblemCode = "unknown_secret_provider"
+)
+
+// Valid indicates whether the value is a known member of the ProblemCode enum.
+func (e ProblemCode) Valid() bool {
+	switch e {
+	case ProblemCodeERRATTEMPTNOTCLAIMABLE:
+		return true
+	case ProblemCodeERRATTEMPTSTATE:
+		return true
+	case ProblemCodeERRBADACTUAL:
+		return true
+	case ProblemCodeERRBADEST:
+		return true
+	case ProblemCodeERRBADINPUT:
+		return true
+	case ProblemCodeERRBADOUTCOME:
+		return true
+	case ProblemCodeERRBADREQUEST:
+		return true
+	case ProblemCodeERRBUDGETEXCEEDED:
+		return true
+	case ProblemCodeERRCONFLICT:
+		return true
+	case ProblemCodeERRDRYRUNVIOLATION:
+		return true
+	case ProblemCodeERRDUPRESERVATION:
+		return true
+	case ProblemCodeERRFENCEMISMATCH:
+		return true
+	case ProblemCodeERRFORBIDDEN:
+		return true
+	case ProblemCodeERRIDEMPOTENCYCONFLICT:
+		return true
+	case ProblemCodeERRIDEMPOTENCYINFLIGHT:
+		return true
+	case ProblemCodeERRIDEMPOTENCYMISMATCH:
+		return true
+	case ProblemCodeERRINTERNAL:
+		return true
+	case ProblemCodeERRLEASEEXPIRED:
+		return true
+	case ProblemCodeERRMETHODNOTALLOWED:
+		return true
+	case ProblemCodeERRNOATTEMPT:
+		return true
+	case ProblemCodeERRNOLEASE:
+		return true
+	case ProblemCodeERRNORESERVATION:
+		return true
+	case ProblemCodeERRNOTFOUND:
+		return true
+	case ProblemCodeERRNOTHOLDER:
+		return true
+	case ProblemCodeERRPRECONDITIONFAILED:
+		return true
+	case ProblemCodeERRPRECONDITIONREQUIRED:
+		return true
+	case ProblemCodeERRQUOTAEXCEEDED:
+		return true
+	case ProblemCodeERRRATELIMITED:
+		return true
+	case ProblemCodeERRSERVICEUNAVAILABLE:
+		return true
+	case ProblemCodeERRSTATECONFLICT:
+		return true
+	case ProblemCodeERRSUBJECTMISMATCH:
+		return true
+	case ProblemCodeERRSYSTEMNOTONLINE:
+		return true
+	case ProblemCodeERRUNAUTHORIZED:
+		return true
+	case ProblemCodeERRUNPROCESSABLE:
+		return true
+	case ProblemCodeERRUSERAGENT:
+		return true
+	case ProblemCodeERRVALIDATION:
+		return true
+	case ProblemCodeIntrospectionUnavailable:
+		return true
+	case ProblemCodeInvalidSecretRef:
+		return true
+	case ProblemCodeJwksUnavailable:
+		return true
+	case ProblemCodeMalformedToken:
+		return true
+	case ProblemCodeMissingToken:
+		return true
+	case ProblemCodeSecretBindingDenied:
+		return true
+	case ProblemCodeSecretNotFound:
+		return true
+	case ProblemCodeSubjectMismatch:
+		return true
+	case ProblemCodeTokenExpired:
+		return true
+	case ProblemCodeTokenInactive:
+		return true
+	case ProblemCodeTokenTtlExceeded:
+		return true
+	case ProblemCodeUnauthenticated:
+		return true
+	case ProblemCodeUnknownSecretProvider:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RateCardSchemaVersion.
 const (
 	RateCardSchemaVersionN10 RateCardSchemaVersion = "1.0"
@@ -626,13 +785,13 @@ func (e PutSchemaParamsIfNoneMatch) Valid() bool {
 	}
 }
 
-// Accepted defines model for Accepted.
+// Accepted Asynchronous operation acceptance acknowledgment.
 type Accepted struct {
 	Id    string `json:"id"`
 	State string `json:"state"`
 }
 
-// AdapterType defines model for AdapterType.
+// AdapterType Execution adapter type definition describing supported isolation capabilities.
 type AdapterType struct {
 	ConfigSchema  map[string]interface{}   `json:"config_schema"`
 	CreatedAt     time.Time                `json:"created_at"`
@@ -649,7 +808,7 @@ type AdapterTypeName string
 // AdapterTypeSchemaVersion defines model for AdapterType.SchemaVersion.
 type AdapterTypeSchemaVersion string
 
-// Approval defines model for Approval.
+// Approval Human approval gate record for guarded control-plane actions.
 type Approval struct {
 	Action        ApprovalAction        `json:"action"`
 	CreatedAt     time.Time             `json:"created_at"`
@@ -671,7 +830,7 @@ type ApprovalSchemaVersion string
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string
 
-// Budget defines model for Budget.
+// Budget Resource or cost budget enforcing spend and reservation limits.
 type Budget struct {
 	CreatedAt     time.Time           `json:"created_at"`
 	Id            string              `json:"id"`
@@ -694,7 +853,7 @@ type BudgetUnit string
 // BudgetWindow defines model for Budget.Window.
 type BudgetWindow string
 
-// CacheStore defines model for CacheStore.
+// CacheStore Object-storage cache bucket configuration and trust-tier namespace policy.
 type CacheStore struct {
 	Bucket          string    `json:"bucket"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -715,18 +874,18 @@ type CacheStore struct {
 // CacheStoreSchemaVersion defines model for CacheStore.SchemaVersion.
 type CacheStoreSchemaVersion string
 
-// Capabilities defines model for Capabilities.
+// Capabilities Control plane schema count and enabled plane capabilities.
 type Capabilities struct {
 	Planes      []string `json:"planes"`
 	SchemaCount int      `json:"schema_count"`
 }
 
-// ConfigBundle defines model for ConfigBundle.
+// ConfigBundle Portable control-plane resource configuration bundle for export and import.
 type ConfigBundle struct {
 	Resources []map[string]interface{} `json:"resources"`
 }
 
-// DecisionTrace defines model for DecisionTrace.
+// DecisionTrace Deterministic ILB candidate scoring and selection trace for a job.
 type DecisionTrace struct {
 	Candidates []struct {
 		RejectionReasons []string       `json:"rejection_reasons"`
@@ -748,7 +907,7 @@ type DecisionTrace struct {
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
 
-// ExclusiveLease defines model for ExclusiveLease.
+// ExclusiveLease Exclusive deployment serialization lock for a deploy target key.
 type ExclusiveLease struct {
 	CreatedAt     time.Time                   `json:"created_at"`
 	ExpiresAt     time.Time                   `json:"expires_at"`
@@ -764,7 +923,7 @@ type ExclusiveLease struct {
 // ExclusiveLeaseSchemaVersion defines model for ExclusiveLease.SchemaVersion.
 type ExclusiveLeaseSchemaVersion string
 
-// ExecutionProfile defines model for ExecutionProfile.
+// ExecutionProfile Workload execution profile specifying isolation order, resources, and secrets.
 type ExecutionProfile struct {
 	AllowedSecretRefs []string  `json:"allowed_secret_refs"`
 	CachePolicy       string    `json:"cache_policy"`
@@ -786,13 +945,13 @@ type ExecutionProfile struct {
 // ExecutionProfileSchemaVersion defines model for ExecutionProfile.SchemaVersion.
 type ExecutionProfileSchemaVersion string
 
-// Identity defines model for Identity.
+// Identity Authenticated caller identity and granted control scopes.
 type Identity struct {
 	Scopes  []string `json:"scopes"`
 	Subject string   `json:"subject"`
 }
 
-// Job defines model for Job.
+// Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
 	BudgetId          *string   `json:"budget_id,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
@@ -821,7 +980,7 @@ type JobSchemaVersion string
 // JobState defines model for Job.State.
 type JobState string
 
-// PlatformPolicy defines model for PlatformPolicy.
+// PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
 	AcceptTtlMs         int                        `json:"accept_ttl_ms"`
 	BurstCooldownSec    int                        `json:"burst_cooldown_sec"`
@@ -865,7 +1024,7 @@ type PlatformPolicyDispatchMode string
 // PlatformPolicySchemaVersion defines model for PlatformPolicy.SchemaVersion.
 type PlatformPolicySchemaVersion string
 
-// Pool defines model for Pool.
+// Pool Runner capacity pool grouping systems into ordered placement tiers.
 type Pool struct {
 	CreatedAt     time.Time         `json:"created_at"`
 	Id            string            `json:"id"`
@@ -885,17 +1044,20 @@ type PoolSchemaVersion string
 // PoolTiersPlacement defines model for Pool.Tiers.Placement.
 type PoolTiersPlacement string
 
-// Problem defines model for Problem.
+// Problem RFC 9457 Problem Details error payload.
 type Problem struct {
-	Code     *string `json:"code,omitempty"`
-	Detail   *string `json:"detail,omitempty"`
-	Instance *string `json:"instance,omitempty"`
-	Status   int     `json:"status"`
-	Title    string  `json:"title"`
-	Type     string  `json:"type"`
+	Code     *ProblemCode `json:"code,omitempty"`
+	Detail   *string      `json:"detail,omitempty"`
+	Instance *string      `json:"instance,omitempty"`
+	Status   int          `json:"status"`
+	Title    string       `json:"title"`
+	Type     string       `json:"type"`
 }
 
-// RateCard defines model for RateCard.
+// ProblemCode defines model for Problem.Code.
+type ProblemCode string
+
+// RateCard Provider billing rate card mapping execution units to cost.
 type RateCard struct {
 	CreatedAt      time.Time             `json:"created_at"`
 	EffectiveAt    time.Time             `json:"effective_at"`
@@ -918,7 +1080,7 @@ type RateCardSource string
 // RateCardUnit defines model for RateCard.Unit.
 type RateCardUnit string
 
-// Rule defines model for Rule.
+// Rule Ordered routing and scoring rule evaluated against incoming jobs.
 type Rule struct {
 	AllowedIsolation []string               `json:"allowed_isolation"`
 	ApplyProfile     string                 `json:"apply_profile"`
@@ -940,12 +1102,12 @@ type Rule struct {
 // RuleSchemaVersion defines model for Rule.SchemaVersion.
 type RuleSchemaVersion string
 
-// RuleOrder defines model for RuleOrder.
+// RuleOrder Ordered list of routing rule identifiers.
 type RuleOrder struct {
 	RuleIds []string `json:"rule_ids"`
 }
 
-// SecretRef defines model for SecretRef.
+// SecretRef Named reference to an external secret and its allowed consumer bindings.
 type SecretRef struct {
 	AllowedBindings []string               `json:"allowed_bindings"`
 	CreatedAt       time.Time              `json:"created_at"`
@@ -964,7 +1126,7 @@ type SecretRefProvider string
 // SecretRefSchemaVersion defines model for SecretRef.SchemaVersion.
 type SecretRefSchemaVersion string
 
-// Source defines model for Source.
+// Source Inbound event or webhook source with trust tier and label mapping.
 type Source struct {
 	CreatedAt       time.Time           `json:"created_at"`
 	CronPriorityCap int                 `json:"cron_priority_cap"`
@@ -980,7 +1142,7 @@ type Source struct {
 // SourceSchemaVersion defines model for Source.SchemaVersion.
 type SourceSchemaVersion string
 
-// SyncProposal defines model for SyncProposal.
+// SyncProposal Pending limit synchronization proposal derived from external pricing or limits.
 type SyncProposal struct {
 	CurrentLimit int `json:"current_limit"`
 
@@ -991,7 +1153,7 @@ type SyncProposal struct {
 	Source        string    `json:"source"`
 }
 
-// System defines model for System.
+// System Registered runner system capacity, health status, and placement metadata.
 type System struct {
 	AdapterTypeId           string               `json:"adapter_type_id"`
 	BudgetRef               *string              `json:"budget_ref,omitempty"`
@@ -1031,7 +1193,7 @@ type SystemSchemaVersion string
 // SystemStatus defines model for System.Status.
 type SystemStatus string
 
-// TenantQuota defines model for TenantQuota.
+// TenantQuota Per-tenant concurrency, queue depth, spend, and stream rate quotas.
 type TenantQuota struct {
 	CreatedAt           time.Time                `json:"created_at"`
 	Id                  string                   `json:"id"`
@@ -1049,7 +1211,7 @@ type TenantQuota struct {
 // TenantQuotaSchemaVersion defines model for TenantQuota.SchemaVersion.
 type TenantQuotaSchemaVersion string
 
-// WebhookDestination defines model for WebhookDestination.
+// WebhookDestination Outbound webhook subscription endpoint and subscribed event types.
 type WebhookDestination struct {
 	CreatedAt     time.Time                       `json:"created_at"`
 	Endpoint      string                          `json:"endpoint"`
@@ -1064,34 +1226,34 @@ type WebhookDestination struct {
 // WebhookDestinationSchemaVersion defines model for WebhookDestination.SchemaVersion.
 type WebhookDestinationSchemaVersion string
 
-// BadRequest defines model for BadRequest.
+// BadRequest RFC 9457 Problem Details error payload.
 type BadRequest = Problem
 
-// Conflict defines model for Conflict.
+// Conflict RFC 9457 Problem Details error payload.
 type Conflict = Problem
 
-// Forbidden defines model for Forbidden.
+// Forbidden RFC 9457 Problem Details error payload.
 type Forbidden = Problem
 
-// IntrospectionUnavailable defines model for IntrospectionUnavailable.
+// IntrospectionUnavailable RFC 9457 Problem Details error payload.
 type IntrospectionUnavailable = Problem
 
-// NotFound defines model for NotFound.
+// NotFound RFC 9457 Problem Details error payload.
 type NotFound = Problem
 
-// PreconditionFailed defines model for PreconditionFailed.
+// PreconditionFailed RFC 9457 Problem Details error payload.
 type PreconditionFailed = Problem
 
-// PreconditionRequired defines model for PreconditionRequired.
+// PreconditionRequired RFC 9457 Problem Details error payload.
 type PreconditionRequired = Problem
 
-// Unauthorized defines model for Unauthorized.
+// Unauthorized RFC 9457 Problem Details error payload.
 type Unauthorized = Problem
 
-// UnexpectedError defines model for UnexpectedError.
+// UnexpectedError RFC 9457 Problem Details error payload.
 type UnexpectedError = Problem
 
-// Unprocessable defines model for Unprocessable.
+// Unprocessable RFC 9457 Problem Details error payload.
 type Unprocessable = Problem
 
 // ListApprovalParams defines parameters for ListApproval.
@@ -8617,15 +8779,25 @@ type ImportConfigResponseObject interface {
 	VisitImportConfigResponse(w http.ResponseWriter) error
 }
 
-type ImportConfig202JSONResponse Accepted
+type ImportConfig202ResponseHeaders struct {
+	ETag *string
+}
+
+type ImportConfig202JSONResponse struct {
+	Body    Accepted
+	Headers ImportConfig202ResponseHeaders
+}
 
 func (response ImportConfig202JSONResponse) VisitImportConfigResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
 	w.WriteHeader(202)
 	_, err := buf.WriteTo(w)
 	return err
@@ -13166,15 +13338,25 @@ type PutRuleOrderResponseObject interface {
 	VisitPutRuleOrderResponse(w http.ResponseWriter) error
 }
 
-type PutRuleOrder200JSONResponse RuleOrder
+type PutRuleOrder200ResponseHeaders struct {
+	ETag *string
+}
+
+type PutRuleOrder200JSONResponse struct {
+	Body    RuleOrder
+	Headers PutRuleOrder200ResponseHeaders
+}
 
 func (response PutRuleOrder200JSONResponse) VisitPutRuleOrderResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
