@@ -159,6 +159,8 @@ type memStore struct {
 	outbox      []domain.Event
 	idem        map[string]memIdemEntry
 	jobAdm      map[string]map[string]int64
+	journals    map[domain.EntityKind]map[string]json.RawMessage
+	journalPend map[domain.EntityKind]map[string]bool
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -178,6 +180,8 @@ func newMemStore(clock domain.Clock) *memStore {
 		leases:      make(map[string]memLeaseEntry),
 		idem:        make(map[string]memIdemEntry),
 		jobAdm:      make(map[string]map[string]int64),
+		journals:    make(map[domain.EntityKind]map[string]json.RawMessage),
+		journalPend: make(map[domain.EntityKind]map[string]bool),
 	}
 }
 
@@ -252,6 +256,127 @@ func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, 
 	delete(m.entities[kind], id)
 	m.writes++
 	return nil
+}
+
+func (m *memStore) journalBucketLocked(kind domain.EntityKind) map[string]json.RawMessage {
+	bucket := m.journals[kind]
+	if bucket == nil {
+		bucket = make(map[string]json.RawMessage)
+		m.journals[kind] = bucket
+	}
+	pending := m.journalPend[kind]
+	if pending == nil {
+		pending = make(map[string]bool)
+		m.journalPend[kind] = pending
+	}
+	return bucket
+}
+
+func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, redisstore.ErrBadInput
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[kind][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[kind][mutationID] = true
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[kind][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[kind], id)
+	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
+	m.journalPend[kind][mutationID] = true
+	m.writes++
+	return nil
+}
+
+func (m *memStore) LoadEntityJournal(_ context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	raw, ok := m.journals[kind][mutationID]
+	if !ok {
+		return nil, redisstore.ErrNotFound
+	}
+	return append(json.RawMessage(nil), raw...), nil
+}
+
+func (m *memStore) PendingEntityJournals(_ context.Context, kind domain.EntityKind, limit int) ([]json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit < 1 {
+		return nil, redisstore.ErrBadInput
+	}
+	ids := make([]string, 0, len(m.journalPend[kind]))
+	for id, pending := range m.journalPend[kind] {
+		if pending {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	out := make([]json.RawMessage, 0, min(limit, len(ids)))
+	for i, id := range ids {
+		if i == limit {
+			break
+		}
+		out = append(out, append(json.RawMessage(nil), m.journals[kind][id]...))
+	}
+	return out, nil
+}
+
+func (m *memStore) CompleteEntityJournal(_ context.Context, kind domain.EntityKind, mutationID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mutationID == "" {
+		return redisstore.ErrBadInput
+	}
+	if _, ok := m.journals[kind][mutationID]; !ok {
+		return nil
+	}
+	m.journalPend[kind][mutationID] = false
+	m.writes++
+	return nil
+}
+
+func (m *memStore) ReapEntityJournals(_ context.Context, _ domain.EntityKind, limit int) (int64, error) {
+	if limit < 1 {
+		return 0, redisstore.ErrBadInput
+	}
+	return 0, nil
 }
 
 func (m *memStore) jobAdmissionCounts(tenantID string) map[string]int64 {
@@ -952,6 +1077,7 @@ func defaultTestConfig() Config {
 		SchemaCount:         20,
 		IdemInflightTTL:     30 * time.Second,
 		IdemDoneTTL:         24 * time.Hour,
+		MutationJournalTTL:  48 * time.Hour,
 		DefaultPageLimit:    20,
 		MaxPageLimit:        100,
 		EventShardCount:     16,

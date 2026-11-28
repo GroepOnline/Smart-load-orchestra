@@ -11,8 +11,20 @@ var controlEntityCreateLua string
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
+//go:embed lua/control_entity_save_journal.lua
+var controlEntitySaveJournalLua string
+
 //go:embed lua/control_entity_remove.lua
 var controlEntityRemoveLua string
+
+//go:embed lua/control_entity_remove_journal.lua
+var controlEntityRemoveJournalLua string
+
+//go:embed lua/entity_journal_complete.lua
+var entityJournalCompleteLua string
+
+//go:embed lua/entity_journal_reap.lua
+var entityJournalReapLua string
 
 //go:embed lua/control_job_admission_create.lua
 var controlJobAdmissionCreateLua string
@@ -69,6 +81,14 @@ var (
 	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
 	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
 	ControlEntityRemove = newScript("control_entity_remove", controlEntityRemoveLua)
+	// ControlEntitySaveJournal atomically updates an entity and writes its same-slot mutation journal.
+	ControlEntitySaveJournal = newScript("control_entity_save_journal", controlEntitySaveJournalLua)
+	// ControlEntityRemoveJournal atomically deletes an entity and writes its same-slot mutation journal.
+	ControlEntityRemoveJournal = newScript("control_entity_remove_journal", controlEntityRemoveJournalLua)
+	// EntityJournalComplete marks one mutation journal published.
+	EntityJournalComplete = newScript("entity_journal_complete", entityJournalCompleteLua)
+	// EntityJournalReap deletes expired mutation journals.
+	EntityJournalReap = newScript("entity_journal_reap", entityJournalReapLua)
 	// ControlJobAdmissionCreate atomically admits and creates a Job with tenant quota counters.
 	ControlJobAdmissionCreate = newScript("control_job_admission_create", controlJobAdmissionCreateLua)
 	// ControlJobSave atomically saves a Job and moves its tenant admission counters.
@@ -108,6 +128,10 @@ var ControlScripts = []*Script{
 	ControlEntityCreate,
 	ControlEntitySave,
 	ControlEntityRemove,
+	ControlEntitySaveJournal,
+	ControlEntityRemoveJournal,
+	EntityJournalComplete,
+	EntityJournalReap,
 	ControlJobAdmissionCreate,
 	ControlJobSave,
 	ControlJobRemove,

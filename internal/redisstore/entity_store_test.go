@@ -436,3 +436,54 @@ func TestEntityStoreRejectsRevisionAndLimitOverflow(t *testing.T) {
 		t.Fatalf("Save MaxInt64 err=%v, want ErrBadInput", err)
 	}
 }
+
+func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"name":"a"}`)
+	if err := env.entities.Create(ctx, domain.KindPool, payload); err != nil {
+		t.Fatal(err)
+	}
+	journal := json.RawMessage(`{"mutation_id":"mut_1","op":"put"}`)
+	updated := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"b"}`)
+	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_1", journal, time.Minute)
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
+	}
+	got, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_1")
+	if err != nil || string(got) != string(journal) {
+		t.Fatalf("journal=%s err=%v", got, err)
+	}
+	pending, err := env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 1 || string(pending[0]) != string(journal) {
+		t.Fatalf("pending=%d err=%v", len(pending), err)
+	}
+	if err := env.entities.CompleteEntityJournal(ctx, domain.KindPool, "mut_1"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending after complete=%d err=%v", len(pending), err)
+	}
+	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey} {
+		key, err := keyFn(domain.KindPool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entKey, _ := EntitySlotKey(domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+		if !SameSlot(entKey, key) {
+			t.Fatalf("%q not same slot as %q", key, entKey)
+		}
+	}
+	removeJournal := json.RawMessage(`{"mutation_id":"mut_2","op":"delete"}`)
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_2", removeJournal, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("load after remove err=%v", err)
+	}
+	got, err = env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2")
+	if err != nil || string(got) != string(removeJournal) {
+		t.Fatalf("remove journal=%s err=%v", got, err)
+	}
+}

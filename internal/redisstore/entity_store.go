@@ -108,6 +108,204 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
 }
 
+// SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
+func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return 0, err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	metaKey, err := EntityOutboxMetaKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	stamped, err := stampPayloadRevision(payload, ifMatch+1)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
+		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+// RemoveWithJournal atomically deletes an entity and writes its same-slot mutation journal.
+func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return ErrBadInput
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return err
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return err
+	}
+	metaKey, err := EntityOutboxMetaKey(kind)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
+		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	return translateControl(err)
+}
+
+// LoadEntityJournal loads a same-kind-slot mutation journal by deterministic mutation id.
+func (s *EntityStore) LoadEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error) {
+	if mutationID == "" {
+		return nil, ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.pin.Cmdable(ctx, itemsKey)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.HGet(ctx, itemsKey, mutationID).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("redisstore: load mutation journal %q: %w", mutationID, err)
+	}
+	return json.RawMessage(raw), nil
+}
+
+// PendingEntityJournals returns unpublished same-kind-slot mutation journals in mutation order.
+func (s *EntityStore) PendingEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) ([]json.RawMessage, error) {
+	if limit < 1 {
+		return nil, ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.pin.Cmdable(ctx, pendingKey)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := c.ZRangeByScore(ctx, pendingKey, &redis.ZRangeBy{Min: "-inf", Max: "+inf", Count: int64(limit)}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: scan mutation journal pending %q: %w", pendingKey, err)
+	}
+	out := make([]json.RawMessage, 0, len(ids))
+	for _, id := range ids {
+		raw, err := c.HGet(ctx, itemsKey, id).Result()
+		if err != nil {
+			if errors.Is(err, redis.Nil) {
+				continue
+			}
+			return nil, fmt.Errorf("redisstore: load pending mutation journal %q: %w", id, err)
+		}
+		out = append(out, json.RawMessage(raw))
+	}
+	return out, nil
+}
+
+// CompleteEntityJournal marks a mutation journal published while retaining it for recovery.
+func (s *EntityStore) CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
+	if mutationID == "" {
+		return ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, EntityJournalComplete,
+		[]string{itemsKey, pendingKey, expiresKey},
+		[]any{mutationID},
+		s.writePin)
+	return translateControl(err)
+}
+
+// ReapEntityJournals deletes expired mutation journals for one entity kind.
+func (s *EntityStore) ReapEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) (int64, error) {
+	if limit < 1 {
+		return 0, ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, EntityJournalReap,
+		[]string{itemsKey, pendingKey, expiresKey},
+		[]any{s.nowMs(), limit},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.
 func (s *EntityStore) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	if limit < 1 {

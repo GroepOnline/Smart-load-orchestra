@@ -36,6 +36,37 @@ func EntityIndexKey(kind domain.EntityKind) (string, error) {
 	return base + ":idx", nil
 }
 
+func entityOutboxKey(kind domain.EntityKind, suffix string) (string, error) {
+	if !kind.Valid() {
+		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
+	}
+	base, err := TenantKey("ctl-" + string(kind))
+	if err != nil {
+		return "", err
+	}
+	return base + suffix, nil
+}
+
+// EntityOutboxItemsKey returns the same-kind-slot mutation journal hash.
+func EntityOutboxItemsKey(kind domain.EntityKind) (string, error) {
+	return entityOutboxKey(kind, ":outbox:items")
+}
+
+// EntityOutboxPendingKey returns the same-kind-slot unpublished mutation index.
+func EntityOutboxPendingKey(kind domain.EntityKind) (string, error) {
+	return entityOutboxKey(kind, ":outbox:pending")
+}
+
+// EntityOutboxExpiresKey returns the same-kind-slot journal expiry index.
+func EntityOutboxExpiresKey(kind domain.EntityKind) (string, error) {
+	return entityOutboxKey(kind, ":outbox:expires")
+}
+
+// EntityOutboxMetaKey returns the same-kind-slot journal sequence metadata.
+func EntityOutboxMetaKey(kind domain.EntityKind) (string, error) {
+	return entityOutboxKey(kind, ":outbox:meta")
+}
+
 // RuleOrderSlotKey returns "{tenant:ctl-rule-order}:ent:order".
 func RuleOrderSlotKey() string { return "{tenant:ctl-rule-order}:ent:order" }
 

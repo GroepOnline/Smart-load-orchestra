@@ -1,0 +1,268 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+type mutationJournalEntityStore interface {
+	SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error)
+	RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error
+	LoadEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error)
+	PendingEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) ([]json.RawMessage, error)
+	CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error
+	ReapEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) (int64, error)
+}
+
+type entityMutationJournal struct {
+	Version         int             `json:"version"`
+	MutationID      string          `json:"mutation_id"`
+	Op              string          `json:"op"`
+	Kind            string          `json:"kind"`
+	EntityID        string          `json:"entity_id"`
+	PrevRevision    int64           `json:"prev_revision"`
+	NextRevision    int64           `json:"next_revision,omitempty"`
+	PreviousPayload json.RawMessage `json:"previous_payload,omitempty"`
+	ResponsePayload json.RawMessage `json:"response_payload,omitempty"`
+	Event           domain.Event    `json:"event"`
+}
+
+func mutationEventID(opts MutateOptions, op string, kind domain.EntityKind, id string, revision int64, payload any) (string, error) {
+	opScoped := fmt.Sprintf("%s:%s:ifmatch:%d", op, kind, revision)
+	hash, err := canonicalRequestHash(opScoped, id, payload)
+	if err != nil {
+		return "", err
+	}
+	return deterministicEventID("control-entity-mutation-v1", idempotencyTenant(opts), opScoped, id, hash), nil
+}
+
+func mutationJournalStore(s *Service) (mutationJournalEntityStore, error) {
+	store, ok := s.deps.Entities.(mutationJournalEntityStore)
+	if !ok {
+		return nil, fmt.Errorf("control: entity store does not support mutation journals")
+	}
+	return store, nil
+}
+
+func buildEntityMutationJournal(mutationID, op string, kind domain.EntityKind, id string, prevRev, nextRev int64, prevRaw, responseRaw json.RawMessage, ev domain.Event) (json.RawMessage, error) {
+	journal := entityMutationJournal{
+		Version:         1,
+		MutationID:      mutationID,
+		Op:              op,
+		Kind:            string(kind),
+		EntityID:        id,
+		PrevRevision:    prevRev,
+		NextRevision:    nextRev,
+		PreviousPayload: append(json.RawMessage(nil), prevRaw...),
+		ResponsePayload: append(json.RawMessage(nil), responseRaw...),
+		Event:           ev,
+	}
+	raw, err := json.Marshal(journal)
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
+func loadEntityMutationJournal(ctx context.Context, s *Service, kind domain.EntityKind, mutationID string) (entityMutationJournal, bool, error) {
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return entityMutationJournal{}, false, err
+	}
+	raw, err := store.LoadEntityJournal(ctx, kind, mutationID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return entityMutationJournal{}, false, nil
+		}
+		return entityMutationJournal{}, false, translateError(err)
+	}
+	var journal entityMutationJournal
+	if err := json.Unmarshal(raw, &journal); err != nil {
+		return entityMutationJournal{}, false, fmt.Errorf("control: decode mutation journal %q: %w", mutationID, err)
+	}
+	if journal.Version != 1 || journal.MutationID != mutationID || journal.Kind != string(kind) || journal.Event.ID != mutationID {
+		return entityMutationJournal{}, false, fmt.Errorf("control: malformed mutation journal %q", mutationID)
+	}
+	return journal, true, nil
+}
+
+func executePutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID string, prev, mutationNext T, afterSave func(ctx context.Context, prev, next T) error) (T, int64, error) {
+	var zero T
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return zero, 0, err
+	}
+	nextRev := curRev + 1
+	ev := s.newEventWithID(mutationID, string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": nextRev})
+	journal, err := buildEntityMutationJournal(mutationID, "put", kind, id, curRev, nextRev, prevRaw, raw, ev)
+	if err != nil {
+		return zero, 0, err
+	}
+	newRev, err := store.SaveWithJournal(ctx, kind, raw, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			if recovered, rev, ok, recErr := recoverPutMutation(ctx, s, kind, id, mutationID, afterSave); ok || recErr != nil {
+				return recovered, rev, recErr
+			}
+		}
+		return zero, 0, translateError(err)
+	}
+	if afterSave != nil {
+		if err := afterSave(ctx, prev, mutationNext); err != nil {
+			return zero, 0, err
+		}
+	}
+	if err := publishJournalEvent(ctx, s, store, kind, entityMutationJournal{MutationID: mutationID, Event: ev}); err != nil {
+		return zero, 0, err
+	}
+	return mutationNext, newRev, nil
+}
+
+func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID string, afterDelete func(context.Context, json.RawMessage) error) error {
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return err
+	}
+	ev := s.newEventWithID(mutationID, string(kind)+".deleted", id, nil, nil, map[string]any{"id": id})
+	journal, err := buildEntityMutationJournal(mutationID, "delete", kind, id, curRev, 0, prevRaw, nil, ev)
+	if err != nil {
+		return err
+	}
+	if err := store.RemoveWithJournal(ctx, kind, id, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL); err != nil {
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
+				return recErr
+			}
+		}
+		return translateError(err)
+	}
+	if afterDelete != nil {
+		if err := afterDelete(ctx, prevRaw); err != nil {
+			return err
+		}
+	}
+	return publishJournalEvent(ctx, s, store, kind, entityMutationJournal{MutationID: mutationID, Event: ev})
+}
+
+func publishJournalEvent(ctx context.Context, s *Service, store mutationJournalEntityStore, kind domain.EntityKind, journal entityMutationJournal) error {
+	if err := s.appendEvent(ctx, journal.Event); err != nil {
+		return err
+	}
+	return translateError(store.CompleteEntityJournal(ctx, kind, journal.MutationID))
+}
+
+func recoverPutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id, mutationID string, afterSave func(ctx context.Context, prev, next T) error) (T, int64, bool, error) {
+	var zero T
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return zero, 0, false, err
+	}
+	journal, ok, err := loadEntityMutationJournal(ctx, s, kind, mutationID)
+	if err != nil || !ok {
+		return zero, 0, ok, err
+	}
+	if journal.Op != "put" || journal.EntityID != id || len(journal.ResponsePayload) == 0 {
+		return zero, 0, true, fmt.Errorf("control: mutation journal %q does not match put %s/%s", mutationID, kind, id)
+	}
+	var prev, next T
+	if len(journal.PreviousPayload) > 0 {
+		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
+			return zero, 0, true, fmt.Errorf("control: decode journaled previous %s/%s: %w", kind, id, err)
+		}
+	}
+	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+		return zero, 0, true, fmt.Errorf("control: decode journaled response %s/%s: %w", kind, id, err)
+	}
+	if afterSave != nil {
+		if err := afterSave(ctx, prev, next); err != nil {
+			return zero, 0, true, err
+		}
+	}
+	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
+		return zero, 0, true, err
+	}
+	return next, journal.NextRevision, true, nil
+}
+
+func recoverDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id, mutationID string, afterDelete func(context.Context, json.RawMessage) error) (bool, error) {
+	journal, ok, err := loadEntityMutationJournal(ctx, s, kind, mutationID)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if journal.Op != "delete" || journal.EntityID != id {
+		return true, fmt.Errorf("control: mutation journal %q does not match delete %s/%s", mutationID, kind, id)
+	}
+	if afterDelete != nil {
+		if err := afterDelete(ctx, journal.PreviousPayload); err != nil {
+			return true, err
+		}
+	}
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return true, err
+	}
+	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// PublishMutationJournals republishes journaled mutation events that were lost
+// after the atomic entity+journal commit. Event ids are stable, so repeating a
+// published event converges without duplicate outbox entries.
+func (s *Service) PublishMutationJournals(ctx context.Context, limit int) (int, error) {
+	if limit < 1 {
+		return 0, badRequest("mutation journal publish limit must be >= 1", nil)
+	}
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return 0, err
+	}
+	published := 0
+	for _, kind := range domain.EntityKinds() {
+		raws, err := store.PendingEntityJournals(ctx, kind, limit)
+		if err != nil {
+			return published, translateError(err)
+		}
+		for _, raw := range raws {
+			var journal entityMutationJournal
+			if err := json.Unmarshal(raw, &journal); err != nil {
+				return published, fmt.Errorf("control: decode pending mutation journal in %s: %w", kind, err)
+			}
+			if journal.Version != 1 || journal.Kind != string(kind) || journal.MutationID == "" || journal.Event.ID != journal.MutationID {
+				return published, fmt.Errorf("control: malformed pending mutation journal in %s", kind)
+			}
+			if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
+				return published, err
+			}
+			published++
+		}
+	}
+	return published, nil
+}
+
+// ReapMutationJournals removes expired mutation journals after their recovery window.
+func (s *Service) ReapMutationJournals(ctx context.Context, limit int) (int64, error) {
+	if limit < 1 {
+		return 0, badRequest("mutation journal reap limit must be >= 1", nil)
+	}
+	store, err := mutationJournalStore(s)
+	if err != nil {
+		return 0, err
+	}
+	var reaped int64
+	for _, kind := range domain.EntityKinds() {
+		n, err := store.ReapEntityJournals(ctx, kind, limit)
+		if err != nil {
+			return reaped, translateError(err)
+		}
+		reaped += n
+	}
+	return reaped, nil
+}

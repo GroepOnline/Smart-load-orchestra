@@ -457,3 +457,84 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	}
 	var _ = errors.Is
 }
+
+func TestPutDeleteMutationJournalReplay(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool := domain.Pool{Name: "journal-replay", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	created, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-journal-replay",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Name = "journal-replay-updated"
+	putOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	updated, rev, err := h.svc.PutPool(ctx, created.ID, putOpts, created)
+	if err != nil || rev != 2 {
+		t.Fatalf("initial put rev=%d err=%v", rev, err)
+	}
+	beforeEvents := len(h.store.outbox)
+	replayed, replayRev, err := h.svc.PutPool(ctx, created.ID, putOpts, created)
+	if err != nil || replayRev != 2 || replayed.Name != updated.Name {
+		t.Fatalf("replay put rev=%d value=%+v err=%v", replayRev, replayed, err)
+	}
+	if len(h.store.outbox) != beforeEvents {
+		t.Fatalf("replay duplicated outbox event: before=%d after=%d", beforeEvents, len(h.store.outbox))
+	}
+
+	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	if err := h.svc.DeletePool(ctx, created.ID, deleteOpts); err != nil {
+		t.Fatal(err)
+	}
+	beforeEvents = len(h.store.outbox)
+	if err := h.svc.DeletePool(ctx, created.ID, deleteOpts); err != nil {
+		t.Fatalf("delete replay err=%v", err)
+	}
+	if len(h.store.outbox) != beforeEvents {
+		t.Fatalf("delete replay duplicated outbox event: before=%d after=%d", beforeEvents, len(h.store.outbox))
+	}
+}
+
+func TestPublishMutationJournalsRestoresLostEvent(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-journal-publish",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, domain.Pool{Name: "journal-publish", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Name = "journal-publish-updated"
+	if _, _, err := h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pool); err != nil {
+		t.Fatal(err)
+	}
+	var updateIdx int
+	var updateID string
+	for i, ev := range h.store.outbox {
+		if ev.Type == "pool.updated" {
+			updateIdx = i
+			updateID = ev.ID
+		}
+	}
+	if updateID == "" {
+		t.Fatal("missing pool.updated event")
+	}
+	h.store.outbox = append(h.store.outbox[:updateIdx], h.store.outbox[updateIdx+1:]...)
+	h.store.journalPend[domain.KindPool][updateID] = true
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	found := false
+	for _, ev := range h.store.outbox {
+		if ev.ID == updateID {
+			found = true
+		}
+	}
+	if !found || h.store.journalPend[domain.KindPool][updateID] {
+		t.Fatalf("event restored=%v pending=%v", found, h.store.journalPend[domain.KindPool][updateID])
+	}
+}

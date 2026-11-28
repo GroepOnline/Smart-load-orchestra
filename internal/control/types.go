@@ -40,12 +40,25 @@ func (p ApprovalPolicy) AllowsReviewer(granted []string) bool {
 	return false
 }
 
+func (p ApprovalPolicy) validate() error {
+	if len(p.ReviewerScopes) == 0 {
+		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
+	}
+	for _, scope := range p.ReviewerScopes {
+		if scope == "" {
+			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
+		}
+	}
+	return nil
+}
+
 // Config carries all non-hardcoded Control Plane tunables and defaults.
 type Config struct {
 	Planes              []string
 	SchemaCount         int
 	IdemInflightTTL     time.Duration
 	IdemDoneTTL         time.Duration
+	MutationJournalTTL  time.Duration
 	DefaultPageLimit    int
 	MaxPageLimit        int
 	EventShardCount     int
@@ -62,8 +75,11 @@ func (c Config) validate() error {
 	if c.SchemaCount < 1 {
 		return errors.New("control: SchemaCount must be >= 1")
 	}
-	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond {
-		return errors.New("control: Idempotency TTLs must be >= 1ms")
+	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond || c.MutationJournalTTL < time.Millisecond {
+		return errors.New("control: Idempotency and mutation journal TTLs must be >= 1ms")
+	}
+	if c.MutationJournalTTL < c.IdemDoneTTL {
+		return errors.New("control: MutationJournalTTL must be >= IdemDoneTTL")
 	}
 	if c.DefaultPageLimit < 1 || c.MaxPageLimit < c.DefaultPageLimit {
 		return errors.New("control: DefaultPageLimit >= 1 and MaxPageLimit >= DefaultPageLimit required")
@@ -77,13 +93,8 @@ func (c Config) validate() error {
 	if !c.DefaultDedupePolicy.Valid() {
 		return fmt.Errorf("control: invalid DefaultDedupePolicy %q", c.DefaultDedupePolicy)
 	}
-	if len(c.ApprovalPolicy.ReviewerScopes) == 0 {
-		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
-	}
-	for _, scope := range c.ApprovalPolicy.ReviewerScopes {
-		if scope == "" {
-			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
-		}
+	if err := c.ApprovalPolicy.validate(); err != nil {
+		return err
 	}
 	if err := c.ILBPolicy.Validate(); err != nil {
 		return fmt.Errorf("control: invalid ILBPolicy: %w", err)

@@ -1,0 +1,54 @@
+-- control_entity_remove_journal.lua — revision-checked delete and same-slot outbox journal write.
+--
+-- Single slot: KEYS[1] and KEYS[2] share the same {tenant:ctl-...} hash tag.
+-- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
+-- KEYS[2] = {tenant:ctl-<kind>}:idx
+-- KEYS[3] = {tenant:ctl-<kind>}:outbox:items
+-- KEYS[4] = {tenant:ctl-<kind>}:outbox:pending
+-- KEYS[5] = {tenant:ctl-<kind>}:outbox:expires
+-- KEYS[6] = {tenant:ctl-<kind>}:outbox:meta
+-- ARGV[1] = id
+-- ARGV[2] = if_match (integer >= 1)
+-- ARGV[3] = now_ms
+-- ARGV[4] = mutation/event id
+-- ARGV[5] = journal payload
+-- ARGV[6] = journal ttl ms
+-- Returns 1 or redis.error_reply.
+
+local id = ARGV[1]
+local if_match = tonumber(ARGV[2])
+local now_ms = tonumber(ARGV[3])
+local mutation_id = ARGV[4]
+local journal = ARGV[5]
+local ttl_ms = tonumber(ARGV[6])
+if not id or id == '' or not mutation_id or mutation_id == '' or not journal or journal == '' or not now_ms or not ttl_ms or ttl_ms < 1 or not if_match or if_match < 1 or if_match % 1 ~= 0 or if_match > 9007199254740991 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+
+local function strip_suffix(key, suffix)
+  if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
+    return nil
+  end
+  return string.sub(key, 1, #key - #suffix)
+end
+
+local base = strip_suffix(KEYS[2], ':idx')
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':outbox:items' or KEYS[4] ~= base .. ':outbox:pending' or KEYS[5] ~= base .. ':outbox:expires' or KEYS[6] ~= base .. ':outbox:meta' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+
+local cur = redis.call('HGET', KEYS[1], 'rev')
+if cur == false then
+  return redis.error_reply('ERR_NOT_FOUND')
+end
+if tonumber(cur) ~= if_match then
+  return redis.error_reply('ERR_REVISION_MISMATCH')
+end
+
+redis.call('DEL', KEYS[1])
+redis.call('ZREM', KEYS[2], id)
+local seq = redis.call('HINCRBY', KEYS[6], 'seq', 1)
+redis.call('HSET', KEYS[3], mutation_id, journal)
+redis.call('ZADD', KEYS[4], seq, mutation_id)
+redis.call('ZADD', KEYS[5], now_ms + ttl_ms, mutation_id)
+return 1

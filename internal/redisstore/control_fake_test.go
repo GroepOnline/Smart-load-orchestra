@@ -19,25 +19,29 @@ func init() {
 }
 
 var controlScriptImpls = map[string]scriptImpl{
-	"control_entity_create":        mirrorControlEntityCreate,
-	"control_entity_save":          mirrorControlEntitySave,
-	"control_entity_remove":        mirrorControlEntityRemove,
-	"control_job_admission_create": mirrorControlJobAdmissionCreate,
-	"control_job_save":             mirrorControlJobSave,
-	"control_job_remove":           mirrorControlJobRemove,
-	"control_rule_version_put":     mirrorControlRuleVersionPut,
-	"control_exl_acquire":          mirrorControlExlAcquire,
-	"control_exl_renew":            mirrorControlExlRenew,
-	"control_exl_release":          mirrorControlExlRelease,
-	"control_exl_reap":             mirrorControlExlReap,
-	"control_idem_begin":           mirrorControlIdemBegin,
-	"control_idem_commit":          mirrorControlIdemCommit,
-	"control_idem_abort":           mirrorControlIdemAbort,
-	"control_outbox_append":        mirrorControlOutboxAppend,
-	"control_outbox_ack":           mirrorControlOutboxAck,
-	"control_pool_sync_sys":        mirrorControlPoolSyncSys,
-	"control_pool_job_meta":        mirrorControlPoolJobMeta,
-	"control_budget_sync":          mirrorControlBudgetSync,
+	"control_entity_create":         mirrorControlEntityCreate,
+	"control_entity_save":           mirrorControlEntitySave,
+	"control_entity_remove":         mirrorControlEntityRemove,
+	"control_entity_save_journal":   mirrorControlEntitySaveJournal,
+	"control_entity_remove_journal": mirrorControlEntityRemoveJournal,
+	"entity_journal_complete":       mirrorEntityJournalComplete,
+	"entity_journal_reap":           mirrorEntityJournalReap,
+	"control_job_admission_create":  mirrorControlJobAdmissionCreate,
+	"control_job_save":              mirrorControlJobSave,
+	"control_job_remove":            mirrorControlJobRemove,
+	"control_rule_version_put":      mirrorControlRuleVersionPut,
+	"control_exl_acquire":           mirrorControlExlAcquire,
+	"control_exl_renew":             mirrorControlExlRenew,
+	"control_exl_release":           mirrorControlExlRelease,
+	"control_exl_reap":              mirrorControlExlReap,
+	"control_idem_begin":            mirrorControlIdemBegin,
+	"control_idem_commit":           mirrorControlIdemCommit,
+	"control_idem_abort":            mirrorControlIdemAbort,
+	"control_outbox_append":         mirrorControlOutboxAppend,
+	"control_outbox_ack":            mirrorControlOutboxAck,
+	"control_pool_sync_sys":         mirrorControlPoolSyncSys,
+	"control_pool_job_meta":         mirrorControlPoolJobMeta,
+	"control_budget_sync":           mirrorControlBudgetSync,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -108,6 +112,99 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
 	return int64(1), nil
+}
+
+func writeEntityJournal(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string) bool {
+	if mutationID == "" || journal == "" || ttlMs < 1 || keys[2] != base+":outbox:items" || keys[3] != base+":outbox:pending" || keys[4] != base+":outbox:expires" || keys[5] != base+":outbox:meta" {
+		return false
+	}
+	seq := atoi(f.hash(keys[5])["seq"]) + 1
+	f.hash(keys[5])["seq"] = strconv.FormatInt(seq, 10)
+	f.hash(keys[2])[mutationID] = journal
+	f.zset(keys[3])[mutationID] = int64(seq)
+	f.zset(keys[4])[mutationID] = nowMs + ttlMs
+	return true
+}
+
+func entityJournalBase(keys []string) (string, bool) {
+	if len(keys) < 3 {
+		return "", false
+	}
+	base, ok := poolShapeBase(keys[0], ":outbox:items")
+	if !ok || keys[1] != base+":outbox:pending" || keys[2] != base+":outbox:expires" {
+		return "", false
+	}
+	return base, true
+}
+
+func mirrorEntityJournalComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 3 || len(args) < 1 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := entityJournalBase(keys); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.hash(keys[0])[args[0]]; !ok {
+		return int64(0), nil
+	}
+	delete(f.zset(keys[1]), args[0])
+	return int64(1), nil
+}
+
+func mirrorEntityJournalReap(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 3 || len(args) < 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := entityJournalBase(keys); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now := atoi(args[0])
+	limit := atoi(args[1])
+	if limit < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	ids := make([]string, 0, limit)
+	for id, exp := range f.zset(keys[2]) {
+		if exp <= now && int64(len(ids)) < limit {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
+		delete(f.hash(keys[0]), id)
+		delete(f.zset(keys[1]), id)
+		delete(f.zset(keys[2]), id)
+	}
+	return int64(len(ids)), nil
+}
+
+func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 6 || len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
+	if rerr != nil {
+		return nil, rerr
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || !writeEntityJournal(f, base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
+}
+
+func mirrorControlEntityRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 6 || len(args) < 6 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
+	if rerr != nil {
+		return nil, rerr
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || !writeEntityJournal(f, base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
 }
 
 func controlJobBase(keys []string) (string, bool) {
