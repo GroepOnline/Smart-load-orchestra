@@ -235,10 +235,17 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}
-	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.ExclusiveLease) error {
-			return translateError(s.deps.Leases.Renew(ctx, next.Key, next.HolderID, next.FenceToken, next.ExpiresAt))
-		})
+	// Renew the Redis lease before committing the entity update: a renewal
+	// failure (fence mismatch or expired lease) must never leave the stored
+	// entity claiming a lease state Redis does not hold. A spurious renewal
+	// when the save later fails is benign: it only extends the expiry the
+	// same holder already owns, never the reverse divergence.
+	if !opts.DryRun {
+		if err := translateError(s.deps.Leases.Renew(ctx, l.Key, l.HolderID, l.FenceToken, l.ExpiresAt)); err != nil {
+			return domain.ExclusiveLease{}, 0, err
+		}
+	}
+	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil)
 }
 
 func (s *Service) DeleteExclusiveLease(ctx context.Context, id string, opts MutateOptions) error {

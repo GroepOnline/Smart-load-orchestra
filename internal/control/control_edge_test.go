@@ -64,8 +64,8 @@ func TestTranslateErrorMappings(t *testing.T) {
 	if translateError(nil) != nil {
 		t.Fatal("nil translated to non-nil")
 	}
-	rawErr := errors.New("opaque")
-	if got := translateError(rawErr); got != rawErr {
+	errRaw := errors.New("opaque")
+	if got := translateError(errRaw); got != errRaw {
 		t.Fatalf("unknown error rewritten: %v", got)
 	}
 	ce := badRequest("bad", nil)
