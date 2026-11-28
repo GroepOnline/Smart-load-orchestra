@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"fmt"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -29,54 +28,11 @@ func NewPoolTransport(svc poolService, defaultLimit int) *PoolTransport {
 }
 
 func generatedPoolFromDomain(p domain.Pool) (Pool, error) {
-	rev, err := int64ToInt(p.Revision)
-	if err != nil {
-		return Pool{}, err
-	}
-	out := Pool{
-		Id:            p.ID,
-		SchemaVersion: PoolSchemaVersion(p.SchemaVersion),
-		Revision:      rev,
-		CreatedAt:     p.CreatedAt,
-		UpdatedAt:     p.UpdatedAt,
-		Name:          p.Name,
-		Tiers: make([]struct {
-			Placement PoolTiersPlacement `json:"placement"`
-			Tier      int                `json:"tier"`
-		}, 0, len(p.Tiers)),
-	}
-	for _, tier := range p.Tiers {
-		tierInt, err := int64ToInt(tier.Tier)
-		if err != nil {
-			return Pool{}, err
-		}
-		out.Tiers = append(out.Tiers, struct {
-			Placement PoolTiersPlacement `json:"placement"`
-			Tier      int                `json:"tier"`
-		}{Placement: PoolTiersPlacement(tier.Placement), Tier: tierInt})
-	}
-	return out, nil
+	return convertJSON[domain.Pool, Pool](p)
 }
 
-func domainPoolFromGenerated(p Pool) domain.Pool {
-	out := domain.Pool{
-		Envelope: domain.Envelope{
-			ID:            p.Id,
-			SchemaVersion: domain.SchemaVersion(p.SchemaVersion),
-			Revision:      int64(p.Revision),
-			CreatedAt:     p.CreatedAt,
-			UpdatedAt:     p.UpdatedAt,
-		},
-		Name:  p.Name,
-		Tiers: make([]domain.PoolTier, 0, len(p.Tiers)),
-	}
-	for _, tier := range p.Tiers {
-		out.Tiers = append(out.Tiers, domain.PoolTier{
-			Tier:      int64(tier.Tier),
-			Placement: domain.Placement(tier.Placement),
-		})
-	}
-	return out
+func domainPoolFromGenerated(p Pool) (domain.Pool, error) {
+	return convertJSON[Pool, domain.Pool](p)
 }
 
 func transportBadRequest(detail string) error {
@@ -86,14 +42,6 @@ func transportBadRequest(detail string) error {
 		Title:      "Bad Request",
 		Detail:     detail,
 	}
-}
-
-func int64ToInt(v int64) (int, error) {
-	out := int(v)
-	if int64(out) != v {
-		return 0, fmt.Errorf("integer value %d does not fit int", v)
-	}
-	return out, nil
 }
 
 func revisionETag(revision int64) *string {
@@ -128,7 +76,11 @@ func (a *PoolTransport) CreatePool(ctx context.Context, request CreatePoolReques
 	if request.Body == nil {
 		return nil, transportBadRequest("create pool body is required")
 	}
-	created, rev, err := a.svc.CreatePool(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), domainPoolFromGenerated(*request.Body))
+	domainBody, err := domainPoolFromGenerated(*request.Body)
+	if err != nil {
+		return nil, err
+	}
+	created, rev, err := a.svc.CreatePool(ctx, mutationOptions(request.Params.IdempotencyKey, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +107,11 @@ func (a *PoolTransport) PutPool(ctx context.Context, request PutPoolRequestObjec
 	if request.Body == nil {
 		return nil, transportBadRequest("put pool body is required")
 	}
-	updated, rev, err := a.svc.PutPool(ctx, request.Id, conditionalMutationOptions(request.Params.IfMatch, request.Params.DryRun), domainPoolFromGenerated(*request.Body))
+	domainBody, err := domainPoolFromGenerated(*request.Body)
+	if err != nil {
+		return nil, err
+	}
+	updated, rev, err := a.svc.PutPool(ctx, request.Id, conditionalMutationOptions(request.Params.IfMatch, request.Params.DryRun), domainBody)
 	if err != nil {
 		return nil, err
 	}

@@ -59,7 +59,10 @@ func TestPoolConversionRoundTrip(t *testing.T) {
 	if generated.Id != in.ID || generated.Revision != 3 || generated.Tiers[0].Tier != 2 || generated.Tiers[0].Placement != PoolTiersPlacement(domain.PlacementSpread) {
 		t.Fatalf("generated pool=%+v", generated)
 	}
-	out := domainPoolFromGenerated(generated)
+	out, err := domainPoolFromGenerated(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if out.ID != in.ID || out.Revision != in.Revision || out.Tiers[0] != in.Tiers[0] || out.Name != in.Name {
 		t.Fatalf("roundtrip=%+v", out)
 	}
