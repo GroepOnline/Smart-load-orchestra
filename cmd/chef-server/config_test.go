@@ -1,0 +1,110 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writePolicyFile(t *testing.T, dir string, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "platform-policy.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadOfflineContractCanonicalBootstrap(t *testing.T) {
+	policy, err := loadOfflineContract(filepath.Join("..", "..", "configs", "bootstrap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policy.HeartbeatIntervalMS != 5000 || policy.AcceptTTLMS != 20000 || policy.RunningLeaseTTLMS != 45000 || policy.FailoverBudgetMS != 15000 {
+		t.Fatalf("canonical policy = %+v", policy)
+	}
+}
+
+func TestLoadOfflineContractAppliesPositiveEnvOverrides(t *testing.T) {
+	dir := t.TempDir()
+	writePolicyFile(t, dir, `{
+		"heartbeat_interval_ms": 5000,
+		"accept_ttl_ms": 20000,
+		"running_lease_ttl_ms": 45000,
+		"reaper_interval_ms": 5000,
+		"failover_budget_ms": 15000,
+		"self_fence_margin_ms": 5000,
+		"node_jwt_max_ttl_sec": 600
+	}`)
+	for _, tc := range []struct {
+		env   string
+		value string
+	}{
+		{"CHEF_HEARTBEAT_INTERVAL_MS", "4000"},
+		{"CHEF_ACCEPT_TTL_MS", "19000"},
+		{"CHEF_RUNNING_LEASE_TTL_MS", "45000"},
+		{"CHEF_REAPER_INTERVAL_MS", "4000"},
+		{"CHEF_FAILOVER_BUDGET_MS", "15000"},
+		{"CHEF_SELF_FENCE_MARGIN_MS", "4000"},
+		{"CHEF_NODE_JWT_MAX_TTL_SEC", "300"},
+	} {
+		t.Setenv(tc.env, tc.value)
+	}
+	policy, err := loadOfflineContract(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if policy.HeartbeatIntervalMS != 4000 || policy.AcceptTTLMS != 19000 || policy.RunningLeaseTTLMS != 45000 || policy.NodeJWTMaxTTLSec != 300 {
+		t.Fatalf("overridden policy = %+v", policy)
+	}
+}
+
+func TestLoadOfflineContractValidationFailures(t *testing.T) {
+	valid := `{
+		"heartbeat_interval_ms": 5000,
+		"accept_ttl_ms": 20000,
+		"running_lease_ttl_ms": 45000,
+		"reaper_interval_ms": 5000,
+		"failover_budget_ms": 15000,
+		"self_fence_margin_ms": 5000,
+		"node_jwt_max_ttl_sec": 600
+	}`
+	t.Run("missing dir", func(t *testing.T) {
+		if _, err := loadOfflineContract(filepath.Join(t.TempDir(), "missing")); err == nil {
+			t.Fatal("missing dir = nil error")
+		}
+	})
+	t.Run("no json", func(t *testing.T) {
+		if _, err := loadOfflineContract(t.TempDir()); err == nil {
+			t.Fatal("empty dir = nil error")
+		}
+	})
+	t.Run("invalid json", func(t *testing.T) {
+		dir := t.TempDir()
+		writePolicyFile(t, dir, `{`)
+		if _, err := loadOfflineContract(dir); err == nil {
+			t.Fatal("invalid json = nil error")
+		}
+	})
+	t.Run("negative env", func(t *testing.T) {
+		dir := t.TempDir()
+		writePolicyFile(t, dir, valid)
+		t.Setenv("CHEF_HEARTBEAT_INTERVAL_MS", "0")
+		if _, err := loadOfflineContract(dir); err == nil {
+			t.Fatal("zero env override = nil error")
+		}
+	})
+	t.Run("running lease invariant", func(t *testing.T) {
+		dir := t.TempDir()
+		writePolicyFile(t, dir, strings.Replace(valid, `"running_lease_ttl_ms": 45000`, `"running_lease_ttl_ms": 29999`, 1))
+		if _, err := loadOfflineContract(dir); err == nil || !strings.Contains(err.Error(), "running_lease_ttl_ms") {
+			t.Fatalf("invariant error = %v", err)
+		}
+	})
+	t.Run("accept ttl invariant", func(t *testing.T) {
+		dir := t.TempDir()
+		writePolicyFile(t, dir, strings.Replace(valid, `"accept_ttl_ms": 20000`, `"accept_ttl_ms": 19999`, 1))
+		if _, err := loadOfflineContract(dir); err == nil || !strings.Contains(err.Error(), "accept_ttl_ms") {
+			t.Fatalf("invariant error = %v", err)
+		}
+	})
+}
