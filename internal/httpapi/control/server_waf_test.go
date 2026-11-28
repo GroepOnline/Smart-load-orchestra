@@ -162,6 +162,8 @@ func TestControlHTTPScopeAuthorization(t *testing.T) {
 		{"read", http.MethodGet, "/v1/control/meta/capabilities", []string{"control:read"}, http.StatusOK},
 		{"write missing", http.MethodGet, "/v1/control/meta/capabilities", []string{"control:write"}, http.StatusForbidden},
 		{"approval write rejected", http.MethodPut, "/v1/control/approvals/apr_1", []string{"control:write"}, http.StatusForbidden},
+		{"sync proposal approve write rejected", http.MethodPost, "/v1/control/sync-proposals/sp_1/approve", []string{"control:write"}, http.StatusForbidden},
+		{"sync proposal reject write rejected", http.MethodPost, "/v1/control/sync-proposals/sp_1/reject", []string{"control:write"}, http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := &customStubService{}
