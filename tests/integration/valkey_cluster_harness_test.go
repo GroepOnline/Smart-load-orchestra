@@ -6,13 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"net"
-	"net/netip"
 	"os"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -174,17 +170,18 @@ echo "A14 cluster ready"
 exec tail -f /dev/null
 `, strings.Join(createArgs, " "), cluster.ports[0], cluster.ports[1], cluster.ports[2], strings.Join(aclLines, "\n"))
 
-	exposed := make([]string, 0, len(cluster.ports))
-	portBindings := network.PortMap{}
-	for _, port := range cluster.ports {
-		exposedPort := strconv.Itoa(port) + "/tcp"
-		exposed = append(exposed, exposedPort)
-		portBindings[network.MustParsePort(exposedPort)] = []network.PortBinding{{HostIP: netip.MustParseAddr("127.0.0.1")}}
+	// The harness intentionally uses host networking instead of a userspace TCP
+	// forwarder. Cluster clients must connect to the exact ports Valkey
+	// announces, and forwarding them adds an unnecessary hand-rolled data-plane
+	// layer with its own close/race behavior. Host networking is available on
+	// the Linux integration runners and lets Valkey bind the reserved ports
+	// directly, so the announced topology is the real topology.
+	for _, reservation := range reservations {
+		_ = reservation.listener.Close()
 	}
 	running, err := testcontainers.Run(t.Context(), aclTestImage,
-		testcontainers.WithExposedPorts(exposed...),
 		testcontainers.WithHostConfigModifier(func(hostConfig *container.HostConfig) {
-			hostConfig.PortBindings = portBindings
+			hostConfig.NetworkMode = network.NetworkHost
 		}),
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(script),
@@ -195,20 +192,6 @@ exec tail -f /dev/null
 		t.Fatal(err)
 	}
 	cluster.container = running
-	host, err := running.Host(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, port := range cluster.ports {
-		mapped, err := running.MappedPort(t.Context(), strconv.Itoa(port)+"/tcp")
-		if err != nil {
-			t.Fatal(err)
-		}
-		forwardTCP(t, reservations[i].listener, net.JoinHostPort(host, mapped.Port()))
-	}
-	for _, reservation := range reservations[len(cluster.ports):] {
-		_ = reservation.listener.Close()
-	}
 	waitForClusterWrites(t, cluster)
 	return cluster
 }
@@ -235,42 +218,6 @@ func waitForClusterWrites(t *testing.T, cluster *valkeyCluster) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("cluster did not accept keyed writes: %v", lastErr)
-}
-
-func forwardTCP(t *testing.T, listener net.Listener, target string) {
-	t.Helper()
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			upstream, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go proxyTCPConn(upstream, target)
-		}
-	}()
-}
-
-func proxyTCPConn(upstream net.Conn, target string) {
-	defer func() { _ = upstream.Close() }()
-	downstream, err := net.Dial("tcp", target)
-	if err != nil {
-		return
-	}
-	defer func() { _ = downstream.Close() }()
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(downstream, upstream)
-		_ = downstream.Close()
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(upstream, downstream)
-		_ = upstream.Close()
-	}()
-	wg.Wait()
 }
 
 func (c *valkeyCluster) password(t *testing.T, name string) string {
