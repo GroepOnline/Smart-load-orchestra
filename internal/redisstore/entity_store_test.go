@@ -422,4 +422,3 @@ func TestEntityStoreEdgeErrors(t *testing.T) {
 		t.Fatalf("HasPoolJobMeta empty pool err=%v", err)
 	}
 }
-

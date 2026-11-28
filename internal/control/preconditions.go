@@ -122,26 +122,43 @@ func runIdempotent[T any](
 		return zero, translateError(err)
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		var val T
-		if len(rec.Body) > 0 {
-			if err := json.Unmarshal(rec.Body, &val); err != nil {
-				return zero, fmt.Errorf("control: decode replayed response: %w", err)
-			}
-		}
-		var rev int64
-		if rec.ETag != "" {
-			if parsed, err := domain.ParseETag(rec.ETag); err == nil {
-				rev = parsed
-			}
-		}
-		return idemOutcome[T]{Value: val, Revision: rev, Status: rec.StatusCode}, nil
+		return replayOutcome[T](rec)
 	}
-
 	assignedID := rec.ResourceID
 	if assignedID == "" {
 		assignedID = candidateID
 	}
-	res, err := fn(ctx, assignedID, rec.Outcome == redisstore.IdemRecover)
+	return executeIdempotent(ctx, s, tenant, scopedKey, reqHash, assignedID, rec.Outcome == redisstore.IdemRecover, fn)
+}
+
+func replayOutcome[T any](rec redisstore.IdempotencyRecord) (idemOutcome[T], error) {
+	var val T
+	if len(rec.Body) > 0 {
+		if err := json.Unmarshal(rec.Body, &val); err != nil {
+			return idemOutcome[T]{}, fmt.Errorf("control: decode replayed response: %w", err)
+		}
+	}
+	var rev int64
+	if rec.ETag != "" {
+		if parsed, err := domain.ParseETag(rec.ETag); err == nil {
+			rev = parsed
+		}
+	}
+	return idemOutcome[T]{Value: val, Revision: rev, Status: rec.StatusCode}, nil
+}
+
+func executeIdempotent[T any](
+	ctx context.Context,
+	s *Service,
+	tenant string,
+	scopedKey string,
+	reqHash string,
+	assignedID string,
+	recovering bool,
+	fn func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[T], error),
+) (idemOutcome[T], error) {
+	var zero idemOutcome[T]
+	res, err := fn(ctx, assignedID, recovering)
 	if err != nil {
 		var ar *ApprovalRequiredError
 		if errors.As(err, &ar) {

@@ -56,33 +56,54 @@ func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAct
 	if !s.cfg.ApprovalPolicy.Requires(action) {
 		return nil
 	}
+	existing, found, err := s.findApproval(ctx, action, resourceID)
+	if err != nil {
+		return err
+	}
+	if found {
+		switch existing.Status {
+		case domain.ApprovalApproved:
+			return nil
+		case domain.ApprovalPending:
+			return &ApprovalRequiredError{Approval: existing}
+		}
+	}
+	pending, err := s.newPendingApproval(action, resourceID)
+	if err != nil {
+		return err
+	}
+	if err := s.createPendingApproval(ctx, pending, dryRun); err != nil {
+		return err
+	}
+	return &ApprovalRequiredError{Approval: pending}
+}
+
+func (s *Service) findApproval(ctx context.Context, action domain.ApprovalAction, resourceID string) (domain.Approval, bool, error) {
 	cursor := ""
 	for {
 		page, err := listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return err
+			return domain.Approval{}, false, err
 		}
 		for _, a := range page.Items {
 			if a.Action == action && a.ResourceID == resourceID {
-				switch a.Status {
-				case domain.ApprovalApproved:
-					return nil
-				case domain.ApprovalPending:
-					return &ApprovalRequiredError{Approval: a}
-				}
+				return a, true, nil
 			}
 		}
 		if page.NextCursor == "" {
-			break
+			return domain.Approval{}, false, nil
 		}
 		cursor = page.NextCursor
 	}
+}
+
+func (s *Service) newPendingApproval(action domain.ApprovalAction, resourceID string) (domain.Approval, error) {
 	id, err := s.deps.IDs.NewEntityID(domain.KindApproval)
 	if err != nil {
-		return err
+		return domain.Approval{}, err
 	}
 	now := s.nowUTC()
-	pending := domain.Approval{
+	return domain.Approval{
 		Envelope: domain.Envelope{
 			ID:            id,
 			SchemaVersion: domain.SchemaV1,
@@ -93,7 +114,10 @@ func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAct
 		Action:     action,
 		ResourceID: resourceID,
 		Status:     domain.ApprovalPending,
-	}
+	}, nil
+}
+
+func (s *Service) createPendingApproval(ctx context.Context, pending domain.Approval, dryRun bool) error {
 	raw, err := json.Marshal(pending)
 	if err != nil {
 		return err
@@ -101,19 +125,17 @@ func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAct
 	if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, pending.Validate); err != nil {
 		return err
 	}
-	if !dryRun {
-		if err := s.deps.Entities.Create(ctx, domain.KindApproval, raw); err != nil {
-			return translateError(err)
-		}
-		if err := s.emitEvent(ctx, "approval.requested", id, nil, nil, map[string]any{
-			"approval_id": id,
-			"action":      string(action),
-			"resource_id": resourceID,
-		}); err != nil {
-			return err
-		}
+	if dryRun {
+		return nil
 	}
-	return &ApprovalRequiredError{Approval: pending}
+	if err := s.deps.Entities.Create(ctx, domain.KindApproval, raw); err != nil {
+		return translateError(err)
+	}
+	return s.emitEvent(ctx, "approval.requested", pending.ID, nil, nil, map[string]any{
+		"approval_id": pending.ID,
+		"action":      string(pending.Action),
+		"resource_id": pending.ResourceID,
+	})
 }
 
 // ReplayDLQ exercises the dlq:replay ApprovalPolicy gate and emits a replay event.

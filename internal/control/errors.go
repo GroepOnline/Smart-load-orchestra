@@ -127,6 +127,16 @@ func translateError(err error) error {
 	if errors.As(err, &ar) {
 		return err
 	}
+	if mapped := translateStoreError(err); mapped != nil {
+		return mapped
+	}
+	if mapped := translateDomainError(err); mapped != nil {
+		return mapped
+	}
+	return err
+}
+
+func translateStoreError(err error) error {
 	switch {
 	case errors.Is(err, redisstore.ErrNotFound):
 		return notFound("resource not found", err)
@@ -142,23 +152,32 @@ func translateError(err error) error {
 		return conflict(ErrCodeStateConflict, "exclusive lease is currently held", err)
 	case errors.Is(err, redisstore.ErrNoLease):
 		return conflict(ErrCodeStateConflict, "exclusive lease is not held", err)
-	case errors.Is(err, redisstore.ErrFenceMismatch), errors.Is(err, domain.ErrFenceMismatch):
+	case errors.Is(err, redisstore.ErrFenceMismatch):
+		return conflict(ErrCodeFenceMismatch, "fence token mismatch", err)
+	case errors.Is(err, redisstore.ErrNotHolder):
+		return forbidden("caller is not the lease holder")
+	case errors.Is(err, redisstore.ErrBudgetExceeded):
+		return tooManyRequests(ErrCodeBudgetExceeded, "budget exceeded", err)
+	case errors.Is(err, redisstore.ErrBadInput), errors.Is(err, redisstore.ErrKey):
+		return badRequest(err.Error(), err)
+	default:
+		return nil
+	}
+}
+
+func translateDomainError(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrFenceMismatch):
 		return conflict(ErrCodeFenceMismatch, "fence token mismatch", err)
 	case errors.Is(err, domain.ErrLeaseExpired):
 		return conflict(ErrCodeLeaseExpired, "lease expired", err)
-	case errors.Is(err, redisstore.ErrNotHolder):
-		return forbidden("caller is not the lease holder")
 	case errors.Is(err, domain.ErrIllegalTransition):
 		return conflict(ErrCodeStateConflict, err.Error(), err)
 	case errors.Is(err, domain.ErrValidation), errors.Is(err, domain.ErrInvalidULID),
 		errors.Is(err, domain.ErrUnknownEntityKind), errors.Is(err, domain.ErrSchemaVersion),
 		errors.Is(err, ilb.ErrAdmission), errors.Is(err, ilb.ErrDeadSelector):
 		return unprocessable(ErrCodeUnprocessable, err.Error(), err)
-	case errors.Is(err, redisstore.ErrBudgetExceeded):
-		return tooManyRequests(ErrCodeBudgetExceeded, "budget exceeded", err)
-	case errors.Is(err, redisstore.ErrBadInput), errors.Is(err, redisstore.ErrKey):
-		return badRequest(err.Error(), err)
 	default:
-		return err
+		return nil
 	}
 }

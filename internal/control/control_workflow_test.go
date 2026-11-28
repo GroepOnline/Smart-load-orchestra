@@ -64,7 +64,7 @@ func seedBasicInfra(t *testing.T, h *testControlHarness) (domain.Pool, domain.Sy
 	}
 	sys, _, err := h.svc.CreateSystem(ctx, MutateOptions{IdempotencyKey: "seed-sys"}, domain.System{
 		AdapterTypeID: adtID, PoolID: pool.ID, Tier: 1,
-		Resources: domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
 		SupportedIsolation: []string{"moby-rootless"},
 		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
 		Capabilities:       []string{"linux"}, Labels: []string{"amd64"},
