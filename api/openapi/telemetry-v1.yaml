@@ -10,9 +10,6 @@ info:
     url: https://chefgroep.online
   license:
     name: Proprietary
-servers:
-  - url: https://exec-telemetry.chefgroep.online
-    description: Telemetry plane API endpoint
 tags:
   - name: telemetry
     description: telemetry plane operations

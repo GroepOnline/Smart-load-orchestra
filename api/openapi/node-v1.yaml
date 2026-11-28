@@ -10,9 +10,6 @@ info:
     url: https://chefgroep.online
   license:
     name: Proprietary
-servers:
-  - url: https://exec-node.chefgroep.online
-    description: Node plane API endpoint
 tags:
   - name: node
     description: node plane operations

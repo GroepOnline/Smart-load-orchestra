@@ -9,9 +9,6 @@ info:
     url: https://chefgroep.online
   license:
     name: Proprietary
-servers:
-  - url: https://exec-control.chefgroep.online
-    description: Control plane API endpoint
 tags:
   - name: control
     description: control plane operations
