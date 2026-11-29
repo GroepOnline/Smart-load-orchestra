@@ -171,9 +171,22 @@ func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 // lessRanked is the total order used for every ranked list: higher score
 // first, ties broken by ascending system ID — the deterministic tie-break the
 // spec requires so equal scores resolve identically everywhere.
-func lessRanked(a, b ScoredCandidate) bool {
+func compareRanked(a, b ScoredCandidate) int {
 	if a.ScoreMicro != b.ScoreMicro {
-		return a.ScoreMicro > b.ScoreMicro
+		if a.ScoreMicro > b.ScoreMicro {
+			return -1
+		}
+		return 1
 	}
-	return a.SystemID < b.SystemID
+	if a.SystemID != b.SystemID {
+		if a.SystemID < b.SystemID {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func lessRanked(a, b ScoredCandidate) bool {
+	return compareRanked(a, b) < 0
 }

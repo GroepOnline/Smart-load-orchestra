@@ -2,6 +2,7 @@ package ilb
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -267,7 +268,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			eligible = append(eligible, scored)
 		}
 	}
-	sort.SliceStable(evaluated, func(i, j int) bool { return lessRanked(evaluated[i], evaluated[j]) })
+	slices.SortStableFunc(evaluated, compareRanked)
 	dec.Trace.Candidates = evaluated
 
 	chosenTier, foundTier := 0, false
