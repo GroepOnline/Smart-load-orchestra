@@ -255,14 +255,16 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 
 	evaluated := make([]ScoredCandidate, 0, len(scoped))
 	eligible := make([]ScoredCandidate, 0, len(scoped))
+	denominators := newFitDenominators(in.Job, policy.FitSaturation)
+	poolLogMicro := lnMicro(totalMicro)
 	for _, sys := range scoped {
-		scored := ScorePool(Candidate{
+		scored := scorePool(Candidate{
 			System:         sys,
 			Job:            in.Job,
 			PoolTotalMicro: totalMicro,
 			TierOffset:     sys.Tier - baseTier,
 			Placement:      placementOf(in.Pool, sys.Tier),
-		}, policy, in.NowMs)
+		}, policy, in.NowMs, denominators, poolLogMicro)
 		evaluated = append(evaluated, scored)
 		if len(scored.RejectionReasons) == 0 {
 			eligible = append(eligible, scored)

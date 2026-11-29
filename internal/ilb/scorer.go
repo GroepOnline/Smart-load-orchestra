@@ -26,19 +26,43 @@ func ratioBelow(value, limit int64) float64 {
 // fitScore measures how comfortably the job's demand fits inside the system's
 // capacity: it saturates at 1 once the smaller of the CPU and memory ratios
 // reaches FitSaturation times the requirement.
+type fitDenominators struct {
+	cpu    float64
+	memory float64
+	disk   float64
+}
+
+func newFitDenominators(job JobInput, fitSaturation float64) fitDenominators {
+	var out fitDenominators
+	if job.Resources.CPUMillis > 0 {
+		out.cpu = mul(fitSaturation, float64(job.Resources.CPUMillis))
+	}
+	if job.Resources.MemoryBytes > 0 {
+		out.memory = mul(fitSaturation, float64(job.Resources.MemoryBytes))
+	}
+	if job.Resources.DiskBytes > 0 {
+		out.disk = mul(fitSaturation, float64(job.Resources.DiskBytes))
+	}
+	return out
+}
+
 func fitScore(sys SystemInput, job JobInput, fitSaturation float64) float64 {
+	return fitScoreWithDenominators(sys, job, fitSaturation, newFitDenominators(job, fitSaturation))
+}
+
+func fitScoreWithDenominators(sys SystemInput, job JobInput, fitSaturation float64, denominators fitDenominators) float64 {
 	if fitSaturation <= 0 {
 		return 1
 	}
 	best := math.Inf(1)
 	if job.Resources.CPUMillis > 0 {
-		best = min(best, float64(sys.Resources.CPUMillis)/(mul(fitSaturation, float64(job.Resources.CPUMillis))))
+		best = min(best, float64(sys.Resources.CPUMillis)/denominators.cpu)
 	}
 	if job.Resources.MemoryBytes > 0 {
-		best = min(best, float64(sys.Resources.MemoryBytes)/(mul(fitSaturation, float64(job.Resources.MemoryBytes))))
+		best = min(best, float64(sys.Resources.MemoryBytes)/denominators.memory)
 	}
 	if job.Resources.DiskBytes > 0 {
-		best = min(best, float64(sys.Resources.DiskBytes)/(mul(fitSaturation, float64(job.Resources.DiskBytes))))
+		best = min(best, float64(sys.Resources.DiskBytes)/denominators.disk)
 	}
 	if math.IsInf(best, 1) {
 		return 1
@@ -115,13 +139,17 @@ func costScore(st LearnState, saturationUnits float64) float64 {
 // in the exploration bonus are integer fixed-point. The same inputs therefore
 // always produce the same score_micro on amd64 and arm64.
 func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
+	return scorePool(c, policy, nowMs, newFitDenominators(c.Job, policy.FitSaturation), lnMicro(c.PoolTotalMicro))
+}
+
+func scorePool(c Candidate, policy PolicyConfig, nowMs int64, denominators fitDenominators, poolLogMicro int64) ScoredCandidate {
 	out := ScoredCandidate{
 		SystemID:  c.System.ID,
 		BudgetRef: c.System.BudgetRef,
 		Tier:      c.System.Tier,
 		Subscores: make(map[string]int64, 9),
 	}
-	fit := fitScore(c.System, c.Job, policy.FitSaturation)
+	fit := fitScoreWithDenominators(c.System, c.Job, policy.FitSaturation, denominators)
 	load := loadScore(c.System, c.Placement)
 	pressure := pressureScore(c.System.PSI, policy.PSILimits)
 	latency := latencyScore(c.System.Learn, policy.LatencySaturationMs)
@@ -143,7 +171,7 @@ func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 	if denominator > 0 {
 		base = numerator / denominator
 	}
-	bonus := ucb1BonusMicro(c.System.Learn.AssignmentsMicro, c.PoolTotalMicro, Quantize(policy.UCB1Mu))
+	bonus := ucb1BonusMicroForLog(c.System.Learn.AssignmentsMicro, poolLogMicro, Quantize(policy.UCB1Mu))
 	penalty := mul(policy.TierHysteresis, float64(max(0, c.TierOffset)))
 	out.Subscores["fit"] = ScoreMicro(fit)
 	out.Subscores["load"] = ScoreMicro(load)

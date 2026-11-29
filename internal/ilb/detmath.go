@@ -180,10 +180,13 @@ func sqrtMicro(x int64) int64 {
 // scored at the largest representable ratio so they dominate until sampled,
 // matching the classic UCB1 convention of an infinite bonus.
 func ucb1BonusMicro(nMicro, totalMicro, muMicro int64) int64 {
+	return ucb1BonusMicroForLog(nMicro, lnMicro(totalMicro), muMicro)
+}
+
+func ucb1BonusMicroForLog(nMicro, ln, muMicro int64) int64 {
 	if muMicro <= 0 {
 		return 0
 	}
-	ln := lnMicro(totalMicro)
 	if ln <= 0 {
 		return 0
 	}
