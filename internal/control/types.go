@@ -59,6 +59,28 @@ func (p ApprovalPolicy) AllowsReviewer(granted []string) bool {
 	return false
 }
 
+// validate enforces the approval-policy invariants independently so that
+// Config.validate stays within the cyclomatic-complexity budget.
+func (p ApprovalPolicy) validate() error {
+	if len(p.ReviewerScopes) == 0 {
+		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
+	}
+	for _, scope := range p.ReviewerScopes {
+		if scope == "" {
+			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
+		}
+	}
+	if p.Requires(domain.ApprovalDeployProd) && len(p.DeployKeyPrefixes) == 0 {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not be empty when deploy approval is required")
+	}
+	for _, prefix := range p.DeployKeyPrefixes {
+		if prefix == "" {
+			return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not contain empty prefixes")
+		}
+	}
+	return nil
+}
+
 // Config carries all non-hardcoded Control Plane tunables and defaults.
 type Config struct {
 	Planes              []string
@@ -96,21 +118,8 @@ func (c Config) validate() error {
 	if !c.DefaultDedupePolicy.Valid() {
 		return fmt.Errorf("control: invalid DefaultDedupePolicy %q", c.DefaultDedupePolicy)
 	}
-	if len(c.ApprovalPolicy.ReviewerScopes) == 0 {
-		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
-	}
-	for _, scope := range c.ApprovalPolicy.ReviewerScopes {
-		if scope == "" {
-			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
-		}
-	}
-	if c.ApprovalPolicy.Requires(domain.ApprovalDeployProd) && len(c.ApprovalPolicy.DeployKeyPrefixes) == 0 {
-		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not be empty when deploy approval is required")
-	}
-	for _, prefix := range c.ApprovalPolicy.DeployKeyPrefixes {
-		if prefix == "" {
-			return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not contain empty prefixes")
-		}
+	if err := c.ApprovalPolicy.validate(); err != nil {
+		return err
 	}
 	if err := c.ILBPolicy.Validate(); err != nil {
 		return fmt.Errorf("control: invalid ILBPolicy: %w", err)
