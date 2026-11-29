@@ -147,7 +147,6 @@ func scorePool(c Candidate, policy PolicyConfig, nowMs int64, denominators fitDe
 		SystemID:  c.System.ID,
 		BudgetRef: c.System.BudgetRef,
 		Tier:      c.System.Tier,
-		Subscores: make(map[string]int64, 9),
 	}
 	fit := fitScoreWithDenominators(c.System, c.Job, policy.FitSaturation, denominators)
 	load := loadScore(c.System, c.Placement)
@@ -173,15 +172,17 @@ func scorePool(c Candidate, policy PolicyConfig, nowMs int64, denominators fitDe
 	}
 	bonus := ucb1BonusMicroForLog(c.System.Learn.AssignmentsMicro, poolLogMicro, Quantize(policy.UCB1Mu))
 	penalty := mul(policy.TierHysteresis, float64(max(0, c.TierOffset)))
-	out.Subscores["fit"] = ScoreMicro(fit)
-	out.Subscores["load"] = ScoreMicro(load)
-	out.Subscores["pressure"] = ScoreMicro(pressure)
-	out.Subscores["latency"] = ScoreMicro(latency)
-	out.Subscores["health"] = ScoreMicro(health)
-	out.Subscores["cost"] = ScoreMicro(cost)
-	out.Subscores["exploration"] = bonus
-	out.Subscores["tier_penalty"] = ScoreMicro(penalty)
-	out.Subscores["base"] = ScoreMicro(base)
+	out.Subscores = map[string]int64{
+		"fit":          ScoreMicro(fit),
+		"load":         ScoreMicro(load),
+		"pressure":     ScoreMicro(pressure),
+		"latency":      ScoreMicro(latency),
+		"health":       ScoreMicro(health),
+		"cost":         ScoreMicro(cost),
+		"exploration":  bonus,
+		"tier_penalty": ScoreMicro(penalty),
+		"base":         ScoreMicro(base),
+	}
 	if reasons := FilterReasons(c.System, c.Job, policy, nowMs); len(reasons) > 0 {
 		out.RejectionReasons = reasons
 		out.ScoreMicro = rejectedScoreMicro
