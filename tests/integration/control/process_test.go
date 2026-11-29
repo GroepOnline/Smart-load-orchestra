@@ -151,7 +151,7 @@ func TestControlProcessLocalJWKS(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	jwks, key, correctUA := startJWKS(t)
 	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json")
-	token := controlToken(t, key, jwks.URL)
+	token := controlToken(t, key, jwks.URL, "control:read")
 
 	status, _, _, _ := httpGet(t, base+"/readyz", "")
 	if status != http.StatusOK {
@@ -192,7 +192,7 @@ func TestControlProcessLocalJWKS(t *testing.T) {
 		t.Fatal("JWKS fetch did not use the required chefgroep-exec-server/ User-Agent")
 	}
 
-	wrongIssuerToken := controlToken(t, key, "https://wrong-issuer.example.test")
+	wrongIssuerToken := controlToken(t, key, "https://wrong-issuer.example.test", "control:read")
 	for _, tc := range []struct {
 		name   string
 		bearer string

@@ -104,7 +104,7 @@ func startJWKS(t *testing.T) (*httptest.Server, ed25519.PrivateKey, *atomic.Bool
 
 // controlToken mints a short-lived EdDSA operator token for the local JWKS
 // branch, mirroring the claim shape the unit tests in cmd/chef-server use.
-func controlToken(t *testing.T, key ed25519.PrivateKey, issuer string) string {
+func controlToken(t *testing.T, key ed25519.PrivateKey, issuer, scope string) string {
 	t.Helper()
 	now := time.Now()
 	token, err := jwt.NewBuilder().
@@ -113,7 +113,7 @@ func controlToken(t *testing.T, key ed25519.PrivateKey, issuer string) string {
 		Audience([]string{"chefgroep-orchestrator"}).
 		IssuedAt(now).
 		Expiration(now.Add(5*time.Minute)).
-		Claim("scope", "control:read").
+		Claim("scope", scope).
 		Build()
 	if err != nil {
 		t.Fatal(err)
@@ -129,33 +129,52 @@ func controlToken(t *testing.T, key ed25519.PrivateKey, issuer string) string {
 	return string(signed)
 }
 
-// httpGet performs one bounded GET against the process under test and returns
-// status, bounded body, parsed media type and the WWW-Authenticate challenge.
-func httpGet(t *testing.T, url, bearer string) (int, []byte, string, string) {
+// request performs one bounded HTTP call against the process under test and
+// returns status, a body bounded to 1MiB and the full response headers.
+func request(t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
 	t.Helper()
 	client := &http.Client{Timeout: 3 * time.Second}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	var body io.Reader
+	if payload != "" {
+		body = strings.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if headers != nil {
+		req.Header = headers.Clone()
+	}
+	if payload != "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		t.Fatalf("GET %s: %v", url, err)
+		t.Fatalf("%s %s: %v", method, url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		t.Fatalf("read %s body: %v", url, err)
 	}
+	return resp.StatusCode, data, resp.Header
+}
+
+// httpGet performs one bounded GET without extra headers and additionally
+// parses the media type and bearer challenge the read-only assertions need.
+func httpGet(t *testing.T, url, bearer string) (int, []byte, string, string) {
+	t.Helper()
+	status, body, headers := request(t, http.MethodGet, url, bearer, "", nil)
 	mediaType := ""
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
+	if ct := headers.Get("Content-Type"); ct != "" {
+		var err error
 		mediaType, _, err = mime.ParseMediaType(ct)
 		if err != nil {
 			t.Fatalf("parse content type %q: %v", ct, err)
 		}
 	}
-	return resp.StatusCode, body, mediaType, resp.Header.Get("WWW-Authenticate")
+	return status, body, mediaType, headers.Get("WWW-Authenticate")
 }
