@@ -738,6 +738,149 @@ func TestCreateFailureAfterWriteKeepsIdempotencyRecovery(t *testing.T) {
 	}
 }
 
+func TestPutFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	pool, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "put-recovery-seed"}, domain.Pool{
+		Name: "put-recovery", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Name = "put-recovery-updated"
+	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+
+	failAppend = true
+	if _, _, err := h.svc.PutPool(ctx, pool.ID, opts, pool); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if _, rev, err := h.svc.GetPool(ctx, pool.ID); err != nil || rev != 2 {
+		t.Fatalf("pool revision after failed append=%d err=%v, want 2", rev, err)
+	}
+	if got := len(h.store.outboxEvents("pool.updated")); got != 0 {
+		t.Fatalf("failed append produced %d pool.updated events", got)
+	}
+	if _, _, err := h.svc.PutPool(ctx, pool.ID, opts, pool); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("retry before recovery err=%v, want 409 inflight", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	recovered, rev, err := h.svc.PutPool(ctx, pool.ID, opts, pool)
+	if err != nil {
+		t.Fatalf("put recovery after inflight TTL: %v", err)
+	}
+	if rev != 2 || recovered.Name != "put-recovery-updated" {
+		t.Fatalf("recovered put rev=%d value=%+v", rev, recovered)
+	}
+	if got := len(h.store.outboxEvents("pool.updated")); got != 1 {
+		t.Fatalf("recovery pool.updated events = %d, want exactly 1", got)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, pool.ID); err != nil || rev != 2 {
+		t.Fatalf("pool revision after recovery=%d err=%v, want 2", rev, err)
+	}
+
+	replayed, rev, err := h.svc.PutPool(ctx, pool.ID, opts, pool)
+	if err != nil {
+		t.Fatalf("exact replay after recovery: %v", err)
+	}
+	if rev != 2 || replayed.Name != "put-recovery-updated" {
+		t.Fatalf("replayed put rev=%d value=%+v", rev, replayed)
+	}
+	if got := len(h.store.outboxEvents("pool.updated")); got != 1 {
+		t.Fatalf("replay pool.updated events = %d, want exactly 1", got)
+	}
+}
+
+func TestDeleteFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	pool, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "delete-recovery-seed"}, domain.Pool{
+		Name: "delete-recovery", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+
+	failAppend = true
+	if err := h.svc.DeletePool(ctx, pool.ID, opts); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if _, _, err := h.svc.GetPool(ctx, pool.ID); err == nil {
+		t.Fatal("pool still exists after delete write")
+	}
+	if got := len(h.store.outboxEvents("pool.deleted")); got != 0 {
+		t.Fatalf("failed append produced %d pool.deleted events", got)
+	}
+	if err := h.svc.DeletePool(ctx, pool.ID, opts); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("retry before recovery err=%v, want 409 inflight", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	if err := h.svc.DeletePool(ctx, pool.ID, opts); err != nil {
+		t.Fatalf("delete recovery after inflight TTL: %v", err)
+	}
+	if got := len(h.store.outboxEvents("pool.deleted")); got != 1 {
+		t.Fatalf("recovery pool.deleted events = %d, want exactly 1", got)
+	}
+	if err := h.svc.DeletePool(ctx, pool.ID, opts); err != nil {
+		t.Fatalf("exact replay after recovery: %v", err)
+	}
+	if got := len(h.store.outboxEvents("pool.deleted")); got != 1 {
+		t.Fatalf("replay pool.deleted events = %d, want exactly 1", got)
+	}
+}
+
+func TestLeaseDeleteRecoveryReleasesExactlyOnceSemantics(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	lease, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-delete-recovery-seed"}, domain.ExclusiveLease{
+		Key: "deploy:staging:recovery", HolderID: "holder-1", FenceToken: 7, ExpiresAt: h.clock.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+
+	failAppend = true
+	if err := h.svc.DeleteExclusiveLease(ctx, lease.ID, opts); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if _, _, err := h.svc.GetExclusiveLease(ctx, lease.ID); err == nil {
+		t.Fatal("lease entity still exists after delete write")
+	}
+	if err := h.svc.DeleteExclusiveLease(ctx, lease.ID, opts); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	}
+
+	h.clock.Advance(31 * time.Second)
+	if err := h.svc.DeleteExclusiveLease(ctx, lease.ID, opts); err != nil {
+		t.Fatalf("lease delete recovery after inflight TTL: %v", err)
+	}
+	if got := len(h.store.outboxEvents("exclusive-lease.deleted")); got != 1 {
+		t.Fatalf("recovery exclusive-lease.deleted events = %d, want exactly 1", got)
+	}
+	if err := h.svc.DeleteExclusiveLease(ctx, lease.ID, opts); err != nil {
+		t.Fatalf("exact replay after recovery: %v", err)
+	}
+	if got := len(h.store.outboxEvents("exclusive-lease.deleted")); got != 1 {
+		t.Fatalf("replay exclusive-lease.deleted events = %d, want exactly 1", got)
+	}
+}
+
 func TestSystemTransitionFailureAfterWriteRecoversExactlyOnce(t *testing.T) {
 	failAppend := false
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {

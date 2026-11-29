@@ -3,11 +3,13 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // ListSystems lists System records with cursor pagination.
@@ -31,7 +33,7 @@ func (s *Service) GetSystem(ctx context.Context, id string) (domain.System, int6
 // PutSystem updates a System with If-Match CAS and syncs its pool projection.
 func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.System) error {
+		func(ctx context.Context, next domain.System) error {
 			return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, next.PoolID, next.ID, string(next.Status)))
 		})
 }
@@ -263,7 +265,7 @@ func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, 
 		}
 	}
 	return putEntity(ctx, s, domain.KindBudget, id, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.Budget) error {
+		func(ctx context.Context, next domain.Budget) error {
 			return translateError(s.deps.Aux.SyncBudgetLimit(ctx, next.ID, next.Limit))
 		})
 }
@@ -334,6 +336,9 @@ func (s *Service) DeleteExclusiveLease(ctx context.Context, id string, opts Muta
 		}
 		err := s.deps.Leases.Release(ctx, prev.Key, prev.HolderID, prev.FenceToken)
 		if err != nil {
+			if errors.Is(err, redisstore.ErrNoLease) {
+				return nil
+			}
 			err = translateError(err)
 			if ce, ok := AsControlError(err); ok && (ce.Code == ErrCodeLeaseExpired || ce.Code == ErrCodeStateConflict) {
 				return nil
