@@ -881,6 +881,64 @@ func TestLeaseDeleteRecoveryReleasesExactlyOnceSemantics(t *testing.T) {
 	}
 }
 
+func TestPutExclusiveLeaseFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	lease, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-put-recovery-seed"}, domain.ExclusiveLease{
+		Key: "deploy:staging:lease-put-recovery", HolderID: "holder-1", FenceToken: 7, ExpiresAt: h.clock.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease.ExpiresAt = h.clock.Now().Add(2 * time.Minute)
+	opts := MutateOptions{
+		IdempotencyKey: "lease-put-recovery",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}
+
+	failAppend = true
+	if _, _, err := h.svc.PutExclusiveLease(ctx, lease.ID, opts, lease); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if _, rev, err := h.svc.GetExclusiveLease(ctx, lease.ID); err != nil || rev != 2 {
+		t.Fatalf("lease revision after failed append=%d err=%v, want 2", rev, err)
+	}
+	if got := len(h.store.outboxEvents("exclusive-lease.updated")); got != 0 {
+		t.Fatalf("failed append produced %d exclusive-lease.updated events", got)
+	}
+	if _, _, err := h.svc.PutExclusiveLease(ctx, lease.ID, opts, lease); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("retry before recovery err=%v, want 409 inflight", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	recovered, rev, err := h.svc.PutExclusiveLease(ctx, lease.ID, opts, lease)
+	if err != nil {
+		t.Fatalf("lease put recovery after inflight TTL: %v", err)
+	}
+	if rev != 2 || !recovered.ExpiresAt.Equal(lease.ExpiresAt) {
+		t.Fatalf("recovered lease rev=%d expires=%v, want rev=2 expires=%v", rev, recovered.ExpiresAt, lease.ExpiresAt)
+	}
+	if got := len(h.store.outboxEvents("exclusive-lease.updated")); got != 1 {
+		t.Fatalf("recovery exclusive-lease.updated events = %d, want exactly 1", got)
+	}
+
+	replayed, rev, err := h.svc.PutExclusiveLease(ctx, lease.ID, opts, lease)
+	if err != nil {
+		t.Fatalf("exact replay after recovery: %v", err)
+	}
+	if rev != 2 || !replayed.ExpiresAt.Equal(lease.ExpiresAt) {
+		t.Fatalf("replayed lease rev=%d expires=%v, want rev=2 expires=%v", rev, replayed.ExpiresAt, lease.ExpiresAt)
+	}
+	if got := len(h.store.outboxEvents("exclusive-lease.updated")); got != 1 {
+		t.Fatalf("replay exclusive-lease.updated events = %d, want exactly 1", got)
+	}
+}
+
 func TestSystemTransitionFailureAfterWriteRecoversExactlyOnce(t *testing.T) {
 	failAppend := false
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {

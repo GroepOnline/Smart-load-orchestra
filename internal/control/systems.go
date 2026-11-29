@@ -300,7 +300,7 @@ func (s *Service) GetExclusiveLease(ctx context.Context, id string) (domain.Excl
 
 // PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and deploy:prod approval.
 func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
-	cur, _, err := getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
+	cur, curRev, err := getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
 	if err != nil {
 		return domain.ExclusiveLease{}, 0, err
 	}
@@ -316,13 +316,24 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 	// persisted key/holder/fence tuple. Renewal is idempotent for the same
 	// expiry so a retry after a post-renew save failure can converge.
 	if !opts.DryRun {
-		validationOpts := opts
-		validationOpts.DryRun = true
-		if _, _, err := putEntity(ctx, s, domain.KindExclusiveLease, id, validationOpts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil); err != nil {
+		pre, err := parsePrecondition(opts.Precondition, false)
+		if err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
-		if err := translateError(s.deps.Leases.Renew(ctx, cur.Key, cur.HolderID, cur.FenceToken, l.ExpiresAt)); err != nil {
-			return domain.ExclusiveLease{}, 0, err
+		// A dry-run precondition probe would turn an already-advanced revision
+		// into a 412 before putEntity's recovery path can run. Only probe and
+		// renew while the stored revision still matches; once it advanced,
+		// putEntity either replays/recovers the committed write or rejects a
+		// genuinely stale If-Match without renewing the Redis lease.
+		if curRev == pre.revision {
+			validationOpts := opts
+			validationOpts.DryRun = true
+			if _, _, err := putEntity(ctx, s, domain.KindExclusiveLease, id, validationOpts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil); err != nil {
+				return domain.ExclusiveLease{}, 0, err
+			}
+			if err := translateError(s.deps.Leases.Renew(ctx, cur.Key, cur.HolderID, cur.FenceToken, l.ExpiresAt)); err != nil {
+				return domain.ExclusiveLease{}, 0, err
+			}
 		}
 	}
 	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil)
