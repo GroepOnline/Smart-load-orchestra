@@ -779,6 +779,71 @@ func TestSystemTransitionFailureAfterWriteRecoversExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestImportConfigFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPoolID, err := h.ids.NewEntityID(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	newPoolRaw, err := json.Marshal(domain.Pool{
+		Envelope: domain.Envelope{ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now},
+		Name:     "import-recovery-pool",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Resources = append(bundle.Resources, newPoolRaw)
+	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+
+	failAppend = true
+	if _, _, err := h.svc.ImportConfig(ctx, opts, bundle); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if rev, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
+		t.Fatalf("ConfigRevision after failed import=%d err=%v, want 2", rev, err)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
+		t.Fatalf("imported pool rev=%d err=%v, want 1", rev, err)
+	}
+	if _, _, err := h.svc.ImportConfig(ctx, opts, bundle); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	}
+
+	h.clock.Advance(31 * time.Second)
+	result, rev, err := h.svc.ImportConfig(ctx, opts, bundle)
+	if err != nil {
+		t.Fatalf("recovery after inflight TTL: %v", err)
+	}
+	if result.State != "accepted" || rev != 2 {
+		t.Fatalf("recovered import=%+v rev=%d, want accepted rev 2", result, rev)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
+		t.Fatalf("recovery re-applied imported pool: rev=%d err=%v, want 1", rev, err)
+	}
+	if got := len(h.store.outboxEvents("config.imported")); got != 1 {
+		t.Fatalf("recovery config.imported events=%d, want exactly 1", got)
+	}
+	replayed, replayRev, err := h.svc.ImportConfig(ctx, opts, bundle)
+	if err != nil || replayed.State != "accepted" || replayRev != 2 {
+		t.Fatalf("replayed import=%+v rev=%d err=%v, want accepted rev 2", replayed, replayRev, err)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
+		t.Fatalf("replay re-applied imported pool: rev=%d err=%v, want 1", rev, err)
+	}
+}
+
 func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

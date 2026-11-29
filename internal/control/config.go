@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -79,36 +80,62 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if bundle.Resources == nil {
 		return zero, 0, unprocessable(ErrCodeUnprocessable, "config bundle resources must be present", nil)
 	}
-	curRev, fromConfigRev, err := s.currentConfigRevision(ctx)
-	if err != nil {
-		return zero, 0, err
-	}
-	if curRev != pre.revision {
-		return zero, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
-	}
 	items, err := s.validateBundleItems(ctx, bundle.Resources, opts)
 	if err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
+		curRev, _, err := s.currentConfigRevision(ctx)
+		if err != nil {
+			return zero, 0, err
+		}
+		if curRev != pre.revision {
+			return zero, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
+		}
 		return AcceptedResult{ID: "config-import", State: "validated"}, curRev + 1, nil
 	}
-	// Advance the config-revision CAS before persisting bundle items so a stale
-	// or racing If-Match fails closed with 412 without partially mutating entities.
-	newRev, err := s.advanceConfigRevision(ctx, curRev, fromConfigRev)
+
+	mutationOpts := opts
+	if mutationOpts.IdempotencyKey == "" {
+		// If-Match plus the canonical bundle names the exact configuration
+		// transition the caller intends. Including the bundle hash keeps a
+		// different first writer on the same base revision on the normal 412
+		// conflict path instead of colliding with this operation's replay record.
+		reqHash, err := canonicalRequestHash("config:import", "config-import", bundle)
+		if err != nil {
+			return zero, 0, err
+		}
+		mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-%s", pre.revision, reqHash)
+	}
+	res, err := runIdempotent(ctx, s, mutationOpts, "config:import", "config-import", bundle, "config-import", "",
+		func(ctx context.Context, _ string, recovering bool) (idemOutcome[AcceptedResult], error) {
+			curRev, fromConfigRev, err := s.currentConfigRevision(ctx)
+			if err != nil {
+				return idemOutcome[AcceptedResult]{}, err
+			}
+			newRev, err := s.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering)
+			if err != nil {
+				return idemOutcome[AcceptedResult]{}, err
+			}
+			if err := s.persistBundleItems(ctx, items, recovering); err != nil {
+				return idemOutcome[AcceptedResult]{}, err
+			}
+			if err := s.emitEventWithID(ctx, sagaEventID(mutationOpts, "config:import", "config-import"), "config.imported", "config-import", nil, nil, map[string]any{
+				"revision": newRev,
+				"count":    len(items),
+			}); err != nil {
+				return idemOutcome[AcceptedResult]{}, err
+			}
+			return idemOutcome[AcceptedResult]{
+				Value:    AcceptedResult{ID: "config-import", State: "accepted"},
+				Revision: newRev,
+				Status:   202,
+			}, nil
+		})
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.persistBundleItems(ctx, items); err != nil {
-		return zero, 0, err
-	}
-	if err := s.emitEvent(ctx, "config.imported", "config-import", nil, nil, map[string]any{
-		"revision": newRev,
-		"count":    len(items),
-	}); err != nil {
-		return zero, 0, err
-	}
-	return AcceptedResult{ID: "config-import", State: "accepted"}, newRev, nil
+	return res.Value, res.Revision, nil
 }
 
 func (s *Service) currentConfigRevision(ctx context.Context) (rev int64, fromConfigRev bool, err error) {
@@ -146,6 +173,35 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 		return 0, translateError(err)
 	}
 	return newRev, nil
+}
+
+// advanceImportConfigRevision performs the config-revision CAS once per import
+// saga. During Phase-2 recovery an already-advanced revision is reused, and a
+// partially initialized ConfigRevision counter is caught up instead of bumped
+// a second time.
+func (s *Service) advanceImportConfigRevision(ctx context.Context, curRev, baseRev int64, fromConfigRev, recovering bool) (int64, error) {
+	target := baseRev + 1
+	switch {
+	case recovering && curRev == target:
+		return curRev, nil
+	case curRev == baseRev:
+		return s.advanceConfigRevision(ctx, curRev, fromConfigRev)
+	case recovering && curRev < baseRev:
+		rev := curRev
+		for rev < target {
+			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev)
+			if err != nil {
+				return 0, translateError(err)
+			}
+			if next <= rev {
+				return 0, fmt.Errorf("control: ConfigRevision did not advance from %d", rev)
+			}
+			rev = next
+		}
+		return rev, nil
+	default:
+		return 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, baseRev), nil)
+	}
 }
 
 func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage, opts MutateOptions) ([]validatedBundleItem, error) {
@@ -310,44 +366,86 @@ func (s *Service) validateNormalizedBundleItem(ctx context.Context, kind domain.
 	return translateError(err)
 }
 
-func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundleItem) error {
+func bundleItemAlreadyApplied(existing, desired json.RawMessage) (bool, error) {
+	decode := func(raw json.RawMessage) (map[string]any, error) {
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return nil, err
+		}
+		delete(obj, "revision")
+		delete(obj, "created_at")
+		delete(obj, "updated_at")
+		return obj, nil
+	}
+	existingObj, err := decode(existing)
+	if err != nil {
+		return false, fmt.Errorf("control: decode existing bundle item: %w", err)
+	}
+	desiredObj, err := decode(desired)
+	if err != nil {
+		return false, fmt.Errorf("control: decode desired bundle item: %w", err)
+	}
+	return reflect.DeepEqual(existingObj, desiredObj), nil
+}
+
+func (s *Service) persistBundleItems(ctx context.Context, items []validatedBundleItem, recovering bool) error {
 	for _, it := range items {
-		existing, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
-		switch {
-		case err == nil:
-			normalized, err := normalizeBundleEnvelope(it.raw, existing, curRev+1, s.nowUTC())
-			if err != nil {
-				return err
-			}
-			if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
-				return err
-			}
-			if _, err := s.deps.Entities.Save(ctx, it.kind, normalized, curRev); err != nil {
-				return translateError(err)
-			}
-		case errors.Is(err, redisstore.ErrNotFound):
-			normalized, err := normalizeBundleEnvelope(it.raw, nil, 1, s.nowUTC())
-			if err != nil {
-				return err
-			}
-			if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
-				return err
-			}
-			if err := s.deps.Entities.Create(ctx, it.kind, normalized); err != nil {
-				return translateError(err)
-			}
-		default:
+		if err := s.persistBundleItem(ctx, it, recovering); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem, recovering bool) error {
+	existing, curRev, err := s.deps.Entities.Load(ctx, it.kind, it.id)
+	if err == nil && recovering {
+		applied, appliedErr := bundleItemAlreadyApplied(existing, it.raw)
+		if appliedErr != nil {
+			return appliedErr
+		}
+		if applied {
+			return s.syncBundleItemProjections(ctx, it)
+		}
+	}
+	switch {
+	case err == nil:
+		normalized, err := normalizeBundleEnvelope(it.raw, existing, curRev+1, s.nowUTC())
+		if err != nil {
+			return err
+		}
+		if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
+			return err
+		}
+		if _, err := s.deps.Entities.Save(ctx, it.kind, normalized, curRev); err != nil {
 			return translateError(err)
 		}
-		if it.poolSys != nil {
-			if err := s.deps.Aux.SyncPoolSystemStatus(ctx, it.poolSys.PoolID, it.poolSys.ID, string(it.poolSys.Status)); err != nil {
-				return translateError(err)
-			}
+	case errors.Is(err, redisstore.ErrNotFound):
+		normalized, err := normalizeBundleEnvelope(it.raw, nil, 1, s.nowUTC())
+		if err != nil {
+			return err
 		}
-		if it.budget != nil {
-			if err := s.deps.Aux.SyncBudgetLimit(ctx, it.budget.ID, it.budget.Limit); err != nil {
-				return translateError(err)
-			}
+		if err := s.validateNormalizedBundleItem(ctx, it.kind, it.id, normalized); err != nil {
+			return err
+		}
+		if err := s.deps.Entities.Create(ctx, it.kind, normalized); err != nil {
+			return translateError(err)
+		}
+	default:
+		return translateError(err)
+	}
+	return s.syncBundleItemProjections(ctx, it)
+}
+
+func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem) error {
+	if it.poolSys != nil {
+		if err := s.deps.Aux.SyncPoolSystemStatus(ctx, it.poolSys.PoolID, it.poolSys.ID, string(it.poolSys.Status)); err != nil {
+			return translateError(err)
+		}
+	}
+	if it.budget != nil {
+		if err := s.deps.Aux.SyncBudgetLimit(ctx, it.budget.ID, it.budget.Limit); err != nil {
+			return translateError(err)
 		}
 	}
 	return nil
