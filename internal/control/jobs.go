@@ -87,6 +87,9 @@ func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) 
 			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
 				return recErr
 			}
+			// See deleteEntity: an absent entity with no journal is also what a
+			// committed delete looks like once its journal has been reaped.
+			return deleteOutcomeUnknown(domain.KindJob, id, err)
 		}
 		return translateError(err)
 	}

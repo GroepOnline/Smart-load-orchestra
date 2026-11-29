@@ -172,6 +172,11 @@ func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatc
 
 func executePutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID string, prev, mutationNext T, afterSave func(ctx context.Context, prev, next T) error) (T, int64, error) {
 	var zero T
+	if afterSave != nil {
+		if err := requireJournalableMutation(kind, "put"); err != nil {
+			return zero, 0, err
+		}
+	}
 	store, err := mutationJournalStore(s)
 	if err != nil {
 		return zero, 0, err
@@ -206,6 +211,11 @@ func executePutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 }
 
 func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID string, afterDelete func(context.Context, json.RawMessage) error) error {
+	if afterDelete != nil {
+		if err := requireJournalableMutation(kind, "delete"); err != nil {
+			return err
+		}
+	}
 	store, err := mutationJournalStore(s)
 	if err != nil {
 		return err
@@ -266,59 +276,128 @@ func journalProjectionIsCurrent(ctx context.Context, s *Service, kind domain.Ent
 	return op == "put" && curRev == nextRev, nil
 }
 
+var (
+	systemPutProjection   = projectionKey{op: "put", kind: domain.KindSystem}
+	budgetPutProjection   = projectionKey{op: "put", kind: domain.KindBudget}
+	leaseDeleteProjection = projectionKey{op: "delete", kind: domain.KindExclusiveLease}
+	// Rule put records an immutable revision snapshot (RecordRuleVersion); the
+	// snapshot is idempotent for an identical payload and refuses a different
+	// one, so replaying it is safe and cannot overwrite history.
+	rulePutProjection = projectionKey{op: "put", kind: domain.KindRule}
+)
+
+// projectionKey identifies the post-commit effect one journal entry records.
+type projectionKey struct {
+	op   string
+	kind domain.EntityKind
+}
+
+func projectionOf(journal entityMutationJournal) projectionKey {
+	return projectionKey{op: journal.Op, kind: domain.EntityKind(journal.Kind)}
+}
+
 // journalProjectionPayloadValid rejects a structurally valid journal whose
 // projection payload cannot be decoded, so one corrupt entry cannot starve the
 // rest of a maintenance batch.
+//
+// It reports true for a journaled kind+op that owes no post-commit effect: there is
+// nothing to replay, so nothing can be stale.
 func journalProjectionPayloadValid(journal entityMutationJournal) bool {
-	switch {
-	case journal.Op == "put" && journal.Kind == string(domain.KindSystem):
+	return projectionPayloadDecodable(journal) || !journalNeedsReplay(domain.EntityKind(journal.Kind), journal.Op)
+}
+
+func projectionPayloadDecodable(journal entityMutationJournal) bool {
+	switch projectionOf(journal) {
+	case systemPutProjection:
 		var next domain.System
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case journal.Op == "put" && journal.Kind == string(domain.KindBudget):
+	case budgetPutProjection:
 		var next domain.Budget
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case journal.Op == "put" && journal.Kind == string(domain.KindRule):
-		var next domain.Rule
-		return json.Unmarshal(journal.ResponsePayload, &next) == nil
-	case journal.Op == "delete" && journal.Kind == string(domain.KindExclusiveLease):
+	case leaseDeleteProjection:
 		var prev domain.ExclusiveLease
 		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
+	case rulePutProjection:
+		var next domain.Rule
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
 	default:
-		return true
+		return false
 	}
+}
+
+// mutationJournalProjections is the closed set of mutations whose post-commit
+// effect is journaled, and therefore replayable. A mutation whose effect is not
+// in this table must not write a journal: the journal is the only record that an
+// effect is owed, so recording one with no way to replay it would claim a
+// recovery guarantee that does not exist.
+var mutationJournalProjections = map[projectionKey]bool{
+	systemPutProjection:   true,
+	budgetPutProjection:   true,
+	leaseDeleteProjection: true,
+	rulePutProjection:     true,
+}
+
+// requireJournalableMutation fails closed for a kind+op that has no written
+// replay path. It is the guard that keeps the three-case replay below from
+// silently becoming the truth: adding a post-commit hook for a new kind without
+// adding its replay fails here, at the mutation, instead of after a crash.
+func requireJournalableMutation(kind domain.EntityKind, op string) error {
+	if !mutationJournalProjections[projectionKey{op: op, kind: kind}] {
+		return fmt.Errorf("control: %s %s has a post-commit effect with no mutation journal replay; refusing to claim recovery", op, kind)
+	}
+	return nil
+}
+
+// journalNeedsReplay reports whether a kind+op owes a post-commit effect that the
+// journal must replay. A kind that is not in the table owes none: its journal
+// records only that the entity was written, the event id derives from the mutation
+// fingerprint, and the outbox append is idempotent, so a crash between commit and
+// ack is covered by the outbox itself.
+func journalNeedsReplay(kind domain.EntityKind, op string) bool {
+	return mutationJournalProjections[projectionKey{op: op, kind: kind}]
+}
+
+// replayHook runs a post-commit hook only when the live state still matches the
+// journal and the kind+op actually has a replayable effect. Extracted so the
+// recovery paths stay within the cyclomatic budget.
+func replayHook(fn func() error, current bool, kind domain.EntityKind, op string) error {
+	if fn == nil || !current || !journalNeedsReplay(kind, op) {
+		return nil
+	}
+	return fn()
 }
 
 // replayMutationProjection reapplies the post-commit side effect recorded by a
 // journal during maintenance replay. It mirrors the projections installed by
 // the inline mutation path via the same named Service methods.
 func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal) error {
-	switch {
-	case journal.Op == "put" && journal.Kind == string(domain.KindSystem):
+	switch projectionOf(journal) {
+	case systemPutProjection:
 		var next domain.System
 		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
 			return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
 		}
 		return s.syncSystemProjection(ctx, next)
-	case journal.Op == "put" && journal.Kind == string(domain.KindBudget):
+	case budgetPutProjection:
 		var next domain.Budget
 		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
 			return fmt.Errorf("control: decode journaled budget %q: %w", journal.EntityID, err)
 		}
 		return s.syncBudgetProjection(ctx, next)
-	case journal.Op == "put" && journal.Kind == string(domain.KindRule):
-		var next domain.Rule
-		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
-			return fmt.Errorf("control: decode journaled rule %q: %w", journal.EntityID, err)
-		}
-		return s.recordRuleProjection(ctx, next)
-	case journal.Op == "delete" && journal.Kind == string(domain.KindExclusiveLease):
+	case leaseDeleteProjection:
 		var prev domain.ExclusiveLease
 		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
 			return fmt.Errorf("control: decode journaled lease %q: %w", journal.EntityID, err)
 		}
 		return s.releaseLeaseProjection(ctx, prev)
+	case rulePutProjection:
+		var next domain.Rule
+		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+			return fmt.Errorf("control: decode journaled rule %q: %w", journal.EntityID, err)
+		}
+		return s.recordRuleProjection(ctx, next)
 	default:
-		return nil
+		return fmt.Errorf("control: %s %s journal has no replay path", journal.Op, journal.Kind)
 	}
 }
 
@@ -375,10 +454,8 @@ func recoverPutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	if err != nil {
 		return zero, 0, true, err
 	}
-	if afterSave != nil && current {
-		if err := afterSave(ctx, prev, next); err != nil {
-			return zero, 0, true, err
-		}
+	if err := replayHook(func() error { return afterSave(ctx, prev, next) }, current, kind, journal.Op); err != nil {
+		return zero, 0, true, err
 	}
 	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
 		return zero, 0, true, err
@@ -409,10 +486,8 @@ func recoverDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	if err != nil {
 		return true, err
 	}
-	if afterDelete != nil && current {
-		if err := afterDelete(ctx, journal.PreviousPayload); err != nil {
-			return true, err
-		}
+	if err := replayHook(func() error { return afterDelete(ctx, journal.PreviousPayload) }, current, kind, journal.Op); err != nil {
+		return true, err
 	}
 	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
 		return true, err
@@ -440,7 +515,7 @@ func publishPendingMutationJournal(ctx context.Context, s *Service, store mutati
 	if err != nil {
 		return false, err
 	}
-	if current {
+	if current && journalNeedsReplay(domain.EntityKind(journal.Kind), journal.Op) {
 		if err := replayMutationProjection(ctx, s, journal); err != nil {
 			return false, err
 		}

@@ -98,6 +98,20 @@ func notFound(detail string, cause error) error {
 	return newControlError(404, ErrCodeNotFound, "Not Found", detail, cause)
 }
 
+// deleteOutcomeUnknown answers a delete of an entity that is already gone and
+// whose mutation journal is no longer retained. The journal TTL is the
+// exactly-once window: inside it an absent journal proves the delete never
+// committed, but once the reaper has removed the journal "committed and
+// reaped" and "never committed" are indistinguishable. Reporting 404 (the
+// ordinary not-found answer) would turn a delete that succeeded into a failure
+// the client can never resolve, so say explicitly that the outcome cannot be
+// determined rather than guessing either way.
+func deleteOutcomeUnknown(kind domain.EntityKind, id string, cause error) error {
+	return conflict(ErrCodeStateConflict, fmt.Sprintf(
+		"cannot determine whether this delete of %s %q was applied: the entity is absent and its mutation journal is no longer retained (edit outcome not recoverable beyond the mutation journal TTL)",
+		kind, id), cause)
+}
+
 func conflict(code ErrorCode, detail string, cause error) error {
 	return newControlError(409, code, "Conflict", detail, cause)
 }

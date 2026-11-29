@@ -150,17 +150,18 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev   int64
-	poolSys     map[string]string
-	poolJobMeta map[string]bool
-	budLimits   map[string]int64
-	budAccounts map[string]*memBudgetAccount
-	leases      map[string]memLeaseEntry
-	outbox      []domain.Event
-	idem        map[string]memIdemEntry
-	jobAdm      map[string]map[string]int64
-	journals    map[domain.EntityKind]map[string]json.RawMessage
-	journalPend map[domain.EntityKind]map[string]bool
+	configRev     int64
+	poolSys       map[string]string
+	poolJobMeta   map[string]bool
+	budLimits     map[string]int64
+	budAccounts   map[string]*memBudgetAccount
+	leases        map[string]memLeaseEntry
+	outbox        []domain.Event
+	idem          map[string]memIdemEntry
+	jobAdm        map[string]map[string]int64
+	journals      map[domain.EntityKind]map[string]json.RawMessage
+	journalPend   map[domain.EntityKind]map[string]bool
+	journalExpiry map[domain.EntityKind]map[string]time.Time
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -173,15 +174,16 @@ func newMemStore(clock domain.Clock) *memStore {
 			prop domain.SyncProposal
 			rev  int64
 		}),
-		poolSys:     make(map[string]string),
-		poolJobMeta: make(map[string]bool),
-		budLimits:   make(map[string]int64),
-		budAccounts: make(map[string]*memBudgetAccount),
-		leases:      make(map[string]memLeaseEntry),
-		idem:        make(map[string]memIdemEntry),
-		jobAdm:      make(map[string]map[string]int64),
-		journals:    make(map[domain.EntityKind]map[string]json.RawMessage),
-		journalPend: make(map[domain.EntityKind]map[string]bool),
+		poolSys:       make(map[string]string),
+		poolJobMeta:   make(map[string]bool),
+		budLimits:     make(map[string]int64),
+		budAccounts:   make(map[string]*memBudgetAccount),
+		leases:        make(map[string]memLeaseEntry),
+		idem:          make(map[string]memIdemEntry),
+		jobAdm:        make(map[string]map[string]int64),
+		journals:      make(map[domain.EntityKind]map[string]json.RawMessage),
+		journalPend:   make(map[domain.EntityKind]map[string]bool),
+		journalExpiry: make(map[domain.EntityKind]map[string]time.Time),
 	}
 }
 
@@ -258,6 +260,13 @@ func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, 
 	return nil
 }
 
+func (m *memStore) journalExpiryLocked(kind domain.EntityKind) map[string]time.Time {
+	if m.journalExpiry[kind] == nil {
+		m.journalExpiry[kind] = make(map[string]time.Time)
+	}
+	return m.journalExpiry[kind]
+}
+
 func (m *memStore) journalBucketLocked(kind domain.EntityKind) map[string]json.RawMessage {
 	bucket := m.journals[kind]
 	if bucket == nil {
@@ -298,6 +307,7 @@ func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, pa
 	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true
+	m.journalExpiryLocked(kind)[mutationID] = m.clock.Now().Add(journalTTL)
 	m.writes++
 	return next, nil
 }
@@ -321,6 +331,7 @@ func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, 
 	delete(m.entities[kind], id)
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true
+	m.journalExpiryLocked(kind)[mutationID] = m.clock.Now().Add(journalTTL)
 	m.writes++
 	return nil
 }
@@ -381,11 +392,30 @@ func (m *memStore) CompleteEntityJournal(_ context.Context, kind domain.EntityKi
 	return nil
 }
 
-func (m *memStore) ReapEntityJournals(_ context.Context, _ domain.EntityKind, limit int) (int64, error) {
+// ReapEntityJournals mirrors entity_journal_reap.lua: completed journals are
+// removed once their TTL has elapsed, pending ones are kept, so a test that
+// depends on either rule cannot pass against a no-op fake.
+func (m *memStore) ReapEntityJournals(_ context.Context, kind domain.EntityKind, limit int) (int64, error) {
 	if limit < 1 {
 		return 0, redisstore.ErrBadInput
 	}
-	return 0, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	var reaped int64
+	for id, expiry := range m.journalExpiry[kind] {
+		if reaped >= int64(limit) {
+			break
+		}
+		if expiry.After(now) || m.journalPend[kind][id] {
+			continue
+		}
+		delete(m.journals[kind], id)
+		delete(m.journalPend[kind], id)
+		delete(m.journalExpiry[kind], id)
+		reaped++
+	}
+	return reaped, nil
 }
 
 func (m *memStore) jobAdmissionCounts(tenantID string) map[string]int64 {

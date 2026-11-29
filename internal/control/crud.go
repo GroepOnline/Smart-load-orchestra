@@ -353,6 +353,10 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
 				return recErr
 			}
+			// The entity is gone and no journal proves this delete applied it. Past
+			// the journal TTL that is also what a delete that DID commit looks
+			// like, so a bare ERR_NOT_FOUND would report a success as a failure.
+			return deleteOutcomeUnknown(kind, id, err)
 		}
 		return translateError(err)
 	}
