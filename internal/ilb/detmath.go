@@ -151,16 +151,15 @@ func isqrt(n int64) int64 {
 		}
 		return n
 	}
-	// Seed Newton iteration just above the binary order of sqrt(n), instead of
-	// at n/2+1, so large inputs converge in a small constant number of steps.
-	x := int64(1) << ((bits.Len64(uint64(n)) + 1) / 2)
-	for {
-		y := (x + n/x) / 2
-		if y >= x {
-			return x
-		}
+	// n/2+1 always exceeds sqrt(n) and never lets x+n/x overflow int64;
+	// Newton then descends monotonically to floor(sqrt(n)).
+	x := n/2 + 1
+	y := (x + n/x) / 2
+	for y < x {
 		x = y
+		y = (x + n/x) / 2
 	}
+	return x
 }
 
 // sqrtMicro returns sqrt(x/microScale) in micro units, i.e. floor of the
