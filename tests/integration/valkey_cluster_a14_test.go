@@ -29,6 +29,7 @@ func a14Client(t *testing.T, cluster *valkeyCluster, user, password string) *red
 	t.Helper()
 	client := redis.NewClusterClient(&redis.ClusterOptions{
 		Addrs:    cluster.addrs(),
+		Dialer:   cluster.dial,
 		Username: user,
 		Password: password,
 	})
@@ -80,9 +81,9 @@ func requireNoCrossSlot(t *testing.T, err error) {
 func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
 	t.Helper()
 	ctx := t.Context()
-	for _, port := range cluster.ports {
+	for i, port := range cluster.ports {
 		node := redis.NewClient(&redis.Options{
-			Addr:     fmt.Sprintf("%s:%d", cluster.ip, port),
+			Addr:     cluster.published[i],
 			Username: cluster.adminUser,
 			Password: cluster.adminPassword,
 		})
@@ -313,7 +314,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	// the harness's declaration of the A1.4 contract (no production ACL config
 	// exists yet, see canonicalACLRoles); the probes therefore prove the declared
 	// rules are enforced, not that the service provisions them.
-	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
+	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs(), Dialer: cluster.dial})
 	t.Cleanup(func() { _ = anonymous.Close() })
 	if err := anonymous.Ping(ctx).Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOAUTH") {
 		t.Fatalf("unauthenticated ping error = %v, want NOAUTH", err)
