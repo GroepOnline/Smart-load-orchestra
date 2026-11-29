@@ -293,13 +293,12 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 		}
 		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: reasons}
 	}
-	var ranked []ScoredCandidate
-	for _, candidate := range eligible {
-		if candidate.Tier == chosenTier {
+	ranked := make([]ScoredCandidate, 0, len(eligible))
+	for _, candidate := range evaluated {
+		if candidate.Tier == chosenTier && len(candidate.RejectionReasons) == 0 {
 			ranked = append(ranked, candidate)
 		}
 	}
-	sort.SliceStable(ranked, func(i, j int) bool { return lessRanked(ranked[i], ranked[j]) })
 
 	dec.Chosen = ranked[0]
 	dec.Winners = TopKPerBudgetRef(ranked, policy.TopKPerBudget)
