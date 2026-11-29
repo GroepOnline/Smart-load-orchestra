@@ -430,7 +430,7 @@ func recoverPutEntity[T any](
 		return out, err
 	}
 	if curRev != targetRev || !applied {
-		return out, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, baseRev), nil)
+		return out, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", baseRev, curRev), nil)
 	}
 	if afterSave != nil {
 		if err := afterSave(ctx, recovered); err != nil {
