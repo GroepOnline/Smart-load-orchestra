@@ -10,6 +10,28 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+// Post-commit projections are kept as named methods so the inline recovery
+// path and maintenance journal replay apply the exact same side effect.
+func (s *Service) syncSystemProjection(ctx context.Context, sys domain.System) error {
+	return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status)))
+}
+
+func (s *Service) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
+	return translateError(s.deps.Aux.SyncBudgetLimit(ctx, b.ID, b.Limit))
+}
+
+func (s *Service) releaseLeaseProjection(ctx context.Context, l domain.ExclusiveLease) error {
+	err := s.deps.Leases.Release(ctx, l.Key, l.HolderID, l.FenceToken)
+	if err != nil {
+		err = translateError(err)
+		if ce, ok := AsControlError(err); ok && (ce.Code == ErrCodeLeaseExpired || ce.Code == ErrCodeStateConflict) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
 // ListSystems lists System records with cursor pagination.
 func (s *Service) ListSystems(ctx context.Context, cursor string, limit int) (ListPage[domain.System], error) {
 	return listEntities[domain.System](ctx, s, domain.KindSystem, cursor, limit)
@@ -19,7 +41,7 @@ func (s *Service) ListSystems(ctx context.Context, cursor string, limit int) (Li
 func (s *Service) CreateSystem(ctx context.Context, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return createEntity(ctx, s, domain.KindSystem, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.System) error {
-			return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, created.PoolID, created.ID, string(created.Status)))
+			return s.syncSystemProjection(ctx, created)
 		})
 }
 
@@ -32,7 +54,7 @@ func (s *Service) GetSystem(ctx context.Context, id string) (domain.System, int6
 func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, sys domain.System) (domain.System, int64, error) {
 	return putEntity(ctx, s, domain.KindSystem, id, opts, sys, func(v *domain.System) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, _, next domain.System) error {
-			return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, next.PoolID, next.ID, string(next.Status)))
+			return s.syncSystemProjection(ctx, next)
 		})
 }
 
@@ -244,7 +266,7 @@ func (s *Service) ListBudgets(ctx context.Context, cursor string, limit int) (Li
 func (s *Service) CreateBudget(ctx context.Context, opts MutateOptions, b domain.Budget) (domain.Budget, int64, error) {
 	return createEntity(ctx, s, domain.KindBudget, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.Budget) error {
-			return translateError(s.deps.Aux.SyncBudgetLimit(ctx, created.ID, created.Limit))
+			return s.syncBudgetProjection(ctx, created)
 		})
 }
 func (s *Service) GetBudget(ctx context.Context, id string) (domain.Budget, int64, error) {
@@ -264,7 +286,7 @@ func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, 
 	}
 	return putEntity(ctx, s, domain.KindBudget, id, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, _, next domain.Budget) error {
-			return translateError(s.deps.Aux.SyncBudgetLimit(ctx, next.ID, next.Limit))
+			return s.syncBudgetProjection(ctx, next)
 		})
 }
 
@@ -332,14 +354,6 @@ func (s *Service) DeleteExclusiveLease(ctx context.Context, id string, opts Muta
 		if err := json.Unmarshal(prevRaw, &prev); err != nil {
 			return err
 		}
-		err := s.deps.Leases.Release(ctx, prev.Key, prev.HolderID, prev.FenceToken)
-		if err != nil {
-			err = translateError(err)
-			if ce, ok := AsControlError(err); ok && (ce.Code == ErrCodeLeaseExpired || ce.Code == ErrCodeStateConflict) {
-				return nil
-			}
-			return err
-		}
-		return nil
+		return s.releaseLeaseProjection(ctx, prev)
 	})
 }

@@ -241,6 +241,68 @@ func publishJournalEvent(ctx context.Context, s *Service, store interface {
 	return translateError(store.CompleteEntityJournal(ctx, kind, journal.MutationID))
 }
 
+// journalProjectionIsCurrent reports whether the journaled mutation still
+// describes the live entity. A later put (higher revision) or a delete
+// supersedes it: replaying the stale post-commit projection would roll live
+// projections back to the journaled payload.
+func journalProjectionIsCurrent(ctx context.Context, s *Service, kind domain.EntityKind, id, op string, nextRev int64) (bool, error) {
+	_, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return op == "delete", nil
+		}
+		return false, translateError(err)
+	}
+	return op == "put" && curRev == nextRev, nil
+}
+
+// journalProjectionPayloadValid rejects a structurally valid journal whose
+// projection payload cannot be decoded, so one corrupt entry cannot starve the
+// rest of a maintenance batch.
+func journalProjectionPayloadValid(journal entityMutationJournal) bool {
+	switch {
+	case journal.Op == "put" && journal.Kind == string(domain.KindSystem):
+		var next domain.System
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case journal.Op == "put" && journal.Kind == string(domain.KindBudget):
+		var next domain.Budget
+		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case journal.Op == "delete" && journal.Kind == string(domain.KindExclusiveLease):
+		var prev domain.ExclusiveLease
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
+	default:
+		return true
+	}
+}
+
+// replayMutationProjection reapplies the post-commit side effect recorded by a
+// journal during maintenance replay. It mirrors the projections installed by
+// the inline mutation path via the same named Service methods.
+func replayMutationProjection(ctx context.Context, s *Service, journal entityMutationJournal) error {
+	switch {
+	case journal.Op == "put" && journal.Kind == string(domain.KindSystem):
+		var next domain.System
+		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+			return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
+		}
+		return s.syncSystemProjection(ctx, next)
+	case journal.Op == "put" && journal.Kind == string(domain.KindBudget):
+		var next domain.Budget
+		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
+			return fmt.Errorf("control: decode journaled budget %q: %w", journal.EntityID, err)
+		}
+		return s.syncBudgetProjection(ctx, next)
+	case journal.Op == "delete" && journal.Kind == string(domain.KindExclusiveLease):
+		var prev domain.ExclusiveLease
+		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
+			return fmt.Errorf("control: decode journaled lease %q: %w", journal.EntityID, err)
+		}
+		return s.releaseLeaseProjection(ctx, prev)
+	default:
+		return nil
+	}
+}
+
 func recoverPutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id, mutationID string, afterSave func(ctx context.Context, prev, next T) error) (T, int64, bool, error) {
 	var zero T
 	store, err := mutationJournalStore(s)
@@ -263,7 +325,11 @@ func recoverPutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
 		return zero, 0, true, fmt.Errorf("control: decode journaled response %s/%s: %w", kind, id, err)
 	}
-	if afterSave != nil {
+	current, err := journalProjectionIsCurrent(ctx, s, kind, id, journal.Op, journal.NextRevision)
+	if err != nil {
+		return zero, 0, true, err
+	}
+	if afterSave != nil && current {
 		if err := afterSave(ctx, prev, next); err != nil {
 			return zero, 0, true, err
 		}
@@ -282,7 +348,11 @@ func recoverDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	if journal.Op != "delete" || journal.EntityID != id {
 		return true, fmt.Errorf("control: mutation journal %q does not match delete %s/%s", mutationID, kind, id)
 	}
-	if afterDelete != nil {
+	current, err := journalProjectionIsCurrent(ctx, s, kind, id, journal.Op, journal.NextRevision)
+	if err != nil {
+		return true, err
+	}
+	if afterDelete != nil && current {
 		if err := afterDelete(ctx, journal.PreviousPayload); err != nil {
 			return true, err
 		}
@@ -317,10 +387,19 @@ func (s *Service) PublishMutationJournals(ctx context.Context, limit int) (int, 
 		for _, raw := range raws {
 			var journal entityMutationJournal
 			if err := json.Unmarshal(raw, &journal); err != nil {
-				return published, fmt.Errorf("control: decode pending mutation journal in %s: %w", kind, err)
+				continue
 			}
-			if journal.Version != 1 || journal.Kind != string(kind) || journal.MutationID == "" || journal.Event.ID == "" {
-				return published, fmt.Errorf("control: malformed pending mutation journal in %s", kind)
+			if journal.Version != 1 || journal.Kind != string(kind) || journal.MutationID == "" || journal.Event.ID == "" || !journalProjectionPayloadValid(journal) {
+				continue
+			}
+			current, err := journalProjectionIsCurrent(ctx, s, kind, journal.EntityID, journal.Op, journal.NextRevision)
+			if err != nil {
+				return published, err
+			}
+			if current {
+				if err := replayMutationProjection(ctx, s, journal); err != nil {
+					return published, err
+				}
 			}
 			if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
 				return published, err

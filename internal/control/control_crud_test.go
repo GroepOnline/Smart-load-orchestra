@@ -557,3 +557,130 @@ func TestPublishMutationJournalsRestoresLostEvent(t *testing.T) {
 		t.Fatalf("event restored=%v pending=%v", found, h.store.journalPend[domain.KindPool][updateID])
 	}
 }
+
+func TestPublishMutationJournalsReplaysProjection(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-projection"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud.Limit = 200
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.budLimits[bud.ID] != 200 {
+		t.Fatalf("initial projection limit=%d", h.store.budLimits[bud.ID])
+	}
+
+	// Simulate a crash after the atomic commit: the post-commit projection and
+	// the event were lost while the journal stayed pending.
+	h.store.budLimits[bud.ID] = 100
+	var lostID string
+	for i, ev := range h.store.outbox {
+		if ev.Type == "budget.updated" {
+			lostID = ev.ID
+			h.store.outbox = append(h.store.outbox[:i], h.store.outbox[i+1:]...)
+			break
+		}
+	}
+	if lostID == "" {
+		t.Fatal("missing budget.updated event")
+	}
+	var journalID string
+	for id := range h.store.journalPend[domain.KindBudget] {
+		journalID = id
+	}
+	if journalID == "" {
+		t.Fatal("missing budget mutation journal")
+	}
+	h.store.journalPend[domain.KindBudget][journalID] = true
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	if got := h.store.budLimits[bud.ID]; got != 200 {
+		t.Fatalf("projection after replay limit=%d, want 200", got)
+	}
+	found := false
+	for _, ev := range h.store.outbox {
+		if ev.ID == lostID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("journal replay did not restore lost event")
+	}
+}
+
+func TestPublishMutationJournalsSkipsCorruptEntry(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-corrupt"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud.Limit = 200
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+		t.Fatal(err)
+	}
+	var journalID string
+	for id := range h.store.journalPend[domain.KindBudget] {
+		journalID = id
+	}
+	if journalID == "" {
+		t.Fatal("missing budget mutation journal")
+	}
+	h.store.journalPend[domain.KindBudget][journalID] = true
+
+	// A corrupt journal in an earlier kind must not abort replay of healthy
+	// journals in later kinds.
+	h.store.journals[domain.KindAdapterType] = map[string]json.RawMessage{
+		"corrupt": json.RawMessage(`{"version":`),
+	}
+	h.store.journalPend[domain.KindAdapterType] = map[string]bool{"corrupt": true}
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	if h.store.journalPend[domain.KindBudget][journalID] {
+		t.Fatal("healthy journal stayed pending after corrupt entry")
+	}
+}
+
+func TestStaleMutationRecoveryDoesNotRollBackProjection(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-stale"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bud
+	first.Limit = 200
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil || rev != 2 {
+		t.Fatalf("first put rev=%d err=%v", rev, err)
+	}
+	second := first
+	second.Limit = 300
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, second); err != nil || rev != 3 {
+		t.Fatalf("second put rev=%d err=%v", rev, err)
+	}
+	if got := h.store.budLimits[bud.ID]; got != 300 {
+		t.Fatalf("projection limit=%d, want 300", got)
+	}
+
+	// A delayed retry of the first put must not replay its post-commit
+	// projection over the newer live state.
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil {
+		t.Fatalf("stale retry err=%v", err)
+	}
+	if got := h.store.budLimits[bud.ID]; got != 300 {
+		t.Fatalf("stale recovery rolled projection back to %d", got)
+	}
+}
