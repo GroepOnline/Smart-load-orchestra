@@ -116,8 +116,13 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
 		}
 	}
-	if cfg.WaitAOF.Local < 0 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
-		return cfg, fmt.Errorf("control plane config waitaof requires local >= 0, replicas >= 0 and timeout_ms > 0")
+	// The control plane's critical writes (entities, leases, outbox,
+	// idempotency) must keep their WAITAOF DurabilityPin (AGENTS.md §4.1): a
+	// config that silently disables it fails closed here instead of degrading
+	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
+	// be exactly 1; standalone runs legitimately have no replicas.
+	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
+		return cfg, fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
 	return cfg, nil
 }
