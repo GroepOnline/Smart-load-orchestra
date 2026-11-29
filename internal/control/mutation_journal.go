@@ -367,6 +367,37 @@ func recoverDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	return true, nil
 }
 
+// pendingJournalValid gates one pending entry before it is replayed. A
+// malformed entry is skipped so it cannot starve the rest of a batch.
+func pendingJournalValid(kind domain.EntityKind, journal entityMutationJournal) bool {
+	return journal.Version == 1 && journal.Kind == string(kind) && journal.MutationID != "" && journal.Event.ID != "" && journalProjectionPayloadValid(journal)
+}
+
+// publishPendingMutationJournal validates and replays one pending journal
+// entry. It reports whether the entry was published.
+func publishPendingMutationJournal(ctx context.Context, s *Service, store mutationJournalEntityStore, kind domain.EntityKind, raw json.RawMessage) (bool, error) {
+	var journal entityMutationJournal
+	if err := json.Unmarshal(raw, &journal); err != nil {
+		return false, nil
+	}
+	if !pendingJournalValid(kind, journal) {
+		return false, nil
+	}
+	current, err := journalProjectionIsCurrent(ctx, s, kind, journal.EntityID, journal.Op, journal.NextRevision)
+	if err != nil {
+		return false, err
+	}
+	if current {
+		if err := replayMutationProjection(ctx, s, journal); err != nil {
+			return false, err
+		}
+	}
+	if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // PublishMutationJournals republishes journaled mutation events that were lost
 // after the atomic entity+journal commit. Event ids are stable, so repeating a
 // published event converges without duplicate outbox entries.
@@ -385,26 +416,13 @@ func (s *Service) PublishMutationJournals(ctx context.Context, limit int) (int, 
 			return published, translateError(err)
 		}
 		for _, raw := range raws {
-			var journal entityMutationJournal
-			if err := json.Unmarshal(raw, &journal); err != nil {
-				continue
-			}
-			if journal.Version != 1 || journal.Kind != string(kind) || journal.MutationID == "" || journal.Event.ID == "" || !journalProjectionPayloadValid(journal) {
-				continue
-			}
-			current, err := journalProjectionIsCurrent(ctx, s, kind, journal.EntityID, journal.Op, journal.NextRevision)
+			ok, err := publishPendingMutationJournal(ctx, s, store, kind, raw)
 			if err != nil {
 				return published, err
 			}
-			if current {
-				if err := replayMutationProjection(ctx, s, journal); err != nil {
-					return published, err
-				}
+			if ok {
+				published++
 			}
-			if err := publishJournalEvent(ctx, s, store, kind, journal); err != nil {
-				return published, err
-			}
-			published++
 		}
 	}
 	return published, nil

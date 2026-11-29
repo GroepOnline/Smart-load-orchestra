@@ -488,11 +488,18 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 	}
 	env.clock.Advance(2 * time.Minute)
 	reaped, err := env.entities.ReapEntityJournals(ctx, domain.KindPool, 10)
-	if err != nil || reaped != 2 {
+	if err != nil || reaped != 1 {
 		t.Fatalf("reaped=%d err=%v", reaped, err)
 	}
-	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("journal after reap err=%v", err)
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("completed journal after reap err=%v", err)
+	}
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2"); err != nil {
+		t.Fatalf("pending journal must survive reap: %v", err)
+	}
+	pending, err = env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 1 || string(pending[0]) != string(removeJournal) {
+		t.Fatalf("pending after reap=%d err=%v", len(pending), err)
 	}
 }
 

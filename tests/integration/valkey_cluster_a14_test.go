@@ -608,10 +608,13 @@ func TestA14ControlMutationJournalRealCluster(t *testing.T) {
 	clock.now = clock.now.Add(2 * time.Minute)
 	reaped, err := entities.ReapEntityJournals(ctx, domain.KindPool, 10)
 	requireNoCrossSlot(t, err)
-	if err != nil || reaped != 2 {
+	if err != nil || reaped != 1 {
 		t.Fatalf("reaped=%d err=%v", reaped, err)
 	}
-	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_2"); !errors.Is(err, redisstore.ErrNotFound) {
-		t.Fatalf("journal after reap err=%v", err)
+	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_1"); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("completed journal after reap err=%v", err)
+	}
+	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_2"); err != nil {
+		t.Fatalf("pending journal must survive reap: %v", err)
 	}
 }

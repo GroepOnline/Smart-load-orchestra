@@ -20,9 +20,15 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[2] ~= base .. ':outbox:pen
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local ids = redis.call('ZRANGEBYSCORE', KEYS[3], 0, now_ms, 'LIMIT', 0, limit)
+local reaped = 0
 for _, mutation_id in ipairs(ids) do
-  redis.call('HDEL', KEYS[1], mutation_id)
-  redis.call('ZREM', KEYS[2], mutation_id)
-  redis.call('ZREM', KEYS[3], mutation_id)
+  -- A pending journal is an unacknowledged post-commit event. Deleting it would
+  -- permanently lose the event after an outage longer than the journal TTL.
+  if not redis.call('ZSCORE', KEYS[2], mutation_id) then
+    redis.call('HDEL', KEYS[1], mutation_id)
+    redis.call('ZREM', KEYS[2], mutation_id)
+    redis.call('ZREM', KEYS[3], mutation_id)
+    reaped = reaped + 1
+  end
 end
-return #ids
+return reaped

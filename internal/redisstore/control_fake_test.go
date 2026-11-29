@@ -181,12 +181,19 @@ func mirrorEntityJournalReap(f *fakeServer, keys, args []string) (any, *replyErr
 			ids = append(ids, id)
 		}
 	}
+	var reaped int64
 	for _, id := range ids {
+		// A pending journal is an unacknowledged post-commit event and must
+		// survive reap even when its expiry is in the past.
+		if _, pending := f.zset(keys[1])[id]; pending {
+			continue
+		}
 		delete(f.hash(keys[0]), id)
 		delete(f.zset(keys[1]), id)
 		delete(f.zset(keys[2]), id)
+		reaped++
 	}
-	return int64(len(ids)), nil
+	return reaped, nil
 }
 
 func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
