@@ -18,8 +18,9 @@ import (
 type ApprovalPolicy struct {
 	Required map[domain.ApprovalAction]bool
 	// DeployKeyPrefixes are the lease-key prefixes guarded by the deploy-prod
-	// approval action. They are Class-C policy data rather than transport or
-	// domain constants.
+	// approval action. They are Class-C service-constructor policy data. In M0
+	// there is no chef-server runtime wiring for Control yet; that belongs to the
+	// server-integration atom.
 	DeployKeyPrefixes []string
 	// ReviewerScopes are the verified token scopes allowed to approve or
 	// reject a pending Approval. They are Class-C policy data: an empty set
@@ -70,13 +71,29 @@ func (p ApprovalPolicy) validate() error {
 			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
 		}
 	}
-	if p.Requires(domain.ApprovalDeployProd) && len(p.DeployKeyPrefixes) == 0 {
+	return p.validateDeployKeyPrefixes()
+}
+
+func (p ApprovalPolicy) validateDeployKeyPrefixes() error {
+	required := p.Requires(domain.ApprovalDeployProd)
+	if !required && len(p.DeployKeyPrefixes) > 0 {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes require the deploy approval action to be enabled")
+	}
+	if required && len(p.DeployKeyPrefixes) == 0 {
 		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not be empty when deploy approval is required")
 	}
+	canonical := string(domain.ApprovalDeployProd) + ":"
+	canonicalConfigured := false
 	for _, prefix := range p.DeployKeyPrefixes {
 		if prefix == "" {
 			return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not contain empty prefixes")
 		}
+		if prefix == canonical {
+			canonicalConfigured = true
+		}
+	}
+	if required && !canonicalConfigured {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must include the canonical deploy approval prefix")
 	}
 	return nil
 }

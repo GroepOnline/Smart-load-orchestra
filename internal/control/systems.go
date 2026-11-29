@@ -278,7 +278,7 @@ func (s *Service) ListExclusiveLeases(ctx context.Context, cursor string, limit 
 	return listEntities[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, cursor, limit)
 }
 
-// CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for deploy:prod:* keys and acquires the lease.
+// CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for lease keys inside the configured deploy approval boundary and acquires the lease.
 func (s *Service) CreateExclusiveLease(ctx context.Context, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
 	if s.cfg.ApprovalPolicy.GuardsDeployKey(l.Key) {
 		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
@@ -296,7 +296,7 @@ func (s *Service) GetExclusiveLease(ctx context.Context, id string) (domain.Excl
 	return getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
 }
 
-// PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and deploy:prod approval.
+// PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and the configured deploy approval boundary.
 func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
 	cur, _, err := getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
 	if err != nil {
