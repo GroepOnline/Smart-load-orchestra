@@ -6,14 +6,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/network"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -86,52 +83,31 @@ type valkeyCluster struct {
 	users         []aclUser
 	adminUser     string
 	adminPassword string
+	ip            string
 	ports         [3]int
 	busPorts      [3]int
 }
 
-type tcpPortReservation struct {
-	port     int
-	listener net.Listener
-}
-
-func reserveTCPPorts(t *testing.T, count int) []tcpPortReservation {
-	t.Helper()
-	reservations := make([]tcpPortReservation, 0, count)
-	for len(reservations) < count {
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			for _, reservation := range reservations {
-				_ = reservation.listener.Close()
-			}
-			t.Fatal(err)
-		}
-		reservation := tcpPortReservation{
-			port:     listener.Addr().(*net.TCPAddr).Port,
-			listener: listener,
-		}
-		t.Cleanup(func() { _ = reservation.listener.Close() })
-		reservations = append(reservations, reservation)
-	}
-	return reservations
-}
-
 func startValkeyCluster(t *testing.T) *valkeyCluster {
 	t.Helper()
-	reservations := reserveTCPPorts(t, 6)
+	// All three nodes live in one isolated container network namespace, so the
+	// ports do not need host reservations at all. Using fixed container-local
+	// ports removes the close-then-start race that host-network port reservation
+	// necessarily has; parallel test runs cannot collide because each container
+	// owns a separate namespace.
 	cluster := &valkeyCluster{
 		users:         newACLUsers(t),
 		adminUser:     aclAdminUser,
 		adminPassword: newACLPassword(t, aclAdminUser),
-		ports:         [3]int{reservations[0].port, reservations[1].port, reservations[2].port},
-		busPorts:      [3]int{reservations[3].port, reservations[4].port, reservations[5].port},
+		ports:         [3]int{7100, 7101, 7102},
+		busPorts:      [3]int{17100, 17101, 17102},
 	}
 	var lines []string
 	for i, port := range cluster.ports {
 		bus := cluster.busPorts[i]
 		lines = append(lines, fmt.Sprintf(`
 mkdir "/tmp/valkey-%[1]d"
-valkey-server --port "%[1]d" --bind 0.0.0.0 --cluster-enabled yes --cluster-port "%[2]d" --cluster-announce-ip 127.0.0.1 --cluster-announce-port "%[1]d" --cluster-announce-bus-port "%[2]d" --save '' --appendonly yes --appendfsync always --dir "/tmp/valkey-%[1]d" --daemonize yes --loglevel warning
+valkey-server --port "%[1]d" --bind 0.0.0.0 --cluster-enabled yes --cluster-port "%[2]d" --cluster-announce-ip "$announce_ip" --cluster-announce-port "%[1]d" --cluster-announce-bus-port "%[2]d" --save '' --appendonly yes --appendfsync always --dir "/tmp/valkey-%[1]d" --daemonize yes --loglevel warning
 for attempt in $(seq 1 30); do
   if valkey-cli -e -p "%[1]d" PING 2>/dev/null | grep -q '^PONG$'; then break; fi
   if [ "$attempt" = 30 ]; then exit 1; fi
@@ -155,7 +131,7 @@ done`, port, bus))
 			fmt.Sprintf(`valkey-cli -e -p "%d" ACL SETUSER default off`, port),
 		)
 	}
-	script := "set -eu\n" + strings.Join(lines, "\n") + fmt.Sprintf(`
+	script := "set -eu\nset -- $(hostname -i)\nannounce_ip=\"$1\"\n" + strings.Join(lines, "\n") + fmt.Sprintf(`
 valkey-cli -e --cluster create %s --cluster-yes
 for port in %d %d %d; do
   for attempt in $(seq 1 60); do
@@ -170,19 +146,11 @@ echo "A14 cluster ready"
 exec tail -f /dev/null
 `, strings.Join(createArgs, " "), cluster.ports[0], cluster.ports[1], cluster.ports[2], strings.Join(aclLines, "\n"))
 
-	// The harness intentionally uses host networking instead of a userspace TCP
-	// forwarder. Cluster clients must connect to the exact ports Valkey
-	// announces, and forwarding them adds an unnecessary hand-rolled data-plane
-	// layer with its own close/race behavior. Host networking is available on
-	// the Linux integration runners and lets Valkey bind the reserved ports
-	// directly, so the announced topology is the real topology.
-	for _, reservation := range reservations {
-		_ = reservation.listener.Close()
-	}
+	// Keep the cluster inside Docker's isolated container network. The script
+	// announces the container IP, which is directly routable from the Linux
+	// integration host, so clients still use the exact topology Valkey announces
+	// without host-network exposure or reserved host ports.
 	running, err := testcontainers.Run(t.Context(), aclTestImage,
-		testcontainers.WithHostConfigModifier(func(hostConfig *container.HostConfig) {
-			hostConfig.NetworkMode = network.NetworkHost
-		}),
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(script),
 		testcontainers.WithWaitStrategy(wait.ForLog("A14 cluster ready").WithStartupTimeout(120*time.Second)),
@@ -192,6 +160,11 @@ exec tail -f /dev/null
 		t.Fatal(err)
 	}
 	cluster.container = running
+	ip, err := running.ContainerIP(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster.ip = ip
 	waitForClusterWrites(t, cluster)
 	return cluster
 }
@@ -234,7 +207,7 @@ func (c *valkeyCluster) password(t *testing.T, name string) string {
 func (c *valkeyCluster) addrs() []string {
 	addrs := make([]string, 0, len(c.ports))
 	for _, port := range c.ports {
-		addrs = append(addrs, fmt.Sprintf("127.0.0.1:%d", port))
+		addrs = append(addrs, fmt.Sprintf("%s:%d", c.ip, port))
 	}
 	return addrs
 }

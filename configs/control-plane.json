@@ -42,14 +42,14 @@
     "weights": {"fit": 0.35, "load": 0.2, "pressure": 0.2, "latency": 0.1, "health": 0.1, "cost": 0.05},
     "psi_limits": {"cpu_avg10_micro_pct": 50000000, "memory_avg10_micro_pct": 50000000, "io_avg10_micro_pct": 50000000, "max_age_ms": 30000},
     "max_error_streak": 3,
-    "error_streak_cooldown_ms": 0,
-    "latency_saturation_ms": 0,
-    "cost_saturation_units": 0,
+    "error_streak_cooldown_ms": 3000,
+    "latency_saturation_ms": 500,
+    "cost_saturation_units": 1000,
     "fit_saturation": 2,
     "tier_hysteresis": 0.1,
-    "top_k_per_budget": 0,
-    "max_burst_starts_per_minute": 0,
-    "source_class_caps": {},
+    "top_k_per_budget": 2,
+    "max_burst_starts_per_minute": 60,
+    "source_class_caps": {"cron": 4},
     "min_estimated_units": 1
   }
 }

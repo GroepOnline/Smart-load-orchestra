@@ -79,7 +79,7 @@ func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
 	ctx := t.Context()
 	for _, port := range cluster.ports {
 		node := redis.NewClient(&redis.Options{
-			Addr:     fmt.Sprintf("127.0.0.1:%d", port),
+			Addr:     fmt.Sprintf("%s:%d", cluster.ip, port),
 			Username: cluster.adminUser,
 			Password: cluster.adminPassword,
 		})

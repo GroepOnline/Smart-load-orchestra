@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
 )
 
 func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
@@ -26,6 +33,10 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	}
 	if policy.PSILimits.CPUAvg10 != cfg.ILB.PSILimits.CPUAvg10MicroPct {
 		t.Fatalf("CPUAvg10 mapping = %d", policy.PSILimits.CPUAvg10)
+	}
+	if policy.ErrorStreakCooldownMs == 0 || policy.LatencySaturationMs == 0 || policy.CostSaturationUnits == 0 ||
+		policy.TopKPerBudget == 0 || policy.MaxBurstStartsPerMinute == 0 || len(policy.SourceClassCaps) == 0 {
+		t.Fatalf("canonical ILB protections are disabled: %+v", policy)
 	}
 }
 
@@ -56,6 +67,9 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["approval_required_actions"] = []string{"bad"} })); err == nil {
 		t.Fatal("invalid approval action accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["waitaof"] = map[string]any{"local": 1, "replicas": 0, "timeout_ms": 0} })); err == nil {
+		t.Fatal("invalid waitaof accepted")
 	}
 }
 
@@ -126,5 +140,82 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 		if !strings.Contains(res.Body.String(), fragment) {
 			t.Fatalf("capabilities body %s missing %s", res.Body.String(), fragment)
 		}
+	}
+}
+
+func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
+	setServingEnv(t)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwkKey, err := jwk.Import[jwk.Key](pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jwkKey.Set(jwk.KeyIDKey, "control-test-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := jwkKey.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
+		t.Fatal(err)
+	}
+	set := jwk.NewSet()
+	if err := set.AddKey(jwkKey); err != nil {
+		t.Fatal(err)
+	}
+	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		data, err := json.Marshal(set)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(jwks.Close)
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwks.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
+
+	headers := jws.NewHeaders()
+	if err := headers.Set("kid", "control-test-key"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	token, err := jwt.NewBuilder().
+		Subject("ops-test").
+		Issuer("https://issuer.example.test").
+		Audience([]string{"chefgroep-orchestrator"}).
+		IssuedAt(now).
+		Expiration(now.Add(9*time.Minute)).
+		Claim("scope", "control:read").
+		Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.EdDSA(), priv, jws.WithProtectedHeaders(headers)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client, err := valkeyClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := mountPlanes(mux, []string{"control"}, handlers); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/control/meta/capabilities", nil)
+	req.Header.Set("Authorization", "Bearer "+string(signed))
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("local JWKS capabilities status = %d body=%s; want 200", res.Code, res.Body.String())
 	}
 }
