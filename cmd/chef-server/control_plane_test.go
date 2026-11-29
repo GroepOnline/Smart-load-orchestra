@@ -74,6 +74,16 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["waitaof"] = map[string]any{"local": 1, "replicas": 0, "timeout_ms": 0} })); err == nil {
 		t.Fatal("invalid waitaof accepted")
 	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["waitaof"] = map[string]any{"local": 0, "replicas": 0, "timeout_ms": 1000}
+	})); err == nil {
+		t.Fatal("waitaof that silently disables WAITAOF accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["waitaof"] = map[string]any{"local": 2, "replicas": 0, "timeout_ms": 1000}
+	})); err == nil {
+		t.Fatal("waitaof numlocal above the Pin cap accepted")
+	}
 }
 
 func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {
@@ -149,8 +159,10 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 	}
 }
 
-func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
-	setServingEnv(t)
+// controlTestJWKS serves one fresh Ed25519 key as a local JWKS document and
+// returns the server with the matching private key for token signing.
+func controlTestJWKS(t *testing.T) (*httptest.Server, ed25519.PrivateKey) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +181,7 @@ func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
 	if err := set.AddKey(jwkKey); err != nil {
 		t.Fatal(err)
 	}
-	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		data, err := json.Marshal(set)
 		if err != nil {
@@ -179,31 +191,39 @@ func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
 		}
 		_, _ = w.Write(data)
 	}))
-	t.Cleanup(jwks.Close)
-	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwks.URL)
-	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
+	t.Cleanup(srv.Close)
+	return srv, priv
+}
 
-	headers := jws.NewHeaders()
-	if err := headers.Set("kid", "control-test-key"); err != nil {
+// signedControlJWT signs the claims built by buildClaims with the given key
+// under the fixed kid the test JWKS serves.
+func signedControlJWT(t *testing.T, priv ed25519.PrivateKey, buildClaims func(*jwt.Builder) *jwt.Builder) string {
+	t.Helper()
+	token, err := buildClaims(jwt.NewBuilder()).Build()
+	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
-	token, err := jwt.NewBuilder().
-		Subject("ops-test").
-		Issuer("https://issuer.example.test").
-		Audience([]string{"chefgroep-orchestrator"}).
-		IssuedAt(now).
-		Expiration(now.Add(9*time.Minute)).
-		Claim("scope", "control:read").
-		Build()
-	if err != nil {
+	headers := jws.NewHeaders()
+	if err := headers.Set("kid", "control-test-key"); err != nil {
 		t.Fatal(err)
 	}
 	signed, err := jwt.Sign(token, jwt.WithKey(jwa.EdDSA(), priv, jws.WithProtectedHeaders(headers)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(signed)
+}
 
+// controlPlaneOnlyLocalJWKS mounts the control plane against the canonical
+// config with CHEF_AUTH_INTROSPECT_URL unset, so authentication runs through
+// the local JWKS/verifier branch that production uses without introspection.
+// It returns the mounted mux with the private key matching the served JWKS.
+func controlPlaneOnlyLocalJWKS(t *testing.T) (*http.ServeMux, ed25519.PrivateKey) {
+	t.Helper()
+	setServingEnv(t)
+	jwks, priv := controlTestJWKS(t)
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", jwks.URL)
+	t.Setenv("CHEF_AUTH_INTROSPECT_URL", "")
 	client, err := valkeyClient()
 	if err != nil {
 		t.Fatal(err)
@@ -217,11 +237,91 @@ func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
 	if err := mountPlanes(mux, []string{"control"}, handlers); err != nil {
 		t.Fatal(err)
 	}
+	return mux, priv
+}
+
+func TestControlPlaneHandlerServesCapabilitiesThroughLocalJWKS(t *testing.T) {
+	mux, priv := controlPlaneOnlyLocalJWKS(t)
+	now := time.Now()
+	signed := signedControlJWT(t, priv, func(b *jwt.Builder) *jwt.Builder {
+		return b.Subject("ops-test").
+			Issuer("https://issuer.example.test").
+			Audience([]string{"chefgroep-orchestrator"}).
+			IssuedAt(now).
+			Expiration(now.Add(9*time.Minute)).
+			Claim("scope", "control:read")
+	})
 	req := httptest.NewRequest(http.MethodGet, "/v1/control/meta/capabilities", nil)
-	req.Header.Set("Authorization", "Bearer "+string(signed))
+	req.Header.Set("Authorization", "Bearer "+signed)
 	res := httptest.NewRecorder()
 	mux.ServeHTTP(res, req)
 	if res.Code != http.StatusOK {
 		t.Fatalf("local JWKS capabilities status = %d body=%s; want 200", res.Code, res.Body.String())
+	}
+}
+
+func TestControlPlaneHandlerRejectsBadLocalJWTTokens(t *testing.T) {
+	mux, priv := controlPlaneOnlyLocalJWKS(t)
+	now := time.Now()
+	cases := []struct {
+		name        string
+		build       func(*jwt.Builder) *jwt.Builder
+		wantCode    int
+		wantProblem string
+	}{
+		{
+			name: "wrong audience",
+			build: func(b *jwt.Builder) *jwt.Builder {
+				return b.Subject("ops-test").
+					Issuer("https://issuer.example.test").
+					Audience([]string{"other-audience"}).
+					IssuedAt(now).
+					Expiration(now.Add(5*time.Minute)).
+					Claim("scope", "control:read")
+			},
+			wantCode:    http.StatusUnauthorized,
+			wantProblem: "unauthenticated",
+		},
+		{
+			name: "expired token",
+			build: func(b *jwt.Builder) *jwt.Builder {
+				return b.Subject("ops-test").
+					Issuer("https://issuer.example.test").
+					Audience([]string{"chefgroep-orchestrator"}).
+					IssuedAt(now.Add(-5*time.Minute)).
+					Expiration(now.Add(-time.Minute)).
+					Claim("scope", "control:read")
+			},
+			wantCode:    http.StatusUnauthorized,
+			wantProblem: "token_expired",
+		},
+		{
+			name: "ttl over policy max",
+			build: func(b *jwt.Builder) *jwt.Builder {
+				return b.Subject("ops-test").
+					Issuer("https://issuer.example.test").
+					Audience([]string{"chefgroep-orchestrator"}).
+					IssuedAt(now).
+					Expiration(now.Add(11*time.Minute)).
+					Claim("scope", "control:read")
+			},
+			wantCode:    http.StatusUnauthorized,
+			wantProblem: "token_ttl_exceeded",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			signed := signedControlJWT(t, priv, tc.build)
+			req := httptest.NewRequest(http.MethodGet, "/v1/control/meta/capabilities", nil)
+			req.Header.Set("Authorization", "Bearer "+signed)
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+			if res.Code != tc.wantCode {
+				t.Fatalf("%s: status = %d body=%s; want %d", tc.name, res.Code, res.Body.String(), tc.wantCode)
+			}
+			if !strings.Contains(res.Body.String(), tc.wantProblem) {
+				t.Fatalf("%s: body %s missing problem code %q", tc.name, res.Body.String(), tc.wantProblem)
+			}
+		})
 	}
 }
