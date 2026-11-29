@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -41,7 +42,7 @@ func CompileSchemas(dir string) (*Validator, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
-		doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(raw)))
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
@@ -98,7 +99,7 @@ func (v *Validator) Validate(_ context.Context, kind domain.EntityKind, payload 
 	if !ok {
 		return fmt.Errorf("no schema named %q", kind)
 	}
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(payload)))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -117,7 +118,7 @@ func (v *Validator) ValidateFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(raw)))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
@@ -166,7 +167,7 @@ func (v *Validator) validateRaw(path string, raw []byte) error {
 	if !ok {
 		return fmt.Errorf("%s: no schema named %q", path, name)
 	}
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(raw)))
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
@@ -194,7 +195,7 @@ func validateTyped[T any, PT interface {
 	Validate() error
 }](path string, raw []byte) error {
 	var entity T
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&entity); err != nil {
 		return fmt.Errorf("%s: %w", path, err)

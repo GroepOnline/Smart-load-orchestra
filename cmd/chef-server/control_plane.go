@@ -124,6 +124,9 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
 		}
 	}
+	if cfg.WaitAOF.Local < 0 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
+		return cfg, fmt.Errorf("control plane config waitaof requires local >= 0, replicas >= 0 and timeout_ms > 0")
+	}
 	return cfg, nil
 }
 
