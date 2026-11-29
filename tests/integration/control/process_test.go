@@ -25,7 +25,7 @@ import (
 // returns the base URL once the structured startup log reports the bound
 // loopback address; there is no bind/free race because the kernel assigns
 // the port while the process owns it.
-func startControl(t *testing.T, valkeyAddr, issuer, jwksURL string) string {
+func startControl(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL string) string {
 	t.Helper()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
@@ -58,6 +58,7 @@ func startControl(t *testing.T, valkeyAddr, issuer, jwksURL string) string {
 		"CHEF_REDIS_READINESS_TIMEOUT_MS=1500",
 		"CHEF_BOOTSTRAP_OIDC_ISSUER="+issuer,
 		"CHEF_BOOTSTRAP_OIDC_JWKS_URL="+jwksURL,
+		"CHEF_AUTH_INTROSPECT_URL="+introspectionURL,
 	)
 	cmd.Env = env
 	cmd.Stdout = logFile
@@ -150,7 +151,7 @@ func listeningAddr(log []byte) string {
 func TestControlProcessLocalJWKS(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	jwks, key, correctUA := startJWKS(t)
-	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json")
+	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "")
 	token := controlToken(t, key, jwks.URL, "control:read")
 
 	status, _, _, _ := httpGet(t, base+"/readyz", "")

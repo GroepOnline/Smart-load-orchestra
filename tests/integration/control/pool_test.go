@@ -34,7 +34,7 @@ func requirePool(t *testing.T, status int, body []byte) controlhttp.Pool {
 func TestControlProcessPoolIdempotency(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	jwks, key, _ := startJWKS(t)
-	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json")
+	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "")
 	token := controlToken(t, key, jwks.URL, "control:read control:write")
 
 	const payload = `{"name":"a25-pool","tiers":[{"tier":1,"placement":"spread"}]}`
