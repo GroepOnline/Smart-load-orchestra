@@ -119,7 +119,7 @@ func ScorePool(c Candidate, policy PolicyConfig, nowMs int64) ScoredCandidate {
 		SystemID:  c.System.ID,
 		BudgetRef: c.System.BudgetRef,
 		Tier:      c.System.Tier,
-		Subscores: map[string]int64{},
+		Subscores: make(map[string]int64, 9),
 	}
 	fit := fitScore(c.System, c.Job, policy.FitSaturation)
 	load := loadScore(c.System, c.Placement)
