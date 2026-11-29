@@ -147,7 +147,7 @@ func scorePool(c Candidate, policy PolicyConfig, nowMs int64, denominators fitDe
 		SystemID:  c.System.ID,
 		BudgetRef: c.System.BudgetRef,
 		Tier:      c.System.Tier,
-		Subscores: make(map[string]int64, 16),
+		Subscores: make(map[string]int64, 9),
 	}
 	fit := fitScoreWithDenominators(c.System, c.Job, policy.FitSaturation, denominators)
 	load := loadScore(c.System, c.Placement)
