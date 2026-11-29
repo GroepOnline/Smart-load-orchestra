@@ -335,6 +335,15 @@ func (m *memStore) LoadEntityJournal(_ context.Context, kind domain.EntityKind, 
 	return append(json.RawMessage(nil), raw...), nil
 }
 
+func (m *memStore) EntityJournalPending(_ context.Context, kind domain.EntityKind, mutationID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mutationID == "" {
+		return false, redisstore.ErrBadInput
+	}
+	return m.journalPend[kind][mutationID], nil
+}
+
 func (m *memStore) PendingEntityJournals(_ context.Context, kind domain.EntityKind, limit int) ([]json.RawMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

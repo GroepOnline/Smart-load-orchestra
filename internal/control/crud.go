@@ -295,14 +295,14 @@ func putEntity[T any, PT validatablePtr[T]](
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, ok, recErr := recoverPutMutation(ctx, s, kind, id, mutationID, afterSave); ok || recErr != nil {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
 				return recovered, rev, recErr
 			}
 		}
 		return zero, 0, translateError(err)
 	}
 	if curRev != pre.revision {
-		if recovered, rev, ok, recErr := recoverPutMutation(ctx, s, kind, id, mutationID, afterSave); ok || recErr != nil {
+		if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
 			return recovered, rev, recErr
 		}
 		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
@@ -349,7 +349,7 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 	}
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
+		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
 			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
 				return recErr
 			}
@@ -357,8 +357,10 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 		return translateError(err)
 	}
 	if curRev != pre.revision {
-		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
-			return recErr
+		if !opts.DryRun {
+			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
+				return recErr
+			}
 		}
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}

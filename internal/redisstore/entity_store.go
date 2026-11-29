@@ -113,6 +113,9 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
+	if ifMatch == math.MaxInt64 {
+		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
+	}
 	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
 		return 0, ErrBadInput
 	}
@@ -218,6 +221,29 @@ func (s *EntityStore) LoadEntityJournal(ctx context.Context, kind domain.EntityK
 		return nil, fmt.Errorf("redisstore: load mutation journal %q: %w", mutationID, err)
 	}
 	return json.RawMessage(raw), nil
+}
+
+// EntityJournalPending reports whether a mutation journal still needs outbox publication.
+func (s *EntityStore) EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error) {
+	if mutationID == "" {
+		return false, ErrBadInput
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return false, err
+	}
+	c, err := s.pin.Cmdable(ctx, pendingKey)
+	if err != nil {
+		return false, err
+	}
+	_, err = c.ZScore(ctx, pendingKey, mutationID).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return false, nil
+		}
+		return false, fmt.Errorf("redisstore: check mutation journal pending %q: %w", mutationID, err)
+	}
+	return true, nil
 }
 
 // PendingEntityJournals returns unpublished same-kind-slot mutation journals in mutation order.
@@ -558,6 +584,9 @@ func jobAdmissionJournalKeys(id string) ([]string, error) {
 func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
+	}
+	if ifMatch == math.MaxInt64 {
+		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
 	}
 	if tenantID == "" || oldClass == "" || newClass == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
 		return 0, ErrBadInput

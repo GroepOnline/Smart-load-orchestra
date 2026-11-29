@@ -34,14 +34,14 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, domain.KindJob, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			if recovered, rev, ok, recErr := recoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, nil); handled {
 				return recovered, rev, recErr
 			}
 		}
 		return zero, 0, translateError(err)
 	}
 	if curRev != pre.revision {
-		if recovered, rev, ok, recErr := recoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+		if recovered, rev, handled, recErr := maybeRecoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, opts.DryRun, nil); handled {
 			return recovered, rev, recErr
 		}
 		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
@@ -83,7 +83,7 @@ func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) 
 	}
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, domain.KindJob, id)
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
+		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
 			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
 				return recErr
 			}
@@ -91,8 +91,10 @@ func (s *Service) DeleteJob(ctx context.Context, id string, opts MutateOptions) 
 		return translateError(err)
 	}
 	if curRev != pre.revision {
-		if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
-			return recErr
+		if !opts.DryRun {
+			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
+				return recErr
+			}
 		}
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}

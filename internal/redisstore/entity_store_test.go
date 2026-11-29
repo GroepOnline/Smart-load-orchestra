@@ -458,12 +458,20 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 	if err != nil || len(pending) != 1 || string(pending[0]) != string(journal) {
 		t.Fatalf("pending=%d err=%v", len(pending), err)
 	}
+	isPending, err := env.entities.EntityJournalPending(ctx, domain.KindPool, "mut_1")
+	if err != nil || !isPending {
+		t.Fatalf("EntityJournalPending before complete=%v err=%v", isPending, err)
+	}
 	if err := env.entities.CompleteEntityJournal(ctx, domain.KindPool, "mut_1"); err != nil {
 		t.Fatal(err)
 	}
 	pending, err = env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("pending after complete=%d err=%v", len(pending), err)
+	}
+	isPending, err = env.entities.EntityJournalPending(ctx, domain.KindPool, "mut_1")
+	if err != nil || isPending {
+		t.Fatalf("EntityJournalPending after complete=%v err=%v", isPending, err)
 	}
 	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey} {
 		key, err := keyFn(domain.KindPool)
@@ -510,6 +518,12 @@ func TestEntityStoreMutationJournalValidation(t *testing.T) {
 	journal := json.RawMessage(`{"mutation_id":"mut_bad"}`)
 	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 0, "mut_bad", journal, time.Minute); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("SaveWithJournal zero revision err=%v", err)
+	}
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, math.MaxInt64, "mut_bad", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveWithJournal MaxInt64 err=%v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload, math.MaxInt64, "tenant", "queued", "active", "mut_bad", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveJobAdmissionWithJournal MaxInt64 err=%v, want ErrBadInput", err)
 	}
 	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "", journal, time.Minute); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SaveWithJournal empty mutation err=%v", err)
