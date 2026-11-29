@@ -844,6 +844,39 @@ func TestImportConfigFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
 	}
 }
 
+func TestStaleImportConfigPreconditionDoesNotRecover(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err != nil || rev != 2 {
+		t.Fatalf("initial ImportConfig rev=%d err=%v, want 2", rev, err)
+	}
+
+	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	staleBundle := ConfigBundle{Resources: []json.RawMessage{}}
+	for i := range 3 {
+		if i == 2 {
+			h.clock.Advance(31 * time.Second)
+		}
+		_, _, err := h.svc.ImportConfig(ctx, staleOpts, staleBundle)
+		if err == nil {
+			t.Fatalf("stale import attempt %d succeeded", i+1)
+		}
+		ce, ok := AsControlError(err)
+		if !ok || ce.StatusHint != 412 {
+			t.Fatalf("stale import attempt %d err=%v, want 412", i+1, err)
+		}
+	}
+	if rev, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
+		t.Fatalf("ConfigRevision after stale retries=%d err=%v, want 2", rev, err)
+	}
+}
+
 func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

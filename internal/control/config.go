@@ -80,37 +80,28 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if bundle.Resources == nil {
 		return zero, 0, unprocessable(ErrCodeUnprocessable, "config bundle resources must be present", nil)
 	}
-	items, err := s.validateBundleItems(ctx, bundle.Resources, opts)
+	items, err := s.validateBundleItems(ctx, bundle.Resources)
 	if err != nil {
 		return zero, 0, err
 	}
 	if opts.DryRun {
-		curRev, _, err := s.currentConfigRevision(ctx)
-		if err != nil {
-			return zero, 0, err
-		}
-		if curRev != pre.revision {
-			return zero, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
-		}
-		return AcceptedResult{ID: "config-import", State: "validated"}, curRev + 1, nil
+		return s.validateImportDryRun(ctx, pre, items)
 	}
 
-	mutationOpts := opts
-	if mutationOpts.IdempotencyKey == "" {
-		// If-Match plus the canonical bundle names the exact configuration
-		// transition the caller intends. Including the bundle hash keeps a
-		// different first writer on the same base revision on the normal 412
-		// conflict path instead of colliding with this operation's replay record.
-		reqHash, err := canonicalRequestHash("config:import", "config-import", bundle)
-		if err != nil {
-			return zero, 0, err
-		}
-		mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-%s", pre.revision, reqHash)
+	mutationOpts, err := importMutationOptions(opts, pre.revision, bundle)
+	if err != nil {
+		return zero, 0, err
 	}
 	res, err := runIdempotent(ctx, s, mutationOpts, "config:import", "config-import", bundle, "config-import", "",
 		func(ctx context.Context, _ string, recovering bool) (idemOutcome[AcceptedResult], error) {
 			curRev, fromConfigRev, err := s.currentConfigRevision(ctx)
 			if err != nil {
+				return idemOutcome[AcceptedResult]{}, err
+			}
+			if err := checkImportRevision(curRev, pre.revision, recovering); err != nil {
+				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
+			}
+			if err := s.validateBundleImportApprovals(ctx, items, opts.DryRun); err != nil {
 				return idemOutcome[AcceptedResult]{}, err
 			}
 			newRev, err := s.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering)
@@ -136,6 +127,37 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 		return zero, 0, err
 	}
 	return res.Value, res.Revision, nil
+}
+
+func (s *Service) validateImportDryRun(ctx context.Context, pre parsedPrecondition, items []validatedBundleItem) (AcceptedResult, int64, error) {
+	curRev, _, err := s.currentConfigRevision(ctx)
+	if err != nil {
+		return AcceptedResult{}, 0, err
+	}
+	if curRev != pre.revision {
+		return AcceptedResult{}, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
+	}
+	if err := s.validateBundleImportApprovals(ctx, items, true); err != nil {
+		return AcceptedResult{}, 0, err
+	}
+	return AcceptedResult{ID: "config-import", State: "validated"}, curRev + 1, nil
+}
+
+func importMutationOptions(opts MutateOptions, revision int64, bundle ConfigBundle) (MutateOptions, error) {
+	mutationOpts := opts
+	if mutationOpts.IdempotencyKey != "" {
+		return mutationOpts, nil
+	}
+	// If-Match plus the canonical bundle names the exact configuration
+	// transition the caller intends. Including the bundle hash keeps a
+	// different first writer on the same base revision on the normal 412
+	// conflict path instead of colliding with this operation's replay record.
+	reqHash, err := canonicalRequestHash("config:import", "config-import", bundle)
+	if err != nil {
+		return MutateOptions{}, err
+	}
+	mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-%s", revision, reqHash)
+	return mutationOpts, nil
 }
 
 func (s *Service) currentConfigRevision(ctx context.Context) (rev int64, fromConfigRev bool, err error) {
@@ -175,6 +197,29 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 	return newRev, nil
 }
 
+// checkImportRevision validates the import precondition before any bundle-side
+// approval or revision mutation. Recovery may continue at the target revision
+// or while catching up a partially initialized revision counter.
+func checkImportRevision(curRev, baseRev int64, recovering bool) error {
+	target := baseRev + 1
+	if curRev == baseRev || (recovering && (curRev == target || curRev < baseRev)) {
+		return nil
+	}
+	return preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, baseRev), nil)
+}
+
+func (s *Service) validateBundleImportApprovals(ctx context.Context, items []validatedBundleItem, dryRun bool) error {
+	for _, item := range items {
+		if item.budget == nil {
+			continue
+		}
+		if err := s.validateBudgetImportApproval(ctx, item.budget, dryRun); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // advanceImportConfigRevision performs the config-revision CAS once per import
 // saga. During Phase-2 recovery an already-advanced revision is reused, and a
 // partially initialized ConfigRevision counter is caught up instead of bumped
@@ -204,7 +249,7 @@ func (s *Service) advanceImportConfigRevision(ctx context.Context, curRev, baseR
 	}
 }
 
-func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage, opts MutateOptions) ([]validatedBundleItem, error) {
+func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawMessage) ([]validatedBundleItem, error) {
 	items := make([]validatedBundleItem, 0, len(resources))
 	var activePolicyID string
 	for i, raw := range resources {
@@ -240,11 +285,6 @@ func (s *Service) validateBundleItems(ctx context.Context, resources []json.RawM
 		item, err := validateTypedBundleItem(kind, env.ID, raw)
 		if err != nil {
 			return nil, translateError(err)
-		}
-		if item.budget != nil {
-			if err := s.validateBudgetImportApproval(ctx, item.budget, opts.DryRun); err != nil {
-				return nil, err
-			}
 		}
 		items = append(items, item)
 	}
