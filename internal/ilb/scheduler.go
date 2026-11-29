@@ -270,7 +270,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			eligibleTiers = append(eligibleTiers, scored.Tier)
 		}
 	}
-	slices.SortFunc(evaluated, compareRanked)
+	slices.SortStableFunc(evaluated, compareRanked)
 	dec.Trace.Candidates = evaluated
 
 	chosenTier, foundTier := 0, false
