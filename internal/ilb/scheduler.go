@@ -254,7 +254,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	baseTier := baseTierOf(scoped, in.Pool.Tiers)
 
 	evaluated := make([]ScoredCandidate, 0, len(scoped))
-	eligible := make([]ScoredCandidate, 0, len(scoped))
+	var eligibleTiers []int
 	denominators := newFitDenominators(in.Job, policy.FitSaturation)
 	poolLogMicro := lnMicro(totalMicro)
 	for _, sys := range scoped {
@@ -266,8 +266,8 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 			Placement:      placementOf(in.Pool, sys.Tier),
 		}, policy, in.NowMs, denominators, poolLogMicro)
 		evaluated = append(evaluated, scored)
-		if len(scored.RejectionReasons) == 0 {
-			eligible = append(eligible, scored)
+		if len(scored.RejectionReasons) == 0 && !slices.Contains(eligibleTiers, scored.Tier) {
+			eligibleTiers = append(eligibleTiers, scored.Tier)
 		}
 	}
 	slices.SortStableFunc(evaluated, compareRanked)
@@ -275,14 +275,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 
 	chosenTier, foundTier := 0, false
 	for _, tier := range tiersOf(scoped) {
-		found := false
-		for _, candidate := range eligible {
-			if candidate.Tier == tier {
-				found = true
-				break
-			}
-		}
-		if found {
+		if slices.Contains(eligibleTiers, tier) {
 			chosenTier, foundTier = tier, true
 			break
 		}
@@ -296,7 +289,7 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 		}
 		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: reasons}
 	}
-	ranked := make([]ScoredCandidate, 0, len(eligible))
+	ranked := make([]ScoredCandidate, 0, len(evaluated))
 	for _, candidate := range evaluated {
 		if candidate.Tier == chosenTier && len(candidate.RejectionReasons) == 0 {
 			ranked = append(ranked, candidate)
