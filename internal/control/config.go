@@ -92,19 +92,26 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	if err != nil {
 		return zero, 0, err
 	}
-	res, err := runIdempotent(ctx, s, mutationOpts, "config:import", "config-import", bundle, "config-import", "",
-		func(ctx context.Context, _ string, recovering bool) (idemOutcome[AcceptedResult], error) {
-			curRev, fromConfigRev, err := s.currentConfigRevision(ctx)
+	recoveryToken, err := canonicalRequestHash("config-import-recovery", "config-import", map[string]string{
+		"tenant":          idempotencyTenant(mutationOpts),
+		"idempotency_key": mutationOpts.IdempotencyKey,
+	})
+	if err != nil {
+		return zero, 0, err
+	}
+	res, err := runIdempotent(ctx, s, mutationOpts, "config:import", "config-import", bundle, recoveryToken, "",
+		func(ctx context.Context, recoveryToken string, recovering bool) (idemOutcome[AcceptedResult], error) {
+			curRev, revisionToken, fromConfigRev, err := s.currentConfigRevision(ctx)
 			if err != nil {
 				return idemOutcome[AcceptedResult]{}, err
 			}
-			if err := checkImportRevision(curRev, pre.revision, recovering); err != nil {
+			if err := checkImportRevision(curRev, pre.revision, revisionToken, recoveryToken, recovering); err != nil {
 				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
 			}
 			if err := s.validateBundleImportApprovals(ctx, items, opts.DryRun); err != nil {
-				return idemOutcome[AcceptedResult]{}, err
+				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
 			}
-			newRev, err := s.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering)
+			newRev, err := s.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering, recoveryToken)
 			if err != nil {
 				return idemOutcome[AcceptedResult]{}, err
 			}
@@ -130,7 +137,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 }
 
 func (s *Service) validateImportDryRun(ctx context.Context, pre parsedPrecondition, items []validatedBundleItem) (AcceptedResult, int64, error) {
-	curRev, _, err := s.currentConfigRevision(ctx)
+	curRev, _, _, err := s.currentConfigRevision(ctx)
 	if err != nil {
 		return AcceptedResult{}, 0, err
 	}
@@ -160,29 +167,29 @@ func importMutationOptions(opts MutateOptions, revision int64, bundle ConfigBund
 	return mutationOpts, nil
 }
 
-func (s *Service) currentConfigRevision(ctx context.Context) (rev int64, fromConfigRev bool, err error) {
-	rev, err = s.deps.Aux.LoadConfigRevision(ctx)
+func (s *Service) currentConfigRevision(ctx context.Context) (rev int64, revisionToken string, fromConfigRev bool, err error) {
+	rev, revisionToken, err = s.deps.Aux.LoadConfigRevision(ctx)
 	if err == nil {
-		return rev, true, nil
+		return rev, revisionToken, true, nil
 	}
 	if !errors.Is(err, redisstore.ErrNotFound) {
-		return 0, false, translateError(err)
+		return 0, "", false, translateError(err)
 	}
 	_, polRev, polErr := s.loadActivePolicy(ctx)
 	if polErr != nil {
-		return 0, false, polErr
+		return 0, "", false, polErr
 	}
-	return polRev, false, nil
+	return polRev, "", false, nil
 }
 
-func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromConfigRev bool) (int64, error) {
+func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromConfigRev bool, importToken string) (int64, error) {
 	if !fromConfigRev {
 		if err := s.deps.Aux.InitConfigRevision(ctx); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 			return 0, translateError(err)
 		}
 		rev := int64(1)
 		for rev <= curRev {
-			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev)
+			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev, importToken)
 			if err != nil {
 				return 0, translateError(err)
 			}
@@ -190,7 +197,7 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 		}
 		return rev, nil
 	}
-	newRev, err := s.deps.Aux.BumpConfigRevision(ctx, curRev)
+	newRev, err := s.deps.Aux.BumpConfigRevision(ctx, curRev, importToken)
 	if err != nil {
 		return 0, translateError(err)
 	}
@@ -198,11 +205,15 @@ func (s *Service) advanceConfigRevision(ctx context.Context, curRev int64, fromC
 }
 
 // checkImportRevision validates the import precondition before any bundle-side
-// approval or revision mutation. Recovery may continue at the target revision
-// or while catching up a partially initialized revision counter.
-func checkImportRevision(curRev, baseRev int64, recovering bool) error {
+// approval or revision mutation. Recovery may continue only when the stored
+// revision proves this saga performed the target bump, or while catching up a
+// partially initialized revision counter.
+func checkImportRevision(curRev, baseRev int64, revisionToken, recoveryToken string, recovering bool) error {
 	target := baseRev + 1
-	if curRev == baseRev || (recovering && (curRev == target || curRev < baseRev)) {
+	if curRev == baseRev || (recovering && curRev < baseRev) {
+		return nil
+	}
+	if recovering && curRev == target && revisionToken != "" && revisionToken == recoveryToken {
 		return nil
 	}
 	return preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, baseRev), nil)
@@ -221,20 +232,19 @@ func (s *Service) validateBundleImportApprovals(ctx context.Context, items []val
 }
 
 // advanceImportConfigRevision performs the config-revision CAS once per import
-// saga. During Phase-2 recovery an already-advanced revision is reused, and a
-// partially initialized ConfigRevision counter is caught up instead of bumped
-// a second time.
-func (s *Service) advanceImportConfigRevision(ctx context.Context, curRev, baseRev int64, fromConfigRev, recovering bool) (int64, error) {
+// saga. Ownership of the target revision is validated before recovery reaches
+// this function; the token is persisted with every bump this saga performs.
+func (s *Service) advanceImportConfigRevision(ctx context.Context, curRev, baseRev int64, fromConfigRev, recovering bool, recoveryToken string) (int64, error) {
 	target := baseRev + 1
 	switch {
 	case recovering && curRev == target:
 		return curRev, nil
 	case curRev == baseRev:
-		return s.advanceConfigRevision(ctx, curRev, fromConfigRev)
+		return s.advanceConfigRevision(ctx, curRev, fromConfigRev, recoveryToken)
 	case recovering && curRev < baseRev:
 		rev := curRev
 		for rev < target {
-			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev)
+			next, err := s.deps.Aux.BumpConfigRevision(ctx, rev, recoveryToken)
 			if err != nil {
 				return 0, translateError(err)
 			}

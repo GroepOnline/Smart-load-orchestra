@@ -811,7 +811,7 @@ func TestImportConfigFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
 	if _, _, err := h.svc.ImportConfig(ctx, opts, bundle); err == nil {
 		t.Fatal("expected outbox append failure")
 	}
-	if rev, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
+	if rev, _, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
 		t.Fatalf("ConfigRevision after failed import=%d err=%v, want 2", rev, err)
 	}
 	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
@@ -872,8 +872,88 @@ func TestStaleImportConfigPreconditionDoesNotRecover(t *testing.T) {
 			t.Fatalf("stale import attempt %d err=%v, want 412", i+1, err)
 		}
 	}
-	if rev, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
+	if rev, _, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
 		t.Fatalf("ConfigRevision after stale retries=%d err=%v, want 2", rev, err)
+	}
+}
+
+type interleavingConfigStore struct {
+	*memStore
+	fired     bool
+	interfere func()
+}
+
+func (s *interleavingConfigStore) LoadConfigRevision(ctx context.Context) (int64, string, error) {
+	rev, token, err := s.memStore.LoadConfigRevision(ctx)
+	if err == nil && !s.fired {
+		s.fired = true
+		s.interfere()
+	}
+	return rev, token, err
+}
+
+func TestConcurrentImportRecoveryRequiresRevisionOwnership(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	initial, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, initial); err != nil || rev != 2 {
+		t.Fatalf("initial ImportConfig rev=%d err=%v, want 2", rev, err)
+	}
+	winnerBundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolID, err := h.ids.NewEntityID(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	loserPool, err := json.Marshal(domain.Pool{
+		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Name:     "loser-import-pool",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loserBundle := ConfigBundle{Resources: []json.RawMessage{loserPool}}
+	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+
+	racing := &interleavingConfigStore{memStore: h.store}
+	racing.interfere = func() {
+		if _, rev, err := h.svc.ImportConfig(ctx, staleOpts, winnerBundle); err != nil || rev != 3 {
+			t.Errorf("concurrent winner ImportConfig rev=%d err=%v, want 3", rev, err)
+		}
+	}
+	h.svc.deps.Aux = racing
+
+	if _, _, err := h.svc.ImportConfig(ctx, staleOpts, loserBundle); err == nil {
+		t.Fatal("expected loser import revision conflict")
+	}
+	if _, _, err := h.svc.ImportConfig(ctx, staleOpts, loserBundle); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("retry before recovery err=%v, want 409 inflight", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	_, _, err = h.svc.ImportConfig(ctx, staleOpts, loserBundle)
+	if err == nil {
+		t.Fatal("loser import recovered through the winner's config revision")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("loser recovery err=%v, want 412", err)
+	}
+	if _, _, err := h.svc.GetPool(ctx, poolID); err == nil {
+		t.Fatal("loser import persisted its pool through a foreign revision")
+	}
+	if rev, _, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 3 {
+		t.Fatalf("ConfigRevision after foreign-recovery rejection=%d err=%v, want 3", rev, err)
 	}
 }
 
