@@ -239,7 +239,7 @@ func TestNodeClientClaimRenewComplete(t *testing.T) {
 		t.Fatalf("renew should have no body, got content-type %q", req.ContentType)
 	}
 
-	att, err = c.CompleteAttempt(ctx, "att_01", 7, Completion{ExitCode: 0, CompletionID: "cmp_1"})
+	att, err = c.CompleteAttempt(ctx, "att_01", 7, Completion{ExitCode: 0, MeasuredUsage: 42, CompletionID: "cmp_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestNodeClientClaimRenewComplete(t *testing.T) {
 	if req.Path != "/v1/node/attempts/att_01/complete" || req.Fence != "7" {
 		t.Fatalf("complete req = %s fence=%q", req.Path, req.Fence)
 	}
-	if req.Body["exit_code"] != float64(0) || req.Body["completion_id"] != "cmp_1" {
+	if req.Body["exit_code"] != float64(0) || req.Body["measured_usage"] != float64(42) || req.Body["completion_id"] != "cmp_1" {
 		t.Fatalf("complete body = %v", req.Body)
 	}
 }
@@ -683,6 +683,9 @@ func TestNodeClientRejectsContractViolations(t *testing.T) {
 	}
 	if err := c.AppendLogs(ctx, "att_01", 1, -1, []string{"x"}); err == nil {
 		t.Fatal("negative log offset accepted")
+	}
+	if _, err := c.CompleteAttempt(ctx, "att_01", 1, Completion{ExitCode: 0, MeasuredUsage: -1, CompletionID: "cmp_1"}); err == nil {
+		t.Fatal("negative measured usage accepted")
 	}
 	if _, _, calls := d.seen(); calls != 0 {
 		t.Fatalf("%d requests sent for contract-invalid input; want 0", calls)

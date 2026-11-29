@@ -231,8 +231,9 @@ type Attempt struct {
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode     int64  `json:"exit_code"`
-	CompletionID string `json:"completion_id"`
+	ExitCode      int64  `json:"exit_code"`
+	MeasuredUsage int64  `json:"measured_usage"`
+	CompletionID  string `json:"completion_id"`
 }
 
 type claimRequest struct {
@@ -324,6 +325,9 @@ func (c *NodeClient) CompleteAttempt(ctx context.Context, attemptID string, fenc
 	}
 	if err := validateFenceToken(fenceToken); err != nil {
 		return Attempt{}, err
+	}
+	if completion.MeasuredUsage < 0 {
+		return Attempt{}, fmt.Errorf("runtime: measured usage must be >= 0 (got %d)", completion.MeasuredUsage)
 	}
 	var att Attempt
 	err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
