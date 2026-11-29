@@ -144,32 +144,21 @@ func effectivePolicy(base PolicyConfig, rule RuleInput) PolicyConfig {
 // scopedPool keeps the systems of one pool, ordered by tier then id, and sums
 // their assignments.
 func scopedPool(systems []SystemInput, poolID string) ([]SystemInput, int64) {
-	var indexes []int
+	var scoped []SystemInput
 	var totalMicro int64
-	for i, sys := range systems {
+	for _, sys := range systems {
 		if sys.PoolID != poolID {
 			continue
 		}
-		indexes = append(indexes, i)
+		scoped = append(scoped, sys)
 		totalMicro = addNonnegative(totalMicro, max(0, sys.Learn.AssignmentsMicro))
 	}
-	slices.SortFunc(indexes, func(a, b int) int {
-		left, right := systems[a], systems[b]
-		if left.Tier != right.Tier {
-			return left.Tier - right.Tier
+	sort.Slice(scoped, func(i, j int) bool {
+		if scoped[i].Tier != scoped[j].Tier {
+			return scoped[i].Tier < scoped[j].Tier
 		}
-		if left.ID != right.ID {
-			if left.ID < right.ID {
-				return -1
-			}
-			return 1
-		}
-		return 0
+		return scoped[i].ID < scoped[j].ID
 	})
-	scoped := make([]SystemInput, len(indexes))
-	for i, index := range indexes {
-		scoped[i] = systems[index]
-	}
 	return scoped, totalMicro
 }
 
