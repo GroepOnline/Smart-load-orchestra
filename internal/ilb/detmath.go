@@ -70,9 +70,7 @@ func mulMicro(a, b int64) int64 {
 		limit++
 	}
 	q := limit
-	if hi == 0 && lo <= limit {
-		q = lo / uint64(microScale)
-	} else if hi < uint64(microScale) {
+	if hi < uint64(microScale) {
 		value, _ := bits.Div64(hi, lo, uint64(microScale))
 		q = min(value, limit)
 	}
