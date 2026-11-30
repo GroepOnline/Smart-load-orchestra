@@ -22,6 +22,10 @@ func setServingEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("CHEF_BOOTSTRAP_CONFIG_DIR", filepath.Join("..", "..", "configs", "bootstrap"))
 	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:1")
+	t.Setenv("CHEF_CONTROL_CONFIG", filepath.Join("..", "..", "configs", "control-plane.json"))
+	t.Setenv("CHEF_SCHEMA_DIR", filepath.Join("..", "..", "schemas"))
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_ISSUER", "https://issuer.example.test")
+	t.Setenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL", "https://issuer.example.test/jwks.json")
 }
 
 func validTestContract() offlineContract {

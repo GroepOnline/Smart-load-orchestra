@@ -164,9 +164,9 @@ type AuxStore interface {
 	LoadSyncProposal(ctx context.Context, id string) (domain.SyncProposal, int64, error)
 	SaveSyncProposal(ctx context.Context, p domain.SyncProposal, ifMatch int64) (int64, error)
 
-	LoadConfigRevision(ctx context.Context) (int64, error)
+	LoadConfigRevision(ctx context.Context) (int64, string, error)
 	InitConfigRevision(ctx context.Context) error
-	BumpConfigRevision(ctx context.Context, ifMatch int64) (int64, error)
+	BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error)
 
 	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string) error
 	SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error
