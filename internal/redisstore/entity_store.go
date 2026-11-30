@@ -48,6 +48,35 @@ func (s *EntityStore) Load(ctx context.Context, kind domain.EntityKind, id strin
 	return s.loadDoc(ctx, entKey)
 }
 
+// LoadWithLifecycle atomically reads an entity payload, revision, and incarnation generation.
+func (s *EntityStore) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	return s.loadDocWithLifecycle(ctx, entKey)
+}
+
+// LoadLifecycle reads the persistent incarnation counter for an entity ID.
+func (s *EntityStore) LoadLifecycle(ctx context.Context, kind domain.EntityKind, id string) (string, error) {
+	lifeKey, err := EntityLifecycleKey(kind, id)
+	if err != nil {
+		return "", err
+	}
+	c, err := s.pin.Cmdable(ctx, lifeKey)
+	if err != nil {
+		return "", err
+	}
+	generation, err := c.HGet(ctx, lifeKey, "value").Result()
+	if errors.Is(err, redis.Nil) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("redisstore: load lifecycle %q: %w", lifeKey, err)
+	}
+	return generation, nil
+}
+
 // Create stores a new entity (If-None-Match: * semantics, ErrAlreadyExists on conflict).
 func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	id, err := extractPayloadID(payload)
@@ -62,7 +91,11 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
-	return s.createDoc(ctx, entKey, idxKey, id, payload)
+	lifeKey, err := EntityLifecycleKey(kind, id)
+	if err != nil {
+		return err
+	}
+	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -109,7 +142,7 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 }
 
 // SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
-func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -153,7 +186,7 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 	}
 	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
-		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds()},
+		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -162,7 +195,7 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 }
 
 // RemoveWithJournal atomically deletes an entity and writes its same-slot mutation journal.
-func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -195,7 +228,7 @@ func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityK
 	}
 	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
 		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
-		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds()},
+		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	return translateControl(err)
 }
@@ -448,6 +481,31 @@ func itemsLastID(items []json.RawMessage, fallback string) string {
 	return fallback
 }
 
+func (s *EntityStore) loadDocWithLifecycle(ctx context.Context, entKey string) (json.RawMessage, int64, string, error) {
+	c, err := s.pin.Cmdable(ctx, entKey)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	vals, err := c.HMGet(ctx, entKey, "payload", "rev", "generation").Result()
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("redisstore: load %q: %w", entKey, err)
+	}
+	if len(vals) != 3 || vals[0] == nil || vals[1] == nil {
+		return nil, 0, "", ErrNotFound
+	}
+	payloadStr, ok1 := vals[0].(string)
+	revStr, ok2 := vals[1].(string)
+	if !ok1 || !ok2 {
+		return nil, 0, "", fmt.Errorf("redisstore: malformed entity record at %q", entKey)
+	}
+	rev, err := strconv.ParseInt(revStr, 10, 64)
+	if err != nil || rev < 1 {
+		return nil, 0, "", fmt.Errorf("redisstore: invalid revision %q at %q", revStr, entKey)
+	}
+	lifecycle, _ := vals[2].(string)
+	return json.RawMessage(payloadStr), rev, lifecycle, nil
+}
+
 func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessage, int64, error) {
 	c, err := s.pin.Cmdable(ctx, entKey)
 	if err != nil {
@@ -475,6 +533,14 @@ func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessa
 func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, id string, payload json.RawMessage) error {
 	_, err := s.pin.Run(ctx, ControlEntityCreate,
 		[]string{entKey, idxKey},
+		[]any{s.nowMs(), id, string(payload)},
+		s.writePin)
+	return translateControl(err)
+}
+
+func (s *EntityStore) createEntityDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
+	_, err := s.pin.Run(ctx, ControlEntityCreateLifecycle,
+		[]string{entKey, idxKey, lifeKey},
 		[]any{s.nowMs(), id, string(payload)},
 		s.writePin)
 	return translateControl(err)
@@ -549,8 +615,12 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err != nil {
 		return err
 	}
+	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey},
 		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, superseded},
 		s.writePin)
 	return translateControl(err)
@@ -615,7 +685,7 @@ func jobAdmissionJournalKeys(id string) ([]string, error) {
 }
 
 // SaveJobAdmissionWithJournal atomically saves a Job, moves tenant admission counters, and writes its mutation journal.
-func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -635,7 +705,7 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 	}
 	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
 		keys,
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds()},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -644,7 +714,7 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 }
 
 // RemoveJobAdmissionWithJournal atomically deletes a Job, releases admission, and writes its mutation journal.
-func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -657,7 +727,7 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 	}
 	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
 		keys,
-		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds()},
+		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	return translateControl(err)
 }

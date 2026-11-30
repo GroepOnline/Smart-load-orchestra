@@ -292,7 +292,7 @@ func putEntity[T any, PT validatablePtr[T]](
 		return zero, 0, err
 	}
 	e := envOf(&entity)
-	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
 			if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
@@ -301,10 +301,10 @@ func putEntity[T any, PT validatablePtr[T]](
 		}
 		return zero, 0, translateError(err)
 	}
+	if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
+		return recovered, rev, recErr
+	}
 	if curRev != pre.revision {
-		if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
-			return recovered, rev, recErr
-		}
 		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
 	var prev T
@@ -328,7 +328,7 @@ func putEntity[T any, PT validatablePtr[T]](
 	if opts.DryRun {
 		return entity, curRev + 1, nil
 	}
-	updated, newRev, err := executePutMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, raw, mutationID, prev, entity, afterSave)
+	updated, newRev, err := executePutMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, entity, afterSave)
 	if err != nil {
 		return zero, 0, err
 	}
@@ -347,7 +347,7 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 	if err != nil {
 		return err
 	}
-	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
 			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
@@ -361,18 +361,18 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 		}
 		return translateError(err)
 	}
-	if curRev != pre.revision {
-		if !opts.DryRun {
-			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
-				return recErr
-			}
+	if !opts.DryRun {
+		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
+			return recErr
 		}
+	}
+	if curRev != pre.revision {
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
 	if opts.DryRun {
 		return nil
 	}
-	return executeDeleteMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, mutationID, afterDelete)
+	return executeDeleteMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, afterDelete)
 }
 
 // --- Standard CRUD Operations (Pool, ExecutionProfile, CacheStore, SecretRef, Source, TenantQuota, WebhookDestination) ---

@@ -509,6 +509,134 @@ func TestPutDeleteMutationJournalReplay(t *testing.T) {
 	}
 }
 
+func TestCompletedDeleteReplayDoesNotDeleteRecreatedIncarnation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB4"
+	pool := domain.Pool{
+		Envelope: domain.Envelope{ID: poolID},
+		Name:     "delete-recreate-original",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-delete-recreate-original",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, pool); err != nil {
+		t.Fatal(err)
+	}
+	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if err := h.svc.DeletePool(ctx, poolID, deleteOpts); err != nil {
+		t.Fatal(err)
+	}
+	pool.Name = "delete-recreate-recreated"
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-delete-recreate-recreated",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.DeletePool(ctx, poolID, deleteOpts); err != nil {
+		t.Fatalf("completed delete replay err=%v", err)
+	}
+	recreated, rev, err := h.svc.GetPool(ctx, poolID)
+	if err != nil {
+		t.Fatalf("recreated incarnation missing: %v", err)
+	}
+	if rev != 1 || recreated.Name != "delete-recreate-recreated" {
+		t.Fatalf("recreated incarnation changed rev=%d value=%+v", rev, recreated)
+	}
+}
+
+func TestCompletedPutReplayDoesNotUpdateRecreatedIncarnation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB5"
+	pool := domain.Pool{
+		Envelope: domain.Envelope{ID: poolID},
+		Name:     "put-recreate-original",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	created, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-put-recreate-original",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Name = "put-recreate-updated"
+	putOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if _, rev, err := h.svc.PutPool(ctx, poolID, putOpts, created); err != nil || rev != 2 {
+		t.Fatalf("initial put rev=%d err=%v", rev, err)
+	}
+	if err := h.svc.DeletePool(ctx, poolID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err != nil {
+		t.Fatal(err)
+	}
+	pool.Name = "put-recreate-recreated"
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-put-recreate-recreated",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, pool); err != nil {
+		t.Fatal(err)
+	}
+	replayed, replayRev, err := h.svc.PutPool(ctx, poolID, putOpts, created)
+	if err != nil || replayRev != 2 || replayed.Name != "put-recreate-updated" {
+		t.Fatalf("completed put replay rev=%d value=%+v err=%v", replayRev, replayed, err)
+	}
+	recreated, rev, err := h.svc.GetPool(ctx, poolID)
+	if err != nil {
+		t.Fatalf("recreated incarnation missing: %v", err)
+	}
+	if rev != 1 || recreated.Name != "put-recreate-recreated" {
+		t.Fatalf("recreated incarnation changed rev=%d value=%+v", rev, recreated)
+	}
+}
+
+func TestDeleteJournalLifecycleDistinguishesRecreatedIncarnation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB6"
+	pool := domain.Pool{
+		Envelope: domain.Envelope{ID: poolID},
+		Name:     "life-current",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	createOpts := MutateOptions{IdempotencyKey: "create-life-current-explicit", Precondition: Precondition{IfNoneMatch: ptrStr("*")}}
+	if _, _, err := h.svc.CreatePool(ctx, createOpts, pool); err != nil {
+		t.Fatal(err)
+	}
+	firstLifecycle, err := h.store.LoadLifecycle(ctx, domain.KindPool, poolID)
+	if err != nil || firstLifecycle != "1" {
+		t.Fatalf("first lifecycle=%q err=%v", firstLifecycle, err)
+	}
+	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if err := h.svc.DeletePool(ctx, poolID, deleteOpts); err != nil {
+		t.Fatal(err)
+	}
+	pool.Name = "life-current-recreated"
+	recreateOpts := MutateOptions{IdempotencyKey: "create-life-current-recreated-explicit", Precondition: Precondition{IfNoneMatch: ptrStr("*")}}
+	if _, _, err := h.svc.CreatePool(ctx, recreateOpts, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Remove(ctx, domain.KindPool, poolID, 1); err != nil {
+		t.Fatal(err)
+	}
+	current, err := journalProjectionIsCurrent(ctx, h.svc, domain.KindPool, poolID, "delete", 0, firstLifecycle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current {
+		t.Fatal("first-incarnation delete journal still current after recreation cycle")
+	}
+	secondLifecycle, err := h.store.LoadLifecycle(ctx, domain.KindPool, poolID)
+	if err != nil || secondLifecycle != "2" {
+		t.Fatalf("second lifecycle=%q err=%v", secondLifecycle, err)
+	}
+	current, err = journalProjectionIsCurrent(ctx, h.svc, domain.KindPool, poolID, "delete", 0, secondLifecycle)
+	if err != nil || !current {
+		t.Fatalf("second-incarnation delete journal current=%v err=%v", current, err)
+	}
+}
+
 func TestPublishMutationJournalsRestoresLostEvent(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

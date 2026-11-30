@@ -37,6 +37,13 @@ func TestControlKeysAndPinProviders(t *testing.T) {
 	if !SameSlot(k1, k2) {
 		t.Fatalf("entity slot %q and index %q differ", k1, k2)
 	}
+	lifeKey, err := EntityLifecycleKey(domain.KindPool, "polp_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SameSlot(k1, lifeKey) {
+		t.Fatalf("entity slot %q and lifecycle %q differ", k1, lifeKey)
+	}
 	if !SameSlot(RuleOrderSlotKey(), RuleOrderIndexKey()) {
 		t.Fatal("RuleOrder keys differ in slot")
 	}
@@ -198,6 +205,31 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	}
 	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("remove missing err=%v", err)
+	}
+	lifecycle, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil || lifecycle != "1" {
+		t.Fatalf("post-delete lifecycle=%q err=%v", lifecycle, err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, p1); err != nil {
+		t.Fatal(err)
+	}
+	_, rev, lifecycle, err = env.entities.LoadWithLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil || rev != 1 || lifecycle != "2" {
+		t.Fatalf("recreated rev=%d lifecycle=%q err=%v", rev, lifecycle, err)
+	}
+	updated := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"a3"}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_lifecycle"}`)
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "1"); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("prior-incarnation save err=%v, want ErrRevisionMismatch", err)
+	}
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "2"); err != nil {
+		t.Fatalf("current-incarnation save err=%v", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "1"); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("prior-incarnation remove err=%v, want ErrRevisionMismatch", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "2"); err != nil {
+		t.Fatalf("current-incarnation remove err=%v", err)
 	}
 }
 
@@ -491,7 +523,7 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 	}
 	journal := json.RawMessage(`{"mutation_id":"mut_1","op":"put"}`)
 	updated := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"b"}`)
-	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_1", journal, time.Minute)
+	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_1", journal, time.Minute, "")
 	if err != nil || rev != 2 {
 		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
 	}
@@ -529,7 +561,7 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 		}
 	}
 	removeJournal := json.RawMessage(`{"mutation_id":"mut_2","op":"delete"}`)
-	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_2", removeJournal, time.Minute); err != nil {
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_2", removeJournal, time.Minute, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); !errors.Is(err, ErrNotFound) {
@@ -564,7 +596,7 @@ func TestEntityStoreQuarantineEntityJournal(t *testing.T) {
 	}
 	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"q"}`)
 	journal := json.RawMessage(`{"mutation_id":"mut_q","op":"put"}`)
-	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "mut_q", journal, time.Minute)
+	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "mut_q", journal, time.Minute, "")
 	if err != nil || rev != 2 {
 		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
 	}
@@ -589,22 +621,22 @@ func TestEntityStoreMutationJournalValidation(t *testing.T) {
 	ctx := context.Background()
 	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2}`)
 	journal := json.RawMessage(`{"mutation_id":"mut_bad"}`)
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 0, "mut_bad", journal, time.Minute); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("SaveWithJournal zero revision err=%v", err)
 	}
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, math.MaxInt64, "mut_bad", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, math.MaxInt64, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SaveWithJournal MaxInt64 err=%v, want ErrBadInput", err)
 	}
-	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload, math.MaxInt64, "tenant", "queued", "active", "mut_bad", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload, math.MaxInt64, "tenant", "queued", "active", "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SaveJobAdmissionWithJournal MaxInt64 err=%v, want ErrBadInput", err)
 	}
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SaveWithJournal empty mutation err=%v", err)
 	}
-	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "mut_bad", journal, time.Minute); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("RemoveWithJournal zero revision err=%v", err)
 	}
-	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("RemoveWithJournal empty mutation err=%v", err)
 	}
 	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
@@ -620,16 +652,16 @@ func TestEntityStoreMutationJournalValidation(t *testing.T) {
 		t.Fatalf("ReapEntityJournals zero limit err=%v", err)
 	}
 	jobPayload := json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2}`)
-	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 0, "t1", "queued", "active", "mut_job_bad", journal, time.Minute); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 0, "t1", "queued", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("SaveJobAdmissionWithJournal zero revision err=%v", err)
 	}
-	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 1, "t1", "queued", "active", "", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 1, "t1", "queued", "active", "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SaveJobAdmissionWithJournal empty mutation err=%v", err)
 	}
-	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "t1", "active", "mut_job_bad", journal, time.Minute); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "t1", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("RemoveJobAdmissionWithJournal zero revision err=%v", err)
 	}
-	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "t1", "active", "", journal, time.Minute); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "t1", "active", "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("RemoveJobAdmissionWithJournal empty mutation err=%v", err)
 	}
 	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey} {
@@ -679,7 +711,7 @@ func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
 	}
 	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"tenant_id":"t1","state":"active"}`)
 	journal := json.RawMessage(`{"mutation_id":"mut_job_1"}`)
-	rev, err := env.entities.SaveJobAdmissionWithJournal(ctx, updated, 1, "t1", "queued", "active", "mut_job_1", journal, time.Minute)
+	rev, err := env.entities.SaveJobAdmissionWithJournal(ctx, updated, 1, "t1", "queued", "active", "mut_job_1", journal, time.Minute, "")
 	if err != nil || rev != 2 {
 		t.Fatalf("SaveJobAdmissionWithJournal rev=%d err=%v", rev, err)
 	}
@@ -688,7 +720,7 @@ func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
 		t.Fatalf("job pending=%d err=%v", len(pending), err)
 	}
 	removeJournal := json.RawMessage(`{"mutation_id":"mut_job_2"}`)
-	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, id, 2, "t1", "active", "mut_job_2", removeJournal, time.Minute); err != nil {
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, id, 2, "t1", "active", "mut_job_2", removeJournal, time.Minute, ""); err != nil {
 		t.Fatal(err)
 	}
 	got, err := env.entities.LoadEntityJournal(ctx, domain.KindJob, "mut_job_2")

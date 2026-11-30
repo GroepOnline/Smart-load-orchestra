@@ -8,6 +8,9 @@ import (
 //go:embed lua/control_entity_create.lua
 var controlEntityCreateLua string
 
+//go:embed lua/control_entity_create_lifecycle.lua
+var controlEntityCreateLifecycleLua string
+
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
@@ -86,6 +89,8 @@ var controlBudgetSyncLua string
 var (
 	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
 	ControlEntityCreate = newScript("control_entity_create", controlEntityCreateLua)
+	// ControlEntityCreateLifecycle atomically creates a control entity and its persistent incarnation counter.
+	ControlEntityCreateLifecycle = newScript("control_entity_create_lifecycle", controlEntityCreateLifecycleLua)
 	// ControlEntitySave atomically updates a control entity with If-Match revision CAS.
 	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
 	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
@@ -141,6 +146,7 @@ var (
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
 var ControlScripts = []*Script{
 	ControlEntityCreate,
+	ControlEntityCreateLifecycle,
 	ControlEntitySave,
 	ControlEntityRemove,
 	ControlEntitySaveJournal,

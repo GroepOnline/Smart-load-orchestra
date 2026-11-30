@@ -592,7 +592,14 @@ func TestA14ControlMutationJournalRealCluster(t *testing.T) {
 	}
 	journal := json.RawMessage(`{"mutation_id":"mut_a14_1","event":{"id":"evt_a14_1"}}`)
 	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"name":"a14-journal-updated"}`)
-	rev, err := entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_a14_1", journal, time.Minute)
+	_, _, lifecycle, err := entities.LoadWithLifecycle(ctx, domain.KindPool, id)
+	if err != nil || lifecycle != "1" {
+		t.Fatalf("initial lifecycle=%q err=%v", lifecycle, err)
+	}
+	if _, err := entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_a14_wrong_life", journal, time.Minute, "999"); err == nil {
+		t.Fatal("wrong-incarnation SaveWithJournal succeeded")
+	}
+	rev, err := entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_a14_1", journal, time.Minute, lifecycle)
 	requireNoCrossSlot(t, err)
 	if err != nil || rev != 2 {
 		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
@@ -606,7 +613,7 @@ func TestA14ControlMutationJournalRealCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	removeJournal := json.RawMessage(`{"mutation_id":"mut_a14_2","event":{"id":"evt_a14_2"}}`)
-	if err := entities.RemoveWithJournal(ctx, domain.KindPool, id, 2, "mut_a14_2", removeJournal, time.Minute); err != nil {
+	if err := entities.RemoveWithJournal(ctx, domain.KindPool, id, 2, "mut_a14_2", removeJournal, time.Minute, lifecycle); err != nil {
 		t.Fatal(err)
 	}
 	clock.now = clock.now.Add(2 * time.Minute)
@@ -735,7 +742,11 @@ func TestA14ControlMutationJournalPendingSurvivesTTL(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal := json.RawMessage(`{"version":1,"mutation_id":"mut_a14_pending","op":"put","kind":"pool","entity_id":"` + id + `","next_revision":2,"event":{"id":"evt_a14_pending"}}`)
-	if _, err := entities.SaveWithJournal(ctx, domain.KindPool, json.RawMessage(`{"id":"`+id+`","revision":2,"name":"a14-pending-2"}`), 1, "mut_a14_pending", journal, time.Minute); err != nil {
+	_, _, pendingLifecycle, err := entities.LoadWithLifecycle(ctx, domain.KindPool, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities.SaveWithJournal(ctx, domain.KindPool, json.RawMessage(`{"id":"`+id+`","revision":2,"name":"a14-pending-2"}`), 1, "mut_a14_pending", journal, time.Minute, pendingLifecycle); err != nil {
 		t.Fatal(err)
 	}
 	clock.now = clock.now.Add(2 * time.Minute)

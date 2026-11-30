@@ -7,19 +7,20 @@ import (
 
 func TestControlLuaSourceInvariants(t *testing.T) {
 	needsClock := map[string]bool{
-		"control_entity_create":         true,
-		"control_entity_save":           true,
-		"control_entity_save_journal":   true,
-		"control_entity_remove_journal": true,
-		"entity_journal_reap":           true,
-		"control_rule_version_put":      true,
-		"control_exl_acquire":           true,
-		"control_exl_renew":             true,
-		"control_exl_release":           true,
-		"control_exl_reap":              true,
-		"control_idem_begin":            true,
-		"control_idem_commit":           true,
-		"control_pool_job_meta":         true,
+		"control_entity_create":           true,
+		"control_entity_create_lifecycle": true,
+		"control_entity_save":             true,
+		"control_entity_save_journal":     true,
+		"control_entity_remove_journal":   true,
+		"entity_journal_reap":             true,
+		"control_rule_version_put":        true,
+		"control_exl_acquire":             true,
+		"control_exl_renew":               true,
+		"control_exl_release":             true,
+		"control_exl_reap":                true,
+		"control_idem_begin":              true,
+		"control_idem_commit":             true,
+		"control_pool_job_meta":           true,
 	}
 	for _, s := range ControlScripts {
 		if strings.Contains(s.Src, "redis.call('TIME'") ||
@@ -49,8 +50,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 26 {
-		t.Fatalf("len(ControlScripts)=%d, want 26", len(ControlScripts))
+	if len(ControlScripts) != 27 {
+		t.Fatalf("len(ControlScripts)=%d, want 27", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

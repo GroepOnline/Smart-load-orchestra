@@ -378,7 +378,7 @@ func TestPublishMutationJournalsReplaysSystemPutProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.store.entities[domain.KindSystem][sys.ID] = memEntry{rev: 2, payload: liveRaw}
+	h.store.entities[domain.KindSystem][sys.ID] = memEntry{rev: 2, payload: liveRaw, lifecycle: h.store.entities[domain.KindSystem][sys.ID].lifecycle}
 	// The crash lost the post-commit sync; the journal must restore it.
 	h.store.poolSys[projectionKey] = "stale"
 	h.store.journalPend[domain.KindSystem][journalID] = true

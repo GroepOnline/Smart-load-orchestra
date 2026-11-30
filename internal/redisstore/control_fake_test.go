@@ -19,32 +19,33 @@ func init() {
 }
 
 var controlScriptImpls = map[string]scriptImpl{
-	"control_entity_create":         mirrorControlEntityCreate,
-	"control_entity_save":           mirrorControlEntitySave,
-	"control_entity_remove":         mirrorControlEntityRemove,
-	"control_entity_save_journal":   mirrorControlEntitySaveJournal,
-	"control_entity_remove_journal": mirrorControlEntityRemoveJournal,
-	"entity_journal_complete":       mirrorEntityJournalComplete,
-	"entity_journal_reap":           mirrorEntityJournalReap,
-	"entity_journal_quarantine":     mirrorEntityJournalQuarantine,
-	"control_job_admission_create":  mirrorControlJobAdmissionCreate,
-	"control_job_save":              mirrorControlJobSave,
-	"control_job_remove":            mirrorControlJobRemove,
-	"control_job_save_journal":      mirrorControlJobSaveJournal,
-	"control_job_remove_journal":    mirrorControlJobRemoveJournal,
-	"control_rule_version_put":      mirrorControlRuleVersionPut,
-	"control_exl_acquire":           mirrorControlExlAcquire,
-	"control_exl_renew":             mirrorControlExlRenew,
-	"control_exl_release":           mirrorControlExlRelease,
-	"control_exl_reap":              mirrorControlExlReap,
-	"control_idem_begin":            mirrorControlIdemBegin,
-	"control_idem_commit":           mirrorControlIdemCommit,
-	"control_idem_abort":            mirrorControlIdemAbort,
-	"control_outbox_append":         mirrorControlOutboxAppend,
-	"control_outbox_ack":            mirrorControlOutboxAck,
-	"control_pool_sync_sys":         mirrorControlPoolSyncSys,
-	"control_pool_job_meta":         mirrorControlPoolJobMeta,
-	"control_budget_sync":           mirrorControlBudgetSync,
+	"control_entity_create":           mirrorControlEntityCreate,
+	"control_entity_create_lifecycle": mirrorControlEntityCreateLifecycle,
+	"control_entity_save":             mirrorControlEntitySave,
+	"control_entity_remove":           mirrorControlEntityRemove,
+	"control_entity_save_journal":     mirrorControlEntitySaveJournal,
+	"control_entity_remove_journal":   mirrorControlEntityRemoveJournal,
+	"entity_journal_complete":         mirrorEntityJournalComplete,
+	"entity_journal_reap":             mirrorEntityJournalReap,
+	"entity_journal_quarantine":       mirrorEntityJournalQuarantine,
+	"control_job_admission_create":    mirrorControlJobAdmissionCreate,
+	"control_job_save":                mirrorControlJobSave,
+	"control_job_remove":              mirrorControlJobRemove,
+	"control_job_save_journal":        mirrorControlJobSaveJournal,
+	"control_job_remove_journal":      mirrorControlJobRemoveJournal,
+	"control_rule_version_put":        mirrorControlRuleVersionPut,
+	"control_exl_acquire":             mirrorControlExlAcquire,
+	"control_exl_renew":               mirrorControlExlRenew,
+	"control_exl_release":             mirrorControlExlRelease,
+	"control_exl_reap":                mirrorControlExlReap,
+	"control_idem_begin":              mirrorControlIdemBegin,
+	"control_idem_commit":             mirrorControlIdemCommit,
+	"control_idem_abort":              mirrorControlIdemAbort,
+	"control_outbox_append":           mirrorControlOutboxAppend,
+	"control_outbox_ack":              mirrorControlOutboxAck,
+	"control_pool_sync_sys":           mirrorControlPoolSyncSys,
+	"control_pool_job_meta":           mirrorControlPoolJobMeta,
+	"control_budget_sync":             mirrorControlBudgetSync,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -68,6 +69,25 @@ func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyE
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
 	f.zset(keys[1])[id] = 0
 	return int64(1), nil
+}
+
+func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 3 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || keys[2] != base+":life:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreate(f, keys[:2], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	generation := atoi(f.hash(keys[2])["value"]) + 1
+	f.hash(keys[2])["value"] = strconv.FormatInt(generation, 10)
+	f.hash(keys[0])["generation"] = strconv.FormatInt(generation, 10)
+	return res, nil
 }
 
 func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -213,13 +233,24 @@ func mirrorEntityJournalReap(f *fakeServer, keys, args []string) (any, *replyErr
 	return reaped, nil
 }
 
+func fakeLifecycleMatches(f *fakeServer, entityKey, expected string) bool {
+	if expected == "" {
+		return true
+	}
+	generation, ok := fakeGet(f, entityKey, "generation")
+	return ok && generation == expected
+}
+
 func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 6 || len(args) < 7 {
+	if len(keys) < 6 || len(args) < 8 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[6]), keys, 2) {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[7]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
 	if rerr != nil {
@@ -232,12 +263,15 @@ func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *r
 }
 
 func mirrorControlEntityRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 6 || len(args) < 6 {
+	if len(keys) < 6 || len(args) < 7 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[5]), keys, 2) {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[6]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
 	if rerr != nil {
@@ -275,7 +309,10 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
 	maxQueued, maxActive, superseded := atoi(args[5]), atoi(args[6]), atoi(args[7])
 	base, ok := controlJobBase(keys)
-	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id ||
+	if len(keys) < 5 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
 		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -298,9 +335,12 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	if class == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
 		return nil, errReply("ERR_QUOTA_EXCEEDED")
 	}
+	generation := atoi(f.hash(keys[4])["value"]) + 1
+	f.hash(keys[4])["value"] = strconv.FormatInt(generation, 10)
 	h := f.hash(keys[0])
 	h["id"] = id
 	h["rev"] = "1"
+	h["generation"] = strconv.FormatInt(generation, 10)
 	h["payload"] = payload
 	h["created_ms"] = strconv.FormatInt(nowMs, 10)
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
@@ -391,12 +431,15 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 }
 
 func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 8 || len(args) < 10 {
+	if len(keys) < 8 || len(args) < 11 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
 	if !ok || !validEntityJournalAt(base, args[7], args[8], atoi(args[9]), keys, 4) {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[10]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := mirrorControlJobSave(f, keys[:4], args[:7])
 	if rerr != nil {
@@ -409,12 +452,15 @@ func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *repl
 }
 
 func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 8 || len(args) < 8 {
+	if len(keys) < 8 || len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
 	if !ok || !validEntityJournalAt(base, args[5], args[6], atoi(args[7]), keys, 4) {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[8]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := mirrorControlJobRemove(f, keys[:4], args[:4])
 	if rerr != nil {
