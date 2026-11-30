@@ -7,6 +7,7 @@
 -- ARGV[2] = id
 -- ARGV[3] = if_match (integer >= 1)
 -- ARGV[4] = payload
+-- ARGV[5] = optional expected lifecycle generation
 -- Returns next_rev or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
@@ -41,6 +42,13 @@ if cur == false then
 end
 if tonumber(cur) ~= if_match then
   return redis.error_reply('ERR_REVISION_MISMATCH')
+end
+local expected_generation = ARGV[5]
+if expected_generation and expected_generation ~= '' then
+  local generation = redis.call('HGET', KEYS[1], 'generation')
+  if generation == false or generation ~= expected_generation then
+    return redis.error_reply('ERR_REVISION_MISMATCH')
+  end
 end
 
 local next_rev = if_match + 1

@@ -5,6 +5,7 @@
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
 -- ARGV[1] = id
 -- ARGV[2] = if_match (integer >= 1)
+-- ARGV[3] = optional expected lifecycle generation
 -- Returns 1 or redis.error_reply.
 
 local id = ARGV[1]
@@ -31,6 +32,13 @@ if cur == false then
 end
 if tonumber(cur) ~= if_match then
   return redis.error_reply('ERR_REVISION_MISMATCH')
+end
+local expected_generation = ARGV[3]
+if expected_generation and expected_generation ~= '' then
+  local generation = redis.call('HGET', KEYS[1], 'generation')
+  if generation == false or generation ~= expected_generation then
+    return redis.error_reply('ERR_REVISION_MISMATCH')
+  end
 end
 
 redis.call('DEL', KEYS[1])

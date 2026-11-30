@@ -37,6 +37,13 @@ func TestControlKeysAndPinProviders(t *testing.T) {
 	if !SameSlot(k1, k2) {
 		t.Fatalf("entity slot %q and index %q differ", k1, k2)
 	}
+	lifeKey, err := EntityLifecycleKey(domain.KindPool, "polp_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SameSlot(k1, lifeKey) {
+		t.Fatalf("entity slot %q and lifecycle %q differ", k1, lifeKey)
+	}
 	if !SameSlot(RuleOrderSlotKey(), RuleOrderIndexKey()) {
 		t.Fatal("RuleOrder keys differ in slot")
 	}
@@ -123,6 +130,9 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindPool, p1); err != nil {
 		t.Fatal(err)
 	}
+	if generation, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); err != nil || generation != "1" {
+		t.Fatalf("initial lifecycle=%q err=%v, want 1", generation, err)
+	}
 	if err := env.entities.Create(ctx, domain.KindPool, p1); !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("duplicate Create err=%v, want ErrAlreadyExists", err)
 	}
@@ -198,6 +208,24 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	}
 	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("remove missing err=%v", err)
+	}
+	if generation, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); err != nil || generation != "1" {
+		t.Fatalf("post-delete lifecycle=%q err=%v, want 1", generation, err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, p1); err != nil {
+		t.Fatalf("recreate after delete: %v", err)
+	}
+	if generation, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); err != nil || generation != "2" {
+		t.Fatalf("recreated lifecycle=%q err=%v, want 2", generation, err)
+	}
+	if _, err := env.entities.SaveWithLifecycle(ctx, domain.KindPool, p1, 1, "1"); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("save with prior lifecycle err=%v, want ErrRevisionMismatch", err)
+	}
+	if _, err := env.entities.SaveWithLifecycle(ctx, domain.KindPool, p1, 1, "2"); err != nil {
+		t.Fatalf("save with current lifecycle: %v", err)
+	}
+	if err := env.entities.RemoveWithLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "1"); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("remove with prior lifecycle err=%v, want ErrRevisionMismatch", err)
 	}
 }
 
@@ -437,5 +465,21 @@ func TestEntityStoreRejectsRevisionAndLimitOverflow(t *testing.T) {
 	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}`)
 	if _, err := (&EntityStore{}).Save(context.Background(), domain.KindPool, payload, math.MaxInt64); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("Save MaxInt64 err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestEntityStoreJobAdmissionLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FA4"
+	job := json.RawMessage(`{"id":"` + jobID + `","revision":1}`)
+	if err := env.entities.CreateJobAdmission(ctx, job, "tenant-1", "queued", 1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if generation, err := env.entities.LoadLifecycle(ctx, domain.KindJob, jobID); err != nil || generation != "1" {
+		t.Fatalf("job lifecycle=%q err=%v, want 1", generation, err)
+	}
+	if err := env.entities.CreateJobAdmission(ctx, job, "tenant-1", "queued", 1, 1, 0); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("duplicate job admission err=%v, want ErrAlreadyExists", err)
 	}
 }

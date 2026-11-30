@@ -7,6 +7,7 @@
 -- KEYS[2] = {tenant:ctl-job}:idx
 -- KEYS[3] = {tenant:ctl-job}:adm
 -- KEYS[4] = {tenant:ctl-job}:adm_members
+-- KEYS[5] = {tenant:ctl-job}:life:<id>
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
@@ -43,7 +44,8 @@ end
 
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
-  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' then
+  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
+  KEYS[5] ~= base .. ':life:' .. id then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -71,6 +73,8 @@ redis.call('HSET', KEYS[1],
   'payload', payload,
   'created_ms', now_ms,
   'updated_ms', now_ms)
+local generation = redis.call('HINCRBY', KEYS[5], 'value', 1)
+redis.call('HSET', KEYS[1], 'generation', generation)
 redis.call('ZADD', KEYS[2], 0, id)
 redis.call('HINCRBY', KEYS[3], tenant_key .. ':' .. class, 1)
 redis.call('HSET', KEYS[4], member_key, class)

@@ -47,6 +47,26 @@ func (s *EntityStore) Load(ctx context.Context, kind domain.EntityKind, id strin
 	return s.loadDoc(ctx, entKey)
 }
 
+// LoadLifecycle reads the persistent incarnation generation for an entity ID.
+func (s *EntityStore) LoadLifecycle(ctx context.Context, kind domain.EntityKind, id string) (string, error) {
+	lifeKey, err := EntityLifecycleKey(kind, id)
+	if err != nil {
+		return "", err
+	}
+	c, err := s.pin.Cmdable(ctx, lifeKey)
+	if err != nil {
+		return "", err
+	}
+	generation, err := c.HGet(ctx, lifeKey, "value").Result()
+	if errors.Is(err, redis.Nil) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("redisstore: load lifecycle %q: %w", lifeKey, err)
+	}
+	return generation, nil
+}
+
 // Create stores a new entity (If-None-Match: * semantics, ErrAlreadyExists on conflict).
 func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	id, err := extractPayloadID(payload)
@@ -61,11 +81,28 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
-	return s.createDoc(ctx, entKey, idxKey, id, payload)
+	lifeKey, err := EntityLifecycleKey(kind, id)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlEntityCreate,
+		[]string{entKey, idxKey, lifeKey},
+		[]any{s.nowMs(), id, string(payload)},
+		s.writePin)
+	return translateControl(err)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
 func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	return s.save(ctx, kind, payload, ifMatch, "")
+}
+
+// SaveWithLifecycle updates an existing entity only while it remains in lifecycle.
+func (s *EntityStore) SaveWithLifecycle(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, lifecycle string) (int64, error) {
+	return s.save(ctx, kind, payload, ifMatch, lifecycle)
+}
+
+func (s *EntityStore) save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, lifecycle string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
@@ -88,11 +125,20 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped, lifecycle)
 }
 
 // Remove deletes an entity if its current revision equals ifMatch.
 func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
+	return s.remove(ctx, kind, id, ifMatch, "")
+}
+
+// RemoveWithLifecycle deletes an entity only while it remains in lifecycle.
+func (s *EntityStore) RemoveWithLifecycle(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, lifecycle string) error {
+	return s.remove(ctx, kind, id, ifMatch, lifecycle)
+}
+
+func (s *EntityStore) remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, lifecycle string) error {
 	if ifMatch < 1 {
 		return ErrPreconditionRequired
 	}
@@ -104,7 +150,7 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 	if err != nil {
 		return err
 	}
-	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
+	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch, lifecycle)
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.
@@ -221,10 +267,14 @@ func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, id string, 
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage, lifecycle ...string) (int64, error) {
+	args := []any{s.nowMs(), id, ifMatch, string(payload)}
+	if len(lifecycle) > 0 && lifecycle[0] != "" {
+		args = append(args, lifecycle[0])
+	}
 	reply, err := s.pin.Run(ctx, ControlEntitySave,
 		[]string{entKey, idxKey},
-		[]any{s.nowMs(), id, ifMatch, string(payload)},
+		args,
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -232,10 +282,14 @@ func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, if
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+func (s *EntityStore) removeDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, lifecycle ...string) error {
+	args := []any{id, ifMatch}
+	if len(lifecycle) > 0 && lifecycle[0] != "" {
+		args = append(args, lifecycle[0])
+	}
 	_, err := s.pin.Run(ctx, ControlEntityRemove,
 		[]string{entKey, idxKey},
-		[]any{id, ifMatch},
+		args,
 		s.writePin)
 	return translateControl(err)
 }
@@ -290,8 +344,12 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err != nil {
 		return err
 	}
+	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey},
 		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, superseded},
 		s.writePin)
 	return translateControl(err)

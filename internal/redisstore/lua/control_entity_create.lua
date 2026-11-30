@@ -29,6 +29,9 @@ local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id then
   return redis.error_reply('ERR_BAD_INPUT')
 end
+if KEYS[3] and KEYS[3] ~= base .. ':life:' .. id then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return redis.error_reply('ERR_ALREADY_EXISTS')
@@ -40,5 +43,9 @@ redis.call('HSET', KEYS[1],
   'payload', payload,
   'created_ms', now_ms,
   'updated_ms', now_ms)
+if KEYS[3] then
+  local generation = redis.call('HINCRBY', KEYS[3], 'value', 1)
+  redis.call('HSET', KEYS[1], 'generation', generation)
+end
 redis.call('ZADD', KEYS[2], 0, id)
 return 1

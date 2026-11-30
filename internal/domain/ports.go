@@ -16,9 +16,12 @@ type Clock interface {
 // If-Match:"rev-<n>" (428 missing, 412 stale).
 type EntityStore interface {
 	Load(ctx context.Context, kind EntityKind, id string) (payload json.RawMessage, revision int64, err error)
+	LoadLifecycle(ctx context.Context, kind EntityKind, id string) (generation string, err error)
 	Create(ctx context.Context, kind EntityKind, payload json.RawMessage) error
 	Save(ctx context.Context, kind EntityKind, payload json.RawMessage, ifMatch int64) (revision int64, err error)
+	SaveWithLifecycle(ctx context.Context, kind EntityKind, payload json.RawMessage, ifMatch int64, lifecycle string) (revision int64, err error)
 	Remove(ctx context.Context, kind EntityKind, id string, ifMatch int64) error
+	RemoveWithLifecycle(ctx context.Context, kind EntityKind, id string, ifMatch int64, lifecycle string) error
 	Scan(ctx context.Context, kind EntityKind, cursor string, limit int) (items []json.RawMessage, next string, err error)
 }
 

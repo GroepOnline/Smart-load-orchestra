@@ -841,6 +841,111 @@ func TestDeleteFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
 	}
 }
 
+func TestGeneratedDeleteIdempotencyDoesNotReplayAcrossRecreatedIDs(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB0"
+	payload := domain.Pool{
+		Envelope: domain.Envelope{ID: id},
+		Name:     "lifecycle-delete-idempotency",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-delete-create-1"}, payload); err != nil {
+		t.Fatal(err)
+	}
+	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if err := h.svc.DeletePool(ctx, id, deleteOpts); err != nil {
+		t.Fatalf("first generated-key delete: %v", err)
+	}
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-delete-create-2"}, payload); err != nil {
+		t.Fatalf("recreate same client id: %v", err)
+	}
+	if err := h.svc.DeletePool(ctx, id, deleteOpts); err != nil {
+		t.Fatalf("second generated-key delete: %v", err)
+	}
+	if _, _, err := h.svc.GetPool(ctx, id); err == nil {
+		t.Fatal("recreated entity survived a replayed delete")
+	}
+}
+
+func TestGeneratedPutIdempotencyDoesNotReplayAcrossRecreatedIDs(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB2"
+	payload := domain.Pool{
+		Envelope: domain.Envelope{ID: id},
+		Name:     "lifecycle-put-idempotency",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	created, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-put-create-1"}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Name = "lifecycle-put-idempotency-updated"
+	putOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if _, rev, err := h.svc.PutPool(ctx, id, putOpts, created); err != nil || rev != 2 {
+		t.Fatalf("first generated-key put rev=%d err=%v", rev, err)
+	}
+	if err := h.svc.DeletePool(ctx, id, MutateOptions{
+		IdempotencyKey: "lifecycle-put-delete-1",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-2"`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recreated, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-put-create-2"}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recreated.Name = created.Name
+	if _, rev, err := h.svc.PutPool(ctx, id, putOpts, recreated); err != nil || rev != 2 {
+		t.Fatalf("second generated-key put rev=%d err=%v", rev, err)
+	}
+	got, rev, err := h.svc.GetPool(ctx, id)
+	if err != nil || rev != 2 || got.Name != recreated.Name {
+		t.Fatalf("recreated entity after second put got=%+v rev=%d err=%v", got, rev, err)
+	}
+}
+
+func TestDeleteRecoveryDoesNotDeleteRecreatedIncarnation(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB1"
+	payload := domain.Pool{
+		Envelope: domain.Envelope{ID: id},
+		Name:     "lifecycle-delete-recovery",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-recovery-create-1"}, payload); err != nil {
+		t.Fatal(err)
+	}
+	deleteOpts := MutateOptions{
+		IdempotencyKey: "lifecycle-recovery-delete",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}
+	failAppend = true
+	if err := h.svc.DeletePool(ctx, id, deleteOpts); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-recovery-create-2"}, payload); err != nil {
+		t.Fatalf("recreate same client id before recovery: %v", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	err := h.svc.DeletePool(ctx, id, deleteOpts)
+	if err == nil {
+		t.Fatal("recovery deleted or completed against a recreated incarnation")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("recovery err=%v, want 412 incarnation conflict", err)
+	}
+	if _, _, err := h.svc.GetPool(ctx, id); err != nil {
+		t.Fatalf("recreated incarnation was deleted during foreign recovery: %v", err)
+	}
+}
+
 func TestMutationEventIDsAreSagaScopedAcrossRecreatedIDs(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

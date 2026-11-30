@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -253,7 +254,18 @@ func recoverCreatedEntity[T any](
 	return recovered, rev, true, nil
 }
 
-func updateMutationOptions(opts MutateOptions, kind domain.EntityKind, id string, revision int64, entity any) (MutateOptions, error) {
+func mutationLifecycle(ctx context.Context, s *Service, kind domain.EntityKind, id string) (string, error) {
+	generation, err := s.deps.Entities.LoadLifecycle(ctx, kind, id)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return "uncreated", nil
+	}
+	if err != nil {
+		return "", translateError(err)
+	}
+	return generation, nil
+}
+
+func updateMutationOptions(opts MutateOptions, kind domain.EntityKind, id string, revision int64, lifecycle string, entity any) (MutateOptions, error) {
 	mutationOpts := opts
 	if mutationOpts.IdempotencyKey != "" {
 		return mutationOpts, nil
@@ -263,7 +275,7 @@ func updateMutationOptions(opts MutateOptions, kind domain.EntityKind, id string
 	if err != nil {
 		return MutateOptions{}, err
 	}
-	mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-%s", revision, reqHash)
+	mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-life-%s-%s", revision, lifecycle, reqHash)
 	return mutationOpts, nil
 }
 
@@ -301,6 +313,13 @@ func emitDeletedEvent(ctx context.Context, s *Service, kind domain.EntityKind, i
 	return s.emitEventWithID(ctx, eventID, string(kind)+".deleted", id, nil, nil, map[string]any{"id": id, "revision": revision})
 }
 
+func saveEntityWithLifecycle(ctx context.Context, s *Service, kind domain.EntityKind, raw json.RawMessage, revision int64, lifecycle string) (int64, error) {
+	if lifecycle != "" && lifecycle != "uncreated" {
+		return s.deps.Entities.SaveWithLifecycle(ctx, kind, raw, revision, lifecycle)
+	}
+	return s.deps.Entities.Save(ctx, kind, raw, revision)
+}
+
 func executePutEntity[T any, PT validatablePtr[T]](
 	ctx context.Context,
 	s *Service,
@@ -311,6 +330,7 @@ func executePutEntity[T any, PT validatablePtr[T]](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterSave func(ctx context.Context, next T) error,
+	lifecycle string,
 	recovering bool,
 ) (idemOutcome[T], error) {
 	var out idemOutcome[T]
@@ -325,7 +345,7 @@ func executePutEntity[T any, PT validatablePtr[T]](
 	targetRev := pre.revision + 1
 	if curRev != pre.revision {
 		if recovering && curRev >= targetRev {
-			return recoverPutEntity(ctx, s, kind, id, pre.revision, curRev, prevRaw, entity, envOf, afterSave, sagaEventID(opts, "put:"+string(kind), id))
+			return recoverPutEntity(ctx, s, kind, id, pre.revision, curRev, prevRaw, entity, envOf, afterSave, lifecycle, sagaEventID(opts, "put:"+string(kind), id))
 		}
 		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 	}
@@ -351,7 +371,7 @@ func executePutEntity[T any, PT validatablePtr[T]](
 	if opts.DryRun {
 		return idemOutcome[T]{Value: entity, Revision: targetRev}, nil
 	}
-	newRev, err := s.deps.Entities.Save(ctx, kind, raw, pre.revision)
+	newRev, err := saveEntityWithLifecycle(ctx, s, kind, raw, pre.revision, lifecycle)
 	if err != nil {
 		return out, translateError(err)
 	}
@@ -388,13 +408,17 @@ func putEntity[T any, PT validatablePtr[T]](
 	if e.ID != "" && e.ID != id {
 		return zero, 0, badRequest(fmt.Sprintf("path id %q does not match payload id %q", id, e.ID), nil)
 	}
-	mutationOpts, err := updateMutationOptions(opts, kind, id, pre.revision, entity)
+	lifecycle, err := mutationLifecycle(ctx, s, kind, id)
+	if err != nil {
+		return zero, 0, err
+	}
+	mutationOpts, err := updateMutationOptions(opts, kind, id, pre.revision, lifecycle, entity)
 	if err != nil {
 		return zero, 0, err
 	}
 	res, err := runIdempotent(ctx, s, mutationOpts, "put:"+string(kind), id, entity, id, "",
 		func(ctx context.Context, _ string, recovering bool) (idemOutcome[T], error) {
-			return executePutEntity[T, PT](ctx, s, kind, id, pre, mutationOpts, entity, envOf, afterSave, recovering)
+			return executePutEntity[T, PT](ctx, s, kind, id, pre, mutationOpts, entity, envOf, afterSave, lifecycle, recovering)
 		})
 	if err != nil {
 		return zero, 0, err
@@ -413,6 +437,7 @@ func recoverPutEntity[T any](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterSave func(ctx context.Context, next T) error,
+	lifecycle string,
 	eventID string,
 ) (idemOutcome[T], error) {
 	var out idemOutcome[T]
@@ -432,6 +457,15 @@ func recoverPutEntity[T any](
 	if curRev != targetRev || !applied {
 		return out, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", baseRev, curRev), nil)
 	}
+	if lifecycle != "" && lifecycle != "uncreated" {
+		currentLifecycle, err := mutationLifecycle(ctx, s, kind, id)
+		if err != nil {
+			return out, err
+		}
+		if currentLifecycle != lifecycle {
+			return out, preconditionFailed("put recovery belongs to a previous entity incarnation", nil)
+		}
+	}
 	if afterSave != nil {
 		if err := afterSave(ctx, recovered); err != nil {
 			return out, err
@@ -443,20 +477,40 @@ func recoverPutEntity[T any](
 	return idemOutcome[T]{Value: recovered, Revision: targetRev}, nil
 }
 
-func deleteRecoveryToken(raw json.RawMessage) string {
-	return "raw64:" + base64.RawURLEncoding.EncodeToString(raw)
+type deleteRecoveryState struct {
+	Raw       json.RawMessage `json:"raw"`
+	Lifecycle string          `json:"lifecycle"`
 }
 
-func decodeDeleteRecoveryToken(token string) (json.RawMessage, bool, error) {
+func deleteRecoveryToken(raw json.RawMessage, lifecycle string) string {
+	payload, err := json.Marshal(deleteRecoveryState{Raw: raw, Lifecycle: lifecycle})
+	if err != nil {
+		return "raw64:" + base64.RawURLEncoding.EncodeToString(raw)
+	}
+	return "state64:" + base64.RawURLEncoding.EncodeToString(payload)
+}
+
+func decodeDeleteRecoveryToken(token string) (json.RawMessage, string, bool, error) {
+	if encoded, ok := strings.CutPrefix(token, "state64:"); ok {
+		raw, err := base64.RawURLEncoding.DecodeString(encoded)
+		if err != nil {
+			return nil, "", false, fmt.Errorf("control: decode delete recovery token: %w", err)
+		}
+		var state deleteRecoveryState
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return nil, "", false, fmt.Errorf("control: decode delete recovery state: %w", err)
+		}
+		return state.Raw, state.Lifecycle, true, nil
+	}
 	encoded, ok := strings.CutPrefix(token, "raw64:")
 	if !ok {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return nil, false, fmt.Errorf("control: decode delete recovery token: %w", err)
+		return nil, "", false, fmt.Errorf("control: decode delete recovery token: %w", err)
 	}
-	return json.RawMessage(raw), true, nil
+	return json.RawMessage(raw), "", true, nil
 }
 
 func prepareDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error) (parsedPrecondition, MutateOptions, string, bool, error) {
@@ -469,20 +523,26 @@ func prepareDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 		return zero, MutateOptions{}, "", true, err
 	}
 	mutationOpts := opts
-	if mutationOpts.IdempotencyKey == "" {
-		mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d", pre.revision)
-	}
 	candidateID := id
+	lifecycle := "uncreated"
 	prevRaw, curRev, loadErr := s.deps.Entities.Load(ctx, kind, id)
 	switch {
 	case loadErr == nil:
+		var err error
+		lifecycle, err = mutationLifecycle(ctx, s, kind, id)
+		if err != nil {
+			return pre, mutationOpts, candidateID, true, err
+		}
 		if curRev != pre.revision {
 			return pre, mutationOpts, candidateID, true, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 		}
-		if afterDelete != nil {
-			candidateID = deleteRecoveryToken(prevRaw)
-		}
+		candidateID = deleteRecoveryToken(prevRaw, lifecycle)
 	case errors.Is(loadErr, redisstore.ErrNotFound):
+		var err error
+		lifecycle, err = mutationLifecycle(ctx, s, kind, id)
+		if err != nil {
+			return pre, mutationOpts, candidateID, true, err
+		}
 		// A retry after a completed first delete can no longer load the entity;
 		// the idempotency record carries the recovery token from the first attempt.
 		if opts.DryRun {
@@ -491,10 +551,41 @@ func prepareDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	default:
 		return pre, mutationOpts, candidateID, true, translateError(loadErr)
 	}
+	if mutationOpts.IdempotencyKey == "" {
+		mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-life-%s", pre.revision, lifecycle)
+	}
 	if opts.DryRun {
 		return pre, mutationOpts, candidateID, true, nil
 	}
 	return pre, mutationOpts, candidateID, false, nil
+}
+
+func requiredDeleteRecoveryState(kind domain.EntityKind, id, token string) (json.RawMessage, string, error) {
+	raw, lifecycle, ok, err := decodeDeleteRecoveryToken(token)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, "", fmt.Errorf("control: missing delete recovery state for %s %q", kind, id)
+	}
+	return raw, lifecycle, nil
+}
+
+func recoverCompletedDelete(ctx context.Context, s *Service, kind domain.EntityKind, id string, pre parsedPrecondition, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, assignedID string) (idemOutcome[struct{}], error) {
+	var out idemOutcome[struct{}]
+	recoveredRaw, _, err := requiredDeleteRecoveryState(kind, id, assignedID)
+	if err != nil {
+		return out, err
+	}
+	if afterDelete != nil {
+		if err := afterDelete(ctx, recoveredRaw); err != nil {
+			return out, err
+		}
+	}
+	if err := emitDeletedEvent(ctx, s, kind, id, pre.revision, sagaEventID(opts, "delete:"+string(kind), id)); err != nil {
+		return out, err
+	}
+	return idemOutcome[struct{}]{Status: 204}, nil
 }
 
 func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, pre parsedPrecondition, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, assignedID string, recovering bool) (idemOutcome[struct{}], error) {
@@ -504,22 +595,7 @@ func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind
 		if !recovering {
 			return out, beforeSideEffects(translateError(err))
 		}
-		recoveredRaw, ok, tokenErr := decodeDeleteRecoveryToken(assignedID)
-		if tokenErr != nil {
-			return out, tokenErr
-		}
-		if afterDelete != nil {
-			if !ok {
-				return out, fmt.Errorf("control: missing delete recovery state for %s %q", kind, id)
-			}
-			if err := afterDelete(ctx, recoveredRaw); err != nil {
-				return out, err
-			}
-		}
-		if err := emitDeletedEvent(ctx, s, kind, id, pre.revision, sagaEventID(opts, "delete:"+string(kind), id)); err != nil {
-			return out, err
-		}
-		return idemOutcome[struct{}]{Status: 204}, nil
+		return recoverCompletedDelete(ctx, s, kind, id, pre, opts, afterDelete, assignedID)
 	}
 	if err != nil {
 		return out, translateError(err)
@@ -527,7 +603,19 @@ func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind
 	if curRev != pre.revision {
 		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 	}
-	if err := s.deps.Entities.Remove(ctx, kind, id, pre.revision); err != nil {
+	recoveredRaw, tokenLifecycle, err := requiredDeleteRecoveryState(kind, id, assignedID)
+	if err != nil {
+		return out, err
+	}
+	if !bytes.Equal(recoveredRaw, prevRaw) {
+		return out, preconditionFailed("delete recovery entity payload no longer matches", nil)
+	}
+	if tokenLifecycle != "" && tokenLifecycle != "uncreated" {
+		err = s.deps.Entities.RemoveWithLifecycle(ctx, kind, id, pre.revision, tokenLifecycle)
+	} else {
+		err = s.deps.Entities.Remove(ctx, kind, id, pre.revision)
+	}
+	if err != nil {
 		return out, translateError(err)
 	}
 	if afterDelete != nil {

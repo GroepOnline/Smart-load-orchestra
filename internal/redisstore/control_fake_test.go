@@ -59,6 +59,15 @@ func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyE
 	h["payload"] = payload
 	h["created_ms"] = strconv.FormatInt(nowMs, 10)
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	if len(keys) >= 3 {
+		if keys[2] != base+":life:"+id {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		life := f.hash(keys[2])
+		next := atoi(life["value"]) + 1
+		life["value"] = strconv.FormatInt(next, 10)
+		h["generation"] = strconv.FormatInt(next, 10)
+	}
 	f.zset(keys[1])[id] = 0
 	return int64(1), nil
 }
@@ -79,6 +88,12 @@ func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyErr
 	}
 	if atoi(cur) != ifMatch {
 		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	if len(args) >= 5 && args[4] != "" {
+		generation, exists := fakeGet(f, keys[0], "generation")
+		if !exists || generation != args[4] {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
 	}
 	nextRev := ifMatch + 1
 	h := f.hash(keys[0])
@@ -104,6 +119,12 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	}
 	if atoi(cur) != ifMatch {
 		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	if len(args) >= 3 && args[2] != "" {
+		generation, exists := fakeGet(f, keys[0], "generation")
+		if !exists || generation != args[2] {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
@@ -136,7 +157,7 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
 	maxQueued, maxActive, superseded := atoi(args[5]), atoi(args[6]), atoi(args[7])
 	base, ok := controlJobBase(keys)
-	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id ||
+	if !ok || len(keys) < 5 || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
 		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -165,6 +186,10 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	h["payload"] = payload
 	h["created_ms"] = strconv.FormatInt(nowMs, 10)
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	life := f.hash(keys[4])
+	nextLifecycle := atoi(life["value"]) + 1
+	life["value"] = strconv.FormatInt(nextLifecycle, 10)
+	h["generation"] = strconv.FormatInt(nextLifecycle, 10)
 	f.zset(keys[1])[id] = 0
 	f.hash(keys[2])[tenantKey+":"+class] = strconv.FormatInt(atoi(f.hash(keys[2])[tenantKey+":"+class])+1, 10)
 	f.hash(keys[3])[tenantKey+":"+id] = class

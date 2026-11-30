@@ -143,6 +143,7 @@ type memStore struct {
 	clock        domain.Clock
 	writes       int
 	entities     map[domain.EntityKind]map[string]memEntry
+	lifecycles   map[string]int64
 	ruleOrder    *memEntry
 	ruleVersions map[string]map[int64]json.RawMessage
 	schemas      map[domain.EntityKind]memEntry
@@ -166,6 +167,7 @@ func newMemStore(clock domain.Clock) *memStore {
 	return &memStore{
 		clock:        clock,
 		entities:     make(map[domain.EntityKind]map[string]memEntry),
+		lifecycles:   make(map[string]int64),
 		ruleVersions: make(map[string]map[int64]json.RawMessage),
 		schemas:      make(map[domain.EntityKind]memEntry),
 		proposals: make(map[string]struct {
@@ -180,6 +182,26 @@ func newMemStore(clock domain.Clock) *memStore {
 		idem:        make(map[string]memIdemEntry),
 		jobAdm:      make(map[string]map[string]int64),
 	}
+}
+
+func (m *memStore) lifecycleKey(kind domain.EntityKind, id string) string {
+	return string(kind) + ":" + id
+}
+
+func (m *memStore) nextLifecycleLocked(kind domain.EntityKind, id string) int64 {
+	key := m.lifecycleKey(kind, id)
+	m.lifecycles[key]++
+	return m.lifecycles[key]
+}
+
+func (m *memStore) LoadLifecycle(_ context.Context, kind domain.EntityKind, id string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	generation, ok := m.lifecycles[m.lifecycleKey(kind, id)]
+	if !ok {
+		return "", redisstore.ErrNotFound
+	}
+	return strconv.FormatInt(generation, 10), nil
 }
 
 func (m *memStore) Load(_ context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
@@ -208,6 +230,7 @@ func (m *memStore) Create(_ context.Context, kind domain.EntityKind, payload jso
 		return redisstore.ErrAlreadyExists
 	}
 	m.entities[kind][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.nextLifecycleLocked(kind, env.ID)
 	m.writes++
 	return nil
 }
@@ -248,6 +271,55 @@ func (m *memStore) Remove(_ context.Context, kind domain.EntityKind, id string, 
 		return redisstore.ErrNotFound
 	}
 	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	delete(m.entities[kind], id)
+	m.writes++
+	return nil
+}
+
+func (m *memStore) SaveWithLifecycle(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, lifecycle string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return 0, redisstore.ErrPreconditionRequired
+	}
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+		return 0, redisstore.ErrBadInput
+	}
+	ent, ok := m.entities[kind][env.ID]
+	if !ok {
+		return 0, redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	if strconv.FormatInt(m.lifecycles[m.lifecycleKey(kind, env.ID)], 10) != lifecycle {
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	next := ifMatch + 1
+	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.writes++
+	return next, nil
+}
+
+func (m *memStore) RemoveWithLifecycle(_ context.Context, kind domain.EntityKind, id string, ifMatch int64, lifecycle string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ifMatch < 1 {
+		return redisstore.ErrPreconditionRequired
+	}
+	ent, ok := m.entities[kind][id]
+	if !ok {
+		return redisstore.ErrNotFound
+	}
+	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	if strconv.FormatInt(m.lifecycles[m.lifecycleKey(kind, id)], 10) != lifecycle {
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
@@ -304,6 +376,7 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 		return redisstore.ErrTenantQuotaExceeded
 	}
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.nextLifecycleLocked(domain.KindJob, env.ID)
 	counts[admissionClass]++
 	m.writes++
 	return nil

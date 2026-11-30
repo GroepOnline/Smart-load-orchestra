@@ -24,6 +24,23 @@ func EntitySlotKey(kind domain.EntityKind, id string) (string, error) {
 	return base + ":ent:" + id, nil
 }
 
+// EntityLifecycleKey returns the persistent per-ID incarnation counter
+// "{tenant:ctl-<kind>}:life:<id>". It survives deletes so a recreated client
+// supplied ID never shares mutation idempotency state with a prior incarnation.
+func EntityLifecycleKey(kind domain.EntityKind, id string) (string, error) {
+	if !kind.Valid() {
+		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
+	}
+	if err := checkID("entity", id); err != nil {
+		return "", err
+	}
+	base, err := TenantKey("ctl-" + string(kind))
+	if err != nil {
+		return "", err
+	}
+	return base + ":life:" + id, nil
+}
+
 // EntityIndexKey returns the single-slot sorted index "{tenant:ctl-<kind>}:idx".
 func EntityIndexKey(kind domain.EntityKind) (string, error) {
 	if !kind.Valid() {
