@@ -12,8 +12,8 @@ import (
 )
 
 type mutationJournalEntityStore interface {
-	SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error)
-	RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error
+	SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error)
+	RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error
 	LoadEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error)
 	EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error)
 	PendingEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) ([]redisstore.EntityJournalEntry, error)
@@ -32,6 +32,7 @@ type entityMutationJournal struct {
 	NextRevision    int64           `json:"next_revision,omitempty"`
 	PreviousPayload json.RawMessage `json:"previous_payload,omitempty"`
 	ResponsePayload json.RawMessage `json:"response_payload,omitempty"`
+	Lifecycle       string          `json:"lifecycle,omitempty"`
 	Event           domain.Event    `json:"event"`
 }
 
@@ -60,7 +61,7 @@ func mutationJournalStore(s *Service) (mutationJournalEntityStore, error) {
 	return store, nil
 }
 
-func buildEntityMutationJournal(mutationID, op string, kind domain.EntityKind, id string, prevRev, nextRev int64, prevRaw, responseRaw json.RawMessage, ev domain.Event) (json.RawMessage, error) {
+func buildEntityMutationJournal(mutationID, op string, kind domain.EntityKind, id string, prevRev, nextRev int64, prevRaw, responseRaw json.RawMessage, lifecycle string, ev domain.Event) (json.RawMessage, error) {
 	journal := entityMutationJournal{
 		Version:         1,
 		MutationID:      mutationID,
@@ -71,6 +72,7 @@ func buildEntityMutationJournal(mutationID, op string, kind domain.EntityKind, i
 		NextRevision:    nextRev,
 		PreviousPayload: append(json.RawMessage(nil), prevRaw...),
 		ResponsePayload: append(json.RawMessage(nil), responseRaw...),
+		Lifecycle:       lifecycle,
 		Event:           ev,
 	}
 	raw, err := json.Marshal(journal)
@@ -104,8 +106,8 @@ func loadEntityMutationJournal(ctx context.Context, s *Service, kind domain.Enti
 
 type jobMutationJournalStore interface {
 	EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error)
-	SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error)
-	RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error
+	SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error)
+	RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error
 	CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error
 }
 
@@ -117,7 +119,7 @@ func jobMutationStore(s *Service) (jobMutationJournalStore, error) {
 	return store, nil
 }
 
-func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID string, prev, next domain.Job) (domain.Job, int64, error) {
+func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID, lifecycle string, prev, next domain.Job) (domain.Job, int64, error) {
 	var zero domain.Job
 	store, err := jobMutationStore(s)
 	if err != nil {
@@ -128,11 +130,11 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 	if err != nil {
 		return zero, 0, err
 	}
-	journal, err := buildEntityMutationJournal(mutationID, "put", domain.KindJob, id, curRev, nextRev, prevRaw, raw, ev)
+	journal, err := buildEntityMutationJournal(mutationID, "put", domain.KindJob, id, curRev, nextRev, prevRaw, raw, lifecycle, ev)
 	if err != nil {
 		return zero, 0, err
 	}
-	newRev, err := store.SaveJobAdmissionWithJournal(ctx, raw, ifMatch, next.TenantID, jobAdmissionClass(prev.State), jobAdmissionClass(next.State), mutationID, journal, s.cfg.MutationJournalTTL)
+	newRev, err := store.SaveJobAdmissionWithJournal(ctx, raw, ifMatch, next.TenantID, jobAdmissionClass(prev.State), jobAdmissionClass(next.State), mutationID, journal, s.cfg.MutationJournalTTL, lifecycle)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
 			if recovered, rev, ok, recErr := recoverPutMutation[domain.Job](ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
@@ -147,7 +149,7 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 	return next, newRev, nil
 }
 
-func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID string, prev domain.Job) error {
+func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID, lifecycle string, prev domain.Job) error {
 	store, err := jobMutationStore(s)
 	if err != nil {
 		return err
@@ -156,11 +158,11 @@ func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatc
 	if err != nil {
 		return err
 	}
-	journal, err := buildEntityMutationJournal(mutationID, "delete", domain.KindJob, id, curRev, 0, prevRaw, nil, ev)
+	journal, err := buildEntityMutationJournal(mutationID, "delete", domain.KindJob, id, curRev, 0, prevRaw, nil, lifecycle, ev)
 	if err != nil {
 		return err
 	}
-	if err := store.RemoveJobAdmissionWithJournal(ctx, id, ifMatch, prev.TenantID, jobAdmissionClass(prev.State), mutationID, journal, s.cfg.MutationJournalTTL); err != nil {
+	if err := store.RemoveJobAdmissionWithJournal(ctx, id, ifMatch, prev.TenantID, jobAdmissionClass(prev.State), mutationID, journal, s.cfg.MutationJournalTTL, lifecycle); err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
 			if ok, recErr := recoverDeleteMutation(ctx, s, domain.KindJob, id, mutationID, nil); ok || recErr != nil {
 				return recErr
@@ -171,7 +173,7 @@ func executeJobDeleteMutation(ctx context.Context, s *Service, id string, ifMatc
 	return publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev})
 }
 
-func executePutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID string, prev, mutationNext T, afterSave func(ctx context.Context, prev, next T) error) (T, int64, error) {
+func executePutMutation[T any](ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw, raw json.RawMessage, mutationID, lifecycle string, prev, mutationNext T, afterSave func(ctx context.Context, prev, next T) error) (T, int64, error) {
 	var zero T
 	if afterSave != nil {
 		if err := requireJournalableMutation(kind, "put"); err != nil {
@@ -187,11 +189,11 @@ func executePutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	if err != nil {
 		return zero, 0, err
 	}
-	journal, err := buildEntityMutationJournal(mutationID, "put", kind, id, curRev, nextRev, prevRaw, raw, ev)
+	journal, err := buildEntityMutationJournal(mutationID, "put", kind, id, curRev, nextRev, prevRaw, raw, lifecycle, ev)
 	if err != nil {
 		return zero, 0, err
 	}
-	newRev, err := store.SaveWithJournal(ctx, kind, raw, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL)
+	newRev, err := store.SaveWithJournal(ctx, kind, raw, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL, lifecycle)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
 			if recovered, rev, ok, recErr := recoverPutMutation(ctx, s, kind, id, mutationID, afterSave); ok || recErr != nil {
@@ -211,7 +213,7 @@ func executePutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	return mutationNext, newRev, nil
 }
 
-func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID string, afterDelete func(context.Context, json.RawMessage) error) error {
+func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID, lifecycle string, afterDelete func(context.Context, json.RawMessage) error) error {
 	if afterDelete != nil {
 		if err := requireJournalableMutation(kind, "delete"); err != nil {
 			return err
@@ -225,11 +227,11 @@ func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	if err != nil {
 		return err
 	}
-	journal, err := buildEntityMutationJournal(mutationID, "delete", kind, id, curRev, 0, prevRaw, nil, ev)
+	journal, err := buildEntityMutationJournal(mutationID, "delete", kind, id, curRev, 0, prevRaw, nil, lifecycle, ev)
 	if err != nil {
 		return err
 	}
-	if err := store.RemoveWithJournal(ctx, kind, id, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL); err != nil {
+	if err := store.RemoveWithJournal(ctx, kind, id, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL, lifecycle); err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
 			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
 				return recErr
@@ -266,15 +268,31 @@ func publishJournalEvent(ctx context.Context, s *Service, store interface {
 // describes the live entity. A later put (higher revision) or a delete
 // supersedes it: replaying the stale post-commit projection would roll live
 // projections back to the journaled payload.
-func journalProjectionIsCurrent(ctx context.Context, s *Service, kind domain.EntityKind, id, op string, nextRev int64) (bool, error) {
-	_, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+func journalProjectionIsCurrent(ctx context.Context, s *Service, kind domain.EntityKind, id, op string, nextRev int64, lifecycle string) (bool, error) {
+	_, curRev, currentLifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
-			return op == "delete", nil
+			if op != "delete" {
+				return false, nil
+			}
+			if lifecycle == "" {
+				return true, nil
+			}
+			persistentLifecycle, lifeErr := s.deps.Entities.LoadLifecycle(ctx, kind, id)
+			if errors.Is(lifeErr, redisstore.ErrNotFound) {
+				return false, nil
+			}
+			if lifeErr != nil {
+				return false, translateError(lifeErr)
+			}
+			return persistentLifecycle == lifecycle, nil
 		}
 		return false, translateError(err)
 	}
-	return op == "put" && curRev == nextRev, nil
+	if op != "put" || curRev != nextRev {
+		return false, nil
+	}
+	return lifecycle == "" || currentLifecycle == lifecycle, nil
 }
 
 var (
@@ -460,7 +478,7 @@ func recoverPutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	if !pending {
 		return next, journal.NextRevision, true, nil
 	}
-	current, err := journalProjectionIsCurrent(ctx, s, kind, id, journal.Op, journal.NextRevision)
+	current, err := journalProjectionIsCurrent(ctx, s, kind, id, journal.Op, journal.NextRevision, journal.Lifecycle)
 	if err != nil {
 		return zero, 0, true, err
 	}
@@ -492,7 +510,7 @@ func recoverDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	if !pending {
 		return true, nil
 	}
-	current, err := journalProjectionIsCurrent(ctx, s, kind, id, journal.Op, journal.NextRevision)
+	current, err := journalProjectionIsCurrent(ctx, s, kind, id, journal.Op, journal.NextRevision, journal.Lifecycle)
 	if err != nil {
 		return true, err
 	}
@@ -521,7 +539,7 @@ func publishPendingMutationJournal(ctx context.Context, s *Service, store mutati
 	if journal.MutationID != entry.MutationID || !pendingJournalValid(kind, journal) {
 		return false, translateError(store.QuarantineEntityJournal(ctx, kind, entry.MutationID))
 	}
-	current, err := journalProjectionIsCurrent(ctx, s, kind, journal.EntityID, journal.Op, journal.NextRevision)
+	current, err := journalProjectionIsCurrent(ctx, s, kind, journal.EntityID, journal.Op, journal.NextRevision, journal.Lifecycle)
 	if err != nil {
 		return false, err
 	}

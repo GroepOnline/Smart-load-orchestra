@@ -102,8 +102,9 @@ func (v *schemaValidator) Validate(_ context.Context, kind domain.EntityKind, pa
 }
 
 type memEntry struct {
-	rev     int64
-	payload json.RawMessage
+	rev       int64
+	payload   json.RawMessage
+	lifecycle string
 }
 
 type memIdemEntry struct {
@@ -162,6 +163,7 @@ type memStore struct {
 	outbox         []domain.Event
 	idem           map[string]memIdemEntry
 	jobAdm         map[string]map[string]int64
+	lifecycles     map[string]int64
 	journals       map[domain.EntityKind]map[string]json.RawMessage
 	journalPend    map[domain.EntityKind]map[string]bool
 	journalExpiry  map[domain.EntityKind]map[string]time.Time
@@ -186,6 +188,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		leases:        make(map[string]memLeaseEntry),
 		idem:          make(map[string]memIdemEntry),
 		jobAdm:        make(map[string]map[string]int64),
+		lifecycles:    make(map[string]int64),
 		journals:      make(map[domain.EntityKind]map[string]json.RawMessage),
 		journalPend:   make(map[domain.EntityKind]map[string]bool),
 		journalExpiry: make(map[domain.EntityKind]map[string]time.Time),
@@ -205,6 +208,42 @@ func (m *memStore) Load(_ context.Context, kind domain.EntityKind, id string) (j
 	return ent.payload, ent.rev, nil
 }
 
+func memLifecycleKey(kind domain.EntityKind, id string) string {
+	return string(kind) + ":" + id
+}
+
+func (m *memStore) LoadWithLifecycle(_ context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
+	if id == "" {
+		return nil, 0, "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent, ok := m.entities[kind][id]
+	if !ok {
+		return nil, 0, "", redisstore.ErrNotFound
+	}
+	return ent.payload, ent.rev, ent.lifecycle, nil
+}
+
+func (m *memStore) LoadLifecycle(_ context.Context, kind domain.EntityKind, id string) (string, error) {
+	if id == "" {
+		return "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	generation := m.lifecycles[memLifecycleKey(kind, id)]
+	if generation == 0 {
+		return "", redisstore.ErrNotFound
+	}
+	return strconv.FormatInt(generation, 10), nil
+}
+
+func (m *memStore) nextLifecycleLocked(kind domain.EntityKind, id string) string {
+	key := memLifecycleKey(kind, id)
+	m.lifecycles[key]++
+	return strconv.FormatInt(m.lifecycles[key], 10)
+}
+
 func (m *memStore) Create(_ context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -220,7 +259,7 @@ func (m *memStore) Create(_ context.Context, kind domain.EntityKind, payload jso
 	if _, exists := m.entities[kind][env.ID]; exists {
 		return redisstore.ErrAlreadyExists
 	}
-	m.entities[kind][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.entities[kind][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(kind, env.ID)}
 	m.writes++
 	return nil
 }
@@ -245,7 +284,7 @@ func (m *memStore) Save(_ context.Context, kind domain.EntityKind, payload json.
 		return 0, redisstore.ErrRevisionMismatch
 	}
 	next := ifMatch + 1
-	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.writes++
 	return next, nil
 }
@@ -289,7 +328,7 @@ func (m *memStore) journalBucketLocked(kind domain.EntityKind) map[string]json.R
 	return bucket
 }
 
-func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ifMatch < 1 {
@@ -311,8 +350,11 @@ func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, pa
 	if ent.rev != ifMatch {
 		return 0, redisstore.ErrRevisionMismatch
 	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
+		return 0, redisstore.ErrRevisionMismatch
+	}
 	next := ifMatch + 1
-	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.entities[kind][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.journalBucketLocked(kind)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[kind][mutationID] = true
 	m.journalExpiryLocked(kind)[mutationID] = m.clock.Now().Add(journalTTL)
@@ -320,7 +362,7 @@ func (m *memStore) SaveWithJournal(_ context.Context, kind domain.EntityKind, pa
 	return next, nil
 }
 
-func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ifMatch < 1 {
@@ -334,6 +376,9 @@ func (m *memStore) RemoveWithJournal(_ context.Context, kind domain.EntityKind, 
 		return redisstore.ErrNotFound
 	}
 	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[kind], id)
@@ -488,7 +533,7 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 	if admissionClass == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
 		return redisstore.ErrTenantQuotaExceeded
 	}
-	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...)}
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(domain.KindJob, env.ID)}
 	counts[admissionClass]++
 	m.writes++
 	return nil
@@ -514,7 +559,7 @@ func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, 
 		return 0, redisstore.ErrRevisionMismatch
 	}
 	next := ifMatch + 1
-	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
 	m.writes++
 	return next, nil
@@ -539,7 +584,7 @@ func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int6
 	return nil
 }
 
-func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ifMatch < 1 {
@@ -561,8 +606,11 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	if ent.rev != ifMatch {
 		return 0, redisstore.ErrRevisionMismatch
 	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
+		return 0, redisstore.ErrRevisionMismatch
+	}
 	next := ifMatch + 1
-	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...)}
+	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true
@@ -570,7 +618,7 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	return next, nil
 }
 
-func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ifMatch < 1 {
@@ -584,6 +632,9 @@ func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, i
 		return redisstore.ErrNotFound
 	}
 	if ent.rev != ifMatch {
+		return redisstore.ErrRevisionMismatch
+	}
+	if lifecycle != "" && ent.lifecycle != lifecycle {
 		return redisstore.ErrRevisionMismatch
 	}
 	delete(m.entities[domain.KindJob], id)

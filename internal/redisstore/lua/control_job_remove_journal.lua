@@ -17,6 +17,7 @@
 -- ARGV[6] = mutation/event id
 -- ARGV[7] = journal payload
 -- ARGV[8] = journal ttl ms
+-- ARGV[9] = expected incarnation generation (empty = legacy unchecked)
 -- Returns 1 or redis.error_reply.
 
 local id = ARGV[1]
@@ -27,6 +28,7 @@ local now_ms = tonumber(ARGV[5])
 local mutation_id = ARGV[6]
 local journal = ARGV[7]
 local ttl_ms = tonumber(ARGV[8])
+local expected_generation = ARGV[9]
 if not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
   if_match > 9007199254740991 or not tenant or tenant == '' or
   (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') or
@@ -55,6 +57,13 @@ if cur == false then
 end
 if tonumber(cur) ~= if_match then
   return redis.error_reply('ERR_REVISION_MISMATCH')
+end
+
+if expected_generation and expected_generation ~= '' then
+  local generation = redis.call('HGET', KEYS[1], 'generation')
+  if generation == false or generation ~= expected_generation then
+    return redis.error_reply('ERR_REVISION_MISMATCH')
+  end
 end
 
 redis.call('DEL', KEYS[1])

@@ -7,6 +7,7 @@
 -- KEYS[2] = {tenant:ctl-job}:idx
 -- KEYS[3] = {tenant:ctl-job}:adm
 -- KEYS[4] = {tenant:ctl-job}:adm_members
+-- KEYS[5] = {tenant:ctl-job}:life:<id>
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
@@ -43,7 +44,7 @@ end
 
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
-  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' then
+  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or KEYS[5] ~= base .. ':life:' .. id then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -65,9 +66,11 @@ if class == 'queued' and max_queued > 0 and effective_queued + 1 > max_queued th
   return redis.error_reply('ERR_QUOTA_EXCEEDED')
 end
 
+local generation = redis.call('HINCRBY', KEYS[5], 'value', 1)
 redis.call('HSET', KEYS[1],
   'id', id,
   'rev', 1,
+  'generation', generation,
   'payload', payload,
   'created_ms', now_ms,
   'updated_ms', now_ms)
