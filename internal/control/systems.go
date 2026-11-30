@@ -278,9 +278,9 @@ func (s *Service) ListExclusiveLeases(ctx context.Context, cursor string, limit 
 	return listEntities[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, cursor, limit)
 }
 
-// CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for deploy:prod:* keys and acquires the lease.
+// CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for lease keys inside the configured deploy approval boundary and acquires the lease.
 func (s *Service) CreateExclusiveLease(ctx context.Context, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
-	if strings.HasPrefix(l.Key, "deploy:prod:") {
+	if s.cfg.ApprovalPolicy.GuardsDeployKey(l.Key) {
 		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
@@ -296,7 +296,7 @@ func (s *Service) GetExclusiveLease(ctx context.Context, id string) (domain.Excl
 	return getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
 }
 
-// PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and deploy:prod approval.
+// PutExclusiveLease updates/renews an ExclusiveLease behind fence checks and the configured deploy approval boundary.
 func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
 	cur, _, err := getEntity[domain.ExclusiveLease](ctx, s, domain.KindExclusiveLease, id)
 	if err != nil {
@@ -305,7 +305,7 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 	if l.Key != cur.Key || l.HolderID != cur.HolderID || l.FenceToken != cur.FenceToken {
 		return domain.ExclusiveLease{}, 0, unprocessable(ErrCodeUnprocessable, "lease key, holder_id and fence_token are immutable", nil)
 	}
-	if strings.HasPrefix(cur.Key, "deploy:prod:") {
+	if s.cfg.ApprovalPolicy.GuardsDeployKey(cur.Key) {
 		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts.DryRun); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
