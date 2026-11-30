@@ -883,6 +883,44 @@ func TestGeneratedDeleteIdempotencyDoesNotReplayAcrossRecreatedIDs(t *testing.T)
 	}
 }
 
+func TestCompletedDeleteReplaySurvivesRecreatedEntityState(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FB4"
+	payload := domain.Pool{
+		Envelope: domain.Envelope{ID: id},
+		Name:     "delete-exact-replay-state",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	if _, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "delete-replay-create-1"}, payload); err != nil {
+		t.Fatal(err)
+	}
+	deleteOpts := MutateOptions{
+		IdempotencyKey: "delete-exact-replay",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}
+	if err := h.svc.DeletePool(ctx, id, deleteOpts); err != nil {
+		t.Fatal(err)
+	}
+	recreated, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "delete-replay-create-2"}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recreated.Name = "delete-exact-replay-state-updated"
+	if _, rev, err := h.svc.PutPool(ctx, id, MutateOptions{
+		IdempotencyKey: "delete-replay-advance",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, recreated); err != nil || rev != 2 {
+		t.Fatalf("advance recreated entity rev=%d err=%v", rev, err)
+	}
+	if err := h.svc.DeletePool(ctx, id, deleteOpts); err != nil {
+		t.Fatalf("completed delete replay after recreation: %v", err)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, id); err != nil || rev != 2 {
+		t.Fatalf("recreated entity after replay rev=%d err=%v", rev, err)
+	}
+}
+
 func TestGeneratedPutIdempotencyDoesNotReplayAcrossRecreatedIDs(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

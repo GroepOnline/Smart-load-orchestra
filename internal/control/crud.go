@@ -525,16 +525,13 @@ func prepareDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	mutationOpts := opts
 	candidateID := id
 	lifecycle := "uncreated"
-	prevRaw, curRev, loadErr := s.deps.Entities.Load(ctx, kind, id)
+	prevRaw, _, loadErr := s.deps.Entities.Load(ctx, kind, id)
 	switch {
 	case loadErr == nil:
 		var err error
 		lifecycle, err = mutationLifecycle(ctx, s, kind, id)
 		if err != nil {
 			return pre, mutationOpts, candidateID, true, err
-		}
-		if curRev != pre.revision {
-			return pre, mutationOpts, candidateID, true, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 		}
 		candidateID = deleteRecoveryToken(prevRaw, lifecycle)
 	case errors.Is(loadErr, redisstore.ErrNotFound):
