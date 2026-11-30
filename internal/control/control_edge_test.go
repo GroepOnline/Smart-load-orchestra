@@ -531,6 +531,8 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	if err := h.svc.DeletePool(ctx, "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 404")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 || ce.Code != ErrCodeNotFound {
+		t.Fatalf("delete of absent pool = %v, want 404 %s", err, ErrCodeNotFound)
 	}
 	pCreated, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "p-ok"}, domain.Pool{
 		Name: "p1", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},

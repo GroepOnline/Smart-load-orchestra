@@ -16,6 +16,17 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
+// recordRuleProjection stores the immutable revision snapshot used by rule
+// history and rollback. It is shared by the inline mutation path and journal
+// maintenance replay so both apply the exact same post-commit projection.
+func (s *Service) recordRuleProjection(ctx context.Context, r domain.Rule) error {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return translateError(s.deps.Aux.RecordRuleVersion(ctx, r.ID, r.Revision, raw))
+}
+
 // ListRules lists Rule records with cursor pagination.
 func (s *Service) ListRules(ctx context.Context, cursor string, limit int) (ListPage[domain.Rule], error) {
 	return listEntities[domain.Rule](ctx, s, domain.KindRule, cursor, limit)
@@ -25,11 +36,7 @@ func (s *Service) ListRules(ctx context.Context, cursor string, limit int) (List
 func (s *Service) CreateRule(ctx context.Context, opts MutateOptions, r domain.Rule) (domain.Rule, int64, error) {
 	return createEntity(ctx, s, domain.KindRule, opts, r, func(v *domain.Rule) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.Rule) error {
-			raw, err := json.Marshal(created)
-			if err != nil {
-				return err
-			}
-			return translateError(s.deps.Aux.RecordRuleVersion(ctx, created.ID, created.Revision, raw))
+			return s.recordRuleProjection(ctx, created)
 		})
 }
 
@@ -42,11 +49,7 @@ func (s *Service) GetRule(ctx context.Context, id string) (domain.Rule, int64, e
 func (s *Service) PutRule(ctx context.Context, id string, opts MutateOptions, r domain.Rule) (domain.Rule, int64, error) {
 	return putEntity(ctx, s, domain.KindRule, id, opts, r, func(v *domain.Rule) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, _, next domain.Rule) error {
-			raw, err := json.Marshal(next)
-			if err != nil {
-				return err
-			}
-			return translateError(s.deps.Aux.RecordRuleVersion(ctx, next.ID, next.Revision, raw))
+			return s.recordRuleProjection(ctx, next)
 		})
 }
 

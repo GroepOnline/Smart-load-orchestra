@@ -361,14 +361,26 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 		t.Fatal(err)
 	}
 	job.Priority = 2
-	if job, _, err = h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, job); err != nil {
+	putJobInput := job
+	putJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if job, _, err = h.svc.PutJob(ctx, job.ID, putJobOpts, job); err != nil {
 		t.Fatal(err)
+	}
+	if replayed, replayRev, err := h.svc.PutJob(ctx, job.ID, putJobOpts, putJobInput); err != nil || replayRev != 2 || replayed.Priority != 2 {
+		t.Fatalf("PutJob replay rev=%d value=%+v err=%v", replayRev, replayed, err)
 	}
 	if _, _, err := h.svc.GetJob(ctx, job.ID); err != nil {
 		t.Fatal(err)
 	}
 	if page, err := h.svc.ListJobs(ctx, "", 10); err != nil || len(page.Items) != 1 {
 		t.Fatalf("ListJobs err=%v", err)
+	}
+	deleteJobOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	if err := h.svc.DeleteJob(ctx, job.ID, deleteJobOpts); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.DeleteJob(ctx, job.ID, deleteJobOpts); err != nil {
+		t.Fatalf("DeleteJob replay err=%v", err)
 	}
 
 	// 11. ExclusiveLease
@@ -456,4 +468,362 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 		}
 	}
 	var _ = errors.Is
+}
+
+func TestPutDeleteMutationJournalReplay(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool := domain.Pool{Name: "journal-replay", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	created, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-journal-replay",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Name = "journal-replay-updated"
+	putOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	updated, rev, err := h.svc.PutPool(ctx, created.ID, putOpts, created)
+	if err != nil || rev != 2 {
+		t.Fatalf("initial put rev=%d err=%v", rev, err)
+	}
+	beforeEvents := len(h.store.outbox)
+	replayed, replayRev, err := h.svc.PutPool(ctx, created.ID, putOpts, created)
+	if err != nil || replayRev != 2 || replayed.Name != updated.Name {
+		t.Fatalf("replay put rev=%d value=%+v err=%v", replayRev, replayed, err)
+	}
+	if len(h.store.outbox) != beforeEvents {
+		t.Fatalf("replay duplicated outbox event: before=%d after=%d", beforeEvents, len(h.store.outbox))
+	}
+
+	deleteOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+	if err := h.svc.DeletePool(ctx, created.ID, deleteOpts); err != nil {
+		t.Fatal(err)
+	}
+	beforeEvents = len(h.store.outbox)
+	if err := h.svc.DeletePool(ctx, created.ID, deleteOpts); err != nil {
+		t.Fatalf("delete replay err=%v", err)
+	}
+	if len(h.store.outbox) != beforeEvents {
+		t.Fatalf("delete replay duplicated outbox event: before=%d after=%d", beforeEvents, len(h.store.outbox))
+	}
+}
+
+func TestPublishMutationJournalsRestoresLostEvent(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-journal-publish",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, domain.Pool{Name: "journal-publish", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.Name = "journal-publish-updated"
+	if _, _, err := h.svc.PutPool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pool); err != nil {
+		t.Fatal(err)
+	}
+	var updateIdx int
+	var updateID string
+	for i, ev := range h.store.outbox {
+		if ev.Type == "pool.updated" {
+			updateIdx = i
+			updateID = ev.ID
+		}
+	}
+	if updateID == "" {
+		t.Fatal("missing pool.updated event")
+	}
+	h.store.outbox = append(h.store.outbox[:updateIdx], h.store.outbox[updateIdx+1:]...)
+	var mutationID string
+	for id := range h.store.journalPend[domain.KindPool] {
+		mutationID = id
+	}
+	if mutationID == "" {
+		t.Fatal("missing mutation journal")
+	}
+	h.store.journalPend[domain.KindPool][mutationID] = true
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	found := false
+	for _, ev := range h.store.outbox {
+		if ev.ID == updateID {
+			found = true
+		}
+	}
+	if !found || h.store.journalPend[domain.KindPool][mutationID] {
+		t.Fatalf("event restored=%v pending=%v", found, h.store.journalPend[domain.KindPool][updateID])
+	}
+}
+
+func TestPublishMutationJournalsReplaysProjection(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-projection"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud.Limit = 200
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.budLimits[bud.ID] != 200 {
+		t.Fatalf("initial projection limit=%d", h.store.budLimits[bud.ID])
+	}
+
+	// Simulate a crash after the atomic commit: the post-commit projection and
+	// the event were lost while the journal stayed pending.
+	h.store.budLimits[bud.ID] = 100
+	var lostID string
+	for i, ev := range h.store.outbox {
+		if ev.Type == "budget.updated" {
+			lostID = ev.ID
+			h.store.outbox = append(h.store.outbox[:i], h.store.outbox[i+1:]...)
+			break
+		}
+	}
+	if lostID == "" {
+		t.Fatal("missing budget.updated event")
+	}
+	var journalID string
+	for id := range h.store.journalPend[domain.KindBudget] {
+		journalID = id
+	}
+	if journalID == "" {
+		t.Fatal("missing budget mutation journal")
+	}
+	h.store.journalPend[domain.KindBudget][journalID] = true
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	if got := h.store.budLimits[bud.ID]; got != 200 {
+		t.Fatalf("projection after replay limit=%d, want 200", got)
+	}
+	found := false
+	for _, ev := range h.store.outbox {
+		if ev.ID == lostID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("journal replay did not restore lost event")
+	}
+}
+
+func TestPublishMutationJournalsSkipsCorruptEntry(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-corrupt"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud.Limit = 200
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil {
+		t.Fatal(err)
+	}
+	var journalID string
+	for id := range h.store.journalPend[domain.KindBudget] {
+		journalID = id
+	}
+	if journalID == "" {
+		t.Fatal("missing budget mutation journal")
+	}
+	h.store.journalPend[domain.KindBudget][journalID] = true
+
+	// A corrupt journal in an earlier kind must not abort replay of healthy
+	// journals in later kinds.
+	h.store.journals[domain.KindAdapterType] = map[string]json.RawMessage{
+		"corrupt": json.RawMessage(`{"version":`),
+	}
+	h.store.journalPend[domain.KindAdapterType] = map[string]bool{"corrupt": true}
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	if h.store.journalPend[domain.KindBudget][journalID] {
+		t.Fatal("healthy journal stayed pending after corrupt entry")
+	}
+}
+
+func TestStaleMutationRecoveryDoesNotRollBackProjection(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-stale"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bud
+	first.Limit = 200
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil || rev != 2 {
+		t.Fatalf("first put rev=%d err=%v", rev, err)
+	}
+	second := first
+	second.Limit = 300
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, second); err != nil || rev != 3 {
+		t.Fatalf("second put rev=%d err=%v", rev, err)
+	}
+	if got := h.store.budLimits[bud.ID]; got != 300 {
+		t.Fatalf("projection limit=%d, want 300", got)
+	}
+
+	// A delayed retry of the first put must not replay its post-commit
+	// projection over the newer live state.
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil {
+		t.Fatalf("stale retry err=%v", err)
+	}
+	if got := h.store.budLimits[bud.ID]; got != 300 {
+		t.Fatalf("stale recovery rolled projection back to %d", got)
+	}
+}
+
+func TestCompletedMutationRecoveryDoesNotRepublishAckedEvent(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-complete-dup"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bud
+	first.Limit = 200
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil {
+		t.Fatal(err)
+	}
+
+	// The outbox consumer acknowledged the published update. A retry of the
+	// already-completed mutation must return the journaled response without
+	// re-appending the acknowledged event or replaying post-commit projections.
+	h.store.outbox = nil
+	writes := h.store.writes
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil || rev != 2 {
+		t.Fatalf("completed retry rev=%d err=%v", rev, err)
+	}
+	if len(h.store.outbox) != 0 {
+		t.Fatalf("completed retry re-appended %d events", len(h.store.outbox))
+	}
+	if h.store.writes != writes {
+		t.Fatalf("completed retry replayed writes: before=%d after=%d", writes, h.store.writes)
+	}
+}
+
+func TestDryRunDoesNotRecoverOrPublishMutationJournal(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "journal-dryrun"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowRolling24h, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bud
+	first.Limit = 200
+	if _, _, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil {
+		t.Fatal(err)
+	}
+
+	h.store.outbox = nil
+	writes := h.store.writes
+	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		DryRun:       true,
+	}, first)
+	if err == nil {
+		t.Fatal("dry-run with stale revision unexpectedly succeeded")
+	}
+	if len(h.store.outbox) != 0 {
+		t.Fatalf("dry-run published %d events", len(h.store.outbox))
+	}
+	if h.store.writes != writes {
+		t.Fatalf("dry-run replayed writes: before=%d after=%d", writes, h.store.writes)
+	}
+}
+
+func TestPublishMutationJournalsReplaysRuleVersionProjection(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, prf, _, _ := seedBasicInfra(t, h)
+	rule, _, err := h.svc.CreateRule(ctx, MutateOptions{IdempotencyKey: "journal-rule-projection"}, domain.Rule{
+		When: map[string]any{}, Then: map[string]any{}, PoolID: pool.ID, ApplyProfile: prf.ID,
+		AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{}, PsiThresholds: map[string]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule.Preemption = true
+	if _, _, err := h.svc.PutRule(ctx, rule.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, rule); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.store.ruleVersions[rule.ID][2]; !ok {
+		t.Fatal("missing initial revision-2 projection")
+	}
+
+	// Simulate a crash after the atomic commit but before the post-commit rule
+	// history projection and event publication completed.
+	delete(h.store.ruleVersions[rule.ID], 2)
+	for i, ev := range h.store.outbox {
+		if ev.Type == "rule.updated" {
+			h.store.outbox = append(h.store.outbox[:i], h.store.outbox[i+1:]...)
+			break
+		}
+	}
+	var journalID string
+	for id := range h.store.journalPend[domain.KindRule] {
+		journalID = id
+	}
+	if journalID == "" {
+		t.Fatal("missing rule mutation journal")
+	}
+	h.store.journalPend[domain.KindRule][journalID] = true
+
+	published, err := h.svc.PublishMutationJournals(ctx, 10)
+	if err != nil || published != 1 {
+		t.Fatalf("published=%d err=%v", published, err)
+	}
+	if _, ok := h.store.ruleVersions[rule.ID][2]; !ok {
+		t.Fatal("journal replay did not restore rule revision-2 projection")
+	}
+}
+
+func TestDryRunDoesNotRecoverOrPublishJobMutationJournal(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "journal-job-dryrun-create", TenantID: "t1"}, domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, Priority: 1,
+		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "journal-job-dryrun-logical",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := job
+	first.Priority = 2
+	if _, _, err := h.svc.PutJob(ctx, job.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, first); err != nil {
+		t.Fatal(err)
+	}
+
+	h.store.outbox = nil
+	writes := h.store.writes
+	_, _, err = h.svc.PutJob(ctx, job.ID, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+		DryRun:       true,
+	}, first)
+	if err == nil {
+		t.Fatal("job dry-run with stale revision unexpectedly succeeded")
+	}
+	if len(h.store.outbox) != 0 {
+		t.Fatalf("job dry-run published %d events", len(h.store.outbox))
+	}
+	if h.store.writes != writes {
+		t.Fatalf("job dry-run replayed writes: before=%d after=%d", writes, h.store.writes)
+	}
 }

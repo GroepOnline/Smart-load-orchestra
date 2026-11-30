@@ -13,7 +13,7 @@ func budgetExpiry(env *controlTestEnv) int64 {
 func TestEntityStoreBudgetLifecycleAdapter(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()
-	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10, 1); err != nil {
 		t.Fatal(err)
 	}
 	reserved, remaining, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, budgetExpiry(env))
@@ -45,7 +45,7 @@ func TestEntityStoreBudgetLifecycleAdapter(t *testing.T) {
 func TestEntityStoreBudgetReleaseAdapter(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()
-	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, budgetExpiry(env)); err != nil {
@@ -67,7 +67,7 @@ func TestEntityStoreBudgetReleaseAdapter(t *testing.T) {
 func TestEntityStoreBudgetSettleCannotExceedLimit(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()
-	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 4, budgetExpiry(env)); err != nil {
@@ -89,7 +89,7 @@ func TestEntityStoreBudgetSettleCannotExceedLimit(t *testing.T) {
 func TestEntityStoreBudgetSettleAccountsForRemainingReservations(t *testing.T) {
 	env := newControlTestEnv(t, 4)
 	ctx := t.Context()
-	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10); err != nil {
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 10, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := env.entities.ReserveBudget(ctx, "b1", "att_1", 5, budgetExpiry(env)); err != nil {

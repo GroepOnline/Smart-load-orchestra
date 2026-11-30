@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -105,6 +106,264 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 		return err
 	}
 	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
+}
+
+// SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
+func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if ifMatch == math.MaxInt64 {
+		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return 0, err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	metaKey, err := EntityOutboxMetaKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	stamped, err := stampPayloadRevision(payload, ifMatch+1)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
+		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+// RemoveWithJournal atomically deletes an entity and writes its same-slot mutation journal.
+func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return ErrBadInput
+	}
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return err
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return err
+	}
+	metaKey, err := EntityOutboxMetaKey(kind)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
+		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
+		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	return translateControl(err)
+}
+
+// LoadEntityJournal loads a same-kind-slot mutation journal by deterministic mutation id.
+func (s *EntityStore) LoadEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) (json.RawMessage, error) {
+	if mutationID == "" {
+		return nil, ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.pin.Cmdable(ctx, itemsKey)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.HGet(ctx, itemsKey, mutationID).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("redisstore: load mutation journal %q: %w", mutationID, err)
+	}
+	return json.RawMessage(raw), nil
+}
+
+// EntityJournalPending reports whether a mutation journal still needs outbox publication.
+func (s *EntityStore) EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error) {
+	if mutationID == "" {
+		return false, ErrBadInput
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return false, err
+	}
+	c, err := s.pin.Cmdable(ctx, pendingKey)
+	if err != nil {
+		return false, err
+	}
+	_, err = c.ZScore(ctx, pendingKey, mutationID).Result()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return false, nil
+		}
+		return false, fmt.Errorf("redisstore: check mutation journal pending %q: %w", mutationID, err)
+	}
+	return true, nil
+}
+
+// EntityJournalEntry is one pending mutation journal payload plus its store identity.
+type EntityJournalEntry struct {
+	MutationID string
+	Payload    json.RawMessage
+}
+
+// PendingEntityJournals returns unpublished same-kind-slot mutation journals in mutation order.
+func (s *EntityStore) PendingEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) ([]EntityJournalEntry, error) {
+	if limit < 1 {
+		return nil, ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.pin.Cmdable(ctx, pendingKey)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := c.ZRangeByScore(ctx, pendingKey, &redis.ZRangeBy{Min: "-inf", Max: "+inf", Count: int64(limit)}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redisstore: scan mutation journal pending %q: %w", pendingKey, err)
+	}
+	out := make([]EntityJournalEntry, 0, len(ids))
+	for _, id := range ids {
+		raw, err := c.HGet(ctx, itemsKey, id).Result()
+		if err != nil {
+			if errors.Is(err, redis.Nil) {
+				continue
+			}
+			return nil, fmt.Errorf("redisstore: load pending mutation journal %q: %w", id, err)
+		}
+		out = append(out, EntityJournalEntry{MutationID: id, Payload: json.RawMessage(raw)})
+	}
+	return out, nil
+}
+
+// QuarantineEntityJournal removes a malformed journal from the pending prefix while retaining its payload for operator inspection.
+func (s *EntityStore) QuarantineEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
+	if mutationID == "" {
+		return ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return err
+	}
+	quarantineKey, err := EntityOutboxQuarantineKey(kind)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, EntityJournalQuarantine,
+		[]string{itemsKey, pendingKey, expiresKey, quarantineKey},
+		[]any{mutationID, s.nowMs()},
+		s.writePin)
+	return translateControl(err)
+}
+
+// CompleteEntityJournal marks a mutation journal published while retaining it for recovery.
+func (s *EntityStore) CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
+	if mutationID == "" {
+		return ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, EntityJournalComplete,
+		[]string{itemsKey, pendingKey, expiresKey},
+		[]any{mutationID},
+		s.writePin)
+	return translateControl(err)
+}
+
+// ReapEntityJournals deletes expired mutation journals for one entity kind.
+func (s *EntityStore) ReapEntityJournals(ctx context.Context, kind domain.EntityKind, limit int) (int64, error) {
+	if limit < 1 {
+		return 0, ErrBadInput
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, EntityJournalReap,
+		[]string{itemsKey, pendingKey, expiresKey},
+		[]any{s.nowMs(), limit},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
 }
 
 // Scan returns up to limit entities of kind ordered lexicographically after cursor.
@@ -325,6 +584,82 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 		return 0, translateControl(err)
 	}
 	return int64Reply(reply)
+}
+
+func jobAdmissionJournalKeys(id string) ([]string, error) {
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return nil, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	itemsKey, err := EntityOutboxItemsKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	metaKey, err := EntityOutboxMetaKey(domain.KindJob)
+	if err != nil {
+		return nil, err
+	}
+	return []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), itemsKey, pendingKey, expiresKey, metaKey}, nil
+}
+
+// SaveJobAdmissionWithJournal atomically saves a Job, moves tenant admission counters, and writes its mutation journal.
+func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) (int64, error) {
+	if ifMatch < 1 {
+		return 0, ErrPreconditionRequired
+	}
+	if ifMatch == math.MaxInt64 {
+		return 0, fmt.Errorf("%w: revision overflow", ErrBadInput)
+	}
+	if tenantID == "" || oldClass == "" || newClass == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
+	id, err := extractPayloadID(payload)
+	if err != nil {
+		return 0, err
+	}
+	keys, err := jobAdmissionJournalKeys(id)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
+		keys,
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
+// RemoveJobAdmissionWithJournal atomically deletes a Job, releases admission, and writes its mutation journal.
+func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration) error {
+	if ifMatch < 1 {
+		return ErrPreconditionRequired
+	}
+	if tenantID == "" || oldClass == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
+		return ErrBadInput
+	}
+	keys, err := jobAdmissionJournalKeys(id)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
+		keys,
+		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds()},
+		s.writePin)
+	return translateControl(err)
 }
 
 // RemoveJobAdmission atomically deletes a Job and releases its tenant admission counter.
@@ -611,15 +946,15 @@ func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64, imp
 // --- Pool & Budget Projections ---
 
 // SyncPoolSystemStatus projects a System's status into {pool:<pid>}:sys:<sid>.
-func (s *EntityStore) SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string) error {
+func (s *EntityStore) SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string, entityRev int64) error {
 	key, err := PoolSystemKey(poolID, sysID)
 	if err != nil {
 		return err
 	}
-	if status == "" {
+	if status == "" || entityRev < 1 {
 		return ErrBadInput
 	}
-	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, []any{status}, s.writePin)
+	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, []any{status, entityRev}, s.writePin)
 	return translateControl(err)
 }
 
@@ -705,15 +1040,15 @@ func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID 
 }
 
 // SyncBudgetLimit projects a Budget's limit into {bud:<bid>}.
-func (s *EntityStore) SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error {
+func (s *EntityStore) SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error {
 	key, err := BudgetKey(budgetID)
 	if err != nil {
 		return err
 	}
-	if limit < 1 {
+	if limit < 1 || entityRev < 1 {
 		return ErrBadInput
 	}
-	_, err = s.pin.Run(ctx, ControlBudgetSync, []string{key}, []any{limit}, s.writePin)
+	_, err = s.pin.Run(ctx, ControlBudgetSync, []string{key}, []any{limit, entityRev}, s.writePin)
 	return translateControl(err)
 }
 

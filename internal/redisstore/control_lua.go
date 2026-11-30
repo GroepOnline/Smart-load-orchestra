@@ -11,8 +11,23 @@ var controlEntityCreateLua string
 //go:embed lua/control_entity_save.lua
 var controlEntitySaveLua string
 
+//go:embed lua/control_entity_save_journal.lua
+var controlEntitySaveJournalLua string
+
 //go:embed lua/control_entity_remove.lua
 var controlEntityRemoveLua string
+
+//go:embed lua/control_entity_remove_journal.lua
+var controlEntityRemoveJournalLua string
+
+//go:embed lua/entity_journal_complete.lua
+var entityJournalCompleteLua string
+
+//go:embed lua/entity_journal_reap.lua
+var entityJournalReapLua string
+
+//go:embed lua/entity_journal_quarantine.lua
+var entityJournalQuarantineLua string
 
 //go:embed lua/control_job_admission_create.lua
 var controlJobAdmissionCreateLua string
@@ -22,6 +37,12 @@ var controlJobSaveLua string
 
 //go:embed lua/control_job_remove.lua
 var controlJobRemoveLua string
+
+//go:embed lua/control_job_save_journal.lua
+var controlJobSaveJournalLua string
+
+//go:embed lua/control_job_remove_journal.lua
+var controlJobRemoveJournalLua string
 
 //go:embed lua/control_rule_version_put.lua
 var controlRuleVersionPutLua string
@@ -69,12 +90,26 @@ var (
 	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
 	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
 	ControlEntityRemove = newScript("control_entity_remove", controlEntityRemoveLua)
+	// ControlEntitySaveJournal atomically updates an entity and writes its same-slot mutation journal.
+	ControlEntitySaveJournal = newScript("control_entity_save_journal", controlEntitySaveJournalLua)
+	// ControlEntityRemoveJournal atomically deletes an entity and writes its same-slot mutation journal.
+	ControlEntityRemoveJournal = newScript("control_entity_remove_journal", controlEntityRemoveJournalLua)
+	// EntityJournalComplete marks one mutation journal published.
+	EntityJournalComplete = newScript("entity_journal_complete", entityJournalCompleteLua)
+	// EntityJournalReap deletes expired mutation journals.
+	EntityJournalReap = newScript("entity_journal_reap", entityJournalReapLua)
+	// EntityJournalQuarantine removes a malformed mutation journal from pending while retaining its payload.
+	EntityJournalQuarantine = newScript("entity_journal_quarantine", entityJournalQuarantineLua)
 	// ControlJobAdmissionCreate atomically admits and creates a Job with tenant quota counters.
 	ControlJobAdmissionCreate = newScript("control_job_admission_create", controlJobAdmissionCreateLua)
 	// ControlJobSave atomically saves a Job and moves its tenant admission counters.
 	ControlJobSave = newScript("control_job_save", controlJobSaveLua)
 	// ControlJobRemove atomically deletes a Job and releases its tenant admission counter.
 	ControlJobRemove = newScript("control_job_remove", controlJobRemoveLua)
+	// ControlJobSaveJournal atomically saves a Job, moves admission counters, and writes its mutation journal.
+	ControlJobSaveJournal = newScript("control_job_save_journal", controlJobSaveJournalLua)
+	// ControlJobRemoveJournal atomically deletes a Job, releases admission, and writes its mutation journal.
+	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
 	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
@@ -108,9 +143,16 @@ var ControlScripts = []*Script{
 	ControlEntityCreate,
 	ControlEntitySave,
 	ControlEntityRemove,
+	ControlEntitySaveJournal,
+	ControlEntityRemoveJournal,
+	EntityJournalComplete,
+	EntityJournalReap,
+	EntityJournalQuarantine,
 	ControlJobAdmissionCreate,
 	ControlJobSave,
 	ControlJobRemove,
+	ControlJobSaveJournal,
+	ControlJobRemoveJournal,
 	ControlRuleVersionPut,
 	ControlExlAcquire,
 	ControlExlRenew,

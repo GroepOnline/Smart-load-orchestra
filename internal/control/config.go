@@ -455,12 +455,14 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 			return appliedErr
 		}
 		if applied {
-			return s.syncBundleItemProjections(ctx, it)
+			return s.syncBundleItemProjections(ctx, it, curRev)
 		}
 	}
+	projectionRev := int64(0)
 	switch {
 	case err == nil:
-		normalized, err := normalizeBundleEnvelope(it.raw, existing, curRev+1, s.nowUTC())
+		projectionRev = curRev + 1
+		normalized, err := normalizeBundleEnvelope(it.raw, existing, projectionRev, s.nowUTC())
 		if err != nil {
 			return err
 		}
@@ -471,7 +473,8 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 			return translateError(err)
 		}
 	case errors.Is(err, redisstore.ErrNotFound):
-		normalized, err := normalizeBundleEnvelope(it.raw, nil, 1, s.nowUTC())
+		projectionRev = 1
+		normalized, err := normalizeBundleEnvelope(it.raw, nil, projectionRev, s.nowUTC())
 		if err != nil {
 			return err
 		}
@@ -484,17 +487,17 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 	default:
 		return translateError(err)
 	}
-	return s.syncBundleItemProjections(ctx, it)
+	return s.syncBundleItemProjections(ctx, it, projectionRev)
 }
 
-func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem) error {
+func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, entityRev int64) error {
 	if it.poolSys != nil {
-		if err := s.deps.Aux.SyncPoolSystemStatus(ctx, it.poolSys.PoolID, it.poolSys.ID, string(it.poolSys.Status)); err != nil {
+		if err := s.deps.Aux.SyncPoolSystemStatus(ctx, it.poolSys.PoolID, it.poolSys.ID, string(it.poolSys.Status), entityRev); err != nil {
 			return translateError(err)
 		}
 	}
 	if it.budget != nil {
-		if err := s.deps.Aux.SyncBudgetLimit(ctx, it.budget.ID, it.budget.Limit); err != nil {
+		if err := s.deps.Aux.SyncBudgetLimit(ctx, it.budget.ID, it.budget.Limit, entityRev); err != nil {
 			return translateError(err)
 		}
 	}

@@ -27,6 +27,9 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if cfg.ILB.PSILimits.CPUAvg10MicroPct != 50000000 || cfg.ILB.PSILimits.MaxAgeMs != 30000 {
 		t.Fatalf("psi limits decoded as %+v", cfg.ILB.PSILimits)
 	}
+	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
+		t.Fatalf("mutation journal maintenance decoded as %+v", cfg)
+	}
 	policy := controlILBPolicy(cfg)
 	if err := policy.Validate(); err != nil {
 		t.Fatal(err)
@@ -96,6 +99,9 @@ func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {
 	}
 	if handlers.control == nil {
 		t.Fatal("control handler is nil")
+	}
+	if handlers.controlService == nil || handlers.controlMaintenanceInterval <= 0 || handlers.controlMaintenanceBatchSize <= 0 {
+		t.Fatalf("control maintenance runtime = %+v", handlers)
 	}
 	mux := http.NewServeMux()
 	if err := mountPlanes(mux, []string{"control"}, handlers); err != nil {
