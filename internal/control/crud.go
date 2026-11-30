@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 
@@ -268,10 +267,6 @@ func updateMutationOptions(opts MutateOptions, kind domain.EntityKind, id string
 	return mutationOpts, nil
 }
 
-func revisionEventID(operation string, kind domain.EntityKind, id string, revision int64) string {
-	return deterministicEventID(operation, string(kind), id, strconv.FormatInt(revision, 10))
-}
-
 func entityPayloadAlreadyApplied(existing json.RawMessage, desired any) (bool, error) {
 	desiredRaw, err := json.Marshal(desired)
 	if err != nil {
@@ -298,12 +293,12 @@ func entityPayloadAlreadyApplied(existing json.RawMessage, desired any) (bool, e
 	return reflect.DeepEqual(existingObj, desiredObj), nil
 }
 
-func emitUpdatedEvent(ctx context.Context, s *Service, kind domain.EntityKind, id string, revision int64) error {
-	return s.emitEventWithID(ctx, revisionEventID("control-update-event-v1", kind, id, revision), string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": revision})
+func emitUpdatedEvent(ctx context.Context, s *Service, kind domain.EntityKind, id string, revision int64, eventID string) error {
+	return s.emitEventWithID(ctx, eventID, string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": revision})
 }
 
-func emitDeletedEvent(ctx context.Context, s *Service, kind domain.EntityKind, id string, revision int64) error {
-	return s.emitEventWithID(ctx, revisionEventID("control-delete-event-v1", kind, id, revision), string(kind)+".deleted", id, nil, nil, map[string]any{"id": id, "revision": revision})
+func emitDeletedEvent(ctx context.Context, s *Service, kind domain.EntityKind, id string, revision int64, eventID string) error {
+	return s.emitEventWithID(ctx, eventID, string(kind)+".deleted", id, nil, nil, map[string]any{"id": id, "revision": revision})
 }
 
 func executePutEntity[T any, PT validatablePtr[T]](
@@ -326,7 +321,7 @@ func executePutEntity[T any, PT validatablePtr[T]](
 	targetRev := pre.revision + 1
 	if curRev != pre.revision {
 		if recovering && curRev >= targetRev {
-			return recoverPutEntity(ctx, s, kind, id, pre.revision, curRev, prevRaw, entity, envOf, afterSave)
+			return recoverPutEntity(ctx, s, kind, id, pre.revision, curRev, prevRaw, entity, envOf, afterSave, sagaEventID(opts, "put:"+string(kind), id))
 		}
 		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 	}
@@ -361,7 +356,7 @@ func executePutEntity[T any, PT validatablePtr[T]](
 			return out, err
 		}
 	}
-	if err := emitUpdatedEvent(ctx, s, kind, id, newRev); err != nil {
+	if err := emitUpdatedEvent(ctx, s, kind, id, newRev, sagaEventID(opts, "put:"+string(kind), id)); err != nil {
 		return out, err
 	}
 	return idemOutcome[T]{Value: entity, Revision: newRev}, nil
@@ -395,7 +390,7 @@ func putEntity[T any, PT validatablePtr[T]](
 	}
 	res, err := runIdempotent(ctx, s, mutationOpts, "put:"+string(kind), id, entity, id, "",
 		func(ctx context.Context, _ string, recovering bool) (idemOutcome[T], error) {
-			return executePutEntity[T, PT](ctx, s, kind, id, pre, opts, entity, envOf, afterSave, recovering)
+			return executePutEntity[T, PT](ctx, s, kind, id, pre, mutationOpts, entity, envOf, afterSave, recovering)
 		})
 	if err != nil {
 		return zero, 0, err
@@ -414,6 +409,7 @@ func recoverPutEntity[T any](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterSave func(ctx context.Context, next T) error,
+	eventID string,
 ) (idemOutcome[T], error) {
 	var out idemOutcome[T]
 	targetRev := baseRev + 1
@@ -437,7 +433,7 @@ func recoverPutEntity[T any](
 			return out, err
 		}
 	}
-	if err := emitUpdatedEvent(ctx, s, kind, id, targetRev); err != nil {
+	if err := emitUpdatedEvent(ctx, s, kind, id, targetRev, eventID); err != nil {
 		return out, err
 	}
 	return idemOutcome[T]{Value: recovered, Revision: targetRev}, nil
@@ -497,7 +493,7 @@ func prepareDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 	return pre, mutationOpts, candidateID, false, nil
 }
 
-func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, pre parsedPrecondition, afterDelete func(context.Context, json.RawMessage) error, assignedID string, recovering bool) (idemOutcome[struct{}], error) {
+func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, pre parsedPrecondition, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, assignedID string, recovering bool) (idemOutcome[struct{}], error) {
 	var out idemOutcome[struct{}]
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
 	if errors.Is(err, redisstore.ErrNotFound) {
@@ -516,7 +512,7 @@ func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind
 				return out, err
 			}
 		}
-		if err := emitDeletedEvent(ctx, s, kind, id, pre.revision); err != nil {
+		if err := emitDeletedEvent(ctx, s, kind, id, pre.revision, sagaEventID(opts, "delete:"+string(kind), id)); err != nil {
 			return out, err
 		}
 		return idemOutcome[struct{}]{Status: 204}, nil
@@ -535,7 +531,7 @@ func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind
 			return out, err
 		}
 	}
-	if err := emitDeletedEvent(ctx, s, kind, id, pre.revision); err != nil {
+	if err := emitDeletedEvent(ctx, s, kind, id, pre.revision, sagaEventID(opts, "delete:"+string(kind), id)); err != nil {
 		return out, err
 	}
 	return idemOutcome[struct{}]{Status: 204}, nil
@@ -548,7 +544,7 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 	}
 	_, err = runIdempotent(ctx, s, mutationOpts, "delete:"+string(kind), id, map[string]any{"id": id, "revision": pre.revision}, candidateID, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[struct{}], error) {
-			return executeDeleteEntity(ctx, s, kind, id, pre, afterDelete, assignedID, recovering)
+			return executeDeleteEntity(ctx, s, kind, id, pre, mutationOpts, afterDelete, assignedID, recovering)
 		})
 	return err
 }

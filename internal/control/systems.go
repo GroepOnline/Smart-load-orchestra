@@ -3,13 +3,11 @@ package control
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // ListSystems lists System records with cursor pagination.
@@ -347,11 +345,8 @@ func (s *Service) DeleteExclusiveLease(ctx context.Context, id string, opts Muta
 		}
 		err := s.deps.Leases.Release(ctx, prev.Key, prev.HolderID, prev.FenceToken)
 		if err != nil {
-			if errors.Is(err, redisstore.ErrNoLease) {
-				return nil
-			}
 			err = translateError(err)
-			if ce, ok := AsControlError(err); ok && (ce.Code == ErrCodeLeaseExpired || ce.Code == ErrCodeStateConflict) {
+			if ce, ok := AsControlError(err); ok && (ce.Code == ErrCodeLeaseExpired || ce.Code == ErrCodeStateConflict || ce.Code == ErrCodeFenceMismatch) {
 				return nil
 			}
 			return err

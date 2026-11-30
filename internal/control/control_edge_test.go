@@ -841,6 +841,99 @@ func TestDeleteFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
 	}
 }
 
+func TestMutationEventIDsAreSagaScopedAcrossRecreatedIDs(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	payload := domain.Pool{
+		Envelope: domain.Envelope{ID: id},
+		Name:     "lifecycle-event-ids",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	created, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-create-1"}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Name = "lifecycle-event-ids-updated"
+	if _, rev, err := h.svc.PutPool(ctx, id, MutateOptions{
+		IdempotencyKey: "lifecycle-update-1",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, created); err != nil || rev != 2 {
+		t.Fatalf("first incarnation update rev=%d err=%v", rev, err)
+	}
+	if err := h.svc.DeletePool(ctx, id, MutateOptions{
+		IdempotencyKey: "lifecycle-delete-1",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-2"`)},
+	}); err != nil {
+		t.Fatalf("first incarnation delete: %v", err)
+	}
+
+	recreated, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "lifecycle-create-2"}, payload)
+	if err != nil {
+		t.Fatalf("recreate same client id: %v", err)
+	}
+	recreated.Name = "lifecycle-event-ids-updated"
+	if _, rev, err := h.svc.PutPool(ctx, id, MutateOptions{
+		IdempotencyKey: "lifecycle-update-2",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, recreated); err != nil || rev != 2 {
+		t.Fatalf("second incarnation update rev=%d err=%v", rev, err)
+	}
+
+	events := h.store.outboxEvents("pool.updated")
+	if len(events) != 2 {
+		t.Fatalf("pool.updated events across recreated id = %d, want 2", len(events))
+	}
+	if events[0].ID == events[1].ID {
+		t.Fatalf("pool.updated event id %q reused across incarnations", events[0].ID)
+	}
+}
+
+func TestLeaseDeleteRecoveryTreatsAdvancedFenceAsReleased(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	lease, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-fence-recovery-seed"}, domain.ExclusiveLease{
+		Key: "deploy:staging:fence-recovery", HolderID: "holder-1", FenceToken: 7, ExpiresAt: h.clock.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := MutateOptions{
+		IdempotencyKey: "lease-fence-delete-recovery",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}
+
+	failAppend = true
+	if err := h.svc.DeleteExclusiveLease(ctx, lease.ID, opts); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if _, _, err := h.svc.GetExclusiveLease(ctx, lease.ID); err == nil {
+		t.Fatal("lease entity still exists after delete write")
+	}
+
+	replacement, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-fence-replacement"}, domain.ExclusiveLease{
+		Key: lease.Key, HolderID: "holder-2", FenceToken: 8, ExpiresAt: h.clock.Now().Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("replacement acquire after first release: %v", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	if err := h.svc.DeleteExclusiveLease(ctx, lease.ID, opts); err != nil {
+		t.Fatalf("delete recovery with advanced redis fence: %v", err)
+	}
+	if got := len(h.store.outboxEvents("exclusive-lease.deleted")); got != 1 {
+		t.Fatalf("recovery exclusive-lease.deleted events = %d, want exactly 1", got)
+	}
+	cur := h.store.leases[lease.Key]
+	if cur.state != "held" || cur.holder != replacement.HolderID || cur.fence != replacement.FenceToken {
+		t.Fatalf("replacement lease disturbed: %+v", cur)
+	}
+}
+
 func TestLeaseDeleteRecoveryReleasesExactlyOnceSemantics(t *testing.T) {
 	failAppend := false
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
