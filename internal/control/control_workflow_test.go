@@ -308,7 +308,8 @@ func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
 func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
 		c.ApprovalPolicy = ApprovalPolicy{
-			ReviewerScopes: []string{"control:approve"},
+			ReviewerScopes:    []string{"control:approve"},
+			DeployKeyPrefixes: []string{"deploy:prod:"},
 			Required: map[domain.ApprovalAction]bool{
 				domain.ApprovalSystemsDelete:   true,
 				domain.ApprovalBudgetsIncrease: true,

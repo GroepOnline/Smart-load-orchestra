@@ -2,6 +2,7 @@ package ilb
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -253,33 +254,28 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	baseTier := baseTierOf(scoped, in.Pool.Tiers)
 
 	evaluated := make([]ScoredCandidate, 0, len(scoped))
-	eligible := make([]ScoredCandidate, 0, len(scoped))
+	var eligibleTiers []int
+	denominators := newFitDenominators(in.Job, policy.FitSaturation)
+	poolLogMicro := lnMicro(totalMicro)
 	for _, sys := range scoped {
-		scored := ScorePool(Candidate{
+		scored := scorePool(Candidate{
 			System:         sys,
 			Job:            in.Job,
 			PoolTotalMicro: totalMicro,
 			TierOffset:     sys.Tier - baseTier,
 			Placement:      placementOf(in.Pool, sys.Tier),
-		}, policy, in.NowMs)
+		}, policy, in.NowMs, denominators, poolLogMicro)
 		evaluated = append(evaluated, scored)
-		if len(scored.RejectionReasons) == 0 {
-			eligible = append(eligible, scored)
+		if len(scored.RejectionReasons) == 0 && !slices.Contains(eligibleTiers, scored.Tier) {
+			eligibleTiers = append(eligibleTiers, scored.Tier)
 		}
 	}
-	sort.SliceStable(evaluated, func(i, j int) bool { return lessRanked(evaluated[i], evaluated[j]) })
+	slices.SortStableFunc(evaluated, compareRanked)
 	dec.Trace.Candidates = evaluated
 
 	chosenTier, foundTier := 0, false
 	for _, tier := range tiersOf(scoped) {
-		found := false
-		for _, candidate := range eligible {
-			if candidate.Tier == tier {
-				found = true
-				break
-			}
-		}
-		if found {
+		if slices.Contains(eligibleTiers, tier) {
 			chosenTier, foundTier = tier, true
 			break
 		}
@@ -293,13 +289,12 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 		}
 		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: reasons}
 	}
-	var ranked []ScoredCandidate
-	for _, candidate := range eligible {
-		if candidate.Tier == chosenTier {
+	ranked := make([]ScoredCandidate, 0, len(evaluated))
+	for _, candidate := range evaluated {
+		if candidate.Tier == chosenTier && len(candidate.RejectionReasons) == 0 {
 			ranked = append(ranked, candidate)
 		}
 	}
-	sort.SliceStable(ranked, func(i, j int) bool { return lessRanked(ranked[i], ranked[j]) })
 
 	dec.Chosen = ranked[0]
 	dec.Winners = TopKPerBudgetRef(ranked, policy.TopKPerBudget)
