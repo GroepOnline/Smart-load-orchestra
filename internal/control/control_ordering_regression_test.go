@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -506,12 +507,13 @@ func TestCreateApprovalCannotMintApprovedDecision(t *testing.T) {
 	h := newTestControlHarness(t)
 	created, _, err := h.svc.CreateApproval(context.Background(), MutateOptions{IdempotencyKey: "apr-mint"}, domain.Approval{
 		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalApproved, Reviewer: ptrStr("attacker"),
+		Consumption: &domain.ApprovalConsumption{Token: "caller-token", ConsumedAt: time.Now().UTC()},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Status != domain.ApprovalPending || created.Reviewer != nil {
-		t.Fatalf("caller minted terminal approval: status=%s reviewer=%v", created.Status, created.Reviewer)
+	if created.Status != domain.ApprovalPending || created.Reviewer != nil || created.Consumption != nil {
+		t.Fatalf("caller minted terminal approval: status=%s reviewer=%v consumption=%v", created.Status, created.Reviewer, created.Consumption)
 	}
 }
 
@@ -591,5 +593,44 @@ func TestCanonicalRuleJobContractMapsToILB(t *testing.T) {
 	mappedJob := toILBJob(job, profile)
 	if mappedJob.HandoffMode != string(domain.HandoffExternalCI) || mappedJob.EstimatedUnits != 7 {
 		t.Fatalf("job dispatch contract not mapped: %+v", mappedJob)
+	}
+}
+
+func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
+	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
+		c.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDeployProd: true}
+		c.ApprovalPolicy.DeployKeyPrefixes = []string{"deploy:prod:"}
+	})
+	ctx := context.Background()
+	apr, _, err := h.svc.CreateApproval(ctx, MutateOptions{IdempotencyKey: "apr-consume-owned"}, domain.Approval{
+		Action: domain.ApprovalDeployProd, ResourceID: "deploy:prod:api", Status: domain.ApprovalPending,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apr.Status = domain.ApprovalApproved
+	if _, _, err := h.svc.PutApproval(ctx, apr.ID, approvalDecisionOptions(`"rev-1"`), apr); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.requireApproval(ctx, domain.ApprovalDeployProd, apr.ResourceID, MutateOptions{
+		Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)},
+	}, "test:consume"); err != nil {
+		t.Fatal(err)
+	}
+	consumed, rev, err := h.svc.GetApproval(ctx, apr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if consumed.Consumption == nil {
+		t.Fatal("approval was not consumed")
+	}
+	attempt := consumed
+	attempt.Consumption = nil
+	updated, _, err := h.svc.PutApproval(ctx, apr.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr("\"rev-" + strconv.FormatInt(rev, 10) + "\"")}}, attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Consumption == nil || updated.Consumption.Token != consumed.Consumption.Token {
+		t.Fatalf("caller altered service-owned consumption: %+v", updated.Consumption)
 	}
 }

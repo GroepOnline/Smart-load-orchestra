@@ -834,7 +834,11 @@ type AdapterTypeSchemaVersion string
 
 // Approval Human approval gate record for guarded control-plane actions.
 type Approval struct {
-	Action        ApprovalAction        `json:"action"`
+	Action      ApprovalAction `json:"action"`
+	Consumption *struct {
+		ConsumedAt time.Time `json:"consumed_at"`
+		Token      string    `json:"token"`
+	} `json:"consumption,omitempty"`
 	CreatedAt     time.Time             `json:"created_at"`
 	Id            string                `json:"id"`
 	ResourceId    string                `json:"resource_id"`

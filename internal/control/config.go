@@ -85,7 +85,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 		return zero, 0, err
 	}
 	if opts.DryRun {
-		return s.validateImportDryRun(ctx, pre, items)
+		return s.validateImportDryRun(ctx, pre, items, opts)
 	}
 
 	mutationOpts, err := importMutationOptions(opts, pre.revision, bundle)
@@ -108,7 +108,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 			if err := checkImportRevision(curRev, pre.revision, revisionToken, recoveryToken, recovering); err != nil {
 				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
 			}
-			if err := s.validateBundleImportApprovals(ctx, items, opts.DryRun); err != nil {
+			if err := s.validateBundleImportApprovals(ctx, items, mutationOpts); err != nil {
 				return idemOutcome[AcceptedResult]{}, beforeSideEffects(err)
 			}
 			newRev, err := s.advanceImportConfigRevision(ctx, curRev, pre.revision, fromConfigRev, recovering, recoveryToken)
@@ -136,7 +136,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 	return res.Value, res.Revision, nil
 }
 
-func (s *Service) validateImportDryRun(ctx context.Context, pre parsedPrecondition, items []validatedBundleItem) (AcceptedResult, int64, error) {
+func (s *Service) validateImportDryRun(ctx context.Context, pre parsedPrecondition, items []validatedBundleItem, opts MutateOptions) (AcceptedResult, int64, error) {
 	curRev, _, _, err := s.currentConfigRevision(ctx)
 	if err != nil {
 		return AcceptedResult{}, 0, err
@@ -144,7 +144,7 @@ func (s *Service) validateImportDryRun(ctx context.Context, pre parsedPreconditi
 	if curRev != pre.revision {
 		return AcceptedResult{}, 0, preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, pre.revision), nil)
 	}
-	if err := s.validateBundleImportApprovals(ctx, items, true); err != nil {
+	if err := s.validateBundleImportApprovals(ctx, items, opts); err != nil {
 		return AcceptedResult{}, 0, err
 	}
 	return AcceptedResult{ID: "config-import", State: "validated"}, curRev + 1, nil
@@ -219,12 +219,12 @@ func checkImportRevision(curRev, baseRev int64, revisionToken, recoveryToken str
 	return preconditionFailed(fmt.Sprintf("config revision %d != %d", curRev, baseRev), nil)
 }
 
-func (s *Service) validateBundleImportApprovals(ctx context.Context, items []validatedBundleItem, dryRun bool) error {
+func (s *Service) validateBundleImportApprovals(ctx context.Context, items []validatedBundleItem, opts MutateOptions) error {
 	for _, item := range items {
 		if item.budget == nil {
 			continue
 		}
-		if err := s.validateBudgetImportApproval(ctx, item.budget, dryRun); err != nil {
+		if err := s.validateBudgetImportApproval(ctx, item.budget, opts); err != nil {
 			return err
 		}
 	}
@@ -355,7 +355,7 @@ func decodeValidated[T any, PT validatablePtr[T]](raw json.RawMessage) (*T, erro
 	return &v, nil
 }
 
-func (s *Service) validateBudgetImportApproval(ctx context.Context, next *domain.Budget, dryRun bool) error {
+func (s *Service) validateBudgetImportApproval(ctx context.Context, next *domain.Budget, opts MutateOptions) error {
 	existing, _, err := s.deps.Entities.Load(ctx, domain.KindBudget, next.ID)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrNotFound) {
@@ -368,7 +368,7 @@ func (s *Service) validateBudgetImportApproval(ctx context.Context, next *domain
 		return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("existing budget %q is invalid", next.ID), err)
 	}
 	if next.Limit > cur.Limit {
-		return s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, next.ID, dryRun)
+		return s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, next.ID, opts, "config:import")
 	}
 	return nil
 }

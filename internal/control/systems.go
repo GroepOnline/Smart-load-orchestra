@@ -54,7 +54,7 @@ func (s *Service) DeleteSystem(ctx context.Context, id string, opts MutateOption
 	if curRev != pre.revision {
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
-	if err := s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts.DryRun); err != nil {
+	if err := s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts, "delete:system"); err != nil {
 		return err
 	}
 	if opts.DryRun {
@@ -260,7 +260,11 @@ func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, 
 	}
 	prev, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, id)
 	if err == nil && b.Limit > prev.Limit {
-		if err := s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts.DryRun); err != nil {
+		reqHash, err := canonicalRequestHash("put:budget", id, b)
+		if err != nil {
+			return domain.Budget{}, 0, err
+		}
+		if err := s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts, "put:budget:"+reqHash); err != nil {
 			return domain.Budget{}, 0, err
 		}
 	}
@@ -283,7 +287,11 @@ func (s *Service) ListExclusiveLeases(ctx context.Context, cursor string, limit 
 // CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for lease keys inside the configured deploy approval boundary and acquires the lease.
 func (s *Service) CreateExclusiveLease(ctx context.Context, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
 	if s.cfg.ApprovalPolicy.GuardsDeployKey(l.Key) {
-		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
+		reqHash, err := canonicalRequestHash("create:exclusive_lease", l.Key, l)
+		if err != nil {
+			return domain.ExclusiveLease{}, 0, err
+		}
+		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts, "create:exclusive_lease:"+reqHash); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}
@@ -308,7 +316,11 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 		return domain.ExclusiveLease{}, 0, unprocessable(ErrCodeUnprocessable, "lease key, holder_id and fence_token are immutable", nil)
 	}
 	if s.cfg.ApprovalPolicy.GuardsDeployKey(cur.Key) {
-		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts.DryRun); err != nil {
+		reqHash, err := canonicalRequestHash("put:exclusive_lease", id, l)
+		if err != nil {
+			return domain.ExclusiveLease{}, 0, err
+		}
+		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts, "put:exclusive_lease:"+reqHash); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}

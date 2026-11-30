@@ -18,9 +18,8 @@ import (
 type ApprovalPolicy struct {
 	Required map[domain.ApprovalAction]bool
 	// DeployKeyPrefixes are the lease-key prefixes guarded by the deploy-prod
-	// approval action. They are Class-C service-constructor policy data. In M0
-	// there is no chef-server runtime wiring for Control yet; that belongs to the
-	// server-integration atom.
+	// approval action. They are Class-C service-constructor policy data, wired from
+	// the chef-server control-plane config.
 	DeployKeyPrefixes []string
 	// ReviewerScopes are the verified token scopes allowed to approve or
 	// reject a pending Approval. They are Class-C policy data: an empty set

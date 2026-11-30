@@ -19,6 +19,7 @@ func (s *Service) ListApprovals(ctx context.Context, cursor string, limit int) (
 func (s *Service) CreateApproval(ctx context.Context, opts MutateOptions, a domain.Approval) (domain.Approval, int64, error) {
 	a.Status = domain.ApprovalPending
 	a.Reviewer = nil
+	a.Consumption = nil
 	return createEntity(ctx, s, domain.KindApproval, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, nil)
 }
 
@@ -63,6 +64,9 @@ func (s *Service) PutApproval(ctx context.Context, id string, opts MutateOptions
 	} else {
 		a.Reviewer = prev.Reviewer
 	}
+	// Consumption is service-owned. A caller can no more unspend an approval
+	// than it can mint a reviewer identity.
+	a.Consumption = prev.Consumption
 	return putEntity(ctx, s, domain.KindApproval, id, opts, a, func(v *domain.Approval) *domain.Envelope { return &v.Envelope }, nil)
 }
 
@@ -71,46 +75,129 @@ func (s *Service) DeleteApproval(ctx context.Context, id string, opts MutateOpti
 	return deleteEntity(ctx, s, domain.KindApproval, id, opts, nil)
 }
 
-func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, dryRun bool) error {
+func approvalConsumptionToken(opts MutateOptions, operation string, action domain.ApprovalAction, resourceID string) string {
+	precondition := "none"
+	switch {
+	case opts.Precondition.IfMatch != nil:
+		precondition = "ifmatch:" + *opts.Precondition.IfMatch
+	case opts.Precondition.IfNoneMatch != nil:
+		precondition = "ifnonematch:" + *opts.Precondition.IfNoneMatch
+	}
+	key := opts.IdempotencyKey + "|" + precondition
+	return deterministicEventID("approval-consumption-v1", idempotencyTenant(opts), operation, string(action), resourceID, key)
+}
+
+// requireApproval spends an approved Approval at most once. Consumption is
+// atomic CAS before the guarded mutation crosses its own side-effect boundary;
+// the deterministic token lets exactly the same mutation retry and finish after
+// a crash, while any different mutation must obtain a fresh approval.
+func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string) error {
 	if !s.cfg.ApprovalPolicy.Requires(action) {
 		return nil
 	}
-	existing, found, err := s.findApproval(ctx, action, resourceID)
-	if err != nil {
-		return err
-	}
-	if found {
-		switch existing.Status {
-		case domain.ApprovalApproved:
-			return nil
-		case domain.ApprovalPending:
-			return &ApprovalRequiredError{Approval: existing}
+	token := approvalConsumptionToken(opts, operation, action, resourceID)
+	for attempt := 0; attempt < 2; attempt++ {
+		active, consumed, err := s.findApprovalForConsumption(ctx, action, resourceID, token)
+		if err != nil {
+			return err
 		}
+		if consumed != nil {
+			return nil
+		}
+		if active != nil {
+			switch active.Status {
+			case domain.ApprovalApproved:
+				if opts.DryRun {
+					return nil
+				}
+				if err := s.consumeApproval(ctx, *active, token); err != nil {
+					if ce, ok := AsControlError(err); ok && ce.Code == ErrCodePreconditionFailed && attempt == 0 {
+						continue
+					}
+					return err
+				}
+				return nil
+			case domain.ApprovalPending:
+				return &ApprovalRequiredError{Approval: *active}
+			}
+		}
+		pending, err := s.newPendingApproval(action, resourceID)
+		if err != nil {
+			return err
+		}
+		if err := s.createPendingApproval(ctx, pending, opts.DryRun); err != nil {
+			return err
+		}
+		return &ApprovalRequiredError{Approval: pending}
 	}
-	pending, err := s.newPendingApproval(action, resourceID)
-	if err != nil {
-		return err
-	}
-	if err := s.createPendingApproval(ctx, pending, dryRun); err != nil {
-		return err
-	}
-	return &ApprovalRequiredError{Approval: pending}
+	return conflict(ErrCodeStateConflict, "approval consumption raced with another mutation", nil)
 }
 
-func (s *Service) findApproval(ctx context.Context, action domain.ApprovalAction, resourceID string) (domain.Approval, bool, error) {
+func (s *Service) consumeApproval(ctx context.Context, approval domain.Approval, token string) error {
+	current, storeRev, err := getEntity[domain.Approval](ctx, s, domain.KindApproval, approval.ID)
+	if err != nil {
+		return err
+	}
+	if current.Consumption != nil {
+		if current.Consumption.Token == token {
+			return nil
+		}
+		return conflict(ErrCodeStateConflict, "approval has already been consumed", nil)
+	}
+	if current.Status != domain.ApprovalApproved {
+		return conflict(ErrCodeStateConflict, "approval is not approved", nil)
+	}
+	current.Consumption = &domain.ApprovalConsumption{Token: token, ConsumedAt: s.nowUTC()}
+	current.UpdatedAt = s.nowUTC()
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return err
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, current.Validate); err != nil {
+		return err
+	}
+	newRev, err := s.deps.Entities.Save(ctx, domain.KindApproval, raw, storeRev)
+	if err != nil {
+		return translateError(err)
+	}
+	return s.emitEventWithID(ctx, deterministicEventID("approval-consumed-v1", current.ID, token), "approval.updated", current.ID, nil, nil, map[string]any{
+		"id":       current.ID,
+		"revision": newRev,
+	})
+}
+
+func (s *Service) findApprovalForConsumption(ctx context.Context, action domain.ApprovalAction, resourceID, token string) (*domain.Approval, *domain.Approval, error) {
 	cursor := ""
+	var pending *domain.Approval
 	for {
 		page, err := listEntities[domain.Approval](ctx, s, domain.KindApproval, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return domain.Approval{}, false, err
+			return nil, nil, err
 		}
 		for _, a := range page.Items {
-			if a.Action == action && a.ResourceID == resourceID {
-				return a, true, nil
+			if a.Action != action || a.ResourceID != resourceID {
+				continue
+			}
+			if a.Consumption != nil {
+				if a.Status == domain.ApprovalApproved && a.Consumption.Token == token {
+					consumed := a
+					return nil, &consumed, nil
+				}
+				continue
+			}
+			switch a.Status {
+			case domain.ApprovalApproved:
+				active := a
+				return &active, nil, nil
+			case domain.ApprovalPending:
+				if pending == nil {
+					candidate := a
+					pending = &candidate
+				}
 			}
 		}
 		if page.NextCursor == "" {
-			return domain.Approval{}, false, nil
+			return pending, nil, nil
 		}
 		cursor = page.NextCursor
 	}
@@ -169,7 +256,7 @@ func (s *Service) ReplayDLQ(ctx context.Context, opts MutateOptions, jobID strin
 			if _, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID); err != nil {
 				return out, err
 			}
-			if err := s.requireApproval(ctx, domain.ApprovalDLQReplay, jobID, opts.DryRun); err != nil {
+			if err := s.requireApproval(ctx, domain.ApprovalDLQReplay, jobID, opts, "dlq_replay"); err != nil {
 				return out, err
 			}
 			if !opts.DryRun {
