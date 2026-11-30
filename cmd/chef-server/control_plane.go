@@ -1,0 +1,290 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now().UTC() }
+
+type controlWeights struct {
+	Fit      float64 `json:"fit"`
+	Load     float64 `json:"load"`
+	Pressure float64 `json:"pressure"`
+	Latency  float64 `json:"latency"`
+	Health   float64 `json:"health"`
+	Cost     float64 `json:"cost"`
+}
+
+type controlPSILimits struct {
+	CPUAvg10MicroPct    int64 `json:"cpu_avg10_micro_pct"`
+	MemoryAvg10MicroPct int64 `json:"memory_avg10_micro_pct"`
+	IOAvg10MicroPct     int64 `json:"io_avg10_micro_pct"`
+	MaxAgeMs            int64 `json:"max_age_ms"`
+}
+
+type controlPlaneFile struct {
+	SchemaVersion            int                     `json:"schema_version"`
+	IdempotencyInflightTTLMS int64                   `json:"idempotency_inflight_ttl_ms"`
+	IdempotencyDoneTTLMS     int64                   `json:"idempotency_done_ttl_ms"`
+	DefaultPageLimit         int                     `json:"default_page_limit"`
+	MaxPageLimit             int                     `json:"max_page_limit"`
+	EventShardCount          int                     `json:"event_shard_count"`
+	DefaultDispatchMode      string                  `json:"default_dispatch_mode"`
+	DefaultDedupePolicy      string                  `json:"default_dedupe_policy"`
+	ApprovalRequiredActions  []string                `json:"approval_required_actions"`
+	ApprovalReviewerScopes   []string                `json:"approval_reviewer_scopes"`
+	Scopes                   controlhttp.ScopePolicy `json:"scopes"`
+	WAF                      struct {
+		MaxBodyBytes      int64 `json:"max_body_bytes"`
+		RateLimitRequests int   `json:"rate_limit_requests"`
+		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
+	} `json:"waf"`
+	WaitAOF struct {
+		Local     int   `json:"local"`
+		Replicas  int   `json:"replicas"`
+		TimeoutMS int64 `json:"timeout_ms"`
+	} `json:"waitaof"`
+	Auth struct {
+		Audience                  string `json:"audience"`
+		JWTMaxTTLSec              int64  `json:"jwt_max_ttl_sec"`
+		IntrospectionTimeoutMS    int64  `json:"introspection_timeout_ms"`
+		IntrospectionMaxBodyBytes int64  `json:"introspection_max_body_bytes"`
+		JWKSTimeoutMS             int64  `json:"jwks_timeout_ms"`
+		JWKSMaxDocumentBytes      int64  `json:"jwks_max_document_bytes"`
+		JWKSMaxKeys               int    `json:"jwks_max_keys"`
+		JWKSMinRefreshIntervalMS  int64  `json:"jwks_min_refresh_interval_ms"`
+	} `json:"auth"`
+	ILB struct {
+		EWMADecay               float64          `json:"ewma_decay"`
+		PeakDecay               float64          `json:"peak_decay"`
+		UCB1Mu                  float64          `json:"ucb1_mu"`
+		DiscountGamma           float64          `json:"discount_gamma"`
+		Weights                 controlWeights   `json:"weights"`
+		PSILimits               controlPSILimits `json:"psi_limits"`
+		MaxErrorStreak          int64            `json:"max_error_streak"`
+		ErrorStreakCooldownMS   int64            `json:"error_streak_cooldown_ms"`
+		LatencySaturationMS     int64            `json:"latency_saturation_ms"`
+		CostSaturationUnits     float64          `json:"cost_saturation_units"`
+		FitSaturation           float64          `json:"fit_saturation"`
+		TierHysteresis          float64          `json:"tier_hysteresis"`
+		TopKPerBudget           int              `json:"top_k_per_budget"`
+		MaxBurstStartsPerMinute int64            `json:"max_burst_starts_per_minute"`
+		SourceClassCaps         map[string]int64 `json:"source_class_caps"`
+		MinEstimatedUnits       int64            `json:"min_estimated_units"`
+	} `json:"ilb"`
+}
+
+func loadControlPlaneFile(path string) (controlPlaneFile, error) {
+	var cfg controlPlaneFile
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, fmt.Errorf("read control plane config %s: %w", path, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return cfg, fmt.Errorf("parse control plane config %s: %w", path, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
+	}
+	if cfg.SchemaVersion != 1 {
+		return cfg, fmt.Errorf("control plane config schema_version must be 1")
+	}
+	for _, action := range cfg.ApprovalRequiredActions {
+		if !domain.ApprovalAction(action).Valid() {
+			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
+		}
+	}
+	// The control plane's critical writes (entities, leases, outbox,
+	// idempotency) must keep their WAITAOF DurabilityPin (AGENTS.md §4.1): a
+	// config that silently disables it fails closed here instead of degrading
+	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
+	// be exactly 1; standalone runs legitimately have no replicas.
+	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
+		return cfg, fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
+	}
+	return cfg, nil
+}
+
+func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client) (http.Handler, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, fmt.Errorf("control plane requires a Valkey client")
+	}
+	clock := systemClock{}
+	pin := redisstore.NewStandalonePin(client)
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		return nil, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	validator, err := bootstrap.CompileSchemas(schemaDir)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	authenticator, err := controlAuthenticator(cfg)
+	if err != nil {
+		return nil, err
+	}
+	required := map[domain.ApprovalAction]bool{}
+	for _, action := range cfg.ApprovalRequiredActions {
+		required[domain.ApprovalAction(action)] = true
+	}
+	svc, err := controlsvc.NewService(controlsvc.Config{
+		Planes:              []string{domain.Control},
+		SchemaCount:         len(domain.EntityKinds()),
+		IdemInflightTTL:     time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
+		IdemDoneTTL:         time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		DefaultPageLimit:    cfg.DefaultPageLimit,
+		MaxPageLimit:        cfg.MaxPageLimit,
+		EventShardCount:     cfg.EventShardCount,
+		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
+		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
+		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes},
+		ILBPolicy:           controlILBPolicy(cfg),
+	}, controlsvc.Dependencies{
+		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
+		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return controlhttp.NewHandler(controlhttp.HandlerConfig{
+		Service:          svc,
+		Authenticator:    authenticator,
+		DefaultPageLimit: cfg.DefaultPageLimit,
+		Scopes:           cfg.Scopes,
+		WAF: controlhttp.WAFConfig{
+			MaxBodyBytes:      cfg.WAF.MaxBodyBytes,
+			RateLimitRequests: cfg.WAF.RateLimitRequests,
+			RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
+		},
+	})
+}
+
+func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
+	return ilb.PolicyConfig{
+		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
+		DiscountGamma: cfg.ILB.DiscountGamma,
+		Weights: ilb.Weights{
+			Fit: cfg.ILB.Weights.Fit, Load: cfg.ILB.Weights.Load, Pressure: cfg.ILB.Weights.Pressure,
+			Latency: cfg.ILB.Weights.Latency, Health: cfg.ILB.Weights.Health, Cost: cfg.ILB.Weights.Cost,
+		},
+		PSILimits: ilb.PSILimits{
+			CPUAvg10: cfg.ILB.PSILimits.CPUAvg10MicroPct, MemoryAvg10: cfg.ILB.PSILimits.MemoryAvg10MicroPct,
+			IOAvg10: cfg.ILB.PSILimits.IOAvg10MicroPct, MaxAgeMs: cfg.ILB.PSILimits.MaxAgeMs,
+		},
+		MaxErrorStreak: cfg.ILB.MaxErrorStreak, ErrorStreakCooldownMs: cfg.ILB.ErrorStreakCooldownMS,
+		LatencySaturationMs: cfg.ILB.LatencySaturationMS, CostSaturationUnits: cfg.ILB.CostSaturationUnits,
+		FitSaturation: cfg.ILB.FitSaturation, TierHysteresis: cfg.ILB.TierHysteresis,
+		TopKPerBudget: cfg.ILB.TopKPerBudget, MaxBurstStartsPerMinute: cfg.ILB.MaxBurstStartsPerMinute,
+		SourceClassCaps: cfg.ILB.SourceClassCaps, MinEstimatedUnits: cfg.ILB.MinEstimatedUnits,
+	}
+}
+
+func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
+	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
+	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
+	if issuer == "" || jwksURL == "" {
+		return nil, fmt.Errorf("CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL are required for the control plane")
+	}
+	client, err := httpclient.New("server", version)
+	if err != nil {
+		return nil, err
+	}
+	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
+		URL:              jwksURL,
+		Client:           client,
+		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
+		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
+		MaxKeys:          cfg.Auth.JWKSMaxKeys,
+	})
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
+		Audience:           cfg.Auth.Audience,
+		Issuer:             issuer,
+		MaxTokenTTL:        time.Duration(cfg.Auth.JWTMaxTTLSec) * time.Second,
+		MinRefreshInterval: time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var introspector *auth.Introspector
+	if url := os.Getenv("CHEF_AUTH_INTROSPECT_URL"); url != "" {
+		introspector, err = auth.NewIntrospector(auth.IntrospectorConfig{
+			URL:          url,
+			Client:       client,
+			Timeout:      time.Duration(cfg.Auth.IntrospectionTimeoutMS) * time.Millisecond,
+			MaxBodyBytes: cfg.Auth.IntrospectionMaxBodyBytes,
+			Audience:     cfg.Auth.Audience,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return auth.NewIntrospectingAuthenticator(introspector, verifier)
+}
+
+func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *redis.Client) (planeHandlers, error) {
+	var handlers planeHandlers
+	for _, plane := range planes {
+		if plane != domain.Control {
+			continue
+		}
+		if controlConfig == "" {
+			controlConfig = "configs/control-plane.json"
+		}
+		if schemaDir == "" {
+			schemaDir = "schemas"
+		}
+		handler, err := buildControlPlaneHandler(controlConfig, schemaDir, client)
+		if err != nil {
+			return planeHandlers{}, err
+		}
+		handlers.control = handler
+		return handlers, nil
+	}
+	return handlers, nil
+}

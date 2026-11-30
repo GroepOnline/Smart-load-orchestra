@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -20,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
+	"github.com/redis/go-redis/v9"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=<v>".
@@ -39,15 +39,14 @@ func run(ctx context.Context, args []string) error {
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
 	listen := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
 	configDirFlag := flags.String("config-dir", "", "bootstrap config directory (env CHEF_BOOTSTRAP_CONFIG_DIR)")
+	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
+	schemaDirFlag := flags.String("schema-dir", "", "domain schema directory (env CHEF_SCHEMA_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments: %v", flags.Args())
-	}
-	planeList := strings.Split(*planes, ",")
-	if err := domain.ValidatePlanes(planeList); err != nil {
+	planeList, err := parsePlaneList(flags, *planes)
+	if err != nil {
 		return err
 	}
 
@@ -56,12 +55,12 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	contract, valkeyCheck, valkeyCloser, err := servingDependencies(*configDirFlag)
+	contract, valkeyCheck, valkeyClient, err := servingDependencies(*configDirFlag)
 	if err != nil {
 		return err
 	}
-	if valkeyCloser != nil {
-		defer func() { _ = valkeyCloser.Close() }()
+	if valkeyClient != nil {
+		defer func() { _ = valkeyClient.Close() }()
 	}
 
 	logLevel, err := observability.ParseLevel(envOr(*level, "CHEF_LOG_LEVEL"))
@@ -95,8 +94,14 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer func() { _ = ln.Close() }()
 
+	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient)
+	if err != nil {
+		return err
+	}
+
 	return serve(ctx, ln, serverConfig{
 		planes:      planeList,
+		handlers:    handlers,
 		level:       logLevel,
 		buckets:     buckets,
 		timeouts:    timeouts,
@@ -108,7 +113,18 @@ func run(ctx context.Context, args []string) error {
 	})
 }
 
-func servingDependencies(configDirFlag string) (offlineContract, observability.Check, io.Closer, error) {
+func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
+	if flags.NArg() != 0 {
+		return nil, fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	planes := strings.Split(raw, ",")
+	if err := domain.ValidatePlanes(planes); err != nil {
+		return nil, err
+	}
+	return planes, nil
+}
+
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, *redis.Client, error) {
 	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "configs/bootstrap"

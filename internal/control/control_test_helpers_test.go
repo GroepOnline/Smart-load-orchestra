@@ -150,15 +150,16 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev   int64
-	poolSys     map[string]string
-	poolJobMeta map[string]bool
-	budLimits   map[string]int64
-	budAccounts map[string]*memBudgetAccount
-	leases      map[string]memLeaseEntry
-	outbox      []domain.Event
-	idem        map[string]memIdemEntry
-	jobAdm      map[string]map[string]int64
+	configRev      int64
+	configRevToken string
+	poolSys        map[string]string
+	poolJobMeta    map[string]bool
+	budLimits      map[string]int64
+	budAccounts    map[string]*memBudgetAccount
+	leases         map[string]memLeaseEntry
+	outbox         []domain.Event
+	idem           map[string]memIdemEntry
+	jobAdm         map[string]map[string]int64
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -563,13 +564,13 @@ func (m *memStore) SaveSyncProposal(_ context.Context, p domain.SyncProposal, if
 	return v.rev, nil
 }
 
-func (m *memStore) LoadConfigRevision(_ context.Context) (int64, error) {
+func (m *memStore) LoadConfigRevision(_ context.Context) (int64, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.configRev == 0 {
-		return 0, redisstore.ErrNotFound
+		return 0, "", redisstore.ErrNotFound
 	}
-	return m.configRev, nil
+	return m.configRev, m.configRevToken, nil
 }
 
 func (m *memStore) InitConfigRevision(_ context.Context) error {
@@ -583,7 +584,7 @@ func (m *memStore) InitConfigRevision(_ context.Context) error {
 	return nil
 }
 
-func (m *memStore) BumpConfigRevision(_ context.Context, ifMatch int64) (int64, error) {
+func (m *memStore) BumpConfigRevision(_ context.Context, ifMatch int64, importToken string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.configRev == 0 {
@@ -593,6 +594,7 @@ func (m *memStore) BumpConfigRevision(_ context.Context, ifMatch int64) (int64, 
 		return 0, redisstore.ErrRevisionMismatch
 	}
 	m.configRev++
+	m.configRevToken = importToken
 	m.writes++
 	return m.configRev, nil
 }

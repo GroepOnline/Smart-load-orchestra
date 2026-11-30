@@ -571,10 +571,22 @@ func (s *EntityStore) SaveSyncProposal(ctx context.Context, p domain.SyncProposa
 	return s.saveDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, ifMatch, raw)
 }
 
-// LoadConfigRevision returns the stored ConfigBundle revision, or ErrNotFound.
-func (s *EntityStore) LoadConfigRevision(ctx context.Context) (int64, error) {
-	_, rev, err := s.loadDoc(ctx, ConfigRevisionKey())
-	return rev, err
+type configRevisionDocument struct {
+	Kind        string `json:"kind"`
+	ImportToken string `json:"import_token,omitempty"`
+}
+
+// LoadConfigRevision returns the stored ConfigBundle revision and import-saga ownership token, or ErrNotFound.
+func (s *EntityStore) LoadConfigRevision(ctx context.Context) (int64, string, error) {
+	raw, rev, err := s.loadDoc(ctx, ConfigRevisionKey())
+	if err != nil {
+		return 0, "", err
+	}
+	var doc configRevisionDocument
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return 0, "", fmt.Errorf("redisstore: decode config revision: %w", err)
+	}
+	return rev, doc.ImportToken, nil
 }
 
 // InitConfigRevision creates the ConfigBundle revision record at revision 1.
@@ -583,11 +595,17 @@ func (s *EntityStore) InitConfigRevision(ctx context.Context) error {
 }
 
 // BumpConfigRevision atomically advances ConfigBundle revision from ifMatch to ifMatch+1.
-func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64) (int64, error) {
+// importToken records which import saga performed the bump so Phase-2 recovery
+// cannot mistake a concurrent writer's revision for its own partial write.
+func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error) {
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
-	return s.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", ifMatch, json.RawMessage(`{"kind":"config_revision"}`))
+	raw, err := json.Marshal(configRevisionDocument{Kind: "config_revision", ImportToken: importToken})
+	if err != nil {
+		return 0, err
+	}
+	return s.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", ifMatch, raw)
 }
 
 // --- Pool & Budget Projections ---
