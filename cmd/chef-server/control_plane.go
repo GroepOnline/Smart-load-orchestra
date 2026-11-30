@@ -43,18 +43,19 @@ type controlPSILimits struct {
 }
 
 type controlPlaneFile struct {
-	SchemaVersion            int                     `json:"schema_version"`
-	IdempotencyInflightTTLMS int64                   `json:"idempotency_inflight_ttl_ms"`
-	IdempotencyDoneTTLMS     int64                   `json:"idempotency_done_ttl_ms"`
-	DefaultPageLimit         int                     `json:"default_page_limit"`
-	MaxPageLimit             int                     `json:"max_page_limit"`
-	EventShardCount          int                     `json:"event_shard_count"`
-	DefaultDispatchMode      string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy      string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions  []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes   []string                `json:"approval_reviewer_scopes"`
-	Scopes                   controlhttp.ScopePolicy `json:"scopes"`
-	WAF                      struct {
+	SchemaVersion             int                     `json:"schema_version"`
+	IdempotencyInflightTTLMS  int64                   `json:"idempotency_inflight_ttl_ms"`
+	IdempotencyDoneTTLMS      int64                   `json:"idempotency_done_ttl_ms"`
+	DefaultPageLimit          int                     `json:"default_page_limit"`
+	MaxPageLimit              int                     `json:"max_page_limit"`
+	EventShardCount           int                     `json:"event_shard_count"`
+	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
+	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
+	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
+	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
+	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
@@ -180,8 +181,12 @@ func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client
 		EventShardCount:     cfg.EventShardCount,
 		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
 		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes},
-		ILBPolicy:           controlILBPolicy(cfg),
+		ApprovalPolicy: controlsvc.ApprovalPolicy{
+			Required:          required,
+			ReviewerScopes:    cfg.ApprovalReviewerScopes,
+			DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes,
+		},
+		ILBPolicy: controlILBPolicy(cfg),
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,

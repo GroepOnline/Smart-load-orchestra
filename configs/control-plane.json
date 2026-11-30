@@ -9,6 +9,7 @@
   "default_dedupe_policy": "none",
   "approval_required_actions": ["systems:delete", "budgets:increase", "deploy:prod", "dlq:replay"],
   "approval_reviewer_scopes": ["control:approve"],
+  "approval_deploy_key_prefixes": ["deploy:prod:"],
   "scopes": {
     "read": ["control:read"],
     "write": ["control:write"],
