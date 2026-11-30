@@ -316,7 +316,11 @@ func executePutEntity[T any, PT validatablePtr[T]](
 	var out idemOutcome[T]
 	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
 	if err != nil {
-		return out, beforeSideEffects(translateError(err))
+		err = translateError(err)
+		if recovering {
+			return out, err
+		}
+		return out, beforeSideEffects(err)
 	}
 	targetRev := pre.revision + 1
 	if curRev != pre.revision {

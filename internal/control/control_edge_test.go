@@ -1269,3 +1269,66 @@ func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 		t.Fatalf("err=%v, want decode rule order context", err)
 	}
 }
+
+type failFirstEntityLoad struct {
+	domain.EntityStore
+	failed bool
+}
+
+func (s *failFirstEntityLoad) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if !s.failed {
+		s.failed = true
+		return nil, 0, errors.New("transient entity load")
+	}
+	return s.EntityStore.Load(ctx, kind, id)
+}
+
+func TestPutRecoveryLoadFailurePreservesInflightRecord(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	created, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "put-load-recovery-seed"}, domain.Pool{
+		Name: "put-load-recovery", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired := created
+	desired.Name = "put-load-recovery-updated"
+	key := "put-load-recovery"
+	op := "put:pool"
+	reqHash, err := canonicalRequestHash(op, created.ID, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Begin(ctx, "default", op+":"+created.ID+":"+key, reqHash, created.ID, "", 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	persisted := desired
+	persisted.SchemaVersion = domain.SchemaV1
+	persisted.Revision = 2
+	persisted.CreatedAt = created.CreatedAt
+	persisted.UpdatedAt = h.clock.Now().UTC()
+	raw, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Save(ctx, domain.KindPool, raw, 1); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(31 * time.Second)
+
+	original := h.svc.deps.Entities
+	h.svc.deps.Entities = &failFirstEntityLoad{EntityStore: original}
+	opts := MutateOptions{IdempotencyKey: key, Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if _, _, err := h.svc.PutPool(ctx, created.ID, opts, desired); err == nil || !strings.Contains(err.Error(), "transient entity load") {
+		t.Fatalf("first recovery err=%v, want transient load", err)
+	}
+
+	h.svc.deps.Entities = original
+	h.clock.Advance(31 * time.Second)
+	got, rev, err := h.svc.PutPool(ctx, created.ID, opts, desired)
+	if err != nil || rev != 2 || got.Name != desired.Name {
+		t.Fatalf("second recovery got=%+v rev=%d err=%v, want rev 2", got, rev, err)
+	}
+}
