@@ -4,14 +4,18 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 func testSecrets(_ context.Context, refs []string) ([]string, error) {
@@ -20,11 +24,24 @@ func testSecrets(_ context.Context, refs []string) ([]string, error) {
 
 func newTestDispatcher(t *testing.T, handler http.HandlerFunc) (*Dispatcher, *httptest.Server, *memoryDeadLetterQueue) {
 	t.Helper()
-	server := httptest.NewTLSServer(handler)
+	d, server, dlq, _ := newTestDispatcherWithBreaker(t, handler, nil)
+	return d, server, dlq
+}
+
+// newTestDispatcherWithBreaker mirrors NewDispatcher's transport chain so a
+// test can prove the breaker survives the SSRF transport replacement. A nil
+// breaker keeps the plain SSRF transport used by the older tests.
+func newTestDispatcherWithBreaker(t *testing.T, handler http.HandlerFunc, breaker *httpclient.Breaker) (*Dispatcher, *httptest.Server, *memoryDeadLetterQueue, *int32) {
+	t.Helper()
+	var hits int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		handler(w, r)
+	}))
 	t.Cleanup(server.Close)
 	pool := x509.NewCertPool()
 	pool.AddCert(server.Certificate())
-	rt := newSSRFTransport(ssrfConfig{
+	var rt http.RoundTripper = newSSRFTransport(ssrfConfig{
 		Timeout:   5 * time.Second,
 		UserAgent: "chefgroep-exec-webhook/9.9.9-test",
 		Resolver: func(context.Context, string) ([]net.IP, error) {
@@ -39,6 +56,11 @@ func newTestDispatcher(t *testing.T, handler http.HandlerFunc) (*Dispatcher, *ht
 		},
 		RootCAs: pool,
 	})
+	if breaker != nil {
+		rt = httpclient.NewBreakerTransport(breaker, rt, httpclient.WithInconclusiveErrors(func(err error) bool {
+			return errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint)
+		}))
+	}
 	dlq := &memoryDeadLetterQueue{items: make(map[string]DeadLetter)}
 	d := &Dispatcher{
 		client: &http.Client{
@@ -52,7 +74,7 @@ func newTestDispatcher(t *testing.T, handler http.HandlerFunc) (*Dispatcher, *ht
 		dlq:     dlq,
 		now:     time.Now,
 	}
-	return d, server, dlq
+	return d, server, dlq, &hits
 }
 
 func testDelivery(server *httptest.Server) Delivery {
@@ -385,4 +407,83 @@ func TestMemoryDeadLetterQueueConcurrent(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// TestDispatcherBreakerIgnoresBlockedEndpoint pins that a local SSRF rejection
+// never opens the circuit: once it did, the dispatcher classified the resulting
+// breaker error as retryable and dead-lettered deliveries to an endpoint that
+// can never accept them.
+func TestDispatcherBreakerIgnoresBlockedEndpoint(t *testing.T) {
+	ctx := t.Context()
+	dlq := NewMemoryDeadLetterQueue()
+	d, err := NewDispatcher("1.0.0", SecretResolver(testSecrets), dlq, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 7; i++ {
+		res := d.Deliver(ctx, Delivery{
+			ID:         fmt.Sprintf("del_blocked_%02d", i),
+			Endpoint:   "https://127.0.0.1/hook",
+			EventType:  "job.created",
+			Payload:    []byte(`{"job":"j1"}`),
+			SecretRefs: []string{"sec_01"},
+		})
+		if !errors.Is(res.Err, ErrBlockedAddress) {
+			t.Fatalf("delivery %d: err = %v; want ErrBlockedAddress", i, res.Err)
+		}
+		if res.Retryable {
+			t.Fatalf("delivery %d: blocked endpoint reported retryable", i)
+		}
+	}
+	items, err := dlq.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("dead letters = %d; want 0 for a permanently blocked endpoint", len(items))
+	}
+}
+
+// TestDispatcherBreakerFailsFastForFailingReceiver proves the breaker is wired
+// into the delivery path after the SSRF transport replaces the default one.
+func TestDispatcherBreakerFailsFastForFailingReceiver(t *testing.T) {
+	breaker, err := httpclient.NewBreaker(httpclient.BreakerConfig{
+		FailureThreshold: 2,
+		OpenDuration:     10 * time.Second,
+		MaxOpenDuration:  40 * time.Second,
+		HalfOpenProbes:   1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	d, server, dlq, hits := newTestDispatcherWithBreaker(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}, breaker)
+	for i := 0; i < 2; i++ {
+		res := d.Deliver(ctx, testDelivery(server))
+		if res.OK || !res.Retryable {
+			t.Fatalf("delivery %d: ok=%v retryable=%v; want a retryable failure", i, res.OK, res.Retryable)
+		}
+	}
+	res := d.Deliver(ctx, testDelivery(server))
+	if !errors.Is(res.Err, httpclient.ErrCircuitOpen) {
+		t.Fatalf("err = %v; want ErrCircuitOpen", res.Err)
+	}
+	if !res.Retryable {
+		t.Error("open-circuit delivery must stay retryable so it can be replayed")
+	}
+	if got := atomic.LoadInt32(hits); got != 2 {
+		t.Errorf("receiver hits = %d; want 2 (fail fast)", got)
+	}
+	items, err := dlq.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("dead letters = %d; want one record for the repeated delivery id", len(items))
+	}
+	if !strings.Contains(items[0].LastError, "circuit breaker open") {
+		t.Errorf("last error = %q; want the fail-fast attempt recorded", items[0].LastError)
+	}
 }

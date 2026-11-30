@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -731,5 +732,232 @@ func TestCircuitOpenErrorMessage(t *testing.T) {
 	}
 	if errors.Is(err, context.Canceled) {
 		t.Error("circuit error matches unrelated sentinel")
+	}
+}
+
+// hangingServer answers nothing until the client gives up, so every attempt
+// ends in a timeout instead of a status.
+func hangingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func serverKey(server *httptest.Server) string {
+	return strings.TrimPrefix(server.URL, "http://")
+}
+
+// TestBreakerCountsClientTimeouts pins the headline behavior: a dependency that
+// hangs (the classic unhealthy case) must open the circuit. http.Client.Timeout
+// installs a deadline on the request context, so classifying every non-nil
+// ctx.Err() as inconclusive left the breaker blind to it.
+func TestBreakerCountsClientTimeouts(t *testing.T) {
+	server := hangingServer(t)
+	cfg := testBreakerConfig()
+	b := mustBreaker(t, cfg, newFakeClock())
+	client := &http.Client{
+		Timeout:   20 * time.Millisecond,
+		Transport: NewBreakerTransport(b, http.DefaultTransport),
+	}
+	for i := 0; i < cfg.FailureThreshold; i++ {
+		res, err := client.Get(server.URL)
+		if res != nil {
+			closeBody(t, res)
+		}
+		if err == nil {
+			t.Fatalf("attempt %d: want a timeout error", i)
+		}
+	}
+	if got := b.State(serverKey(server)); got != StateOpen {
+		t.Fatalf("state after %d client timeouts = %s; want open", cfg.FailureThreshold, got)
+	}
+	_, err := client.Get(server.URL)
+	if !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("err = %v; want ErrCircuitOpen after timeouts", err)
+	}
+}
+
+// TestBreakerCountsCallerDeadlineExpiry covers the other deadline source: the
+// node client and the Checks client bound the whole call with a context.
+func TestBreakerCountsCallerDeadlineExpiry(t *testing.T) {
+	server := hangingServer(t)
+	cfg := testBreakerConfig()
+	b := mustBreaker(t, cfg, newFakeClock())
+	client := &http.Client{Transport: NewBreakerTransport(b, http.DefaultTransport)}
+	for i := 0; i < cfg.FailureThreshold; i++ {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		cancel()
+		if res != nil {
+			closeBody(t, res)
+		}
+		if err == nil {
+			t.Fatalf("attempt %d: want a deadline error", i)
+		}
+	}
+	if got := b.State(serverKey(server)); got != StateOpen {
+		t.Fatalf("state after %d deadline expiries = %s; want open", cfg.FailureThreshold, got)
+	}
+}
+
+// TestNewDefaultBreakerFailsFastOnTimeouts is the production wiring end to end:
+// the default client must stop paying the timeout on every call once the
+// dependency is known to be hanging.
+func TestNewDefaultBreakerFailsFastOnTimeouts(t *testing.T) {
+	server := hangingServer(t)
+	client, err := New("runner", "1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Timeout = 20 * time.Millisecond
+	threshold := DefaultBreakerConfig().FailureThreshold
+	for i := 0; i < threshold; i++ {
+		res, err := client.Get(server.URL)
+		if res != nil {
+			closeBody(t, res)
+		}
+		if err == nil {
+			t.Fatalf("attempt %d: want a timeout error", i)
+		}
+		if errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("attempt %d: circuit opened before the threshold", i)
+		}
+	}
+	res, err := client.Get(server.URL)
+	if res != nil {
+		closeBody(t, res)
+	}
+	if !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("err = %v; want ErrCircuitOpen after %d timeouts", err, threshold)
+	}
+}
+
+// TestNewDefaultBreakerTrips pins the default: New installs a breaker without
+// any option, so a dependency returning 5xx is short-circuited.
+func TestNewDefaultBreakerTrips(t *testing.T) {
+	var hits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer server.Close()
+	client, err := New("runner", "1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	threshold := DefaultBreakerConfig().FailureThreshold
+	for i := 0; i < threshold; i++ {
+		res, err := client.Get(server.URL)
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		closeBody(t, res)
+	}
+	res, err := client.Get(server.URL)
+	if res != nil {
+		closeBody(t, res)
+	}
+	if !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("err = %v; want ErrCircuitOpen from the default breaker", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != int32(threshold) {
+		t.Errorf("server hits = %d; want %d (fail fast)", got, threshold)
+	}
+}
+
+// TestBreakerTransportSkipsInconclusiveErrors pins that a local policy
+// rejection releases the permit instead of counting as a dependency failure,
+// while a real transport error still trips the circuit.
+func TestBreakerTransportSkipsInconclusiveErrors(t *testing.T) {
+	clock := newFakeClock()
+	cfg := testBreakerConfig()
+	b := mustBreaker(t, cfg, clock)
+	req := testRequest(t, "https://api.example.com/x")
+	local := errors.New("blocked by policy")
+	inconclusive := WithInconclusiveErrors(func(err error) bool { return errors.Is(err, local) })
+	rt := NewBreakerTransport(b, roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("refused: %w", local)
+	}), inconclusive)
+	for i := 0; i < cfg.FailureThreshold*3; i++ {
+		if _, err := rt.RoundTrip(req); !errors.Is(err, local) {
+			t.Fatalf("call %d: err = %v; want the local error", i, err)
+		}
+	}
+	if got := b.State("api.example.com"); got != StateClosed {
+		t.Fatalf("state = %s; want closed after local rejections", got)
+	}
+	rt = NewBreakerTransport(b, roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	}), inconclusive)
+	for i := 0; i < cfg.FailureThreshold; i++ {
+		if _, err := rt.RoundTrip(req); err == nil {
+			t.Fatalf("call %d: want a transport error", i)
+		}
+	}
+	if got := b.State("api.example.com"); got != StateOpen {
+		t.Fatalf("state = %s; want open after real transport errors", got)
+	}
+}
+
+// TestBreakerNilInconclusiveOption keeps the option list nil-safe.
+func TestBreakerNilInconclusiveOption(t *testing.T) {
+	b := mustBreaker(t, testBreakerConfig(), newFakeClock())
+	rt := NewBreakerTransport(b, roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return testResponse(http.StatusOK), nil
+	}), nil)
+	res, err := rt.RoundTrip(testRequest(t, "https://api.example.com/x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeBody(t, res)
+}
+
+// TestBreakerCooldownCapDoesNotOverflow pins that a large but valid
+// MaxOpenDuration cannot overflow the doubled cooldown into a negative value:
+// that would reopen the circuit with no cooldown at all.
+func TestBreakerCooldownCapDoesNotOverflow(t *testing.T) {
+	clock := newFakeClock()
+	huge := time.Duration(math.MaxInt64)
+	cfg := BreakerConfig{
+		FailureThreshold: 1,
+		OpenDuration:     huge,
+		MaxOpenDuration:  huge,
+		HalfOpenProbes:   1,
+	}
+	b := mustBreaker(t, cfg, clock)
+	req := testRequest(t, "https://api.example.com/x")
+	failing := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return testResponse(http.StatusInternalServerError), nil
+	})
+	res, err := b.RoundTrip(failing, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeBody(t, res)
+	clock.Advance(cfg.OpenDuration)
+	// The half-open probe fails, which doubles a cooldown already at the cap.
+	res, err = b.RoundTrip(failing, req)
+	if err != nil {
+		t.Fatalf("failed probe: %v", err)
+	}
+	closeBody(t, res)
+	if got := b.State("api.example.com"); got != StateOpen {
+		t.Fatalf("state = %s; want open", got)
+	}
+	_, err = b.RoundTrip(failing, req)
+	var openErr *CircuitOpenError
+	if !errors.As(err, &openErr) {
+		t.Fatalf("err = %v; want ErrCircuitOpen while the capped cooldown runs", err)
+	}
+	if openErr.RetryIn <= 0 {
+		t.Fatalf("retry in = %s; want a positive capped cooldown", openErr.RetryIn)
 	}
 }

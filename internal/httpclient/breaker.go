@@ -99,8 +99,10 @@ func (c BreakerConfig) validate() error {
 //
 // A successful probe closes the circuit and resets the failure count. A failed
 // probe reopens it with a doubled cooldown, capped at MaxOpenDuration. Client
-// errors (4xx other than 408/429), redirects and caller cancellations do not
-// count as dependency failures.
+// errors (4xx other than 408/429) and redirects do not count as dependency
+// failures. Transport errors do count, including deadline expiry: a dependency
+// that cannot answer within the caller's budget is unhealthy. Only a caller
+// cancellation is inconclusive, because it says nothing about the dependency.
 type Breaker struct {
 	cfg  BreakerConfig
 	now  func() time.Time
@@ -246,12 +248,16 @@ func (b *Breaker) complete(p permit, result outcome) {
 // open trips the circuit and applies exponential cooldown growth capped at
 // MaxOpenDuration.
 func (b *Breaker) open(d *destination) {
-	if d.openFor == 0 {
+	// Cap before doubling: multiplying first can overflow time.Duration for a
+	// large but valid MaxOpenDuration and turn the cooldown negative, which
+	// would make the circuit half-open again immediately.
+	switch {
+	case d.openFor == 0:
 		d.openFor = b.cfg.OpenDuration
-	} else if next := d.openFor * 2; next < b.cfg.MaxOpenDuration {
-		d.openFor = next
-	} else {
+	case d.openFor >= b.cfg.MaxOpenDuration/2:
 		d.openFor = b.cfg.MaxOpenDuration
+	default:
+		d.openFor *= 2
 	}
 	d.state = StateOpen
 	d.openedAt = b.now()
@@ -260,12 +266,19 @@ func (b *Breaker) open(d *destination) {
 	d.epoch++
 }
 
-// classify maps one exchange to a breaker outcome. Failures caused by the
-// caller's own context (cancellation or deadline) are inconclusive: they say
-// nothing about the dependency's health.
+// classify maps one exchange to a breaker outcome.
+//
+// A caller cancellation is inconclusive: the caller abandoned the request and
+// that says nothing about the dependency. A deadline is not a cancellation. It
+// means the dependency did not answer within the budget, which is exactly the
+// symptom a breaker exists to short-circuit, and it arrives here from two
+// places: http.Client.Timeout, which installs its own deadline on the request
+// context, and callers that bound the whole call (the node client's failover
+// budget, the Checks client timeout). Counting only cancellations would leave
+// the breaker blind to every hanging or blackholed dependency.
 func classify(ctx context.Context, res *http.Response, err error) outcome {
 	if err != nil {
-		if ctx != nil && ctx.Err() != nil {
+		if isCallerCancellation(ctx, err) {
 			return outcomeInconclusive
 		}
 		return outcomeFailure
@@ -277,6 +290,18 @@ func classify(ctx context.Context, res *http.Response, err error) outcome {
 		return outcomeFailure
 	}
 	return outcomeSuccess
+}
+
+// isCallerCancellation reports whether err means the caller abandoned the
+// request. Deadline expiry is deliberately not a cancellation: it is the
+// dependency failing to answer in time, and the breaker must count it.
+func isCallerCancellation(ctx context.Context, err error) bool {
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return !errors.Is(ctxErr, context.DeadlineExceeded)
+		}
+	}
+	return errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 // isDependencyFailure reports whether a response status indicates a struggling
