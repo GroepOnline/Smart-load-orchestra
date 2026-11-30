@@ -181,12 +181,8 @@ func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client
 		EventShardCount:     cfg.EventShardCount,
 		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
 		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy: controlsvc.ApprovalPolicy{
-			Required:          required,
-			ReviewerScopes:    cfg.ApprovalReviewerScopes,
-			DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes,
-		},
-		ILBPolicy: controlILBPolicy(cfg),
+		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes},
+		ILBPolicy:           controlILBPolicy(cfg),
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
