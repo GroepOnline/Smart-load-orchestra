@@ -104,6 +104,7 @@ type Config struct {
 	SchemaCount         int
 	IdemInflightTTL     time.Duration
 	IdemDoneTTL         time.Duration
+	MutationJournalTTL  time.Duration
 	DefaultPageLimit    int
 	MaxPageLimit        int
 	EventShardCount     int
@@ -120,8 +121,11 @@ func (c Config) validate() error {
 	if c.SchemaCount < 1 {
 		return errors.New("control: SchemaCount must be >= 1")
 	}
-	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond {
-		return errors.New("control: Idempotency TTLs must be >= 1ms")
+	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond || c.MutationJournalTTL < time.Millisecond {
+		return errors.New("control: Idempotency and mutation journal TTLs must be >= 1ms")
+	}
+	if c.MutationJournalTTL < c.IdemDoneTTL {
+		return errors.New("control: MutationJournalTTL must be >= IdemDoneTTL")
 	}
 	if c.DefaultPageLimit < 1 || c.MaxPageLimit < c.DefaultPageLimit {
 		return errors.New("control: DefaultPageLimit >= 1 and MaxPageLimit >= DefaultPageLimit required")
@@ -168,8 +172,8 @@ type AuxStore interface {
 	InitConfigRevision(ctx context.Context) error
 	BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error)
 
-	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string) error
-	SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error
+	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string, entityRev int64) error
+	SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error
 	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (reserved, remaining int64, err error)
 	ReleaseBudget(ctx context.Context, budgetID, reservationID string) (released bool, err error)
 	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (applied bool, spent int64, err error)
