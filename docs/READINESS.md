@@ -19,7 +19,7 @@ Broncontrole: 2026-11-27 UTC op `main` `587c0cfa1cf146e3823e23b43c9e13283b18d3e2
 
 | Capability | Contract | Component | Wired | Integratie | E2E/acceptatie | Cutover-ready | Huidige evidence en grootste gat |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| M0 observability surface (`/healthz`, `/readyz`, `/metrics`) | n.v.t. | Ja | Ja | M0-smoke | Nee | Nee | `cmd/chef-server` serveert alleen deze surface; dit is geen `/v1`-plane. |
+| M0 observability surface (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) | n.v.t. | Ja | Ja | M0-smoke | Nee | Nee | `cmd/chef-server` serveert deze surface; de pprof-listener is opt-in via `CHEF_PPROF_LISTEN_ADDR` en staat nooit op de publieke API-mux. Dit is geen `/v1`-plane. |
 | Domeinmodel, schema-validatie, ULID/revisions/FSM's | Ja | Ja | Ja | Unit/PBT + server-suite | Nee | Nee | `internal/domain` is sterk getest; PR #58 wiret `bootstrap.Validator.Validate` (20 schema's) en de ULID-generator in de control-plane service, dus schema-validatie en revisions lopen op de PR-head via de echte control-handlers. E2E tegen echte Valkey/JWKS blijft A2.5 open. |
 | OpenAPI control/node/telemetry transport | Ja | Ja | Gedeeltelijk | Codegen-clean | Nee | Nee | `internal/httpapi/{control,node,telemetry}` is gegenereerd en de A2.0-contracthardening is verwerkt; alleen de control strict-server handler is in `chef-server` gewired, node/telemetry blijven fail-closed 503. |
 | Auth: JWKS JWT, introspectie, SecretRef | Ja | Ja | Gedeeltelijk | Componenttests + httptest | Nee | Nee | `internal/auth` is in de control-plane chain gewired via JWKS-plus-RFC7662 introspection; node/telemetry planes zijn nog niet gewired. |
