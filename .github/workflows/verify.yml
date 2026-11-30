@@ -17,31 +17,35 @@ permissions:
 jobs:
   native-amd64:
     name: verify (amd64)
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    # Group-25 ARC pods cap ephemeral storage at 8Gi per pod (ci-runners
+    # pool/company-ci.yaml). A cold `go tool vacuum` build alone peaks at
+    # ~7.7 GiB (GOCACHE + GOTMPDIR + module cache), so the pod is evicted
+    # mid verify-openapi ("runner lost communication", 1GR-1303). Run on the
+    # repo-scoped persistent x86_64 listener weg54-slo-cluster, mirroring the
+    # arm64 lane. Private repo: no fork pull_request reaches it.
+    runs-on: [self-hosted, Linux, X64, slo-cluster]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Persistent listener: GOCACHE survives between jobs, and Actions cache
+      # entries would only add pressure on the repo cache quota.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Confirm native toolchain
         run: |
           test "$(go env GOHOSTARCH)" = amd64
           cc --version
-      # ARC pods mount /tmp as a 1Gi emptyDir. A cold `go tool vacuum` build
-      # stages ~3 GiB of package archives in GOTMPDIR, and overflowing /tmp
-      # gets the pod evicted ("runner has received a shutdown signal").
-      # runner.temp lives on the 8Gi work volume.
+      # Keep Go's multi-GiB build staging in the per-job temp dir, which the
+      # runner clears after each job, instead of the shared host /tmp.
       - name: Build M0 binaries
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: make build
-      # Group-25 ARC pods have no Docker daemon (ci-runners: "ARC pods have no
-      # Docker by design"), so the testcontainers phase runs in verify-cluster.
+      # The testcontainers phase runs once, in verify-cluster.
       - name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
