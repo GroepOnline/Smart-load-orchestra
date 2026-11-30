@@ -300,14 +300,17 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	}
 
 	// ConfigRevision
-	if _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, ErrNotFound) {
+	if _, _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("initial LoadConfigRevision err=%v", err)
 	}
 	if err := entities.InitConfigRevision(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if rev, err := entities.BumpConfigRevision(ctx, 1); err != nil || rev != 2 {
+	if rev, err := entities.BumpConfigRevision(ctx, 1, "token-1"); err != nil || rev != 2 {
 		t.Fatalf("BumpConfigRevision rev=%d err=%v", rev, err)
+	}
+	if rev, token, err := entities.LoadConfigRevision(ctx); err != nil || rev != 2 || token != "token-1" {
+		t.Fatalf("LoadConfigRevision rev=%d token=%q err=%v", rev, token, err)
 	}
 
 	// Projections
@@ -401,7 +404,7 @@ func TestEntityStoreEdgeErrors(t *testing.T) {
 	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 1); !errors.Is(err, ErrKey) {
 		t.Fatalf("SaveSyncProposal empty id err=%v", err)
 	}
-	if _, err := env.entities.BumpConfigRevision(ctx, 0); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.BumpConfigRevision(ctx, 0, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("BumpConfigRevision rev 0 err=%v", err)
 	}
 	if err := env.entities.SyncPoolSystemStatus(ctx, "", "s1", "online"); !errors.Is(err, ErrKey) {
