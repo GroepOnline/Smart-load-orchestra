@@ -41,7 +41,7 @@ func (s *Service) GetRule(ctx context.Context, id string) (domain.Rule, int64, e
 // PutRule updates a Rule with If-Match CAS and records an immutable version snapshot.
 func (s *Service) PutRule(ctx context.Context, id string, opts MutateOptions, r domain.Rule) (domain.Rule, int64, error) {
 	return putEntity(ctx, s, domain.KindRule, id, opts, r, func(v *domain.Rule) *domain.Envelope { return &v.Envelope },
-		func(ctx context.Context, _, next domain.Rule) error {
+		func(ctx context.Context, next domain.Rule) error {
 			raw, err := json.Marshal(next)
 			if err != nil {
 				return err

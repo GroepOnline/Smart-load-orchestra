@@ -3,11 +3,15 @@ package control
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"reflect"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -250,6 +254,119 @@ func recoverCreatedEntity[T any](
 	return recovered, rev, true, nil
 }
 
+func updateMutationOptions(opts MutateOptions, kind domain.EntityKind, id string, revision int64, entity any) (MutateOptions, error) {
+	mutationOpts := opts
+	if mutationOpts.IdempotencyKey != "" {
+		return mutationOpts, nil
+	}
+	op := "put:" + string(kind)
+	reqHash, err := canonicalRequestHash(op, id, entity)
+	if err != nil {
+		return MutateOptions{}, err
+	}
+	mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d-%s", revision, reqHash)
+	return mutationOpts, nil
+}
+
+func revisionEventID(operation string, kind domain.EntityKind, id string, revision int64) string {
+	return deterministicEventID(operation, string(kind), id, strconv.FormatInt(revision, 10))
+}
+
+func entityPayloadAlreadyApplied(existing json.RawMessage, desired any) (bool, error) {
+	desiredRaw, err := json.Marshal(desired)
+	if err != nil {
+		return false, err
+	}
+	decode := func(raw json.RawMessage) (map[string]any, error) {
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return nil, err
+		}
+		delete(obj, "revision")
+		delete(obj, "created_at")
+		delete(obj, "updated_at")
+		return obj, nil
+	}
+	existingObj, err := decode(existing)
+	if err != nil {
+		return false, err
+	}
+	desiredObj, err := decode(desiredRaw)
+	if err != nil {
+		return false, err
+	}
+	return reflect.DeepEqual(existingObj, desiredObj), nil
+}
+
+func emitUpdatedEvent(ctx context.Context, s *Service, kind domain.EntityKind, id string, revision int64) error {
+	return s.emitEventWithID(ctx, revisionEventID("control-update-event-v1", kind, id, revision), string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": revision})
+}
+
+func emitDeletedEvent(ctx context.Context, s *Service, kind domain.EntityKind, id string, revision int64) error {
+	return s.emitEventWithID(ctx, revisionEventID("control-delete-event-v1", kind, id, revision), string(kind)+".deleted", id, nil, nil, map[string]any{"id": id, "revision": revision})
+}
+
+func executePutEntity[T any, PT validatablePtr[T]](
+	ctx context.Context,
+	s *Service,
+	kind domain.EntityKind,
+	id string,
+	pre parsedPrecondition,
+	opts MutateOptions,
+	entity T,
+	envOf func(*T) *domain.Envelope,
+	afterSave func(ctx context.Context, next T) error,
+	recovering bool,
+) (idemOutcome[T], error) {
+	var out idemOutcome[T]
+	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	if err != nil {
+		return out, beforeSideEffects(translateError(err))
+	}
+	targetRev := pre.revision + 1
+	if curRev != pre.revision {
+		if recovering && curRev >= targetRev {
+			return recoverPutEntity(ctx, s, kind, id, pre.revision, curRev, prevRaw, entity, envOf, afterSave)
+		}
+		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
+	}
+	var prev T
+	if err := json.Unmarshal(prevRaw, &prev); err != nil {
+		return out, beforeSideEffects(fmt.Errorf("control: decode existing %s %q: %w", kind, id, err))
+	}
+	prevEnv := envOf(&prev)
+	e := envOf(&entity)
+	e.ID = id
+	e.SchemaVersion = domain.SchemaV1
+	e.Revision = targetRev
+	e.CreatedAt = prevEnv.CreatedAt
+	e.UpdatedAt = s.nowUTC()
+
+	raw, err := json.Marshal(entity)
+	if err != nil {
+		return out, beforeSideEffects(err)
+	}
+	if err := s.validateRawAndDomain(ctx, kind, raw, func() error { return PT(&entity).Validate() }); err != nil {
+		return out, beforeSideEffects(err)
+	}
+	if opts.DryRun {
+		return idemOutcome[T]{Value: entity, Revision: targetRev}, nil
+	}
+	newRev, err := s.deps.Entities.Save(ctx, kind, raw, pre.revision)
+	if err != nil {
+		return out, translateError(err)
+	}
+	if afterSave != nil {
+		if err := afterSave(ctx, entity); err != nil {
+			return out, err
+		}
+	}
+	if err := emitUpdatedEvent(ctx, s, kind, id, newRev); err != nil {
+		return out, err
+	}
+	return idemOutcome[T]{Value: entity, Revision: newRev}, nil
+}
+
 func putEntity[T any, PT validatablePtr[T]](
 	ctx context.Context,
 	s *Service,
@@ -258,7 +375,7 @@ func putEntity[T any, PT validatablePtr[T]](
 	opts MutateOptions,
 	entity T,
 	envOf func(*T) *domain.Envelope,
-	afterSave func(ctx context.Context, prev, next T) error,
+	afterSave func(ctx context.Context, next T) error,
 ) (T, int64, error) {
 	var zero T
 	if err := domain.ValidateEntityID(kind, id); err != nil {
@@ -272,76 +389,168 @@ func putEntity[T any, PT validatablePtr[T]](
 	if e.ID != "" && e.ID != id {
 		return zero, 0, badRequest(fmt.Sprintf("path id %q does not match payload id %q", id, e.ID), nil)
 	}
-	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
-	if err != nil {
-		return zero, 0, translateError(err)
-	}
-	if curRev != pre.revision {
-		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
-	}
-	var prev T
-	if err := json.Unmarshal(prevRaw, &prev); err != nil {
-		return zero, 0, fmt.Errorf("control: decode existing %s %q: %w", kind, id, err)
-	}
-	prevEnv := envOf(&prev)
-	e.ID = id
-	e.SchemaVersion = domain.SchemaV1
-	e.Revision = curRev + 1
-	e.CreatedAt = prevEnv.CreatedAt
-	e.UpdatedAt = s.nowUTC()
-
-	raw, err := json.Marshal(entity)
+	mutationOpts, err := updateMutationOptions(opts, kind, id, pre.revision, entity)
 	if err != nil {
 		return zero, 0, err
 	}
-	if err := s.validateRawAndDomain(ctx, kind, raw, func() error { return PT(&entity).Validate() }); err != nil {
-		return zero, 0, err
-	}
-	if opts.DryRun {
-		return entity, curRev + 1, nil
-	}
-	newRev, err := s.deps.Entities.Save(ctx, kind, raw, pre.revision)
+	res, err := runIdempotent(ctx, s, mutationOpts, "put:"+string(kind), id, entity, id, "",
+		func(ctx context.Context, _ string, recovering bool) (idemOutcome[T], error) {
+			return executePutEntity[T, PT](ctx, s, kind, id, pre, opts, entity, envOf, afterSave, recovering)
+		})
 	if err != nil {
-		return zero, 0, translateError(err)
-	}
-	if afterSave != nil {
-		if err := afterSave(ctx, prev, entity); err != nil {
-			return zero, 0, err
-		}
-	}
-	if err := s.emitEvent(ctx, string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": newRev}); err != nil {
 		return zero, 0, err
 	}
-	return entity, newRev, nil
+	return res.Value, res.Revision, nil
 }
 
-func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error) error {
+func recoverPutEntity[T any](
+	ctx context.Context,
+	s *Service,
+	kind domain.EntityKind,
+	id string,
+	baseRev int64,
+	curRev int64,
+	storedRaw json.RawMessage,
+	entity T,
+	envOf func(*T) *domain.Envelope,
+	afterSave func(ctx context.Context, next T) error,
+) (idemOutcome[T], error) {
+	var out idemOutcome[T]
+	targetRev := baseRev + 1
+	var recovered T
+	if err := json.Unmarshal(storedRaw, &recovered); err != nil {
+		return out, fmt.Errorf("control: decode recovered %s %q: %w", kind, id, err)
+	}
+	desired := entity
+	desiredEnv := envOf(&desired)
+	desiredEnv.ID = id
+	desiredEnv.SchemaVersion = domain.SchemaV1
+	applied, err := entityPayloadAlreadyApplied(storedRaw, desired)
+	if err != nil {
+		return out, err
+	}
+	if curRev != targetRev || !applied {
+		return out, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", baseRev, curRev), nil)
+	}
+	if afterSave != nil {
+		if err := afterSave(ctx, recovered); err != nil {
+			return out, err
+		}
+	}
+	if err := emitUpdatedEvent(ctx, s, kind, id, targetRev); err != nil {
+		return out, err
+	}
+	return idemOutcome[T]{Value: recovered, Revision: targetRev}, nil
+}
+
+func deleteRecoveryToken(raw json.RawMessage) string {
+	return "raw64:" + base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeDeleteRecoveryToken(token string) (json.RawMessage, bool, error) {
+	encoded, ok := strings.CutPrefix(token, "raw64:")
+	if !ok {
+		return nil, false, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, false, fmt.Errorf("control: decode delete recovery token: %w", err)
+	}
+	return json.RawMessage(raw), true, nil
+}
+
+func prepareDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error) (parsedPrecondition, MutateOptions, string, bool, error) {
+	var zero parsedPrecondition
 	if err := domain.ValidateEntityID(kind, id); err != nil {
-		return badRequest(err.Error(), err)
+		return zero, MutateOptions{}, "", true, badRequest(err.Error(), err)
 	}
 	pre, err := parsePrecondition(opts.Precondition, false)
 	if err != nil {
-		return err
+		return zero, MutateOptions{}, "", true, err
 	}
-	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
-	if err != nil {
-		return translateError(err)
+	mutationOpts := opts
+	if mutationOpts.IdempotencyKey == "" {
+		mutationOpts.IdempotencyKey = fmt.Sprintf("ifmatch-rev-%d", pre.revision)
 	}
-	if curRev != pre.revision {
-		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
+	candidateID := id
+	prevRaw, curRev, loadErr := s.deps.Entities.Load(ctx, kind, id)
+	switch {
+	case loadErr == nil:
+		if curRev != pre.revision {
+			return pre, mutationOpts, candidateID, true, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
+		}
+		if afterDelete != nil {
+			candidateID = deleteRecoveryToken(prevRaw)
+		}
+	case errors.Is(loadErr, redisstore.ErrNotFound):
+		// A retry after a completed first delete can no longer load the entity;
+		// the idempotency record carries the recovery token from the first attempt.
+		if opts.DryRun {
+			return pre, mutationOpts, candidateID, true, translateError(loadErr)
+		}
+	default:
+		return pre, mutationOpts, candidateID, true, translateError(loadErr)
 	}
 	if opts.DryRun {
-		return nil
+		return pre, mutationOpts, candidateID, true, nil
+	}
+	return pre, mutationOpts, candidateID, false, nil
+}
+
+func executeDeleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, pre parsedPrecondition, afterDelete func(context.Context, json.RawMessage) error, assignedID string, recovering bool) (idemOutcome[struct{}], error) {
+	var out idemOutcome[struct{}]
+	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		if !recovering {
+			return out, beforeSideEffects(translateError(err))
+		}
+		recoveredRaw, ok, tokenErr := decodeDeleteRecoveryToken(assignedID)
+		if tokenErr != nil {
+			return out, tokenErr
+		}
+		if afterDelete != nil {
+			if !ok {
+				return out, fmt.Errorf("control: missing delete recovery state for %s %q", kind, id)
+			}
+			if err := afterDelete(ctx, recoveredRaw); err != nil {
+				return out, err
+			}
+		}
+		if err := emitDeletedEvent(ctx, s, kind, id, pre.revision); err != nil {
+			return out, err
+		}
+		return idemOutcome[struct{}]{Status: 204}, nil
+	}
+	if err != nil {
+		return out, translateError(err)
+	}
+	if curRev != pre.revision {
+		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil))
 	}
 	if err := s.deps.Entities.Remove(ctx, kind, id, pre.revision); err != nil {
-		return translateError(err)
+		return out, translateError(err)
 	}
 	if afterDelete != nil {
 		if err := afterDelete(ctx, prevRaw); err != nil {
-			return err
+			return out, err
 		}
 	}
-	return s.emitEvent(ctx, string(kind)+".deleted", id, nil, nil, map[string]any{"id": id})
+	if err := emitDeletedEvent(ctx, s, kind, id, pre.revision); err != nil {
+		return out, err
+	}
+	return idemOutcome[struct{}]{Status: 204}, nil
+}
+
+func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error) error {
+	pre, mutationOpts, candidateID, done, err := prepareDeleteMutation(ctx, s, kind, id, opts, afterDelete)
+	if done {
+		return err
+	}
+	_, err = runIdempotent(ctx, s, mutationOpts, "delete:"+string(kind), id, map[string]any{"id": id, "revision": pre.revision}, candidateID, "",
+		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[struct{}], error) {
+			return executeDeleteEntity(ctx, s, kind, id, pre, afterDelete, assignedID, recovering)
+		})
+	return err
 }
 
 // --- Standard CRUD Operations (Pool, ExecutionProfile, CacheStore, SecretRef, Source, TenantQuota, WebhookDestination) ---
