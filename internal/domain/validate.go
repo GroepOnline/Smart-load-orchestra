@@ -736,6 +736,17 @@ func (a *Approval) Validate() error {
 	if a.Reviewer != nil && *a.Reviewer == "" {
 		return invalid(kind, "reviewer", "must not be empty when present")
 	}
+	if a.Consumption != nil {
+		if err := checkNonEmpty(kind, "consumption.token", a.Consumption.Token); err != nil {
+			return err
+		}
+		if err := checkUTC(a.Consumption.ConsumedAt); err != nil {
+			return invalid(kind, "consumption.consumed_at", err.Error())
+		}
+		if a.Status != ApprovalApproved {
+			return invalid(kind, "consumption", "only an approved approval can be consumed")
+		}
+	}
 	return nil
 }
 

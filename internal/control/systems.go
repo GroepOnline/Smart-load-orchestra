@@ -16,6 +16,10 @@ func (s *Service) syncSystemProjection(ctx context.Context, sys domain.System) e
 	return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status), sys.Revision))
 }
 
+func (s *Service) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
+	return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(domain.SystemDecommissioned), sys.Revision))
+}
+
 func (s *Service) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
 	return translateError(s.deps.Aux.SyncBudgetLimit(ctx, b.ID, b.Limit, b.Revision))
 }
@@ -58,35 +62,20 @@ func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, 
 		})
 }
 
-// DeleteSystem enforces ApprovalPolicy(systems:delete) and If-Match CAS, then deletes the System.
+// DeleteSystem enforces ApprovalPolicy(systems:delete) inside the same
+// precondition-checked delete path as the journaled mutation, then deletes the
+// System and repairs its pool projection through the normal recovery path.
 func (s *Service) DeleteSystem(ctx context.Context, id string, opts MutateOptions) error {
-	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
-		return badRequest(err.Error(), err)
+	guard := func(ctx context.Context) error {
+		return s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts, "delete:system")
 	}
-	pre, err := parsePrecondition(opts.Precondition, false)
-	if err != nil {
-		return err
-	}
-	cur, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
-	if err != nil {
-		return err
-	}
-	if curRev != pre.revision {
-		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
-	}
-	if err := s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts.DryRun); err != nil {
-		return err
-	}
-	if opts.DryRun {
-		return nil
-	}
-	if err := s.deps.Entities.Remove(ctx, domain.KindSystem, id, pre.revision); err != nil {
-		return translateError(err)
-	}
-	if err := s.deps.Aux.SyncPoolSystemStatus(ctx, cur.PoolID, cur.ID, string(domain.SystemDecommissioned), cur.Revision); err != nil {
-		return translateError(err)
-	}
-	return s.emitEvent(ctx, "system.deleted", id, &cur.ID, nil, map[string]any{"id": id})
+	return deleteEntity(ctx, s, domain.KindSystem, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
+		var prev domain.System
+		if err := json.Unmarshal(prevRaw, &prev); err != nil {
+			return err
+		}
+		return s.syncDeletedSystemProjection(ctx, prev)
+	}, guard)
 }
 
 func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id string, event domain.SystemEvent) (AcceptedResult, error) {
@@ -279,15 +268,21 @@ func (s *Service) PutBudget(ctx context.Context, id string, opts MutateOptions, 
 		return domain.Budget{}, 0, badRequest(err.Error(), err)
 	}
 	prev, _, err := getEntity[domain.Budget](ctx, s, domain.KindBudget, id)
+	var guards []func(context.Context) error
 	if err == nil && b.Limit > prev.Limit {
-		if err := s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts.DryRun); err != nil {
-			return domain.Budget{}, 0, err
+		reqHash, hashErr := canonicalRequestHash("put:budget", id, b)
+		if hashErr != nil {
+			return domain.Budget{}, 0, hashErr
 		}
+		operation := "put:budget:" + reqHash
+		guards = append(guards, func(ctx context.Context) error {
+			return s.requireApproval(ctx, domain.ApprovalBudgetsIncrease, id, opts, operation)
+		})
 	}
 	return putEntity(ctx, s, domain.KindBudget, id, opts, b, func(v *domain.Budget) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, _, next domain.Budget) error {
 			return s.syncBudgetProjection(ctx, next)
-		})
+		}, guards...)
 }
 
 func (s *Service) DeleteBudget(ctx context.Context, id string, opts MutateOptions) error {
@@ -302,16 +297,22 @@ func (s *Service) ListExclusiveLeases(ctx context.Context, cursor string, limit 
 
 // CreateExclusiveLease enforces ApprovalPolicy(deploy:prod) for lease keys inside the configured deploy approval boundary and acquires the lease.
 func (s *Service) CreateExclusiveLease(ctx context.Context, opts MutateOptions, l domain.ExclusiveLease) (domain.ExclusiveLease, int64, error) {
+	var guards []func(context.Context) error
 	if s.cfg.ApprovalPolicy.GuardsDeployKey(l.Key) {
-		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts.DryRun); err != nil {
+		reqHash, err := canonicalRequestHash("create:exclusive_lease", l.Key, l)
+		if err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
+		operation := "create:exclusive_lease:" + reqHash
+		guards = append(guards, func(ctx context.Context) error {
+			return s.requireApproval(ctx, domain.ApprovalDeployProd, l.Key, opts, operation)
+		})
 	}
 	return createEntity(ctx, s, domain.KindExclusiveLease, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope },
 		func(ctx context.Context, created domain.ExclusiveLease) error {
 			_, err := s.deps.Leases.Acquire(ctx, created.Key, created.HolderID, created.FenceToken, created.ExpiresAt)
 			return translateError(err)
-		})
+		}, guards...)
 }
 
 func (s *Service) GetExclusiveLease(ctx context.Context, id string) (domain.ExclusiveLease, int64, error) {
@@ -327,10 +328,21 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 	if l.Key != cur.Key || l.HolderID != cur.HolderID || l.FenceToken != cur.FenceToken {
 		return domain.ExclusiveLease{}, 0, unprocessable(ErrCodeUnprocessable, "lease key, holder_id and fence_token are immutable", nil)
 	}
+	var validationGuards, commitGuards []func(context.Context) error
 	if s.cfg.ApprovalPolicy.GuardsDeployKey(cur.Key) {
-		if err := s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts.DryRun); err != nil {
+		reqHash, err := canonicalRequestHash("put:exclusive_lease", id, l)
+		if err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
+		operation := "put:exclusive_lease:" + reqHash
+		validationOpts := opts
+		validationOpts.DryRun = true
+		validationGuards = append(validationGuards, func(ctx context.Context) error {
+			return s.requireApprovalMode(ctx, domain.ApprovalDeployProd, cur.Key, validationOpts, operation, false)
+		})
+		commitGuards = append(commitGuards, func(ctx context.Context) error {
+			return s.requireApproval(ctx, domain.ApprovalDeployProd, cur.Key, opts, operation)
+		})
 	}
 	// Renew the Redis lease before committing the entity update using only the
 	// persisted key/holder/fence tuple. Renewal is idempotent for the same
@@ -338,14 +350,21 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 	if !opts.DryRun {
 		validationOpts := opts
 		validationOpts.DryRun = true
-		if _, _, err := putEntity(ctx, s, domain.KindExclusiveLease, id, validationOpts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil); err != nil {
+		// The validation pass checks approval presence without spending it after
+		// the If-Match and domain checks and before the Redis lease is renewed,
+		// so a 412/422 never consumes one and renewal never happens without an
+		// approvable mutation. The commit pass spends it only after renewal.
+		if _, _, err := putEntity(ctx, s, domain.KindExclusiveLease, id, validationOpts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil, validationGuards...); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
 		if err := translateError(s.deps.Leases.Renew(ctx, cur.Key, cur.HolderID, cur.FenceToken, l.ExpiresAt)); err != nil {
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}
-	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil)
+	if opts.DryRun {
+		return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil, commitGuards...)
+	}
+	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil, commitGuards...)
 }
 
 func (s *Service) DeleteExclusiveLease(ctx context.Context, id string, opts MutateOptions) error {

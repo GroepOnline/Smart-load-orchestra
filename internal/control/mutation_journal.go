@@ -296,9 +296,10 @@ func journalProjectionIsCurrent(ctx context.Context, s *Service, kind domain.Ent
 }
 
 var (
-	systemPutProjection   = projectionKey{op: "put", kind: domain.KindSystem}
-	budgetPutProjection   = projectionKey{op: "put", kind: domain.KindBudget}
-	leaseDeleteProjection = projectionKey{op: "delete", kind: domain.KindExclusiveLease}
+	systemPutProjection    = projectionKey{op: "put", kind: domain.KindSystem}
+	systemDeleteProjection = projectionKey{op: "delete", kind: domain.KindSystem}
+	budgetPutProjection    = projectionKey{op: "put", kind: domain.KindBudget}
+	leaseDeleteProjection  = projectionKey{op: "delete", kind: domain.KindExclusiveLease}
 	// Rule put records an immutable revision snapshot (RecordRuleVersion); the
 	// snapshot is idempotent for an identical payload and refuses a different
 	// one, so replaying it is safe and cannot overwrite history.
@@ -330,6 +331,9 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 	case systemPutProjection:
 		var next domain.System
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
+	case systemDeleteProjection:
+		var prev domain.System
+		return json.Unmarshal(journal.PreviousPayload, &prev) == nil
 	case budgetPutProjection:
 		var next domain.Budget
 		return json.Unmarshal(journal.ResponsePayload, &next) == nil
@@ -350,10 +354,11 @@ func projectionPayloadDecodable(journal entityMutationJournal) bool {
 // effect is owed, so recording one with no way to replay it would claim a
 // recovery guarantee that does not exist.
 var mutationJournalProjections = map[projectionKey]bool{
-	systemPutProjection:   true,
-	budgetPutProjection:   true,
-	leaseDeleteProjection: true,
-	rulePutProjection:     true,
+	systemPutProjection:    true,
+	systemDeleteProjection: true,
+	budgetPutProjection:    true,
+	leaseDeleteProjection:  true,
+	rulePutProjection:      true,
 }
 
 // requireJournalableMutation fails closed for a kind+op that has no written
@@ -406,6 +411,12 @@ func replayMutationProjection(ctx context.Context, s *Service, journal entityMut
 			return fmt.Errorf("control: decode journaled system %q: %w", journal.EntityID, err)
 		}
 		return s.syncSystemProjection(ctx, next)
+	case systemDeleteProjection:
+		var prev domain.System
+		if err := json.Unmarshal(journal.PreviousPayload, &prev); err != nil {
+			return fmt.Errorf("control: decode journaled deleted system %q: %w", journal.EntityID, err)
+		}
+		return s.syncDeletedSystemProjection(ctx, prev)
 	case budgetPutProjection:
 		var next domain.Budget
 		if err := json.Unmarshal(journal.ResponsePayload, &next); err != nil {
