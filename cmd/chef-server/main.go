@@ -88,18 +88,18 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
 	}
 
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	listeners, err := openServingListeners(ctx, addr)
 	if err != nil {
-		return fmt.Errorf("listen %s: %w", addr, err)
+		return err
 	}
-	defer func() { _ = ln.Close() }()
+	defer listeners.Close()
 
 	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient)
 	if err != nil {
 		return err
 	}
 
-	return serve(ctx, ln, serverConfig{
+	return serve(ctx, listeners.api, serverConfig{
 		planes:      planeList,
 		handlers:    handlers,
 		level:       logLevel,
@@ -110,7 +110,90 @@ func run(ctx context.Context, args []string) error {
 		otlpTimeout: otlpTimeout,
 		contract:    contract,
 		valkeyCheck: valkeyCheck,
+		profiler:    listeners.profiler,
+		pprofLn:     listeners.pprof,
 	})
+}
+
+// servingListeners groups the API listener with the opt-in pprof admin
+// listener so run() can own a single close path.
+type servingListeners struct {
+	api      net.Listener
+	profiler *observability.Profiler
+	pprof    net.Listener
+}
+
+// Close releases both listeners; safe to call when profiling is disabled.
+func (s *servingListeners) Close() {
+	_ = s.api.Close()
+	if s.pprof != nil {
+		_ = s.pprof.Close()
+	}
+}
+
+// openServingListeners opens the public API listener and, when
+// CHEF_PPROF_LISTEN_ADDR is set, the dedicated pprof admin listener.
+func openServingListeners(ctx context.Context, addr string) (*servingListeners, error) {
+	api, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	listeners := &servingListeners{api: api}
+	profiler, pprofLn, err := servingProfiler(ctx)
+	if err != nil {
+		_ = api.Close()
+		return nil, err
+	}
+	listeners.profiler, listeners.pprof = profiler, pprofLn
+	return listeners, nil
+}
+
+// servingProfiler builds the opt-in pprof admin listener. An empty
+// CHEF_PPROF_LISTEN_ADDR keeps profiling disabled: the public API listener
+// never exposes /debug/pprof.
+func servingProfiler(ctx context.Context) (*observability.Profiler, net.Listener, error) {
+	addr := os.Getenv("CHEF_PPROF_LISTEN_ADDR")
+	if addr == "" {
+		return nil, nil, nil
+	}
+	cfg, err := profilerConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	profiler, err := observability.NewProfiler(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen pprof %s: %w", addr, err)
+	}
+	return profiler, ln, nil
+}
+
+// profilerConfig reads the Class-C runtime sampling knobs. Unset variables
+// keep the runtime defaults; negative values fail startup.
+func profilerConfig() (observability.ProfileConfig, error) {
+	var cfg observability.ProfileConfig
+	for _, field := range []struct {
+		env string
+		dst *int
+	}{
+		{"CHEF_PPROF_MUTEX_FRACTION", &cfg.MutexFraction},
+		{"CHEF_PPROF_BLOCK_RATE", &cfg.BlockRate},
+		{"CHEF_PPROF_MEM_PROFILE_RATE", &cfg.MemProfileRate},
+	} {
+		raw := os.Getenv(field.env)
+		if raw == "" {
+			continue
+		}
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 0 {
+			return cfg, fmt.Errorf("invalid %s %q: expected non-negative integer", field.env, raw)
+		}
+		*field.dst = value
+	}
+	return cfg, nil
 }
 
 func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
@@ -158,6 +241,8 @@ type serverConfig struct {
 	contract    offlineContract
 	valkeyCheck observability.Check
 	handlers    planeHandlers
+	profiler    *observability.Profiler
+	pprofLn     net.Listener
 }
 
 // serve runs the M0 observability surface until ctx is canceled, then shuts
@@ -229,14 +314,12 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		IdleTimeout:       cfg.timeouts.idle,
 	}
 
-	logger.LogAttrs(ctx, slog.LevelInfo, "chef-server listening",
-		slog.String("addr", ln.Addr().String()),
-		slog.Any("planes", cfg.planes),
-		slog.String("version", version),
-		slog.Bool("otlp", exporter != nil))
+	logger.LogAttrs(ctx, slog.LevelInfo, "chef-server listening", listeningAttrs(ln, cfg, exporter != nil)...)
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
+
+	pprofSrv, pprofErr := startProfilerServer(cfg)
 
 	select {
 	case err := <-serveErr:
@@ -244,6 +327,11 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 			return nil
 		}
 		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
+	case err := <-pprofErr:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve pprof %s: %w", cfg.pprofLn.Addr(), err)
 	case <-ctx.Done():
 	}
 
@@ -256,7 +344,53 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	if err := stopProfilerServer(drain, pprofSrv, pprofErr); err != nil {
+		return err
+	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-server stopped")
+	return nil
+}
+
+func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool) []slog.Attr {
+	attrs := []slog.Attr{
+		slog.String("addr", ln.Addr().String()),
+		slog.Any("planes", cfg.planes),
+		slog.String("version", version),
+		slog.Bool("otlp", otlp),
+	}
+	if cfg.pprofLn != nil {
+		attrs = append(attrs, slog.String("pprof_addr", cfg.pprofLn.Addr().String()))
+	}
+	return attrs
+}
+
+// startProfilerServer runs the opt-in pprof admin surface on its own listener.
+// It keeps WriteTimeout unset so long CPU/trace captures are not cut off; the
+// read-header and idle timeouts still protect the listener from slow clients.
+func startProfilerServer(cfg serverConfig) (*http.Server, <-chan error) {
+	if cfg.profiler == nil || cfg.pprofLn == nil {
+		return nil, nil
+	}
+	srv := &http.Server{
+		Handler:           cfg.profiler.Handler(),
+		ReadHeaderTimeout: cfg.timeouts.readHeader,
+		IdleTimeout:       cfg.timeouts.idle,
+	}
+	errs := make(chan error, 1)
+	go func() { errs <- srv.Serve(cfg.pprofLn) }()
+	return srv, errs
+}
+
+func stopProfilerServer(drain context.Context, srv *http.Server, errs <-chan error) error {
+	if srv == nil {
+		return nil
+	}
+	if err := srv.Shutdown(drain); err != nil {
+		_ = srv.Close()
+	}
+	if err := <-errs; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("shutdown pprof: %w", err)
+	}
 	return nil
 }
 

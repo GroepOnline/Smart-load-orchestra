@@ -102,10 +102,22 @@ func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, 
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	client.Transport = newSSRFTransport(ssrfConfig{
+	// Deliveries to a failing receiver must fail fast instead of spending the
+	// whole timeout on every dead endpoint: the breaker opens per receiver
+	// host and probes recovery after a cooldown. Endpoint rejections are local
+	// policy, not receiver health, so they must never open the circuit: an
+	// open circuit would replace ErrBlockedAddress/ErrInvalidEndpoint with a
+	// retryable breaker error and dead-letter deliveries that can never work.
+	breaker, err := httpclient.NewBreaker(httpclient.DefaultBreakerConfig())
+	if err != nil {
+		return nil, fmt.Errorf("webhook: circuit breaker: %w", err)
+	}
+	client.Transport = httpclient.NewBreakerTransport(breaker, newSSRFTransport(ssrfConfig{
 		Timeout:   timeout,
 		UserAgent: "chefgroep-exec-webhook/" + version,
-	})
+	}), httpclient.WithInconclusiveErrors(func(err error) bool {
+		return errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint)
+	}))
 	return &Dispatcher{
 		client:  client,
 		resolve: resolve,
