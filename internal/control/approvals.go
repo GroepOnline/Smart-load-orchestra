@@ -100,7 +100,7 @@ func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAct
 // many concurrent spends it tolerates before asking for a fresh approval.
 func retryableConsumeError(err error) bool {
 	ce, ok := AsControlError(err)
-	return ok && ce.Code == ErrCodePreconditionFailed
+	return ok && (ce.Code == ErrCodePreconditionFailed || ce.Code == ErrCodeStateConflict)
 }
 
 func (s *Service) requireApprovalMode(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, consume bool) error {

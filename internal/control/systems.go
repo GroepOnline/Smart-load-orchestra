@@ -361,9 +361,6 @@ func (s *Service) PutExclusiveLease(ctx context.Context, id string, opts MutateO
 			return domain.ExclusiveLease{}, 0, err
 		}
 	}
-	if opts.DryRun {
-		return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil, commitGuards...)
-	}
 	return putEntity(ctx, s, domain.KindExclusiveLease, id, opts, l, func(v *domain.ExclusiveLease) *domain.Envelope { return &v.Envelope }, nil, commitGuards...)
 }
 
