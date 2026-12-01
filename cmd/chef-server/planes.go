@@ -4,14 +4,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
+
+	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 type planeHandlers struct {
-	control   http.Handler
-	node      http.Handler
-	telemetry http.Handler
+	control                     http.Handler
+	node                        http.Handler
+	telemetry                   http.Handler
+	controlService              *controlsvc.Service
+	controlMaintenanceInterval  time.Duration
+	controlMaintenanceBatchSize int
 }
 
 // mountPlanes wires only the selected plane subtrees into mux. Unselected

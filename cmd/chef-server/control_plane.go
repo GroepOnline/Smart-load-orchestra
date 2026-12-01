@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -43,18 +45,22 @@ type controlPSILimits struct {
 }
 
 type controlPlaneFile struct {
-	SchemaVersion            int                     `json:"schema_version"`
-	IdempotencyInflightTTLMS int64                   `json:"idempotency_inflight_ttl_ms"`
-	IdempotencyDoneTTLMS     int64                   `json:"idempotency_done_ttl_ms"`
-	DefaultPageLimit         int                     `json:"default_page_limit"`
-	MaxPageLimit             int                     `json:"max_page_limit"`
-	EventShardCount          int                     `json:"event_shard_count"`
-	DefaultDispatchMode      string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy      string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions  []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes   []string                `json:"approval_reviewer_scopes"`
-	Scopes                   controlhttp.ScopePolicy `json:"scopes"`
-	WAF                      struct {
+	SchemaVersion             int                     `json:"schema_version"`
+	IdempotencyInflightTTLMS  int64                   `json:"idempotency_inflight_ttl_ms"`
+	IdempotencyDoneTTLMS      int64                   `json:"idempotency_done_ttl_ms"`
+	MutationJournalTTLMS      int64                   `json:"mutation_journal_ttl_ms"`
+	MutationJournalIntervalMS int64                   `json:"mutation_journal_maintenance_interval_ms"`
+	MutationJournalBatchSize  int                     `json:"mutation_journal_maintenance_batch_size"`
+	DefaultPageLimit          int                     `json:"default_page_limit"`
+	MaxPageLimit              int                     `json:"max_page_limit"`
+	EventShardCount           int                     `json:"event_shard_count"`
+	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
+	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
+	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
+	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
+	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
+	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
@@ -111,6 +117,9 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if cfg.SchemaVersion != 1 {
 		return cfg, fmt.Errorf("control plane config schema_version must be 1")
 	}
+	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
+		return cfg, fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
+	}
 	for _, action := range cfg.ApprovalRequiredActions {
 		if !domain.ApprovalAction(action).Valid() {
 			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
@@ -127,7 +136,14 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	return cfg, nil
 }
 
-func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client) (http.Handler, error) {
+type controlPlaneRuntime struct {
+	handler             http.Handler
+	service             *controlsvc.Service
+	maintenanceInterval time.Duration
+	maintenanceBatch    int
+}
+
+func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -175,12 +191,13 @@ func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client
 		SchemaCount:         len(domain.EntityKinds()),
 		IdemInflightTTL:     time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
 		IdemDoneTTL:         time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MutationJournalTTL:  time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
 		DefaultPageLimit:    cfg.DefaultPageLimit,
 		MaxPageLimit:        cfg.MaxPageLimit,
 		EventShardCount:     cfg.EventShardCount,
 		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
 		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes},
+		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes},
 		ILBPolicy:           controlILBPolicy(cfg),
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
@@ -189,7 +206,7 @@ func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client
 	if err != nil {
 		return nil, err
 	}
-	return controlhttp.NewHandler(controlhttp.HandlerConfig{
+	handler, err := controlhttp.NewHandler(controlhttp.HandlerConfig{
 		Service:          svc,
 		Authenticator:    authenticator,
 		DefaultPageLimit: cfg.DefaultPageLimit,
@@ -200,6 +217,49 @@ func buildControlPlaneHandler(configPath, schemaDir string, client *redis.Client
 			RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &controlPlaneRuntime{
+		handler:             handler,
+		service:             svc,
+		maintenanceInterval: time.Duration(cfg.MutationJournalIntervalMS) * time.Millisecond,
+		maintenanceBatch:    cfg.MutationJournalBatchSize,
+	}, nil
+}
+
+func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.controlService
+	if svc == nil {
+		return
+	}
+	interval := handlers.controlMaintenanceInterval
+	batch := handlers.controlMaintenanceBatchSize
+	if interval < time.Millisecond || batch < 1 {
+		logger.Error("mutation journal maintenance disabled by invalid runtime config", "interval", interval, "batch_size", batch)
+		return
+	}
+	runOnce := func() {
+		if _, err := svc.PublishMutationJournals(ctx, batch); err != nil {
+			logger.Warn("mutation journal publish pass failed", "error", err)
+		}
+		if _, err := svc.ReapMutationJournals(ctx, batch); err != nil {
+			logger.Warn("mutation journal reap pass failed", "error", err)
+		}
+	}
+	go func() {
+		runOnce()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				runOnce()
+			}
+		}
+	}()
 }
 
 func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
@@ -279,11 +339,14 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client
 		if schemaDir == "" {
 			schemaDir = "schemas"
 		}
-		handler, err := buildControlPlaneHandler(controlConfig, schemaDir, client)
+		runtime, err := buildControlPlaneRuntime(controlConfig, schemaDir, client)
 		if err != nil {
 			return planeHandlers{}, err
 		}
-		handlers.control = handler
+		handlers.control = runtime.handler
+		handlers.controlService = runtime.service
+		handlers.controlMaintenanceInterval = runtime.maintenanceInterval
+		handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
 		return handlers, nil
 	}
 	return handlers, nil

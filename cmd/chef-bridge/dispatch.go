@@ -68,6 +68,9 @@ var urlUserInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^@/\s]*@`)
 // redactUserInfo strips URL userinfo (user:pass@host) from operator- and
 // net/http-supplied error text.
 func redactUserInfo(text string) string {
+	if !strings.Contains(text, "://") || !strings.Contains(text, "@") {
+		return text
+	}
 	return urlUserInfoRe.ReplaceAllString(text, "${1}[redacted]@")
 }
 

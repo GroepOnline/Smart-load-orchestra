@@ -3,14 +3,20 @@
 package integration
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -79,7 +85,7 @@ func newACLUsers(t *testing.T) []aclUser {
 }
 
 type valkeyCluster struct {
-	container     testcontainers.Container
+	published     [3]string
 	users         []aclUser
 	adminUser     string
 	adminPassword string
@@ -146,25 +152,42 @@ echo "A14 cluster ready"
 exec tail -f /dev/null
 `, strings.Join(createArgs, " "), cluster.ports[0], cluster.ports[1], cluster.ports[2], strings.Join(aclLines, "\n"))
 
-	// Keep the cluster inside Docker's isolated container network. The script
-	// announces the container IP, which is directly routable from the Linux
-	// integration host, so clients still use the exact topology Valkey announces
-	// without host-network exposure or reserved host ports.
+	// The cluster keeps its announcement and bus topology inside Docker's
+	// isolated container network. Only the three command ports are published,
+	// loopback-only on random host ports; clients reach the announced
+	// container endpoints through the test-only dial translation below.
+	exposed := make([]string, 0, len(cluster.ports))
+	bindings := make(network.PortMap, len(cluster.ports))
+	for _, port := range cluster.ports {
+		name := fmt.Sprintf("%d/tcp", port)
+		exposed = append(exposed, name)
+		bindings[network.MustParsePort(name)] = []network.PortBinding{{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}}
+	}
 	running, err := testcontainers.Run(t.Context(), aclTestImage,
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(script),
+		testcontainers.WithExposedPorts(exposed...),
+		testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) { cfg.PortBindings = bindings }),
 		testcontainers.WithWaitStrategy(wait.ForLog("A14 cluster ready").WithStartupTimeout(120*time.Second)),
 	)
 	testcontainers.CleanupContainer(t, running, testcontainers.StopTimeout(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cluster.container = running
+	// ContainerIP is the address go-redis receives from the cluster
+	// topology (CLUSTER SHARDS/SLOTS), not a host-reachable dial target.
 	ip, err := running.ContainerIP(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cluster.ip = ip
+	for i, name := range exposed {
+		mapped, err := running.MappedPort(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cluster.published[i] = net.JoinHostPort("127.0.0.1", mapped.Port())
+	}
 	waitForClusterWrites(t, cluster)
 	return cluster
 }
@@ -173,6 +196,7 @@ func waitForClusterWrites(t *testing.T, cluster *valkeyCluster) {
 	t.Helper()
 	probe := redis.NewClusterClient(&redis.ClusterOptions{
 		Addrs:    cluster.addrs(),
+		Dialer:   cluster.dial,
 		Username: cluster.adminUser,
 		Password: cluster.adminPassword,
 	})
@@ -207,7 +231,18 @@ func (c *valkeyCluster) password(t *testing.T, name string) string {
 func (c *valkeyCluster) addrs() []string {
 	addrs := make([]string, 0, len(c.ports))
 	for _, port := range c.ports {
-		addrs = append(addrs, fmt.Sprintf("%s:%d", c.ip, port))
+		addrs = append(addrs, net.JoinHostPort(c.ip, strconv.Itoa(port)))
 	}
 	return addrs
+}
+
+// dial translates announced Valkey endpoints into the loopback-only Docker port mappings.
+func (c *valkeyCluster) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	for i, port := range c.ports {
+		if addr == net.JoinHostPort(c.ip, strconv.Itoa(port)) {
+			dialer := net.Dialer{Timeout: 3 * time.Second}
+			return dialer.DialContext(ctx, network, c.published[i])
+		}
+	}
+	return nil, fmt.Errorf("unexpected cluster node address %q", addr)
 }
