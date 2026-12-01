@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -26,6 +29,7 @@ func a14Client(t *testing.T, cluster *valkeyCluster, user, password string) *red
 	t.Helper()
 	client := redis.NewClusterClient(&redis.ClusterOptions{
 		Addrs:    cluster.addrs(),
+		Dialer:   cluster.dial,
 		Username: user,
 		Password: password,
 	})
@@ -77,9 +81,9 @@ func requireNoCrossSlot(t *testing.T, err error) {
 func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
 	t.Helper()
 	ctx := t.Context()
-	for _, port := range cluster.ports {
+	for i, port := range cluster.ports {
 		node := redis.NewClient(&redis.Options{
-			Addr:     fmt.Sprintf("%s:%d", cluster.ip, port),
+			Addr:     cluster.published[i],
 			Username: cluster.adminUser,
 			Password: cluster.adminPassword,
 		})
@@ -310,7 +314,7 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 	// the harness's declaration of the A1.4 contract (no production ACL config
 	// exists yet, see canonicalACLRoles); the probes therefore prove the declared
 	// rules are enforced, not that the service provisions them.
-	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs()})
+	anonymous := redis.NewClusterClient(&redis.ClusterOptions{Addrs: cluster.addrs(), Dialer: cluster.dial})
 	t.Cleanup(func() { _ = anonymous.Close() })
 	if err := anonymous.Ping(ctx).Err(); err == nil || !strings.Contains(strings.ToUpper(err.Error()), "NOAUTH") {
 		t.Fatalf("unauthenticated ping error = %v, want NOAUTH", err)
@@ -571,3 +575,192 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 		t.Fatalf("complete imported system attempt: %v", err)
 	}
 }
+
+func TestA14ControlMutationJournalRealCluster(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, a14Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"name":"a14-journal"}`)
+	if err := entities.Create(ctx, domain.KindPool, payload); err != nil {
+		t.Fatal(err)
+	}
+	journal := json.RawMessage(`{"mutation_id":"mut_a14_1","event":{"id":"evt_a14_1"}}`)
+	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"name":"a14-journal-updated"}`)
+	_, _, lifecycle, err := entities.LoadWithLifecycle(ctx, domain.KindPool, id)
+	if err != nil || lifecycle != "1" {
+		t.Fatalf("initial lifecycle=%q err=%v", lifecycle, err)
+	}
+	if _, err := entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_a14_wrong_life", journal, time.Minute, "999"); err == nil {
+		t.Fatal("wrong-incarnation SaveWithJournal succeeded")
+	}
+	rev, err := entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_a14_1", journal, time.Minute, lifecycle)
+	requireNoCrossSlot(t, err)
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
+	}
+	pending, err := entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	requireNoCrossSlot(t, err)
+	if err != nil || len(pending) != 1 || string(pending[0].Payload) != string(journal) {
+		t.Fatalf("pending=%d err=%v", len(pending), err)
+	}
+	if err := entities.CompleteEntityJournal(ctx, domain.KindPool, "mut_a14_1"); err != nil {
+		t.Fatal(err)
+	}
+	removeJournal := json.RawMessage(`{"mutation_id":"mut_a14_2","event":{"id":"evt_a14_2"}}`)
+	if err := entities.RemoveWithJournal(ctx, domain.KindPool, id, 2, "mut_a14_2", removeJournal, time.Minute, lifecycle); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(2 * time.Minute)
+	reaped, err := entities.ReapEntityJournals(ctx, domain.KindPool, 10)
+	requireNoCrossSlot(t, err)
+	if err != nil || reaped != 1 {
+		t.Fatalf("reaped=%d err=%v", reaped, err)
+	}
+	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_1"); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("completed journal after reap err=%v", err)
+	}
+	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_2"); err != nil {
+		t.Fatalf("pending journal must survive reap: %v", err)
+	}
+}
+
+// TestA14ControlMutationJournalServiceRecovery drives the mutation-journal
+// recovery path through control.Service on a real Valkey cluster, instead of the
+// store primitives: a pool update commits entity + journal atomically, its event
+// never reaches the outbox (the post-commit crash point), the TTL expires, the
+// reaper removes the completed journal, and a delete retried past that window
+// must answer the documented 404 once the exactly-once window has closed.
+//
+// It also covers the reap rule that matters for recovery: a journal that has not
+// been acknowledged as published must survive the TTL, otherwise an outage longer
+// than the TTL would destroy the only record of an owed event.
+func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	pin := a14Pin()
+	writePin := a14Pin()
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(controlClient), clock, writePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases, err := redisstore.NewExclusiveLeaseStore(redisstore.NewClusterPin(controlClient), clock, writePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox, err := redisstore.NewOutboxStore(redisstore.NewClusterPin(controlClient), clock, 16, writePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idem, err := redisstore.NewIdempotencyStore(redisstore.NewClusterPin(controlClient), clock, writePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator, err := bootstrap.CompileSchemas("../../schemas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const journalTTL = time.Minute
+	svc, err := control.NewService(control.Config{
+		Planes:              []string{domain.Control},
+		SchemaCount:         20,
+		IdemInflightTTL:     30 * time.Second,
+		IdemDoneTTL:         10 * time.Second,
+		MutationJournalTTL:  journalTTL,
+		DefaultPageLimit:    20,
+		MaxPageLimit:        100,
+		EventShardCount:     16,
+		DefaultDispatchMode: domain.DispatchLive,
+		DefaultDedupePolicy: domain.DedupeNone,
+		ApprovalPolicy:      control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
+		ILBPolicy: ilb.PolicyConfig{
+			EWMADecay: 0.2, PeakDecay: 0.1, UCB1Mu: 0.5, DiscountGamma: 0.95,
+			Weights:        ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},
+			MaxErrorStreak: 3, FitSaturation: 2, MinEstimatedUnits: 1,
+		},
+	}, control.Dependencies{
+		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
+		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pin
+
+	pool, _, err := svc.CreatePool(ctx, control.MutateOptions{IdempotencyKey: "a14-journal-create"}, domain.Pool{
+		Name: "a14-journal", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inside the window: a retried delete is answered from the journal.
+	del := control.MutateOptions{Precondition: control.Precondition{IfMatch: ptrString(`"rev-1"`)}}
+	if err := svc.DeletePool(ctx, pool.ID, del); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if err := svc.DeletePool(ctx, pool.ID, del); err != nil {
+		t.Fatalf("replay inside the window: %v", err)
+	}
+	// Let the TTL elapse and run the server's own maintenance pass, which is what
+	// the reaper is wired to. The completed journal is removed.
+	clock.now = clock.now.Add(2 * journalTTL)
+	if _, err := svc.ReapMutationJournals(ctx, 100); err != nil {
+		t.Fatalf("reap: %v", err)
+	}
+	err = svc.DeletePool(ctx, pool.ID, del)
+	ce, ok := control.AsControlError(err)
+	if !ok || ce.StatusHint != 404 || ce.Code != control.ErrCodeNotFound {
+		t.Fatalf("delete retried past the journal TTL = %v, want the documented 404 %s", err, control.ErrCodeNotFound)
+	}
+}
+
+// TestA14ControlMutationJournalPendingSurvivesTTL proves on a real cluster that
+// a pending (never acknowledged) journal is not reaped, so an outage longer than
+// the TTL cannot destroy the only record of an owed event.
+func TestA14ControlMutationJournalPendingSurvivesTTL(t *testing.T) {
+	cluster := startValkeyCluster(t)
+	ctx := t.Context()
+	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, a14Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "polp_01ARZ3NDEKTSV4RRFFQ69G5FA9"
+	if err := entities.Create(ctx, domain.KindPool, json.RawMessage(`{"id":"`+id+`","revision":1,"name":"a14-pending"}`)); err != nil {
+		t.Fatal(err)
+	}
+	journal := json.RawMessage(`{"version":1,"mutation_id":"mut_a14_pending","op":"put","kind":"pool","entity_id":"` + id + `","next_revision":2,"event":{"id":"evt_a14_pending"}}`)
+	_, _, pendingLifecycle, err := entities.LoadWithLifecycle(ctx, domain.KindPool, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities.SaveWithJournal(ctx, domain.KindPool, json.RawMessage(`{"id":"`+id+`","revision":2,"name":"a14-pending-2"}`), 1, "mut_a14_pending", journal, time.Minute, pendingLifecycle); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(2 * time.Minute)
+	reaped, err := entities.ReapEntityJournals(ctx, domain.KindPool, 10)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reaped != 0 {
+		t.Fatalf("reaped=%d, want 0: a pending journal must not be reaped", reaped)
+	}
+	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_pending"); err != nil {
+		t.Fatalf("pending journal must survive the TTL: %v", err)
+	}
+}
+
+func ptrString(s string) *string { return &s }

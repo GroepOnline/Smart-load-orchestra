@@ -29,6 +29,12 @@ type fakeStore struct{}
 func (fakeStore) Load(context.Context, EntityKind, string) (json.RawMessage, int64, error) {
 	return nil, 0, errors.New("n/a")
 }
+func (fakeStore) LoadWithLifecycle(context.Context, EntityKind, string) (json.RawMessage, int64, string, error) {
+	return nil, 0, "", errors.New("n/a")
+}
+func (fakeStore) LoadLifecycle(context.Context, EntityKind, string) (string, error) {
+	return "", errors.New("n/a")
+}
 func (fakeStore) Create(context.Context, EntityKind, json.RawMessage) error { return nil }
 func (fakeStore) Save(context.Context, EntityKind, json.RawMessage, int64) (int64, error) {
 	return 0, nil

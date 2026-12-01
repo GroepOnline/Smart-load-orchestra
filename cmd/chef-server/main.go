@@ -300,6 +300,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err := mountPlanes(mux, cfg.planes, cfg.handlers); err != nil {
 		return err
 	}
+	startMutationJournalMaintenance(ctx, logger, cfg.handlers)
 
 	handler := observability.Trace(exporter)(
 		observability.LogRequests(logger)(
