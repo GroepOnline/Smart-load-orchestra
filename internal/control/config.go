@@ -151,7 +151,7 @@ func (s *Service) ImportConfig(ctx context.Context, opts MutateOptions, bundle C
 func postRevisionApprovalError(err error) error {
 	var approvalRequired *ApprovalRequiredError
 	if errors.As(err, &approvalRequired) {
-		return conflict(ErrCodeStateConflict, "approval consumption after config revision CAS failed; retry the same Idempotency-Key", nil)
+		return conflict(ErrCodeStateConflict, fmt.Sprintf("approval consumption after config revision CAS failed; retry the same Idempotency-Key after deciding approval %s", approvalRequired.Approval.ID), nil)
 	}
 	return err
 }

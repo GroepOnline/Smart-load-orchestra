@@ -25,6 +25,9 @@ type ApprovalPolicy struct {
 	// reject a pending Approval. They are Class-C policy data: an empty set
 	// fails closed instead of letting every authenticated writer self-approve.
 	ReviewerScopes []string
+	// ConsumeMaxRetries bounds additional approval-consumption CAS rescans. Zero means
+	// no retries; production policy sets the exact bound explicitly.
+	ConsumeMaxRetries int
 }
 
 // Requires reports whether action requires prior approval under the policy.
@@ -69,6 +72,9 @@ func (p ApprovalPolicy) validate() error {
 		if scope == "" {
 			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
 		}
+	}
+	if p.ConsumeMaxRetries < 0 {
+		return errors.New("control: ApprovalPolicy.ConsumeMaxRetries must not be negative")
 	}
 	return p.validateDeployKeyPrefixes()
 }

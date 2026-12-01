@@ -108,7 +108,7 @@ func (s *Service) requireApprovalMode(ctx context.Context, action domain.Approva
 		return nil
 	}
 	token := approvalConsumptionToken(opts, operation, action, resourceID)
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt, maxAttempts := 0, 1+s.cfg.ApprovalPolicy.ConsumeMaxRetries; attempt < maxAttempts; attempt++ {
 		active, consumed, err := s.findApprovalForConsumption(ctx, action, resourceID, token)
 		if err != nil {
 			return err
