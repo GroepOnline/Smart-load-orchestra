@@ -307,7 +307,6 @@ func putEntity[T any, PT validatablePtr[T]](
 	guards ...func(context.Context) error,
 ) (T, int64, error) {
 	var zero T
-	ctx, spendTracker := withApprovalSpendTracker(ctx)
 	pre, mutationID, err := preparePutEntity(s, kind, id, opts, entity, envOf)
 	if err != nil {
 		return zero, 0, err
@@ -354,7 +353,6 @@ func putEntity[T any, PT validatablePtr[T]](
 			continue
 		}
 		if err := guard(ctx); err != nil {
-			rollbackApprovalSpends(ctx, s, spendTracker)
 			return zero, 0, err
 		}
 	}
@@ -363,14 +361,12 @@ func putEntity[T any, PT validatablePtr[T]](
 	}
 	updated, newRev, err := executePutMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, entity, afterSave)
 	if err != nil {
-		rollbackSpendsForUncommittedMutation(ctx, s, spendTracker, err)
 		return zero, 0, err
 	}
 	return updated, newRev, nil
 }
 
 func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, guards ...func(context.Context) error) error {
-	ctx, spendTracker := withApprovalSpendTracker(ctx)
 	if err := domain.ValidateEntityID(kind, id); err != nil {
 		return badRequest(err.Error(), err)
 	}
@@ -405,21 +401,12 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
 	if err := runGuards(ctx, guards); err != nil {
-		rollbackApprovalSpends(ctx, s, spendTracker)
 		return err
 	}
 	if opts.DryRun {
 		return nil
 	}
-	return executeGuardedDeleteMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, afterDelete, spendTracker)
-}
-
-func executeGuardedDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKind, id string, ifMatch, curRev int64, prevRaw json.RawMessage, mutationID, lifecycle string, afterDelete func(context.Context, json.RawMessage) error, spendTracker *approvalSpendTracker) error {
-	if err := executeDeleteMutation(ctx, s, kind, id, ifMatch, curRev, prevRaw, mutationID, lifecycle, afterDelete); err != nil {
-		rollbackSpendsForUncommittedMutation(ctx, s, spendTracker, err)
-		return err
-	}
-	return nil
+	return executeDeleteMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, afterDelete)
 }
 
 // --- Standard CRUD Operations (Pool, ExecutionProfile, CacheStore, SecretRef, Source, TenantQuota, WebhookDestination) ---

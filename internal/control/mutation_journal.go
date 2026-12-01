@@ -11,15 +11,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
-// mutationNotCommittedError marks a CAS loss after recovery found no journal.
-// Because SaveWithJournal/RemoveWithJournal are atomic, that combination proves
-// the guarded entity write never committed; ambiguous transport/store errors
-// must not use this wrapper.
-type mutationNotCommittedError struct{ err error }
-
-func (e *mutationNotCommittedError) Error() string { return e.err.Error() }
-func (e *mutationNotCommittedError) Unwrap() error { return e.err }
-
 type mutationJournalEntityStore interface {
 	SaveWithJournal(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error)
 	RemoveWithJournal(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error
@@ -204,13 +195,12 @@ func executePutMutation[T any](ctx context.Context, s *Service, kind domain.Enti
 	}
 	newRev, err := store.SaveWithJournal(ctx, kind, raw, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL, lifecycle)
 	if err != nil {
-		if !errors.Is(err, redisstore.ErrRevisionMismatch) && !errors.Is(err, redisstore.ErrNotFound) {
-			return zero, 0, translateError(err)
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			if recovered, rev, ok, recErr := recoverPutMutation(ctx, s, kind, id, mutationID, afterSave); ok || recErr != nil {
+				return recovered, rev, recErr
+			}
 		}
-		if recovered, rev, ok, recErr := recoverPutMutation(ctx, s, kind, id, mutationID, afterSave); ok || recErr != nil {
-			return recovered, rev, recErr
-		}
-		return zero, 0, &mutationNotCommittedError{err: translateError(err)}
+		return zero, 0, translateError(err)
 	}
 	if afterSave != nil {
 		if err := afterSave(ctx, prev, mutationNext); err != nil {
@@ -242,13 +232,12 @@ func executeDeleteMutation(ctx context.Context, s *Service, kind domain.EntityKi
 		return err
 	}
 	if err := store.RemoveWithJournal(ctx, kind, id, ifMatch, mutationID, journal, s.cfg.MutationJournalTTL, lifecycle); err != nil {
-		if !errors.Is(err, redisstore.ErrRevisionMismatch) && !errors.Is(err, redisstore.ErrNotFound) {
-			return translateError(err)
+		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
+			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
+				return recErr
+			}
 		}
-		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
-			return recErr
-		}
-		return &mutationNotCommittedError{err: translateError(err)}
+		return translateError(err)
 	}
 	if afterDelete != nil {
 		if err := afterDelete(ctx, prevRaw); err != nil {

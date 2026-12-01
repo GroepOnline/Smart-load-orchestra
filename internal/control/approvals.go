@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -88,96 +87,6 @@ func approvalConsumptionToken(opts MutateOptions, operation string, action domai
 	return deterministicEventID("approval-consumption-v1", idempotencyTenant(opts), operation, string(action), resourceID, key)
 }
 
-type approvalSpend struct {
-	action     domain.ApprovalAction
-	resourceID string
-	token      string
-}
-
-type approvalSpendTracker struct {
-	spends []approvalSpend
-}
-
-type approvalSpendTrackerKey struct{}
-
-func withApprovalSpendTracker(ctx context.Context) (context.Context, *approvalSpendTracker) {
-	tracker := &approvalSpendTracker{}
-	return context.WithValue(ctx, approvalSpendTrackerKey{}, tracker), tracker
-}
-
-func trackApprovalSpend(ctx context.Context, action domain.ApprovalAction, resourceID, token string) {
-	tracker, ok := ctx.Value(approvalSpendTrackerKey{}).(*approvalSpendTracker)
-	if !ok || tracker == nil {
-		return
-	}
-	for _, spend := range tracker.spends {
-		if spend.action == action && spend.resourceID == resourceID && spend.token == token {
-			return
-		}
-	}
-	tracker.spends = append(tracker.spends, approvalSpend{action: action, resourceID: resourceID, token: token})
-}
-
-func rollbackSpendsForUncommittedMutation(ctx context.Context, s *Service, tracker *approvalSpendTracker, err error) {
-	var notCommitted *mutationNotCommittedError
-	if errors.As(err, &notCommitted) {
-		rollbackApprovalSpends(ctx, s, tracker)
-	}
-}
-
-func rollbackApprovalSpends(ctx context.Context, s *Service, tracker *approvalSpendTracker) {
-	if tracker == nil {
-		return
-	}
-	for i := len(tracker.spends) - 1; i >= 0; i-- {
-		spend := tracker.spends[i]
-		// Rollback is compensating best effort: the caller must receive the
-		// original mutation rejection even if a concurrent approval write wins.
-		_ = s.restoreApprovalConsumption(ctx, spend)
-	}
-}
-
-func (s *Service) restoreApprovalConsumption(ctx context.Context, spend approvalSpend) error {
-	_, consumed, err := s.findApprovalForConsumption(ctx, spend.action, spend.resourceID, spend.token)
-	if err != nil || consumed == nil {
-		return err
-	}
-	var lastErr error
-	for attempt := 0; attempt < 2; attempt++ {
-		prevRaw, storeRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, domain.KindApproval, consumed.ID)
-		if err != nil {
-			return translateError(err)
-		}
-		var current domain.Approval
-		if err := json.Unmarshal(prevRaw, &current); err != nil {
-			return unprocessable(ErrCodeUnprocessable, "stored approval is invalid", err)
-		}
-		if current.Consumption == nil || current.Consumption.Token != spend.token {
-			return nil
-		}
-		prev := current
-		current.Consumption = nil
-		current.UpdatedAt = s.nowUTC()
-		raw, err := json.Marshal(current)
-		if err != nil {
-			return err
-		}
-		if err := s.validateRawAndDomain(ctx, domain.KindApproval, raw, current.Validate); err != nil {
-			return err
-		}
-		mutationID := deterministicEventID("approval-unconsume-v1", spend.token)
-		_, _, err = executePutMutation(ctx, s, domain.KindApproval, current.ID, storeRev, storeRev, prevRaw, raw, mutationID, lifecycle, prev, current, nil)
-		if err == nil {
-			return nil
-		}
-		if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodePreconditionFailed {
-			return err
-		}
-		lastErr = err
-	}
-	return lastErr
-}
-
 // requireApproval spends an approved Approval at most once. Consumption is
 // atomic CAS before the guarded mutation crosses its own side-effect boundary;
 // the deterministic token lets exactly the same mutation retry and finish after
@@ -205,9 +114,6 @@ func (s *Service) requireApprovalMode(ctx context.Context, action domain.Approva
 			return err
 		}
 		if consumed != nil {
-			// A pre-existing spend may belong to an older attempt whose target
-			// journal has already been reaped. Only spends minted by this request
-			// are safe compensation candidates.
 			return nil
 		}
 		if active != nil {
@@ -222,7 +128,6 @@ func (s *Service) requireApprovalMode(ctx context.Context, action domain.Approva
 					}
 					return err
 				}
-				trackApprovalSpend(ctx, action, resourceID, token)
 				return nil
 			case domain.ApprovalPending:
 				return &ApprovalRequiredError{Approval: *active}
