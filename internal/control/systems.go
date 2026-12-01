@@ -66,8 +66,8 @@ func (s *Service) PutSystem(ctx context.Context, id string, opts MutateOptions, 
 // precondition-checked delete path as the journaled mutation, then deletes the
 // System and repairs its pool projection through the normal recovery path.
 func (s *Service) DeleteSystem(ctx context.Context, id string, opts MutateOptions) error {
-	guard := func(ctx context.Context) error {
-		return s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts, "delete:system")
+	guard := func(ctx context.Context, lifecycle string) error {
+		return s.requireApproval(ctx, domain.ApprovalSystemsDelete, id, opts, "delete:system", lifecycle)
 	}
 	return deleteEntity(ctx, s, domain.KindSystem, id, opts, func(ctx context.Context, prevRaw json.RawMessage) error {
 		var prev domain.System

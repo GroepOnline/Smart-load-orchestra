@@ -75,7 +75,7 @@ func (s *Service) DeleteApproval(ctx context.Context, id string, opts MutateOpti
 	return deleteEntity(ctx, s, domain.KindApproval, id, opts, nil)
 }
 
-func approvalConsumptionToken(opts MutateOptions, operation string, action domain.ApprovalAction, resourceID string) string {
+func approvalConsumptionToken(opts MutateOptions, operation string, action domain.ApprovalAction, resourceID string, incarnation ...string) string {
 	precondition := "none"
 	switch {
 	case opts.Precondition.IfMatch != nil:
@@ -84,15 +84,18 @@ func approvalConsumptionToken(opts MutateOptions, operation string, action domai
 		precondition = "ifnonematch:" + *opts.Precondition.IfNoneMatch
 	}
 	key := opts.IdempotencyKey + "|" + precondition
-	return deterministicEventID("approval-consumption-v1", idempotencyTenant(opts), operation, string(action), resourceID, key)
+	parts := []string{"approval-consumption-v1", idempotencyTenant(opts), operation, string(action), resourceID, key}
+	parts = append(parts, incarnation...)
+	return deterministicEventID(parts...)
 }
 
 // requireApproval spends an approved Approval at most once. Consumption is
 // atomic CAS before the guarded mutation crosses its own side-effect boundary;
 // the deterministic token lets exactly the same mutation retry and finish after
-// a crash, while any different mutation must obtain a fresh approval.
-func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string) error {
-	return s.requireApprovalMode(ctx, action, resourceID, opts, operation, true)
+// a crash. Entity deletes bind that token to the store incarnation, while any
+// different mutation must obtain a fresh approval.
+func (s *Service) requireApproval(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, incarnation ...string) error {
+	return s.requireApprovalMode(ctx, action, resourceID, opts, operation, true, incarnation...)
 }
 
 // retryableConsumeError reports a lost consume CAS, so the caller can re-scan
@@ -103,11 +106,11 @@ func retryableConsumeError(err error) bool {
 	return ok && (ce.Code == ErrCodePreconditionFailed || ce.Code == ErrCodeStateConflict)
 }
 
-func (s *Service) requireApprovalMode(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, consume bool) error {
+func (s *Service) requireApprovalMode(ctx context.Context, action domain.ApprovalAction, resourceID string, opts MutateOptions, operation string, consume bool, incarnation ...string) error {
 	if !s.cfg.ApprovalPolicy.Requires(action) {
 		return nil
 	}
-	token := approvalConsumptionToken(opts, operation, action, resourceID)
+	token := approvalConsumptionToken(opts, operation, action, resourceID, incarnation...)
 	for attempt, maxAttempts := 0, 1+s.cfg.ApprovalPolicy.ConsumeMaxRetries; attempt < maxAttempts; attempt++ {
 		active, consumed, err := s.findApprovalForConsumption(ctx, action, resourceID, token)
 		if err != nil {

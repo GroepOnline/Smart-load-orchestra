@@ -178,6 +178,18 @@ func runGuards(ctx context.Context, guards []func(context.Context) error) error 
 	return nil
 }
 
+func runDeleteGuards(ctx context.Context, lifecycle string, guards []func(context.Context, string) error) error {
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx, lifecycle); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func createEntity[T any, PT validatablePtr[T]](
 	ctx context.Context,
 	s *Service,
@@ -366,7 +378,7 @@ func putEntity[T any, PT validatablePtr[T]](
 	return updated, newRev, nil
 }
 
-func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, guards ...func(context.Context) error) error {
+func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, guards ...func(context.Context, string) error) error {
 	if err := domain.ValidateEntityID(kind, id); err != nil {
 		return badRequest(err.Error(), err)
 	}
@@ -400,7 +412,7 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 	if curRev != pre.revision {
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
-	if err := runGuards(ctx, guards); err != nil {
+	if err := runDeleteGuards(ctx, lifecycle, guards); err != nil {
 		return err
 	}
 	if opts.DryRun {
