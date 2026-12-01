@@ -167,13 +167,16 @@ func (b *Breaker) State(key string) BreakerState {
 	return StateClosed
 }
 
-// destinationKey scopes breaker state to host:port so one failing dependency
-// cannot short-circuit calls to healthy ones.
+// destinationKey scopes breaker state to scheme and host:port so one failing
+// dependency endpoint cannot short-circuit calls to healthy ones.
 func destinationKey(req *http.Request) string {
 	if req == nil || req.URL == nil {
 		return ""
 	}
 	if req.URL.Host != "" {
+		if req.URL.Scheme != "" {
+			return req.URL.Scheme + "://" + req.URL.Host
+		}
 		return req.URL.Host
 	}
 	return req.URL.Scheme

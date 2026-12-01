@@ -106,7 +106,7 @@ func trippingBreaker(t *testing.T, cfg BreakerConfig, clock *fakeClock) (*Breake
 		}
 		closeBody(t, res)
 	}
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state after threshold = %s; want open", got)
 	}
 	return b, req, &calls
@@ -152,7 +152,7 @@ func TestBreakerOpensAndFailsFast(t *testing.T) {
 	if !errors.As(err, &openErr) {
 		t.Fatalf("err type = %T; want *CircuitOpenError", err)
 	}
-	if openErr.Key != "api.example.com" {
+	if openErr.Key != "https://api.example.com" {
 		t.Errorf("key = %q; want api.example.com", openErr.Key)
 	}
 	if openErr.RetryIn != 10*time.Second {
@@ -172,7 +172,7 @@ func TestBreakerHalfOpenRecovery(t *testing.T) {
 	b, req, _ := trippingBreaker(t, cfg, clock)
 
 	clock.Advance(cfg.OpenDuration)
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state before probe = %s; want open until a request arrives", got)
 	}
 	res, err := doTrip(t, b, roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -182,7 +182,7 @@ func TestBreakerHalfOpenRecovery(t *testing.T) {
 		t.Fatalf("probe: %v", err)
 	}
 	closeBody(t, res)
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state after successful probe = %s; want closed", got)
 	}
 	// A fresh outage starts at the base cooldown again.
@@ -231,7 +231,7 @@ func TestBreakerHalfOpenProbeBudget(t *testing.T) {
 		t.Fatalf("second concurrent probe err = %v; want ErrCircuitOpen", err)
 	}
 	var openErr *CircuitOpenError
-	_, err := b.admit("api.example.com")
+	_, err := b.admit("https://api.example.com")
 	if !errors.As(err, &openErr) {
 		t.Fatalf("admit err = %v; want *CircuitOpenError", err)
 	}
@@ -246,7 +246,7 @@ func TestBreakerHalfOpenProbeBudget(t *testing.T) {
 	if err := <-probeDone; err != nil {
 		t.Fatalf("probe: %v", err)
 	}
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed", got)
 	}
 }
@@ -265,7 +265,7 @@ func TestBreakerHalfOpenFailureBacksOff(t *testing.T) {
 		t.Fatalf("failed probe: %v", err)
 	}
 	closeBody(t, res)
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state after failed probe = %s; want open", got)
 	}
 
@@ -284,7 +284,7 @@ func TestBreakerHalfOpenFailureBacksOff(t *testing.T) {
 		t.Fatalf("second probe: %v", err)
 	}
 	closeBody(t, res)
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed", got)
 	}
 }
@@ -298,7 +298,7 @@ func TestBreakerCooldownCapped(t *testing.T) {
 	})
 	// Each failed probe doubles the cooldown until MaxOpenDuration.
 	for _, want := range []time.Duration{20 * time.Second, 40 * time.Second, 40 * time.Second} {
-		state := b.State("api.example.com")
+		state := b.State("https://api.example.com")
 		if state != StateOpen {
 			t.Fatalf("state = %s; want open", state)
 		}
@@ -345,7 +345,7 @@ func TestBreakerIgnoresClientErrorsAndRedirects(t *testing.T) {
 			closeBody(t, res)
 		}
 	}
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed after client errors", got)
 	}
 }
@@ -364,7 +364,7 @@ func TestBreakerCountsRetryableStatuses(t *testing.T) {
 			t.Fatalf("status %d: %v", status, err)
 		}
 		closeBody(t, res)
-		if got := b.State("api.example.com"); got != StateOpen {
+		if got := b.State("https://api.example.com"); got != StateOpen {
 			t.Errorf("status %d: state = %s; want open", status, got)
 		}
 	}
@@ -382,7 +382,7 @@ func TestBreakerCountsTransportErrors(t *testing.T) {
 	if err == nil || res != nil {
 		t.Fatalf("round trip = %v, %v; want transport error", res, err)
 	}
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state = %s; want open", got)
 	}
 }
@@ -405,7 +405,7 @@ func TestBreakerCallerCancellationIsInconclusive(t *testing.T) {
 			t.Fatalf("err = %v; want context.Canceled", err)
 		}
 	}
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed after caller cancellations", got)
 	}
 
@@ -428,7 +428,7 @@ func TestBreakerCallerCancellationIsInconclusive(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("probe err = %v; want context.Canceled", err)
 	}
-	if got := b.State("api.example.com"); got != StateHalfOpen {
+	if got := b.State("https://api.example.com"); got != StateHalfOpen {
 		t.Fatalf("state = %s; want half-open after inconclusive probe", got)
 	}
 	// The cancelled probe freed the slot for a real recovery probe.
@@ -439,7 +439,7 @@ func TestBreakerCallerCancellationIsInconclusive(t *testing.T) {
 		t.Fatalf("recovery probe: %v", err)
 	}
 	closeBody(t, res)
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed", got)
 	}
 }
@@ -462,7 +462,7 @@ func TestBreakerSuccessResetsFailureStreak(t *testing.T) {
 		}
 		closeBody(t, res)
 	}
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed (streak reset by success)", got)
 	}
 	res, err := b.RoundTrip(fail, req)
@@ -470,7 +470,7 @@ func TestBreakerSuccessResetsFailureStreak(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeBody(t, res)
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state = %s; want open after a fresh streak", got)
 	}
 }
@@ -490,7 +490,7 @@ func TestBreakerPerDestinationIsolation(t *testing.T) {
 		}
 		closeBody(t, res)
 	}
-	if got := b.State("github.example.com"); got != StateOpen {
+	if got := b.State("https://github.example.com"); got != StateOpen {
 		t.Fatalf("github state = %s; want open", got)
 	}
 	good := testRequest(t, "https://storage.example.com/bucket")
@@ -507,22 +507,22 @@ func TestBreakerStaleCompletionIgnored(t *testing.T) {
 	clock := newFakeClock()
 	cfg := testBreakerConfig()
 	b := mustBreaker(t, cfg, clock)
-	stale, err := b.admit("api.example.com")
+	stale, err := b.admit("https://api.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < cfg.FailureThreshold; i++ {
-		p, err := b.admit("api.example.com")
+		p, err := b.admit("https://api.example.com")
 		if err != nil {
 			t.Fatalf("admit %d: %v", i, err)
 		}
 		b.complete(p, outcomeFailure)
 	}
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state = %s; want open", got)
 	}
 	b.complete(stale, outcomeSuccess)
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state = %s; want open after stale success", got)
 	}
 }
@@ -546,11 +546,11 @@ func TestBreakerConcurrent(t *testing.T) {
 				return
 			}
 			_ = res.Body.Close()
-			_ = b.State("api.example.com")
+			_ = b.State("https://api.example.com")
 		}()
 	}
 	wg.Wait()
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed", got)
 	}
 }
@@ -581,12 +581,18 @@ func TestBreakerStateAndDestinationKey(t *testing.T) {
 		{"nil request", nil, ""},
 		{"nil URL", &http.Request{}, ""},
 		{"host", &http.Request{URL: &url.URL{Host: "api.example.com:8443"}}, "api.example.com:8443"},
+		{"scheme and host", &http.Request{URL: &url.URL{Scheme: "https", Host: "api.example.com:8443"}}, "https://api.example.com:8443"},
 		{"scheme only", &http.Request{URL: &url.URL{Scheme: "https"}}, "https"},
 	}
 	for _, tc := range keyCases {
 		if got := destinationKey(tc.req); got != tc.want {
 			t.Errorf("%s: destinationKey = %q; want %q", tc.name, got, tc.want)
 		}
+	}
+	httpReq := testRequest(t, "http://api.example.com/x")
+	httpsReq := testRequest(t, "https://api.example.com/x")
+	if destinationKey(httpReq) == destinationKey(httpsReq) {
+		t.Fatal("http and https destinations share a breaker key")
 	}
 }
 
@@ -723,8 +729,8 @@ func TestBreakerTransportWraps(t *testing.T) {
 }
 
 func TestCircuitOpenErrorMessage(t *testing.T) {
-	err := &CircuitOpenError{Key: "api.example.com"}
-	if got := err.Error(); !strings.Contains(got, "api.example.com") {
+	err := &CircuitOpenError{Key: "https://api.example.com"}
+	if got := err.Error(); !strings.Contains(got, "https://api.example.com") {
 		t.Errorf("error = %q; want destination", got)
 	}
 	if !errors.Is(fmt.Errorf("wrap: %w", err), ErrCircuitOpen) {
@@ -747,7 +753,7 @@ func hangingServer(t *testing.T) *httptest.Server {
 }
 
 func serverKey(server *httptest.Server) string {
-	return strings.TrimPrefix(server.URL, "http://")
+	return server.URL
 }
 
 // TestBreakerCountsClientTimeouts pins the headline behavior: a dependency that
@@ -891,7 +897,7 @@ func TestBreakerTransportSkipsInconclusiveErrors(t *testing.T) {
 			t.Fatalf("call %d: err = %v; want the local error", i, err)
 		}
 	}
-	if got := b.State("api.example.com"); got != StateClosed {
+	if got := b.State("https://api.example.com"); got != StateClosed {
 		t.Fatalf("state = %s; want closed after local rejections", got)
 	}
 	rt = NewBreakerTransport(b, roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -902,7 +908,7 @@ func TestBreakerTransportSkipsInconclusiveErrors(t *testing.T) {
 			t.Fatalf("call %d: want a transport error", i)
 		}
 	}
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state = %s; want open after real transport errors", got)
 	}
 }
@@ -949,7 +955,7 @@ func TestBreakerCooldownCapDoesNotOverflow(t *testing.T) {
 		t.Fatalf("failed probe: %v", err)
 	}
 	closeBody(t, res)
-	if got := b.State("api.example.com"); got != StateOpen {
+	if got := b.State("https://api.example.com"); got != StateOpen {
 		t.Fatalf("state = %s; want open", got)
 	}
 	_, err = b.RoundTrip(failing, req)
