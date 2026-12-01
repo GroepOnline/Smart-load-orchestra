@@ -18,14 +18,16 @@ import (
 type ApprovalPolicy struct {
 	Required map[domain.ApprovalAction]bool
 	// DeployKeyPrefixes are the lease-key prefixes guarded by the deploy-prod
-	// approval action. They are Class-C service-constructor policy data. In M0
-	// there is no chef-server runtime wiring for Control yet; that belongs to the
-	// server-integration atom.
+	// approval action. They are Class-C service-constructor policy data, wired from
+	// the chef-server control-plane config.
 	DeployKeyPrefixes []string
 	// ReviewerScopes are the verified token scopes allowed to approve or
 	// reject a pending Approval. They are Class-C policy data: an empty set
 	// fails closed instead of letting every authenticated writer self-approve.
 	ReviewerScopes []string
+	// ConsumeMaxRetries bounds additional approval-consumption CAS rescans. Zero means
+	// no retries; production policy sets the exact bound explicitly.
+	ConsumeMaxRetries int
 }
 
 // Requires reports whether action requires prior approval under the policy.
@@ -70,6 +72,9 @@ func (p ApprovalPolicy) validate() error {
 		if scope == "" {
 			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
 		}
+	}
+	if p.ConsumeMaxRetries < 0 {
+		return errors.New("control: ApprovalPolicy.ConsumeMaxRetries must not be negative")
 	}
 	return p.validateDeployKeyPrefixes()
 }

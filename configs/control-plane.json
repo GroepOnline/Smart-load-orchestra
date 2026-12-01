@@ -13,6 +13,7 @@
   "approval_required_actions": ["systems:delete", "budgets:increase", "deploy:prod", "dlq:replay"],
   "approval_reviewer_scopes": ["control:approve"],
   "approval_deploy_key_prefixes": ["deploy:prod:"],
+  "approval_consume_max_retries": 2,
   "scopes": {
     "read": ["control:read"],
     "write": ["control:write"],

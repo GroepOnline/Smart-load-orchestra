@@ -1016,3 +1016,50 @@ func TestDeployApprovalPolicyExtendsCanonicalKeyBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestExecuteIdempotentRecoveryKeepsApprovalRecordInflight(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	tenant, scopedKey, reqHash := "tenant-a", "config:import:config-import:recover-key", "req-hash"
+
+	if _, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Second); err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	h.clock.Advance(2 * time.Second)
+	rec, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemRecover {
+		t.Fatalf("second Begin outcome=%v err=%v, want recover", rec.Outcome, err)
+	}
+	approvalErr := &ApprovalRequiredError{Approval: domain.Approval{Envelope: domain.Envelope{ID: "apr_recovery"}}}
+	_, err = executeIdempotent[string](ctx, h.svc, tenant, scopedKey, reqHash, "config-import", true,
+		func(context.Context, string, bool) (idemOutcome[string], error) {
+			return idemOutcome[string]{}, approvalErr
+		})
+	if !errors.Is(err, approvalErr) {
+		t.Fatalf("executeIdempotent err=%v, want approval error", err)
+	}
+	if _, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+		t.Fatalf("recovery approval aborted the inflight record: Begin err=%v", err)
+	}
+}
+
+func TestExecuteIdempotentInitialApprovalStillAborts(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	tenant, scopedKey, reqHash := "tenant-a", "config:import:config-import:initial-key", "req-hash"
+	if _, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute); err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	approvalErr := &ApprovalRequiredError{Approval: domain.Approval{Envelope: domain.Envelope{ID: "apr_initial"}}}
+	_, err := executeIdempotent[string](ctx, h.svc, tenant, scopedKey, reqHash, "config-import", false,
+		func(context.Context, string, bool) (idemOutcome[string], error) {
+			return idemOutcome[string]{}, approvalErr
+		})
+	if !errors.Is(err, approvalErr) {
+		t.Fatalf("executeIdempotent err=%v, want approval error", err)
+	}
+	rec, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemStarted {
+		t.Fatalf("initial approval did not abort cleanly: outcome=%v err=%v", rec.Outcome, err)
+	}
+}

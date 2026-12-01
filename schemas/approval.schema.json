@@ -54,6 +54,27 @@
     "reviewer": {
       "type": "string",
       "minLength": 1
+    },
+    "consumption": {
+      "type": "object",
+      "readOnly": true,
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "consumed_at": {
+          "type": "string",
+          "minLength": 1,
+          "format": "date-time",
+          "pattern": "Z$"
+        }
+      },
+      "required": [
+        "token",
+        "consumed_at"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

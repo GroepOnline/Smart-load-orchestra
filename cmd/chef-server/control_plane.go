@@ -59,6 +59,7 @@ type controlPlaneFile struct {
 	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
 	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
 	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries int                     `json:"approval_consume_max_retries"`
 	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
 	WAF                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
@@ -197,7 +198,7 @@ func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client
 		EventShardCount:     cfg.EventShardCount,
 		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
 		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes},
+		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
 		ILBPolicy:           controlILBPolicy(cfg),
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,

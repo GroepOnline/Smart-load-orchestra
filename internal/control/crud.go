@@ -163,6 +163,33 @@ func prepareCreateID(s *Service, kind domain.EntityKind, env *domain.Envelope) (
 	return s.deps.IDs.NewEntityID(kind)
 }
 
+// runGuards executes the approval guards in order, stopping at the first
+// failure. Guards run after validation and before any store write, so a
+// request that fails 422 never spends an approval.
+func runGuards(ctx context.Context, guards []func(context.Context) error) error {
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runDeleteGuards(ctx context.Context, lifecycle string, guards []func(context.Context, string) error) error {
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx, lifecycle); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func createEntity[T any, PT validatablePtr[T]](
 	ctx context.Context,
 	s *Service,
@@ -171,6 +198,7 @@ func createEntity[T any, PT validatablePtr[T]](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterCreate func(context.Context, T) error,
+	guards ...func(context.Context) error,
 ) (T, int64, error) {
 	var zero T
 	reqEnv := envOf(&entity)
@@ -194,6 +222,9 @@ func createEntity[T any, PT validatablePtr[T]](
 				return out, err
 			}
 			if err := s.validateRawAndDomain(ctx, kind, raw, func() error { return PT(&cur).Validate() }); err != nil {
+				return out, err
+			}
+			if err := runGuards(ctx, guards); err != nil {
 				return out, err
 			}
 			if opts.DryRun {
@@ -285,6 +316,7 @@ func putEntity[T any, PT validatablePtr[T]](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterSave func(ctx context.Context, prev, next T) error,
+	guards ...func(context.Context) error,
 ) (T, int64, error) {
 	var zero T
 	pre, mutationID, err := preparePutEntity(s, kind, id, opts, entity, envOf)
@@ -325,6 +357,17 @@ func putEntity[T any, PT validatablePtr[T]](
 	if err := s.validateRawAndDomain(ctx, kind, raw, func() error { return PT(&entity).Validate() }); err != nil {
 		return zero, 0, err
 	}
+	// Guards run after the If-Match and domain checks and before the mutation
+	// journal or store write. An approval is consumed here, so a request that
+	// would have failed with 412/422 must never reach it.
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx); err != nil {
+			return zero, 0, err
+		}
+	}
 	if opts.DryRun {
 		return entity, curRev + 1, nil
 	}
@@ -335,7 +378,7 @@ func putEntity[T any, PT validatablePtr[T]](
 	return updated, newRev, nil
 }
 
-func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error) error {
+func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, guards ...func(context.Context, string) error) error {
 	if err := domain.ValidateEntityID(kind, id); err != nil {
 		return badRequest(err.Error(), err)
 	}
@@ -368,6 +411,9 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 	}
 	if curRev != pre.revision {
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
+	}
+	if err := runDeleteGuards(ctx, lifecycle, guards); err != nil {
+		return err
 	}
 	if opts.DryRun {
 		return nil
