@@ -151,15 +151,16 @@ func isqrt(n int64) int64 {
 		}
 		return n
 	}
-	// n/2+1 always exceeds sqrt(n) and never lets x+n/x overflow int64;
-	// Newton then descends monotonically to floor(sqrt(n)).
-	x := n/2 + 1
-	y := (x + n/x) / 2
-	for y < x {
+	// Seed Newton iteration just above the binary order of sqrt(n), instead of
+	// at n/2+1, so large inputs converge in a small constant number of steps.
+	x := int64(1) << ((bits.Len64(uint64(n)) + 1) / 2)
+	for {
+		y := (x + n/x) / 2
+		if y >= x {
+			return x
+		}
 		x = y
-		y = (x + n/x) / 2
 	}
-	return x
 }
 
 // sqrtMicro returns sqrt(x/microScale) in micro units, i.e. floor of the
@@ -179,10 +180,13 @@ func sqrtMicro(x int64) int64 {
 // scored at the largest representable ratio so they dominate until sampled,
 // matching the classic UCB1 convention of an infinite bonus.
 func ucb1BonusMicro(nMicro, totalMicro, muMicro int64) int64 {
+	return ucb1BonusMicroForLog(nMicro, lnMicro(totalMicro), muMicro)
+}
+
+func ucb1BonusMicroForLog(nMicro, ln, muMicro int64) int64 {
 	if muMicro <= 0 {
 		return 0
 	}
-	ln := lnMicro(totalMicro)
 	if ln <= 0 {
 		return 0
 	}

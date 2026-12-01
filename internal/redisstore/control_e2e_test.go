@@ -109,6 +109,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		SchemaCount:         20,
 		IdemInflightTTL:     30 * time.Second,
 		IdemDoneTTL:         24 * time.Hour,
+		MutationJournalTTL:  48 * time.Hour,
 		DefaultPageLimit:    20,
 		MaxPageLimit:        100,
 		EventShardCount:     16,

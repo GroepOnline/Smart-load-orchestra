@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -16,6 +17,11 @@ import (
 // Approval record before execution.
 type ApprovalPolicy struct {
 	Required map[domain.ApprovalAction]bool
+	// DeployKeyPrefixes are the lease-key prefixes guarded by the deploy-prod
+	// approval action. They are Class-C service-constructor policy data. In M0
+	// there is no chef-server runtime wiring for Control yet; that belongs to the
+	// server-integration atom.
+	DeployKeyPrefixes []string
 	// ReviewerScopes are the verified token scopes allowed to approve or
 	// reject a pending Approval. They are Class-C policy data: an empty set
 	// fails closed instead of letting every authenticated writer self-approve.
@@ -25,6 +31,20 @@ type ApprovalPolicy struct {
 // Requires reports whether action requires prior approval under the policy.
 func (p ApprovalPolicy) Requires(action domain.ApprovalAction) bool {
 	return len(p.Required) > 0 && p.Required[action]
+}
+
+// GuardsDeployKey reports whether key falls under the configured deploy
+// approval boundary.
+func (p ApprovalPolicy) GuardsDeployKey(key string) bool {
+	if !p.Requires(domain.ApprovalDeployProd) {
+		return false
+	}
+	for _, prefix := range p.DeployKeyPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // AllowsReviewer reports whether granted scopes contain at least one
@@ -40,12 +60,51 @@ func (p ApprovalPolicy) AllowsReviewer(granted []string) bool {
 	return false
 }
 
+// validate enforces the approval-policy invariants independently so that
+// Config.validate stays within the cyclomatic-complexity budget.
+func (p ApprovalPolicy) validate() error {
+	if len(p.ReviewerScopes) == 0 {
+		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
+	}
+	for _, scope := range p.ReviewerScopes {
+		if scope == "" {
+			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
+		}
+	}
+	return p.validateDeployKeyPrefixes()
+}
+
+func (p ApprovalPolicy) validateDeployKeyPrefixes() error {
+	required := p.Requires(domain.ApprovalDeployProd)
+	if !required && len(p.DeployKeyPrefixes) > 0 {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes require the deploy approval action to be enabled")
+	}
+	if required && len(p.DeployKeyPrefixes) == 0 {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not be empty when deploy approval is required")
+	}
+	canonical := string(domain.ApprovalDeployProd) + ":"
+	canonicalConfigured := false
+	for _, prefix := range p.DeployKeyPrefixes {
+		if prefix == "" {
+			return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must not contain empty prefixes")
+		}
+		if prefix == canonical {
+			canonicalConfigured = true
+		}
+	}
+	if required && !canonicalConfigured {
+		return errors.New("control: ApprovalPolicy.DeployKeyPrefixes must include the canonical deploy approval prefix")
+	}
+	return nil
+}
+
 // Config carries all non-hardcoded Control Plane tunables and defaults.
 type Config struct {
 	Planes              []string
 	SchemaCount         int
 	IdemInflightTTL     time.Duration
 	IdemDoneTTL         time.Duration
+	MutationJournalTTL  time.Duration
 	DefaultPageLimit    int
 	MaxPageLimit        int
 	EventShardCount     int
@@ -62,8 +121,11 @@ func (c Config) validate() error {
 	if c.SchemaCount < 1 {
 		return errors.New("control: SchemaCount must be >= 1")
 	}
-	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond {
-		return errors.New("control: Idempotency TTLs must be >= 1ms")
+	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond || c.MutationJournalTTL < time.Millisecond {
+		return errors.New("control: Idempotency and mutation journal TTLs must be >= 1ms")
+	}
+	if c.MutationJournalTTL < c.IdemDoneTTL {
+		return errors.New("control: MutationJournalTTL must be >= IdemDoneTTL")
 	}
 	if c.DefaultPageLimit < 1 || c.MaxPageLimit < c.DefaultPageLimit {
 		return errors.New("control: DefaultPageLimit >= 1 and MaxPageLimit >= DefaultPageLimit required")
@@ -77,13 +139,8 @@ func (c Config) validate() error {
 	if !c.DefaultDedupePolicy.Valid() {
 		return fmt.Errorf("control: invalid DefaultDedupePolicy %q", c.DefaultDedupePolicy)
 	}
-	if len(c.ApprovalPolicy.ReviewerScopes) == 0 {
-		return errors.New("control: ApprovalPolicy.ReviewerScopes must not be empty")
-	}
-	for _, scope := range c.ApprovalPolicy.ReviewerScopes {
-		if scope == "" {
-			return errors.New("control: ApprovalPolicy.ReviewerScopes must not contain empty scopes")
-		}
+	if err := c.ApprovalPolicy.validate(); err != nil {
+		return err
 	}
 	if err := c.ILBPolicy.Validate(); err != nil {
 		return fmt.Errorf("control: invalid ILBPolicy: %w", err)
@@ -111,12 +168,12 @@ type AuxStore interface {
 	LoadSyncProposal(ctx context.Context, id string) (domain.SyncProposal, int64, error)
 	SaveSyncProposal(ctx context.Context, p domain.SyncProposal, ifMatch int64) (int64, error)
 
-	LoadConfigRevision(ctx context.Context) (int64, error)
+	LoadConfigRevision(ctx context.Context) (int64, string, error)
 	InitConfigRevision(ctx context.Context) error
-	BumpConfigRevision(ctx context.Context, ifMatch int64) (int64, error)
+	BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error)
 
-	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string) error
-	SyncBudgetLimit(ctx context.Context, budgetID string, limit int64) error
+	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string, entityRev int64) error
+	SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error
 	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (reserved, remaining int64, err error)
 	ReleaseBudget(ctx context.Context, budgetID, reservationID string) (released bool, err error)
 	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (applied bool, spent int64, err error)

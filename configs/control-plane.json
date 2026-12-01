@@ -2,6 +2,9 @@
   "schema_version": 1,
   "idempotency_inflight_ttl_ms": 30000,
   "idempotency_done_ttl_ms": 86400000,
+  "mutation_journal_ttl_ms": 172800000,
+  "mutation_journal_maintenance_interval_ms": 5000,
+  "mutation_journal_maintenance_batch_size": 100,
   "default_page_limit": 20,
   "max_page_limit": 100,
   "event_shard_count": 16,
@@ -9,6 +12,7 @@
   "default_dedupe_policy": "none",
   "approval_required_actions": ["systems:delete", "budgets:increase", "deploy:prod", "dlq:replay"],
   "approval_reviewer_scopes": ["control:approve"],
+  "approval_deploy_key_prefixes": ["deploy:prod:"],
   "scopes": {
     "read": ["control:read"],
     "write": ["control:write"],
