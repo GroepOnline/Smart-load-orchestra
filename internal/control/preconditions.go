@@ -177,16 +177,16 @@ func executeIdempotent[T any](
 	if err != nil {
 		var ar *ApprovalRequiredError
 		var sf *sideEffectFreeError
-		if errors.As(err, &ar) || errors.As(err, &sf) {
+		if !recovering && (errors.As(err, &ar) || errors.As(err, &sf)) {
 			if abortErr := s.deps.Idempotency.Abort(ctx, tenant, scopedKey, reqHash); abortErr != nil {
 				return zero, translateError(abortErr)
 			}
 			return zero, err
 		}
 		// Once fn may have crossed a store side-effect boundary, aborting the
-		// inflight record would make a retry mint a second side effect. Keep the
-		// record for Phase 2 recovery; validation-only retries wait for the
-		// configured inflight TTL rather than trading correctness for latency.
+		// inflight record would make a retry mint a second side effect. Recovery
+		// mode means an earlier attempt may already have crossed that boundary,
+		// so even validation-looking failures keep the record for Phase 2 recovery.
 		return zero, err
 	}
 	body, err := json.Marshal(res.Value)
