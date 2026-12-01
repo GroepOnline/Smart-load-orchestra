@@ -881,13 +881,13 @@ func TestBreakerTransportSkipsInconclusiveErrors(t *testing.T) {
 	cfg := testBreakerConfig()
 	b := mustBreaker(t, cfg, clock)
 	req := testRequest(t, "https://api.example.com/x")
-	local := errors.New("blocked by policy")
-	inconclusive := WithInconclusiveErrors(func(err error) bool { return errors.Is(err, local) })
+	errLocal := errors.New("blocked by policy")
+	inconclusive := WithInconclusiveErrors(func(err error) bool { return errors.Is(err, errLocal) })
 	rt := NewBreakerTransport(b, roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, fmt.Errorf("refused: %w", local)
+		return nil, fmt.Errorf("refused: %w", errLocal)
 	}), inconclusive)
 	for i := 0; i < cfg.FailureThreshold*3; i++ {
-		if _, err := rt.RoundTrip(req); !errors.Is(err, local) {
+		if _, err := rt.RoundTrip(req); !errors.Is(err, errLocal) {
 			t.Fatalf("call %d: err = %v; want the local error", i, err)
 		}
 	}
