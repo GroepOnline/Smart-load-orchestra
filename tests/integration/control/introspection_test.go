@@ -93,6 +93,7 @@ func TestControlProcessIntrospectionFailsClosed(t *testing.T) {
 	})
 
 	t.Run("outage falls back to local JWT for reads", func(t *testing.T) {
+		correctUA.Store(false)
 		unavailable.Store(true)
 		status, id := identity(t, whoamiURL, token)
 		if status != http.StatusOK {

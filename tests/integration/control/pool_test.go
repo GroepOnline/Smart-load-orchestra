@@ -85,6 +85,9 @@ func TestControlProcessPoolIdempotency(t *testing.T) {
 	var createdBody []byte
 	t.Run("create persists with revision one", func(t *testing.T) {
 		status, body, headers := post(poolsURL, "a25-create-pool", nil)
+		if status != http.StatusCreated {
+			t.Fatalf("create status = %d, want 201", status)
+		}
 		created := requirePool(t, status, body)
 		if created.Id == "" {
 			t.Fatal("created pool has empty id")
@@ -107,6 +110,9 @@ func TestControlProcessPoolIdempotency(t *testing.T) {
 
 	t.Run("replay returns identical stored response", func(t *testing.T) {
 		status, body, headers := post(poolsURL, "a25-create-pool", nil)
+		if status != http.StatusCreated {
+			t.Fatalf("replay status = %d, want 201", status)
+		}
 		replayed := requirePool(t, status, body)
 		if replayed.Id != id {
 			t.Fatalf("replay id = %q, want %q", replayed.Id, id)
