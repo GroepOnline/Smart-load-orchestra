@@ -24,12 +24,24 @@ status_line="This is a release artifact, not production cutover evidence."
 if [[ "$version" == *-* ]]; then
   status_line="This is a prerelease engineering milestone, not a production cutover release."
 fi
+milestone_profile="${milestone_profile:-}"
+milestone_run_url="${milestone_run_url:-}"
+milestone_line="Milestone evidence was not supplied to the notes renderer; manual artifact builds must validate it separately."
+if [[ "$milestone_profile" == m0-historical ]]; then
+  milestone_line="Milestone profile: historical M0 engineering prerelease; exact-head required checks validated, with no backfilled milestone artifact."
+elif [[ -n "$milestone_profile" && -n "$milestone_run_url" ]]; then
+  milestone_line="Milestone profile: \`$milestone_profile\`, validated from the exact-head [milestone verification run]($milestone_run_url)."
+elif [[ -n "$milestone_profile" ]]; then
+  milestone_line="Milestone profile: \`$milestone_profile\`, validated from the exact-head milestone-verification artifact."
+fi
 
 {
   cat <<EOF2
 ## Smart Workload Orchestrator v$version
 
 $status_line
+
+$milestone_line
 
 ### Release truth
 

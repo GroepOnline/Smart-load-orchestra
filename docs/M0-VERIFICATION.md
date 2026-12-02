@@ -1,4 +1,6 @@
-# M0-verificatie
+# M0-verificatie (historisch)
+
+> M0 is de historische engineering-baseline. Actuele milestone-acceptatie gebruikt `docs/MILESTONE-VERIFICATION.md` en op dit moment profiel `m3`; gebruik deze M0-pagina niet als bewijs dat latere milestones of cutover gereed zijn.
 
 Broncontrole: 2026-11-24 UTC. Exacte moduleversies en hashes staan in `go.mod` en `go.sum`. Gebruik Go 1.27.4, de pin van `golangci-lint` in GNUmakefile en de Valkey-multiarch-digest in de cluster-smoke. Het rapport maakt onderscheid tussen geïnspecteerde upstreamdocumentatie en daadwerkelijk uitgevoerde gates.
 
