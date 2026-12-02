@@ -51,7 +51,7 @@ Broncontrole: 2026-11-29 UTC op `main` `49441f4b9d275c744c15add7cea9d57cd584e254
 
 1. Een Linear-status `Done` op A3/A4/A5/A6 betekent op dit moment vooral: het betreffende component of subsystem is op `main` aanwezig en getest. Het betekent nog niet automatisch `Wired`, `E2E/acceptatie` of `Cutover-ready`.
 2. M2 is de kritieke integratieas: zonder A2.2 t/m A2.5 kan geen echte dispatch, node-plane of telemetry-plane end-to-end bestaan.
-3. A1.4 moet apart bewezen worden; de huidige `VERIFY_PROFILE=m0` clustercheck is bewust een smoke-profiel.
+3. A1.4 is inmiddels onderdeel van het cumulatieve profiel `m1`; het huidige actieve releaseprofiel is `m3`. `VERIFY_PROFILE=m0` blijft uitsluitend de historische smoke-baseline en is geen actuele acceptatie.
 4. CI-03 mag componentstatus niet als parity- of cutoverbewijs gebruiken. O4 shadow parity en O5 canary zijn verplichte afzonderlijke bewijslagen.
 
 ## Bijhouden

@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DELETE_ON_ERROR:
 
-VERIFY_PROFILE ?= m0
+VERIFY_PROFILE ?= m3
 GOLANGCI_VERSION := 2.15.0
 GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
 GOLANGCI_ARCH := $(shell go env GOARCH)
@@ -47,8 +47,7 @@ verify-unit-pbt-cov:
 	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
 
 verify-cluster:
-	@test "$(VERIFY_PROFILE)" = m0 || { echo "verify profile '$(VERIFY_PROFILE)' is not implemented" >&2; exit 1; }
-	CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...
+	tools/verify-cluster-profile.sh "$(VERIFY_PROFILE)"
 
 verify-security:
 	go tool govulncheck ./...
