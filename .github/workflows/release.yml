@@ -16,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
@@ -73,8 +74,8 @@ jobs:
           git rev-parse --verify --quiet origin/main >/dev/null
           target="$(git rev-parse "$tag^{commit}")"
           git merge-base --is-ancestor "$target" origin/main
-          checks_json="$(gh api "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100")"
-          CHECK_RUNS="$checks_json" python3 <<'PYEOF'
+          checks_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json')"
+          CHECK_RUNS_JSONL="$checks_jsonl" python3 <<'PYEOF'
           import json
           import os
           import sys
@@ -86,7 +87,7 @@ jobs:
               "verify-cluster",
               "Structural hygiene",
           ]
-          runs = json.loads(os.environ["CHECK_RUNS"]).get("check_runs", [])
+          runs = [json.loads(line) for line in os.environ["CHECK_RUNS_JSONL"].splitlines() if line.strip()]
           latest = {}
           for run in runs:
               name = run.get("name")
@@ -107,6 +108,54 @@ jobs:
               sys.exit(1)
           print("release target required checks are green")
           PYEOF
+
+          expected_profile=""
+          if [[ "$version" =~ -m([0-9]+)([.+-]|$) ]]; then
+          expected_profile="m${BASH_REMATCH[1]}"
+          fi
+          if [ "$expected_profile" = m0 ]; then
+          echo "m0 is a historical engineering prerelease; exact-head checks are required, but no milestone artifact is backfilled"
+          echo "milestone_profile=m0-historical" >> "$GITHUB_ENV"
+          else
+          runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
+          RUNS_JSONL="$runs_jsonl" python3 <<'PYEOF' > /tmp/verify-run-ids
+          import json
+          import os
+
+          runs = [json.loads(line) for line in os.environ["RUNS_JSONL"].splitlines() if line.strip()]
+          runs.sort(key=lambda run: (run.get("created_at") or "", int(run.get("id") or 0)), reverse=True)
+          for run in runs:
+              print(run["id"])
+          PYEOF
+          if [ ! -s /tmp/verify-run-ids ]; then
+            echo "no successful milestone verification run found for $target" >&2
+            exit 1
+          fi
+          evidence_root="$(mktemp -d)"
+          validated=0
+          while IFS= read -r run_id; do
+            evidence_dir="$evidence_root/$run_id"
+            mkdir -p "$evidence_dir"
+            if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
+              echo "milestone-evidence artifact missing from verification run $run_id; trying older exact-head candidate" >&2
+              continue
+            fi
+            if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" --expected-profile "$expected_profile" 2>"$evidence_dir/validate.err")"; then
+              echo "milestone_profile=$profile" >> "$GITHUB_ENV"
+              echo "milestone_run_id=$run_id" >> "$GITHUB_ENV"
+              echo "milestone_run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" >> "$GITHUB_ENV"
+              echo "milestone evidence validated for profile $profile in run $run_id"
+              validated=1
+              break
+            fi
+            echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
+            sed 's/^/  /' "$evidence_dir/validate.err" >&2
+          done < /tmp/verify-run-ids
+          if [ "$validated" != 1 ]; then
+            echo "no valid milestone evidence found for $target" >&2
+            exit 1
+          fi
+          fi
           git checkout --detach "$target"
           echo "tag=$tag" >> "$GITHUB_ENV"
           echo "version=$version" >> "$GITHUB_ENV"
@@ -127,6 +176,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          tag_ref_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag")"
+          TAG_REF_JSON="$tag_ref_json" python3 <<'PYEOF' > /tmp/tag-object
+          import json
+          import os
+
+          ref = json.loads(os.environ["TAG_REF_JSON"])
+          print(ref["object"]["type"])
+          print(ref["object"]["sha"])
+          PYEOF
+          tag_object_type="$(sed -n '1p' /tmp/tag-object)"
+          tag_object_sha="$(sed -n '2p' /tmp/tag-object)"
+          if [ "$tag_object_type" = tag ]; then
+            tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
+          fi
+          if [ "$tag_object_sha" != "$target" ]; then
+            echo "immutable tag check failed: $tag now points at $tag_object_sha, not validated target $target" >&2
+            exit 1
+          fi
           prerelease=0
           case "$version" in
             *-*) prerelease=1 ;;
