@@ -110,7 +110,7 @@ func requireProvisionedACLRoles(t *testing.T, cluster *valkeyCluster) {
 }
 
 func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
-	cluster := startValkeyCluster(t)
+	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
 	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
@@ -271,7 +271,7 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 }
 
 func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
-	cluster := startValkeyCluster(t)
+	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
 	admin := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
@@ -472,7 +472,7 @@ func fixtureBootstrapKey(parts ...string) string {
 // persistence and the runtime flow on imported IDs; it still does not prove an
 // automated production writer.
 func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
-	cluster := startValkeyCluster(t)
+	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
 	mk := keyMaker(t)
 	control := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
@@ -577,7 +577,7 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 }
 
 func TestA14ControlMutationJournalRealCluster(t *testing.T) {
-	cluster := startValkeyCluster(t)
+	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
 	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
@@ -641,7 +641,7 @@ func TestA14ControlMutationJournalRealCluster(t *testing.T) {
 // been acknowledged as published must survive the TTL, otherwise an outage longer
 // than the TTL would destroy the only record of an owed event.
 func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
-	cluster := startValkeyCluster(t)
+	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
 	controlClient := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
@@ -729,7 +729,7 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 // a pending (never acknowledged) journal is not reaped, so an outage longer than
 // the TTL cannot destroy the only record of an owed event.
 func TestA14ControlMutationJournalPendingSurvivesTTL(t *testing.T) {
-	cluster := startValkeyCluster(t)
+	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
 	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
 	clock := &integrationClock{now: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)}
