@@ -186,6 +186,9 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}); err != nil {
 		return out, err
 	}
+	if err := s.dispatchAcceptedJob(ctx, job, dispatchMode); err != nil {
+		return out, err
+	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 }
 

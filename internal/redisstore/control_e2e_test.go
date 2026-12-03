@@ -113,7 +113,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		DefaultPageLimit:    20,
 		MaxPageLimit:        100,
 		EventShardCount:     16,
-		DefaultDispatchMode: domain.DispatchLive,
+		DefaultDispatchMode: domain.DispatchShadow,
 		DefaultDedupePolicy: domain.DedupeNone,
 		ApprovalPolicy:      control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
 		ILBPolicy: ilb.PolicyConfig{

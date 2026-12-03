@@ -21,6 +21,7 @@ import (
 	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -179,6 +180,10 @@ func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client
 	if err != nil {
 		return nil, err
 	}
+	attemptStore, err := redisstore.NewStore(pin, clock)
+	if err != nil {
+		return nil, err
+	}
 	authenticator, err := controlAuthenticator(cfg)
 	if err != nil {
 		return nil, err
@@ -203,6 +208,7 @@ func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
+		Attempts: attemptStore, AttemptPin: writePin,
 	})
 	if err != nil {
 		return nil, err
@@ -328,27 +334,114 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *redis.Client) (planeHandlers, error) {
+func buildNodePlaneRuntime(configPath string, client *redis.Client, contract offlineContract) (http.Handler, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, fmt.Errorf("node plane requires a Valkey client")
+	}
+	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
+	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
+	if issuer == "" || jwksURL == "" {
+		return nil, fmt.Errorf("node plane requires CHEF_BOOTSTRAP_OIDC_ISSUER and CHEF_BOOTSTRAP_OIDC_JWKS_URL")
+	}
+	httpClient, err := httpclient.New("server", version)
+	if err != nil {
+		return nil, err
+	}
+	jwks, err := auth.NewHTTPJWKSSource(auth.HTTPJWKSSource{
+		URL:              jwksURL,
+		Client:           httpClient,
+		Timeout:          time.Duration(cfg.Auth.JWKSTimeoutMS) * time.Millisecond,
+		MaxDocumentBytes: cfg.Auth.JWKSMaxDocumentBytes,
+		MaxKeys:          cfg.Auth.JWKSMaxKeys,
+	})
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := auth.NewVerifier(jwks, auth.VerifierConfig{
+		Audience:           cfg.Auth.Audience,
+		Issuer:             issuer,
+		MaxTokenTTL:        time.Duration(contract.NodeJWTMaxTTLSec) * time.Second,
+		MinRefreshInterval: time.Duration(cfg.Auth.JWKSMinRefreshIntervalMS) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, err
+	}
+	authenticator, err := auth.NewNodeAuthenticator(verifier, nil)
+	if err != nil {
+		return nil, err
+	}
+	clock := systemClock{}
+	pin := redisstore.NewStandalonePin(client)
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	store, err := redisstore.NewStore(pin, clock)
+	if err != nil {
+		return nil, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	svc, err := nodeapi.NewService(nodeapi.Config{
+		AcceptLeaseTTL:    time.Duration(contract.AcceptTTLMS) * time.Millisecond,
+		RunningLeaseTTL:   time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
+		IdempotencyTTL:    time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		IdempotencyTenant: "node",
+		WritePin:          writePin,
+	}, nodeapi.Dependencies{
+		Entities:    entities,
+		Store:       store,
+		Slots:       pin,
+		Idempotency: idem,
+		Clock:       clock,
+		IDs:         ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return nodeapi.NewHandler(svc, authenticator)
+}
+
+func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *redis.Client, contracts ...offlineContract) (planeHandlers, error) {
 	var handlers planeHandlers
+	if controlConfig == "" {
+		controlConfig = "configs/control-plane.json"
+	}
+	if schemaDir == "" {
+		schemaDir = "schemas"
+	}
 	for _, plane := range planes {
-		if plane != domain.Control {
-			continue
+		switch plane {
+		case domain.Control:
+			runtime, err := buildControlPlaneRuntime(controlConfig, schemaDir, client)
+			if err != nil {
+				return planeHandlers{}, err
+			}
+			handlers.control = runtime.handler
+			handlers.controlService = runtime.service
+			handlers.controlMaintenanceInterval = runtime.maintenanceInterval
+			handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
+		case domain.Node:
+			if len(contracts) == 0 {
+				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
+			}
+			handler, err := buildNodePlaneRuntime(controlConfig, client, contracts[0])
+			if err != nil {
+				return planeHandlers{}, err
+			}
+			handlers.node = handler
 		}
-		if controlConfig == "" {
-			controlConfig = "configs/control-plane.json"
-		}
-		if schemaDir == "" {
-			schemaDir = "schemas"
-		}
-		runtime, err := buildControlPlaneRuntime(controlConfig, schemaDir, client)
-		if err != nil {
-			return planeHandlers{}, err
-		}
-		handlers.control = runtime.handler
-		handlers.controlService = runtime.service
-		handlers.controlMaintenanceInterval = runtime.maintenanceInterval
-		handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
-		return handlers, nil
 	}
 	return handlers, nil
 }
