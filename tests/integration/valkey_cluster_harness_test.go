@@ -176,6 +176,15 @@ exec tail -f /dev/null
 		t.Fatal(err)
 	}
 	cluster.container = running
+	ready := false
+	defer func() {
+		if ready {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
+		cancel()
+	}()
 	// ContainerIP is the address go-redis receives from the cluster
 	// topology (CLUSTER SHARDS/SLOTS), not a host-reachable dial target.
 	ip, err := running.ContainerIP(t.Context())
@@ -191,6 +200,7 @@ exec tail -f /dev/null
 		cluster.published[i] = net.JoinHostPort("127.0.0.1", mapped.Port())
 	}
 	waitForClusterWrites(t, cluster)
+	ready = true
 	return cluster
 }
 
