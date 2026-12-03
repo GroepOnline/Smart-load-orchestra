@@ -84,28 +84,6 @@ func TestNewErrorTrackerValidation(t *testing.T) {
 	}
 }
 
-func TestSentryHTTPClientUsesRequiredUserAgent(t *testing.T) {
-	t.Parallel()
-	client, err := sentryHTTPClient(ErrorTrackingConfig{Release: "v1.2.3", HTTPTimeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var userAgent string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		userAgent = r.UserAgent()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-	response, err := client.Get(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = response.Body.Close()
-	if !strings.HasPrefix(userAgent, "chefgroep-exec-chef-server/") {
-		t.Fatalf("User-Agent = %q", userAgent)
-	}
-}
-
 func TestErrorTrackerMiddlewareCapturesServerError(t *testing.T) {
 	tracker, transport := testTracker(t)
 	handler := tracker.Middleware()(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

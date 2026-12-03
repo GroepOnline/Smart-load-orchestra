@@ -74,10 +74,15 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 		httpTransport.Timeout = cfg.HTTPTimeout
 		transport = httpTransport
 	}
-	uaClient, err := sentryHTTPClient(cfg)
-	if err != nil {
-		return nil, err
+	version := strings.TrimSpace(cfg.Release)
+	if version == "" {
+		version = "dev"
 	}
+	uaClient, err := httpclient.New("chef-server", version, httpclient.WithoutCircuitBreaker())
+	if err != nil {
+		return nil, fmt.Errorf("observability: Sentry HTTP client: %w", err)
+	}
+	uaClient.Timeout = cfg.HTTPTimeout
 	client, err := sentry.NewClient(sentry.ClientOptions{
 		Dsn:              dsn,
 		Environment:      cfg.Environment,
@@ -116,22 +121,6 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 		hub:    sentry.NewHub(client, sentry.NewScope()),
 		client: client,
 	}, nil
-}
-
-// sentryHTTPClient applies the repository's mandatory outbound User-Agent
-// contract to Sentry transport requests while keeping the circuit breaker out
-// of the SDK worker path; Sentry already serializes and rate-limits delivery.
-func sentryHTTPClient(cfg ErrorTrackingConfig) (*http.Client, error) {
-	version := strings.TrimSpace(cfg.Release)
-	if version == "" {
-		version = "dev"
-	}
-	client, err := httpclient.New("chef-server", version, httpclient.WithoutCircuitBreaker())
-	if err != nil {
-		return nil, fmt.Errorf("observability: Sentry HTTP client: %w", err)
-	}
-	client.Timeout = cfg.HTTPTimeout
-	return client, nil
 }
 
 // Middleware returns request middleware that scopes a cloned hub to each
