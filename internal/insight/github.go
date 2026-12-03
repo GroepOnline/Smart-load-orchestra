@@ -19,11 +19,11 @@ import (
 )
 
 const (
-	defaultIssuePageSize   = 100
-	defaultIssuePageLimit  = 50
-	defaultResponseBytes   = 4 << 20
-	defaultErrorSnippet    = 512
-	issueRequestTimeoutMin = time.Second
+	defaultIssuePageSize     = 100
+	defaultIssuePageLimit    = 50
+	defaultResponseBytes     = 4 << 20
+	defaultErrorSnippet      = 512
+	issueRequestTimeoutFloor = time.Second
 )
 
 var (
@@ -75,8 +75,8 @@ func NewGitHubTracker(baseURL, token, owner, repo, version string, timeout time.
 	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
 		return nil, errors.New("GitHub tracker plaintext HTTP is limited to loopback test endpoints")
 	}
-	if timeout < issueRequestTimeoutMin {
-		return nil, fmt.Errorf("GitHub tracker timeout must be at least %s", issueRequestTimeoutMin)
+	if timeout < issueRequestTimeoutFloor {
+		return nil, fmt.Errorf("GitHub tracker timeout must be at least %s", issueRequestTimeoutFloor)
 	}
 	client, err := httpclient.New("insight", version)
 	if err != nil {
