@@ -89,7 +89,6 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 		// Never let the SDK collect request bodies, cookies, query strings, or
 		// user PII on its own. Only non-identifying protocol headers are kept;
 		// BeforeSend scrubs their values as a second line of defence.
-		SendDefaultPII: false,
 		DataCollection: &sentry.DataCollection{
 			UserInfo:    sentry.Set(false),
 			Cookies:     &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},

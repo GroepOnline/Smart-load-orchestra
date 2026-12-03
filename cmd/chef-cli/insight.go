@@ -42,31 +42,53 @@ type summary struct {
 	Items     []insight.SyncItem `json:"items,omitempty"`
 }
 
-func insightCmd(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+type insightOptions struct {
+	inputs       multiFlag
+	repo         string
+	branch       string
+	apply        bool
+	label        string
+	labels       string
+	existingPath string
+	apiBase      string
+	tokenEnv     string
+	maxBytes     int64
+	timeout      time.Duration
+}
+
+func parseInsightFlags(args []string, stderr io.Writer) (insightOptions, error) {
 	flags := flag.NewFlagSet("chef-cli insight", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	var inputs multiFlag
-	flags.Var(&inputs, "input", "error payload as <source>=<path>; repeatable, '-' reads stdin (default: auto stdin)")
-	repo := flags.String("repo", os.Getenv("GITHUB_REPOSITORY"), "repository as owner/name for links and issue creation")
-	branch := flags.String("branch", "main", "default branch used in runbook links")
-	apply := flags.Bool("apply", false, "create or comment on GitHub issues (default: dry run)")
-	label := flags.String("label", "insight:auto", "label used to find existing insight issues")
-	labels := flags.String("labels", "", "extra comma-separated labels for new issues")
-	existingPath := flags.String("existing", "", "optional JSON file with existing open issues for offline dedupe")
-	apiBase := flags.String("api-base", "https://api.github.com", "GitHub REST API base URL")
-	tokenEnv := flags.String("token-env", "GITHUB_TOKEN", "environment variable holding the GitHub token")
-	maxBytes := flags.Int64("max-bytes", defaultMaxBytes, "maximum bytes read per input payload")
-	timeout := flags.Duration("timeout", defaultAPITimeout, "GitHub API request timeout")
+	var opts insightOptions
+	flags.Var(&opts.inputs, "input", "error payload as <source>=<path>; repeatable, '-' reads stdin (default: auto stdin)")
+	flags.StringVar(&opts.repo, "repo", os.Getenv("GITHUB_REPOSITORY"), "repository as owner/name for links and issue creation")
+	flags.StringVar(&opts.branch, "branch", "main", "default branch used in runbook links")
+	flags.BoolVar(&opts.apply, "apply", false, "create or comment on GitHub issues (default: dry run)")
+	flags.StringVar(&opts.label, "label", "insight:auto", "label used to find existing insight issues")
+	flags.StringVar(&opts.labels, "labels", "", "extra comma-separated labels for new issues")
+	flags.StringVar(&opts.existingPath, "existing", "", "optional JSON file with existing open issues for offline dedupe")
+	flags.StringVar(&opts.apiBase, "api-base", "https://api.github.com", "GitHub REST API base URL")
+	flags.StringVar(&opts.tokenEnv, "token-env", "GITHUB_TOKEN", "environment variable holding the GitHub token")
+	flags.Int64Var(&opts.maxBytes, "max-bytes", defaultMaxBytes, "maximum bytes read per input payload")
+	flags.DurationVar(&opts.timeout, "timeout", defaultAPITimeout, "GitHub API request timeout")
 	if err := flags.Parse(args); err != nil {
-		return err
+		return opts, err
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
+		return opts, fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
 	}
-	if *maxBytes <= 0 {
-		return errors.New("--max-bytes must be positive")
+	if opts.maxBytes <= 0 {
+		return opts, errors.New("--max-bytes must be positive")
 	}
-	events, err := collect(inputs, stdin, *maxBytes)
+	return opts, nil
+}
+
+func insightCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	opts, err := parseInsightFlags(args, stderr)
+	if err != nil {
+		return err
+	}
+	events, err := collect(opts.inputs, stdin, opts.maxBytes)
 	if err != nil {
 		return err
 	}
@@ -74,44 +96,52 @@ func insightCmd(_ context.Context, args []string, stdin io.Reader, stdout, stder
 	if err != nil {
 		return err
 	}
-	result := summary{DryRun: !*apply, Events: len(events), Insights: len(insights)}
-	render := insight.RenderContext{RepoURL: repoURL(*repo), Branch: *branch}
-	if !*apply {
-		existing, err := readExisting(*existingPath)
-		if err != nil {
-			return err
-		}
-		result.Plans = insight.PlanAll(insights, existing)
-		for _, plan := range result.Plans {
-			switch plan.Action {
-			case insight.ActionCreate:
-				result.Created++
-			case insight.ActionComment:
-				result.Commented++
-			default:
-				result.Skipped++
-			}
-		}
-		return writeSummary(stdout, stderr, result)
+	result := summary{DryRun: !opts.apply, Events: len(events), Insights: len(insights)}
+	render := insight.RenderContext{RepoURL: repoURL(opts.repo), Branch: opts.branch}
+	if !opts.apply {
+		return planInsightDryRun(opts, insights, result, stdout, stderr)
 	}
+	return applyInsights(ctx, opts, insights, render, result, stdout, stderr)
+}
+
+func planInsightDryRun(opts insightOptions, insights []insight.Insight, result summary, stdout, stderr io.Writer) error {
+	existing, err := readExisting(opts.existingPath)
+	if err != nil {
+		return err
+	}
+	result.Plans = insight.PlanAll(insights, existing)
+	for _, plan := range result.Plans {
+		switch plan.Action {
+		case insight.ActionCreate:
+			result.Created++
+		case insight.ActionComment:
+			result.Commented++
+		default:
+			result.Skipped++
+		}
+	}
+	return writeSummary(stdout, stderr, result)
+}
+
+func applyInsights(ctx context.Context, opts insightOptions, insights []insight.Insight, render insight.RenderContext, result summary, stdout, stderr io.Writer) error {
 	if len(insights) == 0 {
 		return writeSummary(stdout, stderr, result)
 	}
-	owner, name, err := splitRepo(*repo)
+	owner, name, err := splitRepo(opts.repo)
 	if err != nil {
 		return err
 	}
-	token := os.Getenv(*tokenEnv)
+	token := os.Getenv(opts.tokenEnv)
 	if strings.TrimSpace(token) == "" {
-		return fmt.Errorf("--apply requires a token in %s", *tokenEnv)
+		return fmt.Errorf("--apply requires a token in %s", opts.tokenEnv)
 	}
-	tracker, err := insight.NewGitHubTracker(*apiBase, token, owner, name, cliVersion(), *timeout)
+	tracker, err := insight.NewGitHubTracker(opts.apiBase, token, owner, name, cliVersion(), opts.timeout)
 	if err != nil {
 		return err
 	}
-	synced, err := insight.Sync(context.Background(), tracker, insights, insight.SyncOptions{
-		Label:       *label,
-		ExtraLabels: splitLabels(*labels),
+	synced, err := insight.Sync(ctx, tracker, insights, insight.SyncOptions{
+		Label:       opts.label,
+		ExtraLabels: splitLabels(opts.labels),
 		Render:      render,
 	})
 	if err != nil {

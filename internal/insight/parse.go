@@ -69,36 +69,71 @@ func parseAutoObject(data []byte) ([]Event, error) {
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return nil, fmt.Errorf("decode JSON object: %w", err)
 	}
-	has := func(key string) bool { return len(probe[key]) > 0 }
-	if has("alerts") {
-		return parseAlertmanager(data)
-	}
-	if has("workflow_run") || has("workflow_runs") || has("head_sha") || has("head_branch") || has("run_attempt") {
-		return parseWorkflow(data)
-	}
-	if has("client_payload") {
+	if len(probe["client_payload"]) > 0 {
 		return ParseAuto(probe["client_payload"])
 	}
-	if has("issues") || has("culprit") || has("permalink") {
-		return parseSentry(data)
+	parser := detectObjectParser(probe)
+	if parser == nil {
+		return nil, errors.New("unrecognised error payload; pass an explicit --input source")
 	}
-	if has("data") {
-		var envelope struct {
-			Data struct {
-				Issue *sentryIssue `json:"issue"`
-			} `json:"data"`
+	return parser(data)
+}
+
+type objectParser func([]byte) ([]Event, error)
+
+func detectObjectParser(probe map[string]json.RawMessage) objectParser {
+	switch {
+	case hasProbeKey(probe, "alerts"):
+		return parseAlertmanager
+	case isWorkflowProbe(probe):
+		return parseWorkflow
+	case isSentryProbe(probe):
+		return parseSentry
+	case hasAnyProbeKey(probe, "level", "severity", "msg", "message"):
+		return parseLogs
+	default:
+		return nil
+	}
+}
+
+func hasProbeKey(probe map[string]json.RawMessage, key string) bool {
+	return len(probe[key]) > 0
+}
+
+func hasAnyProbeKey(probe map[string]json.RawMessage, keys ...string) bool {
+	for _, key := range keys {
+		if hasProbeKey(probe, key) {
+			return true
 		}
-		if err := json.Unmarshal(data, &envelope); err == nil && envelope.Data.Issue != nil {
-			return parseSentry(data)
-		}
 	}
-	if has("level") || has("severity") || has("msg") || has("message") {
-		return parseLogs(data)
+	return false
+}
+
+func isWorkflowProbe(probe map[string]json.RawMessage) bool {
+	if hasAnyProbeKey(probe, "workflow_run", "workflow_runs", "head_sha", "head_branch", "run_attempt") {
+		return true
 	}
-	if has("id") && has("name") && has("conclusion") {
-		return parseWorkflow(data)
+	return hasAnyProbeKey(probe, "id", "name", "conclusion") &&
+		hasProbeKey(probe, "id") && hasProbeKey(probe, "name") && hasProbeKey(probe, "conclusion")
+}
+
+func isSentryProbe(probe map[string]json.RawMessage) bool {
+	if hasAnyProbeKey(probe, "issues", "culprit", "permalink") {
+		return true
 	}
-	return nil, errors.New("unrecognised error payload; pass an explicit --input source")
+	if !hasProbeKey(probe, "data") {
+		return false
+	}
+	var envelope struct {
+		Data struct {
+			Issue *sentryIssue `json:"issue"`
+		} `json:"data"`
+	}
+	raw, err := json.Marshal(probe)
+	if err != nil {
+		return false
+	}
+	return json.Unmarshal(raw, &envelope) == nil && envelope.Data.Issue != nil
 }
 
 type alertmanagerPayload struct {
@@ -123,7 +158,7 @@ func parseAlertmanager(data []byte) ([]Event, error) {
 		return nil, fmt.Errorf("decode Alertmanager payload: %w", err)
 	}
 	if payload.Alerts == nil {
-		return nil, errors.New("Alertmanager payload has no alerts array")
+		return nil, errors.New("alertmanager payload has no alerts array")
 	}
 	events := make([]Event, 0, len(payload.Alerts))
 	for _, alert := range payload.Alerts {
@@ -674,13 +709,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func branchOrUnknown(branch string) string {
-	if strings.TrimSpace(branch) == "" {
-		return "unknown-branch"
-	}
-	return branch
 }
 
 func shortSHA(sha string) string {

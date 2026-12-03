@@ -63,31 +63,7 @@ func run(ctx context.Context, args []string) error {
 		defer func() { _ = valkeyClient.Close() }()
 	}
 
-	logLevel, err := observability.ParseLevel(envOr(*level, "CHEF_LOG_LEVEL"))
-	if err != nil {
-		return err
-	}
-	buckets, err := envBuckets("CHEF_METRICS_DURATION_BUCKETS")
-	if err != nil {
-		return err
-	}
-	timeouts, err := serverTimeouts()
-	if err != nil {
-		return err
-	}
-	shutdown, err := envMillis("CHEF_HTTP_SHUTDOWN_TIMEOUT_MS")
-	if err != nil {
-		return err
-	}
-	otlp := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-	otlpTimeout, err := envMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
-	if err != nil {
-		return err
-	}
-	if otlp != "" && otlpTimeout <= 0 {
-		return fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
-	}
-	sentryConfig, sentryFlush, err := errorTrackingConfig()
+	settings, err := runtimeObservabilitySettings(envOr(*level, "CHEF_LOG_LEVEL"))
 	if err != nil {
 		return err
 	}
@@ -106,19 +82,61 @@ func run(ctx context.Context, args []string) error {
 	return serve(ctx, listeners.api, serverConfig{
 		planes:      planeList,
 		handlers:    handlers,
-		level:       logLevel,
-		buckets:     buckets,
-		timeouts:    timeouts,
-		shutdown:    shutdown,
-		otlp:        otlp,
-		otlpTimeout: otlpTimeout,
-		sentry:      sentryConfig,
-		sentryFlush: sentryFlush,
+		level:       settings.level,
+		buckets:     settings.buckets,
+		timeouts:    settings.timeouts,
+		shutdown:    settings.shutdown,
+		otlp:        settings.otlp,
+		otlpTimeout: settings.otlpTimeout,
+		sentry:      settings.sentry,
+		sentryFlush: settings.sentryFlush,
 		contract:    contract,
 		valkeyCheck: valkeyCheck,
 		profiler:    listeners.profiler,
 		pprofLn:     listeners.pprof,
 	})
+}
+
+type observabilitySettings struct {
+	level       slog.Level
+	buckets     []float64
+	timeouts    httpTimeouts
+	shutdown    time.Duration
+	otlp        string
+	otlpTimeout time.Duration
+	sentry      observability.ErrorTrackingConfig
+	sentryFlush time.Duration
+}
+
+func runtimeObservabilitySettings(levelValue string) (observabilitySettings, error) {
+	var settings observabilitySettings
+	var err error
+	settings.level, err = observability.ParseLevel(levelValue)
+	if err != nil {
+		return settings, err
+	}
+	settings.buckets, err = envBuckets("CHEF_METRICS_DURATION_BUCKETS")
+	if err != nil {
+		return settings, err
+	}
+	settings.timeouts, err = serverTimeouts()
+	if err != nil {
+		return settings, err
+	}
+	settings.shutdown, err = envMillis("CHEF_HTTP_SHUTDOWN_TIMEOUT_MS")
+	if err != nil {
+		return settings, err
+	}
+	settings.otlp = os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	settings.otlpTimeout, err = envMillis("CHEF_OTLP_EXPORT_TIMEOUT_MS")
+	if err != nil {
+		return settings, err
+	}
+	if settings.otlp != "" && settings.otlpTimeout <= 0 {
+		return settings, fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
+	}
+	settings.sentry, settings.sentryFlush, err = errorTrackingConfig()
+	return settings, err
 }
 
 // servingListeners groups the API listener with the opt-in pprof admin
@@ -261,25 +279,8 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err != nil {
 		return err
 	}
-	if tracker != nil {
-		defer func() {
-			drain, cancel := drainContext(ctx, cfg.sentryFlush)
-			_ = tracker.Flush(drain)
-			cancel()
-			tracker.Close()
-		}()
-	}
-	checks := []observability.Check{{
-		Name: "planes",
-		Func: func(context.Context) error { return domain.ValidatePlanes(cfg.planes) },
-	}, {
-		Name: "bootstrap_config",
-		Func: func(context.Context) error { return validateOfflineContract(cfg.contract) },
-	}}
-	if cfg.valkeyCheck.Name != "" {
-		checks = append(checks, cfg.valkeyCheck)
-	}
-	health, err := observability.NewHealth(cfg.planes, checks)
+	defer closeErrorTracker(ctx, tracker, cfg.sentryFlush)
+	health, err := newServeHealth(cfg)
 	if err != nil {
 		return err
 	}
@@ -290,22 +291,11 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		Readiness:       health.CheckAll,
 	})
 
-	var exporter *observability.Exporter
-	if cfg.otlp != "" {
-		client, err := httpclient.New("server", version)
-		if err != nil {
-			return err
-		}
-		exporter, err = observability.NewExporter(observability.ExporterConfig{
-			Endpoint:       cfg.otlp,
-			Client:         client,
-			ServiceName:    "chef-server",
-			ServiceVersion: version,
-			ExportTimeout:  cfg.otlpTimeout,
-		})
-		if err != nil {
-			return err
-		}
+	exporter, err := newOTLPExporter(cfg)
+	if err != nil {
+		return err
+	}
+	if exporter != nil {
 		defer func() {
 			drain, cancel := drainContext(ctx, cfg.shutdown)
 			_ = exporter.Shutdown(drain)
@@ -322,7 +312,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	}
 	startMutationJournalMaintenance(ctx, logger, cfg.handlers)
 
-	var handler http.Handler = metrics.Instrument(mux)
+	handler := metrics.Instrument(mux)
 	handler = observability.LogRequests(logger)(handler)
 	if tracker != nil {
 		handler = tracker.Middleware()(handler)
@@ -372,6 +362,47 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-server stopped")
 	return nil
+}
+
+func closeErrorTracker(ctx context.Context, tracker *observability.ErrorTracker, timeout time.Duration) {
+	if tracker == nil {
+		return
+	}
+	drain, cancel := drainContext(ctx, timeout)
+	_ = tracker.Flush(drain)
+	cancel()
+	tracker.Close()
+}
+
+func newServeHealth(cfg serverConfig) (*observability.Health, error) {
+	checks := []observability.Check{{
+		Name: "planes",
+		Func: func(context.Context) error { return domain.ValidatePlanes(cfg.planes) },
+	}, {
+		Name: "bootstrap_config",
+		Func: func(context.Context) error { return validateOfflineContract(cfg.contract) },
+	}}
+	if cfg.valkeyCheck.Name != "" {
+		checks = append(checks, cfg.valkeyCheck)
+	}
+	return observability.NewHealth(cfg.planes, checks)
+}
+
+func newOTLPExporter(cfg serverConfig) (*observability.Exporter, error) {
+	if cfg.otlp == "" {
+		return nil, nil
+	}
+	client, err := httpclient.New("server", version)
+	if err != nil {
+		return nil, err
+	}
+	return observability.NewExporter(observability.ExporterConfig{
+		Endpoint:       cfg.otlp,
+		Client:         client,
+		ServiceName:    "chef-server",
+		ServiceVersion: version,
+		ExportTimeout:  cfg.otlpTimeout,
+	})
 }
 
 func listeningAttrs(ln net.Listener, cfg serverConfig, otlp bool, sentry bool) []slog.Attr {

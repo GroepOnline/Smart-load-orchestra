@@ -96,7 +96,7 @@ func (i Insight) Comment(newEvidence []string, rc RenderContext) string {
 	var builder strings.Builder
 	writeEvidenceMarkers(&builder, newEvidence)
 	builder.WriteString("\n## Recurrence\n\n")
-	builder.WriteString(fmt.Sprintf("The same signal (`%s`) was observed again for **%s**.\n\n", i.Fingerprint, i.Component))
+	_, _ = fmt.Fprintf(&builder, "The same signal (`%s`) was observed again for **%s**.\n\n", i.Fingerprint, i.Component)
 	writeTable(&builder, [][2]string{
 		{"Occurrences in this batch", fmt.Sprintf("%d", i.Count)},
 		{"First seen in this batch", formatTime(i.FirstSeen)},
