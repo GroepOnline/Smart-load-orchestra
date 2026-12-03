@@ -39,6 +39,7 @@ var (
 	urlCredPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@:]*:[^/\s@]+)@`)
 	bearerPattern  = regexp.MustCompile(`(?i)\b(Bearer)(\s+)(\S+)`)
 	kvSecretRe     = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|dsn|private[_-]?key|jwt|cookie|credential)[a-z0-9_.-]*)(\s*[:=]\s*)([^\s,&;'"}\]]+)`)
+	jsonSecretRe   = regexp.MustCompile(`(?i)("(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|dsn|private[_-]?key|jwt|cookie|credential)[a-z0-9_.-]*)"\s*:\s*")[^"]*(")`)
 )
 
 func normalizeKey(key string) string {
@@ -74,6 +75,7 @@ func scrubStringValue(s string) (string, bool) {
 	out := urlCredPattern.ReplaceAllString(s, "${1}"+redactedValue+"@")
 	out = bearerPattern.ReplaceAllString(out, "${1}${2}"+redactedValue)
 	out = kvSecretRe.ReplaceAllString(out, "${1}${2}"+redactedValue)
+	out = jsonSecretRe.ReplaceAllString(out, "${1}"+redactedValue+"${2}")
 	return out, out != s
 }
 

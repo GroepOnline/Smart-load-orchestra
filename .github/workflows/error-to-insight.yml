@@ -33,7 +33,7 @@ jobs:
     name: Aggregate error signals
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' }}
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out' || github.event.workflow_run.conclusion == 'startup_failure' || github.event.workflow_run.conclusion == 'action_required' }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPOSITORY: ${{ github.repository }}
@@ -109,7 +109,10 @@ jobs:
           def slim_run(run):
               keys = ("id", "name", "display_title", "head_branch", "head_sha", "html_url",
                       "conclusion", "run_attempt", "event", "created_at", "updated_at")
-              return {key: run.get(key) for key in keys}
+              slimmed = {key: run.get(key) for key in keys}
+              if "jobs" in run:
+                  slimmed["jobs"] = run["jobs"]
+              return slimmed
 
           def jobs_for(run_id):
               data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
@@ -127,11 +130,15 @@ jobs:
           elif event_name in ("schedule", "workflow_dispatch"):
               since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24))
               query = urllib.parse.urlencode({
-                  "status": "failure",
+                  "status": "completed",
                   "created": ">=" + since.strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "per_page": 50,
               })
-              runs = gh_api(f"repos/{repo}/actions/runs?{query}").get("workflow_runs", [])[:20]
+              failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
+              runs = [
+                  run for run in gh_api(f"repos/{repo}/actions/runs?{query}").get("workflow_runs", [])
+                  if run.get("conclusion") in failure_conclusions
+              ][:20]
               for run in runs:
                   run["jobs"] = jobs_for(run["id"])
               write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run) for run in runs]})
@@ -186,7 +193,7 @@ jobs:
             echo "No error payloads were collected; nothing to triage."
             exit 0
           fi
-          "${RUNNER_TEMP}/bin/chef-insight" "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
+          "${RUNNER_TEMP}/bin/chef-insight" --token-env GH_TOKEN "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
 
       - name: Publish job summary
         if: ${{ always() }}

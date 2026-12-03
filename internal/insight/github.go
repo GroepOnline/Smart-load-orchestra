@@ -72,6 +72,9 @@ func NewGitHubTracker(baseURL, token, owner, repo, version string, timeout time.
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
 		return nil, errBaseURL
 	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		return nil, errors.New("GitHub tracker plaintext HTTP is limited to loopback test endpoints")
+	}
 	if timeout < issueRequestTimeoutMin {
 		return nil, fmt.Errorf("GitHub tracker timeout must be at least %s", issueRequestTimeoutMin)
 	}
@@ -89,6 +92,16 @@ func NewGitHubTracker(baseURL, token, owner, repo, version string, timeout time.
 		repo:             repo,
 		maxResponseBytes: defaultResponseBytes,
 	}, nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if host == "::1" || host == "[::1]" {
+		return true
+	}
+	return strings.HasPrefix(host, "127.")
 }
 
 type githubIssue struct {

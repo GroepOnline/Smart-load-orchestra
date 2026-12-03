@@ -4,7 +4,7 @@ Scope: how error signals from CI, Prometheus/Alertmanager, Sentry and
 structured error logs become deduplicated, triage-ready GitHub issues. The
 pipeline is notify-first: it never deploys, restarts, replays or otherwise
 mutates runtime state. It implements the "error to insight" readiness signal
-without adding a vendor SDK or a hardcoded endpoint to the binaries.
+with the vendor integration isolated, opt-in and endpoint-free: the pipeline itself reads provider payloads/APIs, while server-side Sentry capture is disabled unless `SENTRY_DSN` is configured.
 
 Owner: Smart Workload Orchestrator project (Linear `P-1GR-36`). Workflow:
 `.github/workflows/error-to-insight.yml`. CLI: `cmd/chef-insight`. Logic:
@@ -83,7 +83,10 @@ dispatches. It must not forward the token into the payload.
 | `insight:auto` | label | Applied to every generated issue; the sync step converges the label definition with `gh label create --force`. |
 | `--max-bytes` | CLI flag | Per-input payload cap, default 8 MiB. |
 | `--existing` | CLI flag | Offline JSON issue list (`number`, `title`, `body`) for dry-run dedupe. |
-| `--api-base` | CLI flag | GitHub REST base; defaults to `https://api.github.com`. |
+| `--api-base` | CLI flag | GitHub REST base; defaults to `https://api.github.com`. Plaintext HTTP is accepted only for loopback test endpoints. |
+| `SENTRY_DSN` | server environment | Optional server-side Sentry capture; empty disables the SDK. |
+| `CHEF_SENTRY_HTTP_TIMEOUT_MS` | server environment | Required positive outbound timeout when `SENTRY_DSN` is set. |
+| `CHEF_SENTRY_FLUSH_TIMEOUT_MS` | server environment | Required positive shutdown flush timeout when `SENTRY_DSN` is set. |
 
 Issue labels follow `.github/labels.md`: `insight:auto`, `type:bug`, exactly
 one `priority:p0..p3`, and one `area:*` label derived from the owning component.
@@ -161,7 +164,9 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   header. Error messages include the response body snippet, never the token.
 - Log payloads redact values whose key contains `token`, `secret`, `password`,
   `authorization`, `apikey`, `dsn`, `privatekey`, `jwt`, `cookie` or
-  `credential` before rendering.
+  `credential` before rendering. Inline `key=value`, JSON `"key":"value"`,
+  bearer credentials and URL userinfo are scrubbed before they reach issue
+  bodies or fingerprints.
 - Issues are plain text/Markdown; the renderer truncates fields and neutralises
   code fences so a malicious payload cannot break out of a block.
 

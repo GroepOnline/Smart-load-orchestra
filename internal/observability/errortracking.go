@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 // ErrorTrackingConfig carries the Class-B/C inputs for Sentry error tracking.
@@ -72,6 +74,10 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 		httpTransport.Timeout = cfg.HTTPTimeout
 		transport = httpTransport
 	}
+	uaClient, err := sentryHTTPClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	client, err := sentry.NewClient(sentry.ClientOptions{
 		Dsn:              dsn,
 		Environment:      cfg.Environment,
@@ -97,8 +103,9 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 				Response: &sentry.KeyValueCollectionBehavior{Mode: sentry.CollectionOff},
 			},
 		},
-		Transport:      transport,
-		BeforeSend:     scrubSentryEvent,
+		Transport:  transport,
+		HTTPClient: uaClient,
+		BeforeSend: scrubSentryEvent,
 		BeforeBreadcrumb: func(breadcrumb *sentry.Breadcrumb, _ *sentry.BreadcrumbHint) *sentry.Breadcrumb {
 			return scrubSentryBreadcrumb(breadcrumb)
 		},
@@ -110,6 +117,22 @@ func NewErrorTracker(cfg ErrorTrackingConfig) (*ErrorTracker, error) {
 		hub:    sentry.NewHub(client, sentry.NewScope()),
 		client: client,
 	}, nil
+}
+
+// sentryHTTPClient applies the repository's mandatory outbound User-Agent
+// contract to Sentry transport requests while keeping the circuit breaker out
+// of the SDK worker path; Sentry already serializes and rate-limits delivery.
+func sentryHTTPClient(cfg ErrorTrackingConfig) (*http.Client, error) {
+	version := strings.TrimSpace(cfg.Release)
+	if version == "" {
+		version = "dev"
+	}
+	client, err := httpclient.New("chef-server", version, httpclient.WithoutCircuitBreaker())
+	if err != nil {
+		return nil, fmt.Errorf("observability: Sentry HTTP client: %w", err)
+	}
+	client.Timeout = cfg.HTTPTimeout
+	return client, nil
 }
 
 // Middleware returns request middleware that scopes a cloned hub to each

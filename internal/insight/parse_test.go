@@ -98,6 +98,36 @@ func TestParseWorkflow(t *testing.T) {
 	}
 }
 
+func TestWorkflowFingerprintStableAcrossBranchesAndCommits(t *testing.T) {
+	t.Parallel()
+	makeRun := func(branch, sha string) workflowRun {
+		return workflowRun{
+			ID:         100,
+			Name:       "M0 verification",
+			HeadBranch: branch,
+			HeadSHA:    sha,
+			Conclusion: "failure",
+			RunAttempt: 1,
+			Jobs: []workflowJob{{
+				ID:         1,
+				Name:       "verify (amd64)",
+				Conclusion: "failure",
+			}},
+		}
+	}
+	first := runEvents(makeRun("main", "abcdef1234567890"), "GroepOnline/Smart-load-orchestra")
+	second := runEvents(makeRun("feature/x", "9999991234567890"), "GroepOnline/Smart-load-orchestra")
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("events = %d/%d, want one each", len(first), len(second))
+	}
+	if Fingerprint(first[0]) != Fingerprint(second[0]) {
+		t.Fatalf("workflow fingerprint changed across branch/commit: %+v vs %+v", first[0], second[0])
+	}
+	if first[0].Fields["branch"] != "main" || second[0].Fields["branch"] != "feature/x" {
+		t.Fatalf("occurrence metadata missing from fields: %v / %v", first[0].Fields, second[0].Fields)
+	}
+}
+
 func TestParseWorkflowRunWithoutJobs(t *testing.T) {
 	t.Parallel()
 	payload := `{"workflow_runs":[{"id":5,"name":"Nightly flaky & perf gates","head_branch":"main","head_sha":"1234567","conclusion":"timed_out","run_attempt":2,"event":"schedule","updated_at":"2026-11-29T03:00:00Z"}]}`
@@ -217,6 +247,31 @@ func TestParseLogs(t *testing.T) {
 	}
 	if events[2].Message == "" {
 		t.Fatal("error without message lost its fallback message")
+	}
+}
+
+func TestParseScrubsNestedAndFreeformSecrets(t *testing.T) {
+	t.Parallel()
+	payload := `{"level":"ERROR","msg":"request failed token=freeform-secret","context":{"token":"nested-secret","nested":{"api_key":"deep-secret"}},"safe":"visible"}`
+	parsed, err := Parse(SourceLog, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := Build(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("events = %d", len(events))
+	}
+	joined := events[0].Message + " " + events[0].Fields["context"]
+	for _, secret := range []string{"freeform-secret", "nested-secret", "deep-secret"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("secret %q leaked in %q", secret, joined)
+		}
+	}
+	if events[0].Fields["safe"] != "visible" {
+		t.Fatalf("safe field altered: %v", events[0].Fields)
 	}
 }
 

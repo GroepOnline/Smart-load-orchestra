@@ -67,6 +67,33 @@ func TestFingerprintUsesSourceAndComponent(t *testing.T) {
 	}
 }
 
+func TestEvidenceIDSanitizesMarkerUnsafeProviderIDs(t *testing.T) {
+	t.Parallel()
+	event := Event{Source: SourceAlert, Signal: "alert", ID: "provider -->\ninjected"}
+	id := event.EvidenceID()
+	if strings.Contains(id, "-->") || strings.ContainsAny(id, "\r\n\t ") || len(id) > 160 {
+		t.Fatalf("unsafe evidence id %q", id)
+	}
+	if id == event.ID {
+		t.Fatal("marker-unsafe provider id passed through unchanged")
+	}
+}
+
+func TestBuildDropsInvalidOrOversizedLinks(t *testing.T) {
+	t.Parallel()
+	events, err := Build([]Event{{
+		Source: SourceAlert,
+		Signal: "alert",
+		Link:   "notaurl",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events[0].Links) != 0 {
+		t.Fatalf("invalid link retained: %v", events[0].Links)
+	}
+}
+
 func TestTruncateRunes(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

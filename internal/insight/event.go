@@ -5,9 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 // Source identifies the system that produced an error signal.
@@ -62,6 +66,13 @@ func ParseSeverity(raw string) Severity {
 	}
 }
 
+const (
+	evidenceIDLimit   = 160
+	evidenceLinkLimit = 500
+)
+
+var evidenceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/+=@-]{0,159}$`)
+
 // Event is one normalised error occurrence from any supported source.
 type Event struct {
 	Source     Source
@@ -95,7 +106,11 @@ func (e Event) Validate() error {
 // occurrence unique (timestamp and link), not the volatile message alone.
 func (e Event) EvidenceID() string {
 	if id := strings.TrimSpace(e.ID); id != "" {
-		return id
+		if len(id) <= evidenceIDLimit && evidenceIDPattern.MatchString(id) && !strings.Contains(id, markerEnd) {
+			return id
+		}
+		h := sha256.Sum256([]byte(id))
+		return hex.EncodeToString(h[:])[:16]
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s|%s|%s|%s|%s", e.Source, e.Signal, e.Message,
@@ -181,8 +196,21 @@ func Build(events []Event) ([]Insight, error) {
 }
 
 func (e Event) normalized() Event {
-	e.Signal = strings.TrimSpace(e.Signal)
-	e.Message = strings.TrimSpace(e.Message)
+	e.Signal = observability.ScrubString(strings.TrimSpace(e.Signal))
+	e.Message = observability.ScrubString(strings.TrimSpace(e.Message))
+	e.Link = observability.ScrubString(strings.TrimSpace(e.Link))
+	e.TraceID = observability.ScrubString(strings.TrimSpace(e.TraceID))
+	if len(e.Fields) != 0 {
+		fields := make(map[string]string, len(e.Fields))
+		for key, value := range e.Fields {
+			if observability.IsSensitiveKey(key) {
+				fields[key] = "[REDACTED]"
+				continue
+			}
+			fields[key] = observability.ScrubString(strings.TrimSpace(value))
+		}
+		e.Fields = fields
+	}
 	e.Component = normalizeComponent(e.Component)
 	if e.Component == "" {
 		e.Component = inferComponent(e)
@@ -229,7 +257,11 @@ func (b *insightBuilder) add(event Event) {
 
 func (b *insightBuilder) addLink(link string) {
 	link = strings.TrimSpace(link)
-	if link == "" {
+	if link == "" || len(link) > evidenceLinkLimit {
+		return
+	}
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
 		return
 	}
 	b.insight.Links = appendUnique(b.insight.Links, link, maxLinks)

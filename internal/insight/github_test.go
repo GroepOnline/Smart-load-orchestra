@@ -42,6 +42,7 @@ func TestNewGitHubTrackerValidation(t *testing.T) {
 		{"bad owner", "https://api.github.com", "t", "bad/owner", "r", "1", time.Second},
 		{"bad repo", "https://api.github.com", "t", "o", "", "1", time.Second},
 		{"bad base", "ftp://example.test", "t", "o", "r", "1", time.Second},
+		{"remote plaintext http", "http://api.example.test", "t", "o", "r", "1", time.Second},
 		{"relative base", "/api", "t", "o", "r", "1", time.Second},
 		{"short timeout", "https://api.github.com", "t", "o", "r", "1", time.Millisecond},
 		{"bad version", "https://api.github.com", "t", "o", "r", "", time.Second},
