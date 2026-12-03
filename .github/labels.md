@@ -6,6 +6,8 @@ Canonical label set for issues and PRs in this repository. Linear project `P-1GR
 
 - Apply **exactly one** `type:*` and **at most one** `priority:*` per issue/PR.
 - Apply **any number** of `area:*` labels — one per affected plane/component.
+- `insight:auto` is reserved for the error-to-insight workflow and is never a
+  substitute for a `type:*` label; generated issues still carry `type:bug`.
 - Label names are case-sensitive and use the `<group>:<value>` convention. Do not create aliases.
 - These labels are managed as code-adjacent infrastructure: changes to this file and the live labels land via PR + `chef-gh label create ... --force` (never delete or rename labels; converge color/description only for taxonomy labels).
 
@@ -39,6 +41,16 @@ Canonical label set for issues and PRs in this repository. Linear project `P-1GR
 | `area:storage` | `F9D0C4` | Valkey/Redis store — Lua scripts, `DurabilityPin` (`internal/redisstore`). |
 | `area:ci` | `FEF2C0` | CI workflows, `make verify` gates, coverage/architecture scanners, release tooling. |
 | `area:deps` | `0366D6` | Dependency updates and version pins — Go modules, `go tool` pins, Valkey/Redis compatibility. |
+
+## Automation
+
+| Label | Color | Description |
+|---|---|---|
+| `insight:auto` | `5319E7` | Created or updated by the error-to-insight workflow; dedupe markers in the body are machine-owned. |
+
+`insight:auto` labels an issue, not a person or a priority. The workflow lists
+open issues with this label to decide between creating, commenting and
+skipping; removing it detaches an issue from automatic dedupe.
 
 ## Recreate / converge (idempotent)
 

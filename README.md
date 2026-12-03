@@ -13,6 +13,7 @@ Binaries:
 | `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the dispatch loop lands in a later milestone) |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary commands; not an authoritative live dispatcher yet |
 | `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply` and `validate` commands |
+| `cmd/chef-insight` | Error-to-insight pipeline; aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
 EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);
@@ -57,6 +58,23 @@ Every phase must exit 0 before any PR (never add unexplained `//nolint`):
 | `verify-security` | `go tool govulncheck ./...` |
 
 `make build` is `CGO_ENABLED=0 go build ./cmd/...` (static release binaries).
+
+## Error to insight
+
+`.github/workflows/error-to-insight.yml` turns failing watched workflows,
+Alertmanager alerts, Sentry issues and structured error logs into deduplicated
+GitHub issues. `cmd/chef-insight` normalises every signal, fingerprints the
+failure (volatile IDs, timestamps, IPs and line numbers removed), aggregates
+recurrences and either creates one issue or comments new evidence on the
+existing fingerprint. The pipeline is notify-first and fail-closed: if the open
+issue list cannot be read, it creates nothing rather than risking duplicates.
+
+Generated issues carry `insight:auto`, `type:bug`, one `priority:*` and one
+`area:*` label, plus a linked runbook. Alertmanager and Sentry payloads enter
+through `repository_dispatch` (`tools/dispatch-error-signal.sh`); the optional
+Sentry poll uses `SENTRY_ORG` / `SENTRY_PROJECT` repository variables. Full
+operation, configuration, failure modes and rollback:
+`docs/runbooks/error-to-insight.md`.
 
 ## Releases
 

@@ -87,6 +87,10 @@ func run(ctx context.Context, args []string) error {
 	if otlp != "" && otlpTimeout <= 0 {
 		return fmt.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT requires positive CHEF_OTLP_EXPORT_TIMEOUT_MS")
 	}
+	sentryConfig, sentryFlush, err := errorTrackingConfig()
+	if err != nil {
+		return err
+	}
 
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
@@ -108,6 +112,8 @@ func run(ctx context.Context, args []string) error {
 		shutdown:    shutdown,
 		otlp:        otlp,
 		otlpTimeout: otlpTimeout,
+		sentry:      sentryConfig,
+		sentryFlush: sentryFlush,
 		contract:    contract,
 		valkeyCheck: valkeyCheck,
 	})
@@ -155,6 +161,8 @@ type serverConfig struct {
 	shutdown    time.Duration
 	otlp        string
 	otlpTimeout time.Duration
+	sentry      observability.ErrorTrackingConfig
+	sentryFlush time.Duration
 	contract    offlineContract
 	valkeyCheck observability.Check
 	handlers    planeHandlers
@@ -164,6 +172,18 @@ type serverConfig struct {
 // down gracefully. All knobs arrive via serverConfig; nothing is hardcoded.
 func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	logger := observability.NewLogger(cfg.level, os.Stderr)
+	tracker, err := observability.NewErrorTracker(cfg.sentry)
+	if err != nil {
+		return err
+	}
+	if tracker != nil {
+		defer func() {
+			drain, cancel := drainContext(ctx, cfg.sentryFlush)
+			_ = tracker.Flush(drain)
+			cancel()
+			tracker.Close()
+		}()
+	}
 	checks := []observability.Check{{
 		Name: "planes",
 		Func: func(context.Context) error { return domain.ValidatePlanes(cfg.planes) },
@@ -216,9 +236,12 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		return err
 	}
 
-	handler := observability.Trace(exporter)(
-		observability.LogRequests(logger)(
-			metrics.Instrument(mux)))
+	var handler http.Handler = metrics.Instrument(mux)
+	handler = observability.LogRequests(logger)(handler)
+	if tracker != nil {
+		handler = tracker.Middleware()(handler)
+	}
+	handler = observability.Trace(exporter)(handler)
 
 	srv := &http.Server{
 		Handler:           handler,
@@ -232,7 +255,8 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		slog.String("addr", ln.Addr().String()),
 		slog.Any("planes", cfg.planes),
 		slog.String("version", version),
-		slog.Bool("otlp", exporter != nil))
+		slog.Bool("otlp", exporter != nil),
+		slog.Bool("sentry", tracker != nil))
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -269,6 +293,47 @@ func drainContext(parent context.Context, timeout time.Duration) (context.Contex
 	return context.WithTimeout(base, timeout)
 }
 
+// errorTrackingConfig reads the Sentry Class-B/C inputs. Error tracking is
+// opt-in: an empty SENTRY_DSN disables it, while a configured DSN requires
+// explicit positive HTTP and flush deadlines so a stalled Sentry endpoint
+// cannot wedge the process.
+func errorTrackingConfig() (observability.ErrorTrackingConfig, time.Duration, error) {
+	var cfg observability.ErrorTrackingConfig
+	cfg.DSN = strings.TrimSpace(os.Getenv("SENTRY_DSN"))
+	cfg.Environment = os.Getenv("SENTRY_ENVIRONMENT")
+	cfg.Release = envOr("", "SENTRY_RELEASE")
+	if cfg.Release == "" {
+		cfg.Release = version
+	}
+	sampleRate, err := envFloat("SENTRY_SAMPLE_RATE")
+	if err != nil {
+		return cfg, 0, err
+	}
+	cfg.SampleRate = sampleRate
+	breadcrumbs, err := envInt("SENTRY_MAX_BREADCRUMBS")
+	if err != nil {
+		return cfg, 0, err
+	}
+	cfg.MaxBreadcrumbs = breadcrumbs
+	cfg.HTTPTimeout, err = envMillis("CHEF_SENTRY_HTTP_TIMEOUT_MS")
+	if err != nil {
+		return cfg, 0, err
+	}
+	flush, err := envMillis("CHEF_SENTRY_FLUSH_TIMEOUT_MS")
+	if err != nil {
+		return cfg, 0, err
+	}
+	if cfg.DSN != "" {
+		if cfg.HTTPTimeout <= 0 {
+			return cfg, 0, fmt.Errorf("SENTRY_DSN requires positive CHEF_SENTRY_HTTP_TIMEOUT_MS")
+		}
+		if flush <= 0 {
+			return cfg, 0, fmt.Errorf("SENTRY_DSN requires positive CHEF_SENTRY_FLUSH_TIMEOUT_MS")
+		}
+	}
+	return cfg, flush, nil
+}
+
 func envOr(value, env string) string {
 	if value != "" {
 		return value
@@ -288,6 +353,30 @@ func envMillis(name string) (time.Duration, error) {
 		return 0, fmt.Errorf("invalid %s %q: expected non-negative milliseconds", name, raw)
 	}
 	return time.Duration(ms) * time.Millisecond, nil
+}
+
+func envFloat(name string) (float64, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, fmt.Errorf("invalid %s %q: expected a finite number", name, raw)
+	}
+	return value, nil
+}
+
+func envInt(name string) (int, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return 0, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: expected an integer", name, raw)
+	}
+	return value, nil
 }
 
 func serverTimeouts() (httpTimeouts, error) {
