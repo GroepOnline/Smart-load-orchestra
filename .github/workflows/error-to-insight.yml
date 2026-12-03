@@ -102,9 +102,15 @@ jobs:
               )
               return json.loads(result.stdout)
 
+          def slim_step(step):
+              keys = ("name", "number", "conclusion", "started_at", "completed_at")
+              return {key: step.get(key) for key in keys}
+
           def slim_job(job):
               keys = ("id", "name", "conclusion", "html_url", "started_at", "completed_at")
-              return {key: job.get(key) for key in keys}
+              slimmed = {key: job.get(key) for key in keys}
+              slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]
+              return slimmed
 
           def slim_run(run):
               keys = ("id", "name", "display_title", "head_branch", "head_sha", "html_url",

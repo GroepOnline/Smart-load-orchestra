@@ -19,6 +19,7 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		"--token-env GH_TOKEN",
 		"- Milestone verification",
 		`slimmed["jobs"] = run["jobs"]`,
+		`slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]`,
 		`"status": "completed"`,
 		`"failure", "timed_out", "startup_failure", "action_required"`,
 	} {

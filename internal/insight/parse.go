@@ -201,12 +201,19 @@ type workflowRun struct {
 }
 
 type workflowJob struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Conclusion  string `json:"conclusion"`
-	HTMLURL     string `json:"html_url"`
-	StartedAt   string `json:"started_at"`
-	CompletedAt string `json:"completed_at"`
+	ID          int64          `json:"id"`
+	Name        string         `json:"name"`
+	Conclusion  string         `json:"conclusion"`
+	HTMLURL     string         `json:"html_url"`
+	StartedAt   string         `json:"started_at"`
+	CompletedAt string         `json:"completed_at"`
+	Steps       []workflowStep `json:"steps"`
+}
+
+type workflowStep struct {
+	Name       string `json:"name"`
+	Number     int    `json:"number"`
+	Conclusion string `json:"conclusion"`
 }
 
 func parseWorkflow(data []byte) ([]Event, error) {
@@ -289,6 +296,9 @@ func runEvents(run workflowRun, repository string) []Event {
 		jobFields := copyFields(fields)
 		jobFields["job"] = job.Name
 		jobFields["job_conclusion"] = job.Conclusion
+		if steps := failedStepNames(job.Steps); steps != "" {
+			jobFields["failed_steps"] = steps
+		}
 		events = append(events, Event{
 			Source:     SourceWorkflow,
 			ID:         fmt.Sprintf("workflow-run:%s:job:%s", runKey, jobKey),
@@ -313,6 +323,16 @@ func runEvents(run workflowRun, repository string) []Event {
 		})
 	}
 	return events
+}
+
+func failedStepNames(steps []workflowStep) string {
+	names := make([]string, 0, len(steps))
+	for _, step := range steps {
+		if workflowFailed(step.Conclusion) && strings.TrimSpace(step.Name) != "" {
+			names = append(names, strings.TrimSpace(step.Name))
+		}
+	}
+	return strings.Join(names, ",")
 }
 
 type sentryEnvelope struct {

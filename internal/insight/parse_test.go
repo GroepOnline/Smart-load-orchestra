@@ -68,7 +68,7 @@ func TestParseWorkflow(t *testing.T) {
 			"html_url": "https://github.com/o/r/actions/runs/100", "conclusion": "failure",
 			"run_attempt": 1, "event": "push", "updated_at": "2026-11-29T11:00:00Z",
 			"jobs": [
-				{"id": 1, "name": "verify (amd64)", "conclusion": "failure", "html_url": "https://github.com/o/r/job/1", "completed_at": "2026-11-29T11:05:00Z"},
+				{"id": 1, "name": "verify (amd64)", "conclusion": "failure", "html_url": "https://github.com/o/r/job/1", "completed_at": "2026-11-29T11:05:00Z", "steps": [{"name": "verify", "number": 4, "conclusion": "failure"}, {"name": "checkout", "number": 1, "conclusion": "success"}]},
 				{"id": 2, "name": "verify (arm64)", "conclusion": "success"}
 			]
 		}
@@ -90,7 +90,7 @@ func TestParseWorkflow(t *testing.T) {
 	if event.Link != "https://github.com/o/r/job/1" {
 		t.Fatalf("link = %q", event.Link)
 	}
-	if event.Fields["branch"] != "main" || event.Fields["commit"] != "abcdef1" || event.Fields["repository"] != "GroepOnline/Smart-load-orchestra" {
+	if event.Fields["branch"] != "main" || event.Fields["commit"] != "abcdef1" || event.Fields["repository"] != "GroepOnline/Smart-load-orchestra" || event.Fields["failed_steps"] != "verify" {
 		t.Fatalf("fields = %v", event.Fields)
 	}
 	if event.Component != ComponentCI {
