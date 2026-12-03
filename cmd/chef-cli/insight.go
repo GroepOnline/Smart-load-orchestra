@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	toolVersion       = "0.1.0"
 	defaultMaxBytes   = int64(8 << 20)
 	defaultAPITimeout = 30 * time.Second
 )
@@ -43,15 +42,8 @@ type summary struct {
 	Items     []insight.SyncItem `json:"items,omitempty"`
 }
 
-func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "chef-insight:", err)
-		os.Exit(1)
-	}
-}
-
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("chef-insight", flag.ContinueOnError)
+func insightCmd(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("chef-cli insight", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	var inputs multiFlag
 	flags.Var(&inputs, "input", "error payload as <source>=<path>; repeatable, '-' reads stdin (default: auto stdin)")
@@ -113,7 +105,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if strings.TrimSpace(token) == "" {
 		return fmt.Errorf("--apply requires a token in %s", *tokenEnv)
 	}
-	tracker, err := insight.NewGitHubTracker(*apiBase, token, owner, name, toolVersion, *timeout)
+	tracker, err := insight.NewGitHubTracker(*apiBase, token, owner, name, cliVersion(), *timeout)
 	if err != nil {
 		return err
 	}
@@ -237,7 +229,7 @@ func writeSummary(stdout, stderr io.Writer, result summary) error {
 	if result.DryRun {
 		mode = "dry-run"
 	}
-	if _, err := fmt.Fprintf(stderr, "chef-insight: %s; %d events -> %d insights; created=%d commented=%d skipped=%d\n",
+	if _, err := fmt.Fprintf(stderr, "chef-cli insight: %s; %d events -> %d insights; created=%d commented=%d skipped=%d\n",
 		mode, result.Events, result.Insights, result.Created, result.Commented, result.Skipped); err != nil {
 		return err
 	}

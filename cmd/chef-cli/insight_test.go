@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"io"
@@ -37,7 +38,7 @@ func decodeSummary(t *testing.T, output []byte) summary {
 
 func TestRunDryRunFromStdin(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"--repo", "owner/repo"}, strings.NewReader(alertPayload), &stdout, &stderr)
+	err := insightCmd(context.Background(), []string{"--repo", "owner/repo"}, strings.NewReader(alertPayload), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -65,7 +66,7 @@ func TestRunDryRunWithExistingIssue(t *testing.T) {
 	payloadPath := writeTemp(t, "alert.json", alertPayload)
 	existingPath := writeTemp(t, "existing.json", `[{"number":4,"title":"x","body":"<!-- insight:fingerprint `+built[0].Fingerprint+` -->"}]`)
 	var stdout, stderr bytes.Buffer
-	err = run([]string{"--input", "alertmanager=" + payloadPath, "--existing", existingPath, "--repo", "owner/repo"}, strings.NewReader(""), &stdout, &stderr)
+	err = insightCmd(context.Background(), []string{"--input", "alertmanager=" + payloadPath, "--existing", existingPath, "--repo", "owner/repo"}, strings.NewReader(""), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -108,7 +109,7 @@ func TestRunApplyCreatesIssue(t *testing.T) {
 	defer server.Close()
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"--apply", "--api-base", server.URL, "--repo", "owner/repo", "--input", "alertmanager=" + payloadPath}, strings.NewReader(""), &stdout, &stderr)
+	err := insightCmd(context.Background(), []string{"--apply", "--api-base", server.URL, "--repo", "owner/repo", "--input", "alertmanager=" + payloadPath}, strings.NewReader(""), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -148,7 +149,7 @@ func TestRunApplyCommentsOnExistingIssue(t *testing.T) {
 	defer server.Close()
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	var stdout, stderr bytes.Buffer
-	err = run([]string{"--apply", "--api-base", server.URL, "--repo", "owner/repo", "--input", "alertmanager=" + payloadPath}, strings.NewReader(""), &stdout, &stderr)
+	err = insightCmd(context.Background(), []string{"--apply", "--api-base", server.URL, "--repo", "owner/repo", "--input", "alertmanager=" + payloadPath}, strings.NewReader(""), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -167,7 +168,7 @@ func TestRunApplyListFailureFailsClosed(t *testing.T) {
 	defer server.Close()
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"--apply", "--api-base", server.URL, "--repo", "owner/repo", "--input", "alertmanager=" + payloadPath}, strings.NewReader(""), &stdout, &stderr)
+	err := insightCmd(context.Background(), []string{"--apply", "--api-base", server.URL, "--repo", "owner/repo", "--input", "alertmanager=" + payloadPath}, strings.NewReader(""), &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "refusing to create duplicates") {
 		t.Fatalf("error = %v", err)
 	}
@@ -176,7 +177,7 @@ func TestRunApplyListFailureFailsClosed(t *testing.T) {
 func TestRunApplyWithoutEventsDoesNotNeedToken(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "")
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"--apply", "--repo", "owner/repo"}, strings.NewReader(`{"workflow_run":{"id":1,"name":"ok","conclusion":"success"}}`), &stdout, &stderr)
+	err := insightCmd(context.Background(), []string{"--apply", "--repo", "owner/repo"}, strings.NewReader(`{"workflow_run":{"id":1,"name":"ok","conclusion":"success"}}`), &stdout, &stderr)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -206,7 +207,7 @@ func TestRunErrors(t *testing.T) {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			err := run(test.args, strings.NewReader(test.stdin), &stdout, &stderr)
+			err := insightCmd(context.Background(), test.args, strings.NewReader(test.stdin), &stdout, &stderr)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v, want %q", err, test.want)
 			}
@@ -230,7 +231,7 @@ func TestRunApplyConfigurationErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("GITHUB_TOKEN", test.token)
 			var stdout, stderr bytes.Buffer
-			err := run(test.args, strings.NewReader(""), &stdout, &stderr)
+			err := insightCmd(context.Background(), test.args, strings.NewReader(""), &stdout, &stderr)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("error = %v, want %q", err, test.want)
 			}
@@ -240,11 +241,11 @@ func TestRunApplyConfigurationErrors(t *testing.T) {
 
 func TestRunHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	err := run([]string{"--help"}, strings.NewReader(""), &stdout, &stderr)
+	err := insightCmd(context.Background(), []string{"--help"}, strings.NewReader(""), &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), flag.ErrHelp.Error()) {
 		t.Fatalf("error = %v", err)
 	}
-	if !strings.Contains(stderr.String(), "chef-insight") {
+	if !strings.Contains(stderr.String(), "chef-cli insight") {
 		t.Fatalf("usage missing: %q", stderr.String())
 	}
 }

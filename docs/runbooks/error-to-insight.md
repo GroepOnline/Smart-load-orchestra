@@ -7,14 +7,14 @@ mutates runtime state. It implements the "error to insight" readiness signal
 with the vendor integration isolated, opt-in and endpoint-free: the pipeline itself reads provider payloads/APIs, while server-side Sentry capture is disabled unless `SENTRY_DSN` is configured.
 
 Owner: Smart Workload Orchestrator project (Linear `P-1GR-36`). Workflow:
-`.github/workflows/error-to-insight.yml`. CLI: `cmd/chef-insight`. Logic:
+`.github/workflows/error-to-insight.yml`. CLI: `chef-cli insight`. Logic:
 `internal/insight`.
 
 ## Pipeline
 
 ```text
 failed workflow run ─┐
-Alertmanager webhook ├─> collect step ─> cmd/chef-insight ─> GitHub issues
+Alertmanager webhook ├─> collect step ─> chef-cli insight ─> GitHub issues
 Sentry issues ───────┤   normalise       fingerprint +      (create or
 structured error logs┘   per source        aggregate          comment once)
 ```
@@ -28,7 +28,7 @@ structured error logs┘   per source        aggregate          comment once)
      `client_payload` posted by an operator-controlled relay.
    - Optional Sentry poll: unresolved issues from `SENTRY_ORG` /
      `SENTRY_PROJECT` when `SENTRY_AUTH_TOKEN` is configured.
-2. **Normalise.** `cmd/chef-insight` parses each payload, maps provider levels
+2. **Normalise.** `chef-cli insight` parses each payload, maps provider levels
    to `info|warning|error|critical`, infers the owning component and selects a
    runbook.
 3. **Aggregate.** Events are grouped by a stable fingerprint. Volatile values
@@ -98,7 +98,7 @@ silently dropping classification.
 Dry run against captured payloads (no token, no writes):
 
 ```bash
-go run ./cmd/chef-insight \
+go run ./cmd/chef-cli insight \
   --repo GroepOnline/Smart-load-orchestra \
   --input alertmanager=/tmp/alertmanager.json \
   --input workflow=/tmp/workflow-runs.json \
@@ -112,7 +112,7 @@ on stderr. Add `--existing issues.json` to evaluate dedupe offline.
 Apply for real:
 
 ```bash
-GITHUB_TOKEN=... go run ./cmd/chef-insight \
+GITHUB_TOKEN=... go run ./cmd/chef-cli insight \
   --apply \
   --repo GroepOnline/Smart-load-orchestra \
   --branch main \
@@ -150,7 +150,7 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   converge labels from `.github/labels.md` and rerun.
 - **Sentry poll fails** → a workflow warning is emitted and GitHub issue sync
   continues. The poll is optional, not a gate.
-- **Payload too large** → `chef-insight` exits with `payload exceeds N bytes`;
+- **Payload too large** → `chef-cli insight` exits with `payload exceeds N bytes`;
   trim the collector output rather than raising the cap without a bound.
 - **Rate limiting** → the workflow fails visibly. Pagination is capped (50
   pages of 100 issues/comments) so the tool cannot loop forever.
@@ -173,7 +173,7 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
 ## Verification
 
 ```bash
-go test -race -count=1 ./internal/insight ./cmd/chef-insight
+go test -race -count=1 ./internal/insight ./cmd/chef-cli
 go test -count=1 ./tests        # architecture scanners
 go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80
 ```

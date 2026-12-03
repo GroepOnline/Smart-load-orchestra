@@ -46,6 +46,7 @@ var commands = map[string]commandFunc{
 	"validate":          validateCmd,
 	"migrate-config":    migrateConfigCmd,
 	"import-ci-runners": importCIRunnersCmd,
+	"insight":           insightCmd,
 }
 
 func main() {
@@ -88,6 +89,7 @@ Commands:
   validate   Validate a JSON document against a JSON schema
   migrate-config   Upgrade a config document to the current schema version (dry-run only)
   import-ci-runners  Map source inventory documents into entities (dry-run only)
+  insight      Aggregate error signals into deduplicated GitHub issue plans
   help       Show this help
 
 Environment:

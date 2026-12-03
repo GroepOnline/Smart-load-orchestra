@@ -17,6 +17,7 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 	workflow := string(raw)
 	for _, want := range []string{
 		"--token-env GH_TOKEN",
+		"- Milestone verification",
 		`slimmed["jobs"] = run["jobs"]`,
 		`"status": "completed"`,
 		`"failure", "timed_out", "startup_failure", "action_required"`,

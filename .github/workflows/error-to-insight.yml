@@ -1,14 +1,14 @@
 name: Error to insight
 
 # Aggregates error signals (failed workflows, Alertmanager alerts, Sentry
-# issues) into deduplicated GitHub issues via cmd/chef-insight. The pipeline is
+# issues) into deduplicated GitHub issues via `chef-cli insight`. The pipeline is
 # notify-first: it opens or updates issues, never deploys or mutates runtime
 # state. See docs/runbooks/error-to-insight.md.
 
 on:
   workflow_run:
     workflows:
-      - M0 verification
+      - Milestone verification
       - Hygiene Gates
       - Nightly flaky & perf gates
       - Sync Linear & Notion (Event-Driven)
@@ -56,8 +56,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build chef-insight
-        run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/chef-insight" ./cmd/chef-insight
+      - name: Build chef-cli
+        run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/chef-cli" ./cmd/chef-cli
 
       - name: Ensure insight label exists
         run: |
@@ -193,7 +193,7 @@ jobs:
             echo "No error payloads were collected; nothing to triage."
             exit 0
           fi
-          "${RUNNER_TEMP}/bin/chef-insight" --token-env GH_TOKEN "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
+          "${RUNNER_TEMP}/bin/chef-cli" insight --token-env GH_TOKEN "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
 
       - name: Publish job summary
         if: ${{ always() }}

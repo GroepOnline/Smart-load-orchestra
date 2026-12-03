@@ -13,11 +13,11 @@
 # Event types accepted by .github/workflows/error-to-insight.yml:
 #   alertmanager  Alertmanager v4 webhook payload
 #   sentry        Sentry issue webhook payload
-#   error-batch   Any payload cmd/chef-insight can auto-detect
+#   error-batch   Any payload chef-cli insight can auto-detect
 #
 # Requires: gh (authenticated with a token that can create repository
 # dispatches) and jq. Never pass credentials inside the payload; the workflow
-# and cmd/chef-insight redact secret-looking field names before rendering.
+# and chef-cli insight redact secret-looking field names before rendering.
 set -euo pipefail
 
 event_type="${1:-}"
