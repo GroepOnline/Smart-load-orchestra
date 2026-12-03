@@ -59,6 +59,20 @@ func TestNewGitHubTrackerValidation(t *testing.T) {
 	}
 }
 
+func TestLoopbackHostRequiresAnActualLoopbackAddress(t *testing.T) {
+	t.Parallel()
+	for _, host := range []string{"localhost", "127.0.0.1", "::1", "[::1]"} {
+		if !isLoopbackHost(host) {
+			t.Fatalf("%s was not recognized as loopback", host)
+		}
+	}
+	for _, host := range []string{"127.0.0.1.evil.example", "127.example.test", "10.0.0.8"} {
+		if isLoopbackHost(host) {
+			t.Fatalf("%s was incorrectly recognized as loopback", host)
+		}
+	}
+}
+
 func TestGitHubTrackerListOpen(t *testing.T) {
 	t.Parallel()
 	requests := 0

@@ -95,6 +95,36 @@ func TestPlanAllSkipsFullyKnownEvidence(t *testing.T) {
 	}
 }
 
+func TestPlanAllDoesNotMutateInsightEvidence(t *testing.T) {
+	t.Parallel()
+	insight := sampleInsight()
+	original := append([]string(nil), insight.Evidence...)
+	body := "<!-- insight:fingerprint " + insight.Fingerprint + " -->\n" +
+		"<!-- insight:evidence " + insight.Evidence[0] + " -->"
+	plans := PlanAll([]Insight{insight}, []ExistingIssue{{Number: 3, Body: body}})
+	if !slices.Equal(insight.Evidence, original) {
+		t.Fatalf("input evidence mutated: got %v want %v", insight.Evidence, original)
+	}
+	if !slices.Equal(plans[0].NewEvidence, []string{insight.Evidence[1]}) {
+		t.Fatalf("new evidence = %v", plans[0].NewEvidence)
+	}
+}
+
+func TestSyncCreateIncludesConfiguredDedupeLabel(t *testing.T) {
+	t.Parallel()
+	tracker := &fakeTracker{}
+	result, err := Sync(context.Background(), tracker, []Insight{sampleInsight()}, SyncOptions{Label: "insight:custom"})
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if result.Created != 1 || len(tracker.created) != 1 {
+		t.Fatalf("result=%+v created=%+v", result, tracker.created)
+	}
+	if !slices.Contains(tracker.created[0].labels, "insight:custom") {
+		t.Fatalf("created labels missing configured dedupe label: %v", tracker.created[0].labels)
+	}
+}
+
 func TestPlanAllPrefersLowestIssueNumber(t *testing.T) {
 	t.Parallel()
 	insight := sampleInsight()

@@ -54,7 +54,7 @@ func PlanAll(insights []Insight, existing []ExistingIssue) []Plan {
 			Fingerprint: insight.Fingerprint,
 			Title:       insight.Title(),
 			Labels:      insight.Labels(nil),
-			NewEvidence: insight.Evidence,
+			NewEvidence: append([]string(nil), insight.Evidence...),
 			Action:      ActionCreate,
 		}
 		if issue, ok := index[insight.Fingerprint]; ok {
@@ -157,7 +157,7 @@ func Sync(ctx context.Context, tracker IssueTracker, insights []Insight, opts Sy
 			result.Items = append(result.Items, item)
 			continue
 		}
-		number, err := tracker.CreateIssue(ctx, insight.Title(), insight.Body(opts.Render), insight.Labels(opts.ExtraLabels))
+		number, err := tracker.CreateIssue(ctx, insight.Title(), insight.Body(opts.Render), insight.Labels(append([]string{label}, opts.ExtraLabels...)))
 		if err != nil {
 			return result, fmt.Errorf("create insight issue: %w", err)
 		}
