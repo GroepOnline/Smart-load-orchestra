@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/getsentry/sentry-go"
 )
 
 const redactedValue = "[REDACTED]"
@@ -36,6 +39,7 @@ var (
 	urlCredPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@:]*:[^/\s@]+)@`)
 	bearerPattern  = regexp.MustCompile(`(?i)\b(Bearer)(\s+)(\S+)`)
 	kvSecretRe     = regexp.MustCompile(`(?i)\b([a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|dsn|private[_-]?key|jwt|cookie|credential)[a-z0-9_.-]*)(\s*[:=]\s*)([^\s,&;'"}\]]+)`)
+	jsonSecretRe   = regexp.MustCompile(`(?i)("(?:[a-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|dsn|private[_-]?key|jwt|cookie|credential)[a-z0-9_.-]*)"\s*:\s*")[^"]*(")`)
 )
 
 func normalizeKey(key string) string {
@@ -71,6 +75,7 @@ func scrubStringValue(s string) (string, bool) {
 	out := urlCredPattern.ReplaceAllString(s, "${1}"+redactedValue+"@")
 	out = bearerPattern.ReplaceAllString(out, "${1}${2}"+redactedValue)
 	out = kvSecretRe.ReplaceAllString(out, "${1}${2}"+redactedValue)
+	out = jsonSecretRe.ReplaceAllString(out, "${1}"+redactedValue+"${2}")
 	return out, out != s
 }
 
@@ -316,34 +321,87 @@ func ParseLevel(raw string) (slog.Level, error) {
 
 // NewLogger builds the scrubbing slog JSON logger used by chef-server. The
 // level is supplied by the caller (Class-B/C configuration); nothing is
-// hardcoded here.
+// hardcoded here. When a request context carries an error-tracking hub,
+// warn/error records also become Sentry breadcrumbs so the trail leading to a
+// captured event survives in the alerting product.
 func NewLogger(level slog.Level, w io.Writer) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{
+	handler := slog.NewJSONHandler(w, &slog.HandlerOptions{
 		Level:       level,
 		ReplaceAttr: ScrubAttr,
-	}))
+	})
+	return slog.New(breadcrumbHandler{next: handler})
 }
 
 // LogRequests returns middleware that emits one scrubbed JSON log record per
-// request with method, path, status, duration and trace_id (when present).
+// request with method, path, status, duration and trace_id (when present). A
+// panicking handler still produces a record (with status 500 when nothing was
+// written yet) before the panic continues to the error-tracking recoverer.
 func LogRequests(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			defer func() {
+				recovered := recover()
+				if recovered != nil && !recorder.wrote {
+					recorder.status = http.StatusInternalServerError
+				}
+				attrs := []slog.Attr{
+					slog.String("method", r.Method),
+					slog.String("path", r.URL.Path),
+					slog.Int("status", recorder.status),
+					slog.Duration("duration", time.Since(start)),
+				}
+				if span := SpanFromContext(r.Context()); span != nil {
+					attrs = append(attrs, slog.String("trace_id", span.TraceID()))
+				}
+				logger.LogAttrs(r.Context(), levelForStatus(recorder.status), "http request", attrs...)
+				if recovered != nil {
+					panic(recovered)
+				}
+			}()
 			next.ServeHTTP(recorder, r)
-			attrs := []slog.Attr{
-				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
-				slog.Int("status", recorder.status),
-				slog.Duration("duration", time.Since(start)),
-			}
-			if span := SpanFromContext(r.Context()); span != nil {
-				attrs = append(attrs, slog.String("trace_id", span.TraceID()))
-			}
-			logger.LogAttrs(r.Context(), levelForStatus(recorder.status), "http request", attrs...)
 		})
 	}
+}
+
+// breadcrumbHandler mirrors warn/error log records into the Sentry hub stored
+// on the record's context. Info/debug records are dropped to keep the trail
+// focused on the steps that preceded an incident.
+type breadcrumbHandler struct {
+	next slog.Handler
+}
+
+func (h breadcrumbHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.next.Enabled(ctx, level)
+}
+
+func (h breadcrumbHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Level >= slog.LevelWarn {
+		if hub := sentry.GetHubFromContext(ctx); hub != nil {
+			data := make(map[string]any, record.NumAttrs())
+			record.Attrs(func(attr slog.Attr) bool {
+				data[attr.Key] = slogValueToAny(attr.Value)
+				return true
+			})
+			hub.AddBreadcrumb(&sentry.Breadcrumb{
+				Type:     "default",
+				Category: "log",
+				Level:    slogLevelToSentry(record.Level),
+				Message:  ScrubString(record.Message),
+				Data:     scrubAnyMap(data),
+			}, nil)
+		}
+	}
+	return h.next.Handle(ctx, record)
+}
+
+func (h breadcrumbHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return breadcrumbHandler{next: h.next.WithAttrs(attrs)}
+}
+
+func (h breadcrumbHandler) WithGroup(name string) slog.Handler {
+	return breadcrumbHandler{next: h.next.WithGroup(name)}
 }
 
 func levelForStatus(code int) slog.Level {

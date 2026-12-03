@@ -19,6 +19,7 @@ only.
 | [script-flush-recovery.md](script-flush-recovery.md) | `NOSCRIPT` after `SCRIPT FLUSH` / failover cache loss | SEV2 |
 | [dlq-503-replay.md](dlq-503-replay.md) | Downstream webhook endpoint 503 ≥ 60 s → DLQ growth | SEV2 |
 | [zombie-fence-takeover.md](zombie-fence-takeover.md) | Runner crash → lease expiry → `reconciling` → fence takeover | SEV2 |
+| [error-to-insight.md](error-to-insight.md) | CI failure, alert or Sentry error → deduplicated GitHub issue | SEV2 |
 | [tier0-break-glass.md](tier0-break-glass.md) | Control-plane outage requiring emergency bootstrap override | SEV0 |
 
 ## Severity & escalation matrix

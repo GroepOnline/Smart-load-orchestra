@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 // SubjectExtractor returns the non-empty subject a request must authenticate
@@ -158,6 +160,10 @@ func RequireAuthentication(a Authenticator, next http.Handler) http.Handler {
 			writeProblem(w, err)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), principal)))
+		ctx := WithPrincipal(r.Context(), principal)
+		// Tag the request-scoped error tracker with the verified identity so
+		// production events can be grouped per caller without exposing tokens.
+		observability.SetUserContext(ctx, principal.Subject, string(principal.Method))
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

@@ -1,0 +1,341 @@
+package insight
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseAlertmanager(t *testing.T) {
+	t.Parallel()
+	payload := `{
+		"version": "4",
+		"status": "firing",
+		"alerts": [
+			{
+				"status": "firing",
+				"labels": {"alertname": "ChefServerHighErrorRate", "severity": "warning", "component": "chef-server", "instance": "10.0.0.5:8080", "job": "chef-server"},
+				"annotations": {"summary": "5xx ratio above 5%", "description": "More than 5% of responses are 5xx"},
+				"startsAt": "2026-11-29T10:00:00Z",
+				"generatorURL": "https://prometheus.example/graph",
+				"fingerprint": "abc123"
+			},
+			{"status": "resolved", "labels": {"alertname": "OldAlert"}}
+		]
+	}`
+	events, err := Parse(SourceAuto, []byte(payload))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want 1", len(events))
+	}
+	event := events[0]
+	if event.Source != SourceAlert || event.Signal != "ChefServerHighErrorRate" {
+		t.Fatalf("event = %+v", event)
+	}
+	if event.Severity != SeverityWarning || event.Component != ComponentControl {
+		t.Fatalf("severity/component = %v/%q", event.Severity, event.Component)
+	}
+	if event.ID != "alert:abc123:2026-11-29T10:00:00Z" {
+		t.Fatalf("ID = %q", event.ID)
+	}
+	if event.Fields["description"] == "" || event.Fields["instance"] != "10.0.0.5:8080" {
+		t.Fatalf("fields = %v", event.Fields)
+	}
+	if event.OccurredAt.IsZero() {
+		t.Fatal("startsAt not parsed")
+	}
+}
+
+func TestParseAlertmanagerRejectsMissingAlerts(t *testing.T) {
+	t.Parallel()
+	if _, err := Parse(SourceAlert, []byte(`{"status":"firing"}`)); err == nil {
+		t.Fatal("payload without alerts accepted")
+	}
+	if _, err := Parse(SourceAlert, []byte(`{`)); err == nil {
+		t.Fatal("malformed JSON accepted")
+	}
+}
+
+func TestParseWorkflow(t *testing.T) {
+	t.Parallel()
+	payload := `{
+		"action": "completed",
+		"repository": {"full_name": "GroepOnline/Smart-load-orchestra"},
+		"workflow_run": {
+			"id": 100, "name": "M0 verification", "head_branch": "main", "head_sha": "abcdef1234567890",
+			"html_url": "https://github.com/o/r/actions/runs/100", "conclusion": "failure",
+			"run_attempt": 1, "event": "push", "updated_at": "2026-11-29T11:00:00Z",
+			"jobs": [
+				{"id": 1, "name": "verify (amd64)", "conclusion": "failure", "html_url": "https://github.com/o/r/job/1", "completed_at": "2026-11-29T11:05:00Z", "steps": [{"name": "verify", "number": 4, "conclusion": "failure"}, {"name": "checkout", "number": 1, "conclusion": "success"}]},
+				{"id": 2, "name": "verify (arm64)", "conclusion": "success"}
+			]
+		}
+	}`
+	events, err := Parse(SourceWorkflow, []byte(payload))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events, want one failed job", len(events))
+	}
+	event := events[0]
+	if event.Signal != "M0 verification / verify (amd64)" {
+		t.Fatalf("signal = %q", event.Signal)
+	}
+	if event.ID != "workflow-run:100:job:1" {
+		t.Fatalf("ID = %q", event.ID)
+	}
+	if event.Link != "https://github.com/o/r/job/1" {
+		t.Fatalf("link = %q", event.Link)
+	}
+	if event.Fields["branch"] != "main" || event.Fields["commit"] != "abcdef1" || event.Fields["repository"] != "GroepOnline/Smart-load-orchestra" || event.Fields["failed_steps"] != "verify" {
+		t.Fatalf("fields = %v", event.Fields)
+	}
+	if event.Component != ComponentCI {
+		t.Fatalf("component = %q", event.Component)
+	}
+}
+
+func TestWorkflowFingerprintStableAcrossBranchesAndCommits(t *testing.T) {
+	t.Parallel()
+	makeRun := func(branch, sha string) workflowRun {
+		return workflowRun{
+			ID:         100,
+			Name:       "M0 verification",
+			HeadBranch: branch,
+			HeadSHA:    sha,
+			Conclusion: "failure",
+			RunAttempt: 1,
+			Jobs: []workflowJob{{
+				ID:         1,
+				Name:       "verify (amd64)",
+				Conclusion: "failure",
+			}},
+		}
+	}
+	first := runEvents(makeRun("main", "abcdef1234567890"), "GroepOnline/Smart-load-orchestra")
+	second := runEvents(makeRun("feature/x", "9999991234567890"), "GroepOnline/Smart-load-orchestra")
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("events = %d/%d, want one each", len(first), len(second))
+	}
+	if Fingerprint(first[0]) != Fingerprint(second[0]) {
+		t.Fatalf("workflow fingerprint changed across branch/commit: %+v vs %+v", first[0], second[0])
+	}
+	if first[0].Fields["branch"] != "main" || second[0].Fields["branch"] != "feature/x" {
+		t.Fatalf("occurrence metadata missing from fields: %v / %v", first[0].Fields, second[0].Fields)
+	}
+}
+
+func TestParseWorkflowRunWithoutJobs(t *testing.T) {
+	t.Parallel()
+	payload := `{"workflow_runs":[{"id":5,"name":"Nightly flaky & perf gates","head_branch":"main","head_sha":"1234567","conclusion":"timed_out","run_attempt":2,"event":"schedule","updated_at":"2026-11-29T03:00:00Z"}]}`
+	events, err := Parse(SourceWorkflow, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events", len(events))
+	}
+	if events[0].Severity != SeverityWarning {
+		t.Fatalf("scheduled failure severity = %v, want warning", events[0].Severity)
+	}
+	if events[0].ID != "workflow-run:5:attempt:2" {
+		t.Fatalf("ID = %q", events[0].ID)
+	}
+}
+
+func TestParseWorkflowSkipsSuccessfulAndNonCompleted(t *testing.T) {
+	t.Parallel()
+	success := `{"workflow_run":{"id":1,"name":"ok","conclusion":"success"}}`
+	if events, err := Parse(SourceWorkflow, []byte(success)); err != nil || len(events) != 0 {
+		t.Fatalf("successful run: %v, %v", events, err)
+	}
+	pending := `{"action":"in_progress","workflow_run":{"id":2,"name":"pending","conclusion":"failure"}}`
+	if events, err := Parse(SourceWorkflow, []byte(pending)); err != nil || len(events) != 0 {
+		t.Fatalf("in-progress action: %v, %v", events, err)
+	}
+}
+
+func TestParseWorkflowArrayAndSyntheticRun(t *testing.T) {
+	t.Parallel()
+	payload := `[{"id":7,"name":"Hygiene Gates","head_branch":"main","head_sha":"deadbeef","conclusion":"failure","run_attempt":1,"updated_at":"2026-11-29T12:00:00Z"}]`
+	events, err := Parse(SourceAuto, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Component != ComponentCI {
+		t.Fatalf("events = %+v", events)
+	}
+	if events[0].ID != "workflow-run:7:attempt:1" {
+		t.Fatalf("ID = %q", events[0].ID)
+	}
+}
+
+func TestParseSentryWebhook(t *testing.T) {
+	t.Parallel()
+	payload := `{"action":"created","data":{"issue":{"id":"4512","title":"panic: nil map write","culprit":"chef-server.handleJob","level":"fatal","status":"unresolved","permalink":"https://sentry.io/issues/4512/","count":"3","firstSeen":"2026-11-29T09:00:00Z","lastSeen":"2026-11-29T12:00:00Z","metadata":{"value":"assignment to entry in nil map"},"project":{"slug":"chef-server"}}}}`
+	events, err := Parse(SourceSentry, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events", len(events))
+	}
+	event := events[0]
+	if event.Signal != "chef-server.handleJob" || event.Severity != SeverityCritical {
+		t.Fatalf("event = %+v", event)
+	}
+	if !strings.Contains(event.Message, "nil map") {
+		t.Fatalf("message = %q", event.Message)
+	}
+	if event.Count != 3 || event.ID != "sentry:4512" {
+		t.Fatalf("count=%d id=%q", event.Count, event.ID)
+	}
+	if event.Fields["project"] != "chef-server" || event.Fields["status"] != "unresolved" {
+		t.Fatalf("fields = %v", event.Fields)
+	}
+}
+
+func TestParseSentryFiltersClosedIssues(t *testing.T) {
+	t.Parallel()
+	resolved := `{"action":"resolved","data":{"issue":{"id":"1","title":"x","status":"resolved"}}}`
+	if events, err := Parse(SourceSentry, []byte(resolved)); err != nil || len(events) != 0 {
+		t.Fatalf("resolved webhook: %v, %v", events, err)
+	}
+	closed := `{"issues":[{"id":"2","title":"ignored","status":"ignored"},{"id":"3","title":"open","status":"unresolved","level":"error","count":2}]}`
+	events, err := Parse(SourceAuto, []byte(closed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Count != 2 {
+		t.Fatalf("events = %+v", events)
+	}
+}
+
+func TestParseLogs(t *testing.T) {
+	t.Parallel()
+	payload := strings.Join([]string{
+		`{"time":"2026-11-29T12:01:00Z","level":"INFO","msg":"started"}`,
+		`{"time":"2026-11-29T12:02:00Z","level":"ERROR","msg":"claim attempt failed: 409 ERR_FENCE_MISMATCH","logger":"node-plane","traceparent":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01","authorization":"Bearer should-not-leak","attempt":2,"nested":{"a":1}}`,
+		`{"ts":1764417800,"level":"error","msg":"unix timestamp","component":"valkey"}`,
+		`{"level":"error"}`,
+	}, "\n")
+	events, err := Parse(SourceLog, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("got %d events, want 3", len(events))
+	}
+	event := events[0]
+	if event.TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatalf("trace ID = %q", event.TraceID)
+	}
+	if event.Fields["authorization"] != "[REDACTED]" {
+		t.Fatalf("authorization field not redacted: %v", event.Fields)
+	}
+	if event.Fields["attempt"] != "2" || event.Fields["nested"] == "" {
+		t.Fatalf("fields = %v", event.Fields)
+	}
+	if event.Component != ComponentNode {
+		t.Fatalf("component = %q", event.Component)
+	}
+	if events[1].Component != ComponentStorage || events[1].OccurredAt.IsZero() {
+		t.Fatalf("second event = %+v", events[1])
+	}
+	if events[2].Message == "" {
+		t.Fatal("error without message lost its fallback message")
+	}
+}
+
+func TestParseScrubsNestedAndFreeformSecrets(t *testing.T) {
+	t.Parallel()
+	payload := `{"level":"ERROR","msg":"request failed token=freeform-secret","context":{"token":"nested-secret","nested":{"api_key":"deep-secret"}},"safe":"visible"}`
+	parsed, err := Parse(SourceLog, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := Build(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("events = %d", len(events))
+	}
+	joined := events[0].Message + " " + events[0].Fields["context"]
+	for _, secret := range []string{"freeform-secret", "nested-secret", "deep-secret"} {
+		if strings.Contains(joined, secret) {
+			t.Fatalf("secret %q leaked in %q", secret, joined)
+		}
+	}
+	if events[0].Fields["safe"] != "visible" {
+		t.Fatalf("safe field altered: %v", events[0].Fields)
+	}
+}
+
+func TestParseLogsRejectsMalformedLine(t *testing.T) {
+	t.Parallel()
+	if _, err := Parse(SourceLog, []byte(`{"level":"error"}`+"\n"+`not-json`)); err == nil {
+		t.Fatal("malformed log line accepted")
+	}
+}
+
+func TestParseAutoDetectsShapes(t *testing.T) {
+	t.Parallel()
+	tests := []string{
+		`{"alerts":[{"status":"firing","labels":{"alertname":"A","severity":"warning"}}]}`,
+		`{"workflow_run":{"id":1,"name":"w","conclusion":"failure"}}`,
+		`{"data":{"issue":{"id":"1","title":"s","status":"unresolved"}}}`,
+		`{"issues":[{"id":"1","title":"s","status":"unresolved"}]}`,
+		`{"level":"error","msg":"log"}`,
+		`{"client_payload":{"alerts":[{"labels":{"alertname":"A","severity":"warning"}}]}}`,
+	}
+	for _, payload := range tests {
+		events, err := Parse(SourceAuto, []byte(payload))
+		if err != nil {
+			t.Errorf("ParseAuto(%s): %v", payload, err)
+			continue
+		}
+		if len(events) == 0 {
+			t.Errorf("ParseAuto(%s) returned no events", payload)
+		}
+	}
+}
+
+func TestParseAutoRejectsUnknownAndEmpty(t *testing.T) {
+	t.Parallel()
+	if _, err := Parse(SourceAuto, nil); err == nil {
+		t.Fatal("empty payload accepted")
+	}
+	if _, err := Parse(SourceAuto, []byte(`{"foo":"bar"}`)); err == nil {
+		t.Fatal("unknown payload accepted")
+	}
+	if _, err := Parse(Source("pager"), []byte(`{}`)); err == nil {
+		t.Fatal("unknown explicit source accepted")
+	}
+	if _, err := Parse(SourceAuto, []byte(`[not-json]`)); err == nil {
+		t.Fatal("malformed array accepted")
+	}
+}
+
+func TestParseTimestampValue(t *testing.T) {
+	t.Parallel()
+	if got := parseTimestamp("2026-11-29T12:00:00.123Z"); got.Nanosecond() == 0 {
+		t.Fatalf("nanoseconds lost: %v", got)
+	}
+	if got := parseTimestamp("not-a-time"); !got.IsZero() {
+		t.Fatalf("invalid time accepted: %v", got)
+	}
+	want := time.Unix(1764417600, 0).UTC()
+	if got := unixTimestamp("1764417600"); !got.Equal(want) {
+		t.Fatalf("unix seconds = %v, want %v", got, want)
+	}
+	if got := unixTimestamp("1764417600000"); !got.Equal(want) {
+		t.Fatalf("unix milliseconds = %v, want %v", got, want)
+	}
+	if got := unixTimestamp("not-a-number"); !got.IsZero() {
+		t.Fatalf("invalid unix timestamp accepted: %v", got)
+	}
+}

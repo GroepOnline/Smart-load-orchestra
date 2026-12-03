@@ -125,7 +125,9 @@ exported with OTLP status `ERROR`.
    the failing check by name; verify that dependency (e.g. Valkey) first.
 3. **`ChefServerHighErrorRate`** — correlate `5xx` requests in logs by
    `trace_id`; if OTLP is configured, look up the same trace id in the
-   collector.
+   collector. Recurring firing alerts are also aggregated into GitHub issues by
+   the [error-to-insight pipeline](error-to-insight.md) when an Alertmanager
+   receiver forwards them.
 4. **Log flooded with secrets?** — the scrubber redacts on *key name*; if a
    new field shape leaks, extend `sensitiveFragments` in
    `internal/observability/logging.go` and add a regression test.
