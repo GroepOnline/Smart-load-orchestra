@@ -396,16 +396,35 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 	return att, 200, body, nil
 }
 
-func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence int64) (Attempt, error) {
+func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	rec, err := s.beginIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return Attempt{}, rec.StatusCode, rec.Body, nil
+	}
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
-		return Attempt{}, err
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
 	}
 	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
-		return Attempt{}, translateLeaseErr(err)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
-	return s.readAttempt(ctx, sys.PoolID, attemptID)
+	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	body, err := json.Marshal(att)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, "renew/"+attemptID, idemKey, rawBody, 200, body); err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	return att, 200, body, nil
 }
 
 func outcomeForExit(exitCode int64) redisstore.Outcome {
@@ -415,23 +434,49 @@ func outcomeForExit(exitCode int64) redisstore.Outcome {
 	return redisstore.OutcomeFailed
 }
 
-func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64) (Attempt, error) {
+func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	rec, err := s.beginIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return Attempt{}, rec.StatusCode, rec.Body, nil
+	}
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
-		return Attempt{}, err
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
 	}
 	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), s.cfg.WritePin); err != nil {
-		return Attempt{}, translateLeaseErr(err)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
-	return s.readAttempt(ctx, sys.PoolID, attemptID)
+	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	body, err := json.Marshal(att)
+	if err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, "complete/"+attemptID, idemKey, rawBody, 200, body); err != nil {
+		return Attempt{}, 0, nil, err
+	}
+	return att, 200, body, nil
 }
 
 // AppendAttemptLogs validates the live lease before appending the bounded log
 // batch into the pool slot. The append itself is keyed monotonically by the
 // runner-supplied offset, making exact replays converge on the same fields.
-func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string) error {
+func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
 	if offset < 0 || len(messages) == 0 {
 		return fmt.Errorf("%w: offset must be >= 0 and messages non-empty", ErrUnprocessable)
+	}
+	rec, err := s.beginIdem(ctx, "logs/"+attemptID, idemKey, rawBody)
+	if err != nil {
+		return err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return nil
 	}
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
@@ -470,5 +515,6 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 	if err := c.HSet(ctx, logKey, fields...).Err(); err != nil {
 		return fmt.Errorf("nodeapi: append logs: %w", err)
 	}
-	return nil
+	body, _ := json.Marshal(map[string]string{"id": attemptID, "state": "accepted"})
+	return s.commitIdem(ctx, "logs/"+attemptID, idemKey, rawBody, 202, body)
 }

@@ -73,6 +73,17 @@ func (s *Service) emitEventWithID(ctx context.Context, id, eventType, routingKey
 }
 
 func (s *Service) appendEvent(ctx context.Context, ev domain.Event) error {
+	// Telemetry is a durable read model, not a view over webhook delivery state:
+	// persist the canonical event document before appending the delivery outbox.
+	// Recovery with the same deterministic event ID treats an existing document
+	// as proof of the earlier phase and continues with the outbox append.
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+		return translateError(err)
+	}
 	return translateError(s.deps.Outbox.Append(ctx, ev))
 }
 

@@ -235,12 +235,17 @@ func (t *transport) RenewLease(w http.ResponseWriter, r *http.Request, attId str
 		writeProblem(w, err)
 		return
 	}
-	att, err := t.svc.RenewLease(r.Context(), sub, attId, params.XFenceToken)
+	raw, err := readBody(r)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, att)
+	_, status, out, err := t.svc.RenewLease(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, out)
 }
 
 func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.CompleteAttemptParams) {
@@ -259,12 +264,12 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		writeProblem(w, err)
 		return
 	}
-	att, err := t.svc.CompleteAttempt(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode))
+	_, status, out, err := t.svc.CompleteAttempt(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, att)
+	writeRaw(w, status, out)
 }
 
 func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.AppendAttemptLogsParams) {
@@ -283,7 +288,7 @@ func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, at
 		writeProblem(w, err)
 		return
 	}
-	if err := t.svc.AppendAttemptLogs(r.Context(), sub, attId, params.XFenceToken, int64(body.Offset), body.Messages); err != nil {
+	if err := t.svc.AppendAttemptLogs(r.Context(), sub, attId, params.XFenceToken, int64(body.Offset), body.Messages, params.IdempotencyKey, raw); err != nil {
 		writeProblem(w, err)
 		return
 	}
