@@ -58,9 +58,10 @@ release notes and creates the GitHub prerelease/release. Tags containing a
 prerelease suffix produce a GitHub prerelease.
 
 The workflow is deliberately not a deploy pipeline. It needs `contents: write`
-so it can create the GitHub Release and upload assets, plus `actions: read` so
-it can download the exact-head milestone-evidence artifact. See
-`docs/MILESTONE-VERIFICATION.md` for the cumulative profile contract.
+so it can create the GitHub Release and upload assets, `checks: read` so it can
+validate the exact-head check runs, and `actions: read` so it can download the
+exact-head milestone-evidence artifact. See `docs/MILESTONE-VERIFICATION.md` for
+the cumulative profile contract.
 
 ## Releasechecklist
 
