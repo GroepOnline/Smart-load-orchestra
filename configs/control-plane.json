@@ -6,6 +6,8 @@
   "mutation_journal_maintenance_interval_ms": 5000,
   "mutation_journal_maintenance_batch_size": 100,
   "default_page_limit": 20,
+  "telemetry_ws_ticket_ttl_ms": 60000,
+  "telemetry_ws_ticket_tenant": "telemetry-ws",
   "max_page_limit": 100,
   "event_shard_count": 16,
   "default_dispatch_mode": "shadow",

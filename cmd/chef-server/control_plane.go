@@ -23,6 +23,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
 )
 
 type systemClock struct{}
@@ -53,6 +55,8 @@ type controlPlaneFile struct {
 	MutationJournalIntervalMS int64                   `json:"mutation_journal_maintenance_interval_ms"`
 	MutationJournalBatchSize  int                     `json:"mutation_journal_maintenance_batch_size"`
 	DefaultPageLimit          int                     `json:"default_page_limit"`
+	TelemetryWSTicketTTLMS    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
+	TelemetryWSTicketTenant   string                  `json:"telemetry_ws_ticket_tenant"`
 	MaxPageLimit              int                     `json:"max_page_limit"`
 	EventShardCount           int                     `json:"event_shard_count"`
 	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
@@ -413,6 +417,56 @@ func buildNodePlaneRuntime(configPath string, client *redis.Client, contract off
 	return nodeapi.NewHandler(svc, authenticator)
 }
 
+func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.Handler, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if client == nil {
+		return nil, fmt.Errorf("telemetry plane requires a Valkey client")
+	}
+	authenticator, err := controlAuthenticator(cfg)
+	if err != nil {
+		return nil, err
+	}
+	clock := systemClock{}
+	pin := redisstore.NewStandalonePin(client)
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	logs, ledger, err := telemetryapi.NewRedisReadModel(pin)
+	if err != nil {
+		return nil, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	ticketTTL := time.Duration(cfg.TelemetryWSTicketTTLMS) * time.Millisecond
+	tickets, err := telemetryapi.NewRedisTicketStore(pin, cfg.TelemetryWSTicketTenant, clock)
+	if err != nil {
+		return nil, err
+	}
+	svc, err := telemetryapi.NewService(telemetryapi.Config{
+		PageLimit:    cfg.DefaultPageLimit,
+		TicketTTL:    ticketTTL,
+		TicketTenant: cfg.TelemetryWSTicketTenant,
+	}, telemetryapi.Dependencies{
+		Entities:    entities,
+		Logs:        logs,
+		Ledger:      ledger,
+		Tickets:     tickets,
+		Idempotency: idem,
+		Clock:       clock,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{})
+}
+
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *redis.Client, contracts ...offlineContract) (planeHandlers, error) {
 	var handlers planeHandlers
 	if controlConfig == "" {
@@ -441,6 +495,12 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client
 				return planeHandlers{}, err
 			}
 			handlers.node = handler
+		case domain.Telemetry:
+			handler, err := buildTelemetryPlaneRuntime(controlConfig, client)
+			if err != nil {
+				return planeHandlers{}, err
+			}
+			handlers.telemetry = handler
 		}
 	}
 	return handlers, nil

@@ -1,0 +1,380 @@
+package telemetryapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/redis/go-redis/v9"
+)
+
+type memEntities struct {
+	items map[domain.EntityKind]map[string]json.RawMessage
+}
+
+func newMemEntities() *memEntities {
+	return &memEntities{items: map[domain.EntityKind]map[string]json.RawMessage{}}
+}
+func (m *memEntities) put(t *testing.T, kind domain.EntityKind, v any) {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env domain.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	if m.items[kind] == nil {
+		m.items[kind] = map[string]json.RawMessage{}
+	}
+	m.items[kind][env.ID] = raw
+}
+func (m *memEntities) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if raw, ok := m.items[kind][id]; ok {
+		return raw, 1, nil
+	}
+	return nil, 0, errors.New("missing")
+}
+func (m *memEntities) LoadWithLifecycle(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, string, error) {
+	raw, rev, err := m.Load(ctx, kind, id)
+	return raw, rev, "active", err
+}
+func (m *memEntities) LoadLifecycle(ctx context.Context, kind domain.EntityKind, id string) (string, error) {
+	return "active", nil
+}
+func (m *memEntities) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	return nil
+}
+func (m *memEntities) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
+	return 1, nil
+}
+func (m *memEntities) Remove(ctx context.Context, kind domain.EntityKind, id string, ifMatch int64) error {
+	return nil
+}
+func (m *memEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	ids := make([]string, 0, len(m.items[kind]))
+	for id := range m.items[kind] {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	start := 0
+	if cursor != "" {
+		for i, id := range ids {
+			if id == cursor {
+				start = i + 1
+				break
+			}
+		}
+	}
+	end := start + limit
+	if end > len(ids) {
+		end = len(ids)
+	}
+	out := make([]json.RawMessage, 0, end-start)
+	for _, id := range ids[start:end] {
+		out = append(out, m.items[kind][id])
+	}
+	next := ""
+	if end < len(ids) && end > start {
+		next = ids[end-1]
+	}
+	return out, next, nil
+}
+
+type memLogs map[string]map[string]string
+
+func (l memLogs) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
+	return l[poolID+"/"+attemptID], nil
+}
+
+type memLedger map[string]map[string]string
+
+func (l memLedger) Settled(ctx context.Context, budgetID string) (map[string]string, error) {
+	return l[budgetID], nil
+}
+
+type fixedClock struct{}
+
+func (fixedClock) Now() time.Time { return time.UnixMilli(1700000000000).UTC() }
+
+type memTickets struct {
+	byToken map[string]TicketRecord
+	next    int
+}
+
+func (m *memTickets) Issue(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error) {
+	if m.byToken == nil {
+		m.byToken = map[string]TicketRecord{}
+	}
+	m.next++
+	rec := TicketRecord{Token: "tok-" + time.Duration(m.next).String(), Subject: subject, ExpiresAt: time.UnixMilli(1700000000000).Add(ttl)}
+	m.byToken[rec.Token] = rec
+	return rec, nil
+}
+func (m *memTickets) Consume(ctx context.Context, token string) (TicketRecord, error) {
+	rec, ok := m.byToken[token]
+	if !ok {
+		return TicketRecord{}, ErrNotFound
+	}
+	delete(m.byToken, token)
+	return rec, nil
+}
+
+type memIdem struct {
+	done map[string]redisstore.IdempotencyRecord
+}
+
+func (m *memIdem) Begin(ctx context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error) {
+	if m.done == nil {
+		m.done = map[string]redisstore.IdempotencyRecord{}
+	}
+	if rec, ok := m.done[scopedKey]; ok {
+		return rec, nil
+	}
+	return redisstore.IdempotencyRecord{Outcome: redisstore.IdemStarted}, nil
+}
+func (m *memIdem) Commit(ctx context.Context, tenantID, scopedKey, reqHash string, status int, etag string, body []byte, ttl time.Duration) error {
+	if m.done == nil {
+		m.done = map[string]redisstore.IdempotencyRecord{}
+	}
+	m.done[scopedKey] = redisstore.IdempotencyRecord{Outcome: redisstore.IdemReplay, StatusCode: status, Body: append([]byte(nil), body...)}
+	return nil
+}
+
+func env(t *testing.T) (*Service, *memEntities) {
+	t.Helper()
+	entities := newMemEntities()
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, entities
+}
+
+func envelope(id string) domain.Envelope {
+	now := time.UnixMilli(1700000000000).UTC()
+	return domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+}
+
+func seed(t *testing.T, entities *memEntities) {
+	t.Helper()
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_1"), Type: "attempt.offered", Shard: 1, Data: map[string]any{"attempt_id": "att_1", "actor": "tester"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_2"), Type: "attempt.completed", Shard: 1, Data: map[string]any{"id": "att_1"}})
+	entities.put(t, domain.KindEvent, domain.Event{Envelope: envelope("evt_3"), Type: "job.queued", Shard: 2, Data: map[string]any{"job_id": "job_1"}})
+	entities.put(t, domain.KindDecisionTrace, domain.DecisionTrace{Envelope: envelope("trc_1"), JobID: "job_1"})
+	entities.put(t, domain.KindSystem, domain.System{Envelope: envelope("sys_1"), PoolID: "pool_1", Status: domain.SystemOnline})
+	entities.put(t, domain.KindJob, domain.Job{Envelope: envelope("job_1"), State: domain.JobQueued})
+	entities.put(t, domain.KindAttempt, domain.Attempt{Envelope: envelope("att_1"), JobID: "job_1", SystemID: "sys_1"})
+	entities.put(t, domain.KindBudget, domain.Budget{Envelope: envelope("bud_1")})
+}
+
+func TestServiceReadModels(t *testing.T) {
+	svc, entities := env(t)
+	seed(t, entities)
+	ctx := context.Background()
+	events, err := svc.ListEvents(ctx, nil)
+	if err != nil || len(events.Items) != 2 || events.Next == nil {
+		t.Fatalf("events %#v %v", events, err)
+	}
+	rest, err := svc.ListEvents(ctx, events.Next)
+	if err != nil || len(rest.Items) != 1 {
+		t.Fatalf("events page2 %#v %v", rest, err)
+	}
+	audit, err := svc.ListAudit(ctx, nil)
+	if err != nil || len(audit.Items) != 2 || audit.Items[0].Actor != "tester" || audit.Items[0].ResourceId != "att_1" {
+		t.Fatalf("audit %#v %v", audit, err)
+	}
+	insights, err := svc.ListILBInsights(ctx, nil)
+	if err != nil || len(insights.Items) != 1 || insights.Items[0].Id != "trc_1" {
+		t.Fatalf("insights %#v %v", insights, err)
+	}
+	overview, err := svc.Overview(ctx)
+	if err != nil || overview.Systems != 1 || overview.QueuedJobs != 1 || overview.SnapshotCursor == "" {
+		t.Fatalf("overview %#v %v", overview, err)
+	}
+	ledger, err := svc.ListLedger(ctx, nil)
+	if err != nil || len(ledger.Items) != 0 {
+		t.Fatalf("ledger %#v %v", ledger, err)
+	}
+}
+
+func TestAttemptLogsPaginationAndErrors(t *testing.T) {
+	entities := newMemEntities()
+	logs := memLogs{"pool_1/att_1": {"0": "zero", "2": "two", "1": "one"}}
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, entities)
+	ctx := context.Background()
+	page, err := svc.GetAttemptLogs(ctx, "att_1", nil)
+	if err != nil || len(page.Items) != 2 || page.Items[0].Offset != 0 || page.Next == nil {
+		t.Fatalf("logs %#v %v", page, err)
+	}
+	page, err = svc.GetAttemptLogs(ctx, "att_1", page.Next)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Offset != 2 {
+		t.Fatalf("logs page2 %#v %v", page, err)
+	}
+	bad := "x"
+	if _, err := svc.GetAttemptLogs(ctx, "att_1", &bad); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("bad cursor=%v", err)
+	}
+	if _, err := svc.GetAttemptLogs(ctx, "att_missing", nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing=%v", err)
+	}
+}
+
+func TestValidationAndLedger(t *testing.T) {
+	if _, err := NewService(Config{}, Dependencies{}); err == nil {
+		t.Fatal("empty config accepted")
+	}
+	entities := newMemEntities()
+	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{"bud_1": {"att_1": "4"}}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, entities)
+	ledger, err := svc.ListLedger(context.Background(), nil)
+	if err != nil || len(ledger.Items) != 1 || ledger.Items[0].Units != 4 || ledger.Items[0].ItemId != "att_1" {
+		t.Fatalf("ledger %#v %v", ledger, err)
+	}
+}
+
+type fakeSlots struct{ values map[string]map[string]string }
+
+func (f fakeSlots) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
+	return nil, errors.New("unused")
+}
+
+func (f fakeSlots) RangeByScore(ctx context.Context, key string, maxScore int64, limit int) ([]string, error) {
+	return nil, nil
+}
+
+func (f fakeSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
+	return fakeCmdable{values: f.values[key]}, nil
+}
+
+type fakeCmdable struct {
+	redis.Cmdable
+	values map[string]string
+}
+
+func (f fakeCmdable) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	return redis.NewMapStringStringResult(f.values, nil)
+}
+
+func TestRedisReadModel(t *testing.T) {
+	if _, _, err := NewRedisReadModel(nil); err == nil {
+		t.Fatal("nil slots accepted")
+	}
+	key, err := redisstore.PoolAttemptKey("pool_1", "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settledKey, err := redisstore.BudgetSettledKey("bud_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := fakeSlots{values: map[string]map[string]string{
+		key:        {"0": "hello"},
+		settledKey: {"att_1": "3"},
+	}}
+	logs, ledger, err := NewRedisReadModel(slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := logs.AttemptLogs(context.Background(), "pool_1", "att_1")
+	if err != nil || got["0"] != "hello" {
+		t.Fatalf("logs %#v %v", got, err)
+	}
+	settled, err := ledger.Settled(context.Background(), "bud_1")
+	if err != nil || settled["att_1"] != "3" {
+		t.Fatalf("settled %#v %v", settled, err)
+	}
+}
+
+func TestDependencyValidationBranches(t *testing.T) {
+	entities := newMemEntities()
+	base := Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Clock: fixedClock{}}
+	for name, mutate := range map[string]func(*Dependencies){
+		"entities": func(d *Dependencies) { d.Entities = nil },
+		"logs":     func(d *Dependencies) { d.Logs = nil },
+		"ledger":   func(d *Dependencies) { d.Ledger = nil },
+		"clock":    func(d *Dependencies) { d.Clock = nil },
+	} {
+		deps := base
+		mutate(&deps)
+		if _, err := NewService(Config{PageLimit: 1}, deps); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestTicketIssueReplayConsumeAndValidation(t *testing.T) {
+	svc, _ := env(t)
+	ctx := context.Background()
+	ticket, status, body, err := svc.IssueTicket(ctx, "tester", "idem-1")
+	if err != nil || status != 200 || ticket.Ticket == "" || len(body) == 0 {
+		t.Fatalf("issue %#v %d %q %v", ticket, status, body, err)
+	}
+	again, status2, body2, err := svc.IssueTicket(ctx, "tester", "idem-1")
+	if err != nil || status2 != 200 || string(body2) != string(body) || again.Ticket != "" {
+		t.Fatalf("replay %#v %d %q %v", again, status2, body2, err)
+	}
+	if err := svc.ConsumeTicket(ctx, ticket.Ticket); err != nil {
+		t.Fatalf("consume %v", err)
+	}
+	if err := svc.ConsumeTicket(ctx, ticket.Ticket); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second consume %v", err)
+	}
+	if _, _, _, err := svc.IssueTicket(ctx, "", "x"); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty subject %v", err)
+	}
+	if err := svc.ConsumeTicket(ctx, ""); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("empty token %v", err)
+	}
+}
+
+func TestConstructorDependencyValidation(t *testing.T) {
+	entities := newMemEntities()
+	good := Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}}
+	cfg := Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry"}
+	cases := []func(*Dependencies){
+		func(d *Dependencies) { d.Entities = nil },
+		func(d *Dependencies) { d.Logs = nil },
+		func(d *Dependencies) { d.Ledger = nil },
+		func(d *Dependencies) { d.Tickets = nil },
+		func(d *Dependencies) { d.Idempotency = nil },
+		func(d *Dependencies) { d.Clock = nil },
+	}
+	for i, mutate := range cases {
+		deps := good
+		mutate(&deps)
+		if _, err := NewService(cfg, deps); err == nil {
+			t.Fatalf("case %d accepted", i)
+		}
+	}
+	for _, badCfg := range []Config{{}, {PageLimit: 1}, {PageLimit: 1, TicketTTL: time.Minute}} {
+		if _, err := NewService(badCfg, good); err == nil {
+			t.Fatalf("bad config %#v accepted", badCfg)
+		}
+	}
+}
+
+func TestExpiredTicketRejected(t *testing.T) {
+	tickets := &memTickets{byToken: map[string]TicketRecord{"old": {Token: "old", Subject: "tester", ExpiresAt: time.UnixMilli(1700000000000)}}}
+	entities := newMemEntities()
+	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: tickets, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ConsumeTicket(context.Background(), "old"); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("expired=%v", err)
+	}
+}
