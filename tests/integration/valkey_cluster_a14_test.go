@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -761,6 +763,61 @@ func TestA14ControlMutationJournalPendingSurvivesTTL(t *testing.T) {
 	if _, err := entities.LoadEntityJournal(ctx, domain.KindPool, "mut_a14_pending"); err != nil {
 		t.Fatalf("pending journal must survive the TTL: %v", err)
 	}
+}
+
+func TestA14SharedResetIsolationProbe(t *testing.T) {
+	cluster := startSharedValkeyCluster(t)
+	ctx := t.Context()
+	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+	tag := "{a14-reset-probe}"
+	canary := tag + ":canary"
+	stream := tag + ":stream"
+	if err := client.Set(ctx, canary, "contamination", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.XAdd(ctx, &redis.XAddArgs{Stream: stream, Values: map[string]string{"field": "value"}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.XGroupCreateMkStream(ctx, stream, "reset-probe-group", "0").Err(); err != nil {
+		t.Fatal(err)
+	}
+	before := sharedACLState(t, cluster)
+	flushSharedValkeyCluster(t, cluster)
+	if keys := client.Exists(ctx, canary, stream).Val(); keys != 0 {
+		t.Fatalf("reset left %d canary keys", keys)
+	}
+	if err := client.XGroupCreateMkStream(ctx, stream, "reset-probe-group", "0").Err(); err != nil {
+		t.Fatalf("stream group recreation after reset: %v", err)
+	}
+	after := sharedACLState(t, cluster)
+	for addr, beforeLines := range before {
+		if !slices.Equal(after[addr], beforeLines) {
+			t.Fatalf("ACL state on %s changed across reset", addr)
+		}
+	}
+}
+
+func sharedACLState(t *testing.T, cluster *valkeyCluster) map[string][]string {
+	t.Helper()
+	state := make(map[string][]string, len(cluster.ports))
+	for i := range cluster.ports {
+		node := redis.NewClient(&redis.Options{
+			Addr:     cluster.published[i],
+			Username: cluster.adminUser,
+			Password: cluster.adminPassword,
+		})
+		lines, err := node.Do(t.Context(), "ACL", "LIST").StringSlice()
+		if err != nil {
+			_ = node.Close()
+			t.Fatal(err)
+		}
+		if err := node.Close(); err != nil {
+			t.Fatal(err)
+		}
+		sort.Strings(lines)
+		state[cluster.published[i]] = lines
+	}
+	return state
 }
 
 func ptrString(s string) *string { return &s }

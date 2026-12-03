@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -240,7 +241,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedA14Cluster.cluster != nil && sharedA14Cluster.cluster.container != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
+		if err := sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "terminate shared A14 cluster: %v\n", err)
+			if code == 0 {
+				code = 1
+			}
+		}
 		cancel()
 	}
 	os.Exit(code)
@@ -259,20 +265,43 @@ func startSharedValkeyCluster(t *testing.T) *valkeyCluster {
 
 func flushSharedValkeyCluster(t *testing.T, cluster *valkeyCluster) {
 	t.Helper()
+	failures := make([]string, 0)
 	for i := range cluster.ports {
-		node := redis.NewClient(&redis.Options{
-			Addr:     cluster.published[i],
-			Username: cluster.adminUser,
-			Password: cluster.adminPassword,
-		})
-		if err := node.Do(t.Context(), "FLUSHALL").Err(); err != nil {
-			_ = node.Close()
-			t.Fatalf("flush shared cluster node %d: %v", cluster.ports[i], err)
-		}
-		if err := node.Close(); err != nil {
-			t.Fatalf("close shared cluster flush client %d: %v", cluster.ports[i], err)
+		if err := resetSharedValkeyNode(t, cluster, i); err != nil {
+			failures = append(failures, fmt.Sprintf("node %d: %v", cluster.ports[i], err))
 		}
 	}
+	if len(failures) != 0 {
+		t.Fatalf("reset shared cluster: %s", strings.Join(failures, "; "))
+	}
+}
+
+func resetSharedValkeyNode(t *testing.T, cluster *valkeyCluster, i int) error {
+	t.Helper()
+	node := redis.NewClient(&redis.Options{
+		Addr:     cluster.published[i],
+		Username: cluster.adminUser,
+		Password: cluster.adminPassword,
+	})
+	var errs []error
+	if err := node.Do(t.Context(), "FLUSHALL", "SYNC").Err(); err != nil {
+		errs = append(errs, fmt.Errorf("flushall sync: %w", err))
+	} else {
+		if keys, err := node.Do(t.Context(), "DBSIZE").Int(); err != nil {
+			errs = append(errs, fmt.Errorf("dbsize: %w", err))
+		} else if keys != 0 {
+			errs = append(errs, fmt.Errorf("dbsize = %d, want 0", keys))
+		}
+		if info, err := node.Do(t.Context(), "CLUSTER", "INFO").Text(); err != nil {
+			errs = append(errs, fmt.Errorf("cluster info: %w", err))
+		} else if !strings.Contains(info, "cluster_state:ok") || !strings.Contains(info, "cluster_slots_assigned:16384") || !strings.Contains(info, "cluster_slots_fail:0") {
+			errs = append(errs, errors.New("cluster is not fully healthy after reset"))
+		}
+	}
+	if err := node.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close reset client: %w", err))
+	}
+	return errors.Join(errs...)
 }
 
 func (c *valkeyCluster) password(t *testing.T, name string) string {
