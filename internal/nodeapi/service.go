@@ -467,6 +467,22 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 // AppendAttemptLogs validates the live lease before appending the bounded log
 // batch into the pool slot. The append itself is keyed monotonically by the
 // runner-supplied offset, making exact replays converge on the same fields.
+func validateLogMutation(att Attempt, sysID string, fence, nowMs int64) error {
+	if att.FenceToken != fence {
+		return fmt.Errorf("%w: ERR_FENCE_MISMATCH", ErrConflict)
+	}
+	if att.SystemID != sysID {
+		return fmt.Errorf("%w: not lease holder", ErrForbidden)
+	}
+	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
+		return fmt.Errorf("%w: attempt is not mutable", ErrConflict)
+	}
+	if att.LeaseExpiresAtMs <= nowMs {
+		return fmt.Errorf("%w: lease expired", ErrConflict)
+	}
+	return nil
+}
+
 func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
 	if offset < 0 || len(messages) == 0 {
 		return fmt.Errorf("%w: offset must be >= 0 and messages non-empty", ErrUnprocessable)
@@ -487,17 +503,8 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 		return err
 	}
 	nowMs := s.deps.Clock.Now().UnixMilli()
-	if att.FenceToken != fence {
-		return fmt.Errorf("%w: ERR_FENCE_MISMATCH", ErrConflict)
-	}
-	if att.SystemID != sysID {
-		return fmt.Errorf("%w: not lease holder", ErrForbidden)
-	}
-	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
-		return fmt.Errorf("%w: attempt is not mutable", ErrConflict)
-	}
-	if att.LeaseExpiresAtMs <= nowMs {
-		return fmt.Errorf("%w: lease expired", ErrConflict)
+	if err := validateLogMutation(att, sysID, fence, nowMs); err != nil {
+		return err
 	}
 	key, err := redisstore.PoolAttemptKey(sys.PoolID, attemptID)
 	if err != nil {
