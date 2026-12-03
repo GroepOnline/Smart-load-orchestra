@@ -172,19 +172,21 @@ exec tail -f /dev/null
 		testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) { cfg.PortBindings = bindings }),
 		testcontainers.WithWaitStrategy(wait.ForLog("A14 cluster ready").WithStartupTimeout(120*time.Second)),
 	)
+	ready := false
+	if running != nil {
+		cluster.container = running
+		defer func() {
+			if ready {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
+			cancel()
+		}()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	cluster.container = running
-	ready := false
-	defer func() {
-		if ready {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
-		cancel()
-	}()
 	// ContainerIP is the address go-redis receives from the cluster
 	// topology (CLUSTER SHARDS/SLOTS), not a host-reachable dial target.
 	ip, err := running.ContainerIP(t.Context())
