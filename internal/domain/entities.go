@@ -251,13 +251,22 @@ type TenantQuota struct {
 	MaxActiveWSStreams  int64   `json:"max_active_ws_streams"`
 }
 
+// ApprovalConsumption records the single mutation saga that spent an
+// approved Approval. The token is deterministic for that mutation so crash
+// recovery can finish without authorizing a different mutation.
+type ApprovalConsumption struct {
+	Token      string    `json:"token"`
+	ConsumedAt time.Time `json:"consumed_at"`
+}
+
 // Approval is a guarded human decision (apr_).
 type Approval struct {
 	Envelope
-	Action     ApprovalAction `json:"action"`
-	ResourceID string         `json:"resource_id"`
-	Status     ApprovalStatus `json:"status"`
-	Reviewer   *string        `json:"reviewer,omitempty"`
+	Action      ApprovalAction       `json:"action"`
+	ResourceID  string               `json:"resource_id"`
+	Status      ApprovalStatus       `json:"status"`
+	Reviewer    *string              `json:"reviewer,omitempty"`
+	Consumption *ApprovalConsumption `json:"consumption,omitempty"`
 }
 
 // ExclusiveLease serializes deploy:<env>:<service> mutations (exl_).

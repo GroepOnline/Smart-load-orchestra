@@ -17,3 +17,9 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# Local release/test binaries
+/chef-server
+/chef-bridge
+/chef-cli
+/chef-runner

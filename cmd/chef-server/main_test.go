@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 )
 
 func setServingEnv(t *testing.T) {
@@ -393,5 +395,85 @@ func TestRunOTLPExport(t *testing.T) {
 	}
 	if spans.Load() == 0 {
 		t.Error("OTLP collector received no spans")
+	}
+}
+
+func TestRunProfilerAdminListener(t *testing.T) {
+	apiAddr := freePort(t)
+	pprofAddr := freePort(t)
+	setServingEnv(t)
+	t.Setenv("CHEF_LISTEN_ADDR", apiAddr)
+	t.Setenv("CHEF_PPROF_LISTEN_ADDR", pprofAddr)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, nil) }()
+
+	res := waitForHTTP(t, "http://"+apiAddr+"/healthz")
+	_ = res.Body.Close()
+
+	res = waitForHTTP(t, "http://"+pprofAddr+"/debug/pprof/")
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(body), "goroutine") {
+		t.Errorf("pprof index = %d %q; want 200 with profile listing", res.StatusCode, body)
+	}
+
+	// The public API listener must never expose the profiling surface.
+	res, err = http.Get("http://" + apiAddr + "/debug/pprof/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("public /debug/pprof/ = %d; want 404", res.StatusCode)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v; want nil", err)
+	}
+	for _, addr := range []string{apiAddr, pprofAddr} {
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatalf("port %s still bound after shutdown: %v", addr, err)
+		}
+		_ = probe.Close()
+	}
+}
+
+func TestRunInvalidProfilerEnv(t *testing.T) {
+	for _, env := range []string{
+		"CHEF_PPROF_MUTEX_FRACTION",
+		"CHEF_PPROF_BLOCK_RATE",
+		"CHEF_PPROF_MEM_PROFILE_RATE",
+	} {
+		for _, value := range []string{"not-a-number", "-1"} {
+			t.Run(env+"="+value, func(t *testing.T) {
+				setServingEnv(t)
+				t.Setenv("CHEF_LISTEN_ADDR", freePort(t))
+				t.Setenv("CHEF_PPROF_LISTEN_ADDR", freePort(t))
+				t.Setenv(env, value)
+				if err := run(context.Background(), nil); err == nil {
+					t.Errorf("run with %s=%q = nil; want error", env, value)
+				}
+			})
+		}
+	}
+}
+
+func TestProfilerConfigParsing(t *testing.T) {
+	t.Setenv("CHEF_PPROF_MUTEX_FRACTION", "5")
+	t.Setenv("CHEF_PPROF_BLOCK_RATE", "0")
+	t.Setenv("CHEF_PPROF_MEM_PROFILE_RATE", "1024")
+	cfg, err := profilerConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := observability.ProfileConfig{MutexFraction: 5, BlockRate: 0, MemProfileRate: 1024}
+	if cfg != want {
+		t.Errorf("profilerConfig() = %+v; want %+v", cfg, want)
 	}
 }

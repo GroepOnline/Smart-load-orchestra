@@ -63,6 +63,17 @@ func requestProblemErrorHandler(w http.ResponseWriter, r *http.Request, err erro
 		})
 		return
 	}
+	var missingHeader *RequiredHeaderError
+	if errors.As(err, &missingHeader) && strings.EqualFold(missingHeader.ParamName, "If-Match") {
+		ProblemErrorHandler(w, r, &controlsvc.ControlError{
+			Code:       controlsvc.ErrCodePreconditionRequired,
+			StatusHint: http.StatusPreconditionRequired,
+			Title:      http.StatusText(http.StatusPreconditionRequired),
+			Detail:     "If-Match precondition header is required",
+			Err:        err,
+		})
+		return
+	}
 	ProblemErrorHandler(w, r, &controlsvc.ControlError{
 		Code:       controlsvc.ErrCodeBadRequest,
 		StatusHint: http.StatusBadRequest,

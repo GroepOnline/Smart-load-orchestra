@@ -1,4 +1,4 @@
-name: M0 verification
+name: Milestone verification
 
 on:
   pull_request:
@@ -6,6 +6,13 @@ on:
     branches: [main]
   merge_group:
   workflow_dispatch:
+    inputs:
+      verify_profile:
+        description: Cumulative milestone verification profile
+        required: true
+        default: m3
+        type: choice
+        options: [m0, m1, m2, m3, m4]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,30 +21,45 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  VERIFY_PROFILE: ${{ github.event.inputs.verify_profile || 'm3' }}
+
 jobs:
   native-amd64:
     name: verify (amd64)
-    runs-on:
-      group: chefgroep-ci-ephemeral
-      labels: chefgroep-ci-oci
+    # Group-25 ARC pods cap ephemeral storage at 8Gi per pod (ci-runners
+    # pool/company-ci.yaml). A cold `go tool vacuum` build alone peaks at
+    # ~7.7 GiB (GOCACHE + GOTMPDIR + module cache), so the pod is evicted
+    # mid verify-openapi ("runner lost communication", 1GR-1303). Run on the
+    # repo-scoped persistent x86_64 listener weg54-slo-cluster, mirroring the
+    # arm64 lane. Private repo: no fork pull_request reaches it.
+    runs-on: [self-hosted, Linux, X64, slo-cluster]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Persistent listener: GOCACHE survives between jobs, and Actions cache
+      # entries would only add pressure on the repo cache quota.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Confirm native toolchain
         run: |
           test "$(go env GOHOSTARCH)" = amd64
           cc --version
-      - name: Build M0 binaries
+      # Keep Go's multi-GiB build staging in the per-job temp dir, which the
+      # runner clears after each job, instead of the shared host /tmp.
+      - name: Build release binaries
+        env:
+          GOTMPDIR: ${{ runner.temp }}
         run: make build
-      # Group-25 ARC pods have no Docker daemon (ci-runners: "ARC pods have no
-      # Docker by design"), so the testcontainers phase runs in verify-cluster.
+      # The testcontainers phase runs once, in verify-cluster.
       - name: Run non-cluster verification phases
-        run: VERIFY_PROFILE=m0 make verify-openapi verify-lint verify-unit-pbt-cov verify-security
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
 
   native-arm64:
     name: verify (arm64)
@@ -51,18 +73,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Persistent listener: GOCACHE survives between jobs, and its ~2 GiB
+      # Actions cache entries evict the amd64 entry from the repo cache quota.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Confirm native toolchain
         run: |
           test "$(go env GOHOSTARCH)" = arm64
           cc --version
           docker info --format '{{.ServerVersion}}'
-      - name: Build M0 binaries
+      - name: Build release binaries
         run: make build
       - name: Run five verification phases
-        run: VERIFY_PROFILE=m0 make verify
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify
 
   verify-cluster:
     name: verify-cluster
@@ -77,13 +102,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # Persistent listener: GOCACHE survives between jobs, and its ~2 GiB
+      # Actions cache entries evict the amd64 entry from the repo cache quota.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Confirm Docker toolchain
         run: docker info --format '{{.ServerVersion}}'
-      - name: Run cluster smoke (testcontainers)
-        run: CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...
+      - name: Run cumulative cluster integration (testcontainers)
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
 
   verify:
     name: verify
@@ -103,3 +131,40 @@ jobs:
           test "$AMD64_RESULT" = success
           test "$ARM64_RESULT" = success
           test "$CLUSTER_RESULT" = success
+      - name: Write milestone evidence
+        env:
+          HEAD_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p milestone-evidence
+          python3 - <<'PYEOF'
+          import json
+          import os
+
+          evidence = {
+              "schema_version": 1,
+              "profile": os.environ["VERIFY_PROFILE"],
+              "sha": os.environ["HEAD_SHA"],
+              "run_id": int(os.environ["RUN_ID"]),
+              "run_attempt": int(os.environ["RUN_ATTEMPT"]),
+              "workflow_url": os.environ["WORKFLOW_URL"],
+              "required_checks": [
+                  "verify (amd64)",
+                  "verify (arm64)",
+                  "verify-cluster",
+                  "verify",
+              ],
+          }
+          with open("milestone-evidence/milestone-evidence.json", "w", encoding="utf-8") as handle:
+              json.dump(evidence, handle, indent=2, sort_keys=True)
+              handle.write("\n")
+          PYEOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        with:
+          name: milestone-evidence
+          path: milestone-evidence/milestone-evidence.json
+          if-no-files-found: error
+          retention-days: 400

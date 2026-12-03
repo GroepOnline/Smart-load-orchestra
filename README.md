@@ -9,10 +9,10 @@ Binaries:
 
 | Binary | Role |
 | --- | --- |
-| `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry` and can serve the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`); `/v1` plane handlers land in M2 |
-| `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the dispatch loop lands in a later milestone) |
+| `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry`, serves the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) and wired Plane 1 (`/v1/control/*`) handlers; Plane 2 (`node`) and Plane 3 (`telemetry`) remain fail-closed `503` until M4/M5 runtime integration lands |
+| `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the live dispatch loop lands in M4 / `1GR-1249`) |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary commands; not an authoritative live dispatcher yet |
-| `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply` and `validate` commands |
+| `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `migrate-config` and `import-ci-runners` commands |
 | `cmd/chef-insight` | Error-to-insight pipeline; aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
@@ -40,7 +40,7 @@ roots in `.env.example` are process-start configuration (Class B).
 git clone git@github.com:GroepOnline/Smart-load-orchestra.git
 cd Smart-load-orchestra
 cp .env.example .env          # Class B trust roots; safe defaults, zero secrets
-docker compose up -d valkey   # Valkey 9.0 on 127.0.0.1:6379 with AOF persistence
+docker compose up -d valkey   # Valkey 9.1 on 127.0.0.1:6379 with AOF persistence
 CGO_ENABLED=0 go build ./cmd/...
 make verify                   # all five gates must exit 0
 ```
@@ -54,7 +54,7 @@ Every phase must exit 0 before any PR (never add unexplained `//nolint`):
 | `verify-openapi` | `go tool vacuum lint -d -e -r api/vacuum-ruleset.yaml` on each `api/openapi/*-v1.yaml`, then `go generate ./internal/httpapi/...`; the generated tree must stay diff-clean |
 | `verify-lint` | pinned, checksum-verified `golangci-lint` (`.bin/`, `CGO_ENABLED=1`, incl. `--build-tags integration`) plus `go tool revive -config revive.toml -set_exit_status ./...` |
 | `verify-unit-pbt-cov` | `CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...`, then `tools/check-coverage` (>=85% for `domain`/`ilb`/`redisstore`, >=80% elsewhere); architecture AST scanners live in `tests/architecture_test.go` |
-| `verify-cluster` | `CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...` — spins up a pinned Valkey cluster via testcontainers; `VERIFY_PROFILE=m0` is the only implemented profile |
+| `verify-cluster` | `CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration/...` — spins up a pinned Valkey cluster via testcontainers; default CI profile is `VERIFY_PROFILE=m3` (cumulative M0–M3; `m4` fails closed intentionally — see `docs/MILESTONE-VERIFICATION.md`) |
 | `verify-security` | `go tool govulncheck ./...` |
 
 `make build` is `CGO_ENABLED=0 go build ./cmd/...` (static release binaries).
@@ -90,8 +90,9 @@ boundary policy lives in `docs/RELEASE.md`.
 What the current base serves today: `chef-server` parses and validates
 `--planes`. Without `--listen` it exits after validation; with `--listen` it
 serves only the M0 observability endpoints `/healthz`, `/readyz` and `/metrics`.
-The `/v1` control/node/telemetry handlers are specified in `api/openapi/*-v1.yaml`
-and are not wired yet. The sequence below verifies exactly what exists, honestly.
+Plane 1 (`/v1/control/*`) is wired when Valkey and auth trust roots are configured;
+Plane 2 (`/v1/node/*`) and Plane 3 (`/v1/telemetry/*`) remain fail-closed `503`
+until M4/M5 runtime integration lands (see `docs/READINESS.md`). The sequence below verifies exactly what exists, honestly.
 
 ```bash
 # 1. Start the local store and prove it answers.
@@ -139,8 +140,7 @@ API surface under contract (JWT-protected; see `api/openapi/`):
 
 ## Configuration
 
-`.env.example` lists every Class B trust root (read at process start once
-runtime config loading lands in M1):
+`.env.example` lists every Class B trust root (read at process start):
 `CHEF_BOOTSTRAP_OIDC_ISSUER`, `CHEF_BOOTSTRAP_OIDC_JWKS_URL`,
 `CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR`,
 `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD` and

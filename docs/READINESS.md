@@ -1,6 +1,6 @@
 # Readiness- en capabilitymatrix
 
-Broncontrole: 2026-11-27 UTC op `main` `587c0cfa1cf146e3823e23b43c9e13283b18d3e2` (`587c0cf`). Deze matrix voorkomt dat een gemerged component ten onrechte als een werkende orchestrator of cutover-ready capability wordt gelezen. Linear blijft leidend voor planning; dit bestand legt alleen de technische betekenis van “klaar” vast.
+Broncontrole: 2026-12-02 UTC op `main` `aba5107cbba1981b9f6182c0c2e170fc3bd4e875` (`aba5107`), inclusief #54/#57 (A1.4 Valkey-cluster en canoniek ACL-beleid), #58 (control-plane wiring), #61/#71 (D3 mutation-journal en lifecycle-binding), #68 (A2.5 real-Valkey/JWKS control-plane contractgate), #72 (approval consumption per gemuteerde actie), #74 (opt-in pprof admin-listener), #75 (outbound circuit breaker), #76 (1GR-1248 dependency tidy fix), #77 (Valkey `9.1-alpine`) en #80 (1GR-1250 cumulatieve milestone-evidence gates met `VERIFY_PROFILE=m3`). Exact-head `verify`, `verify (amd64)`, `verify (arm64)`, `verify-cluster`, `Structural hygiene`, `sync` en `Socket Security: Project Report` zijn 7/7 groen (run `46978658843`). Deze matrix voorkomt dat een gemerged component ten onrechte als een werkende orchestrator of cutover-ready capability wordt gelezen. Linear blijft leidend voor planning; dit bestand legt alleen de technische betekenis van “klaar” vast.
 
 ## Niveaus
 
@@ -19,16 +19,17 @@ Broncontrole: 2026-11-27 UTC op `main` `587c0cfa1cf146e3823e23b43c9e13283b18d3e2
 
 | Capability | Contract | Component | Wired | Integratie | E2E/acceptatie | Cutover-ready | Huidige evidence en grootste gat |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| M0 observability surface (`/healthz`, `/readyz`, `/metrics`) | n.v.t. | Ja | Ja | M0-smoke | Nee | Nee | `cmd/chef-server` serveert alleen deze surface; dit is geen `/v1`-plane. |
-| Domeinmodel, schema-validatie, ULID/revisions/FSM's | Ja | Ja | Ja | Unit/PBT + server-suite | Nee | Nee | `internal/domain` is sterk getest; PR #58 wiret `bootstrap.Validator.Validate` (20 schema's) en de ULID-generator in de control-plane service, dus schema-validatie en revisions lopen op de PR-head via de echte control-handlers. E2E tegen echte Valkey/JWKS blijft A2.5 open. |
+| M0 observability surface (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) | n.v.t. | Ja | Ja | M0-smoke | Nee | Nee | `cmd/chef-server` serveert deze surface; de pprof-listener is opt-in via `CHEF_PPROF_LISTEN_ADDR` en staat nooit op de publieke API-mux. Dit is geen `/v1`-plane. |
+| Domeinmodel, schema-validatie, ULID/revisions/FSM's | Ja | Ja | Ja | Unit/PBT + real-Valkey/JWKS control-suite (#68) | Nee | Nee | `internal/domain` is sterk getest; #58 wiret `bootstrap.Validator.Validate` (20 schema's) en de ULID-generator in de control-plane service, en #68 bewijst A2.5 tegen echte Valkey/JWKS op `main` `aba5107`. |
 | OpenAPI control/node/telemetry transport | Ja | Ja | Gedeeltelijk | Codegen-clean | Nee | Nee | `internal/httpapi/{control,node,telemetry}` is gegenereerd en de A2.0-contracthardening is verwerkt; alleen de control strict-server handler is in `chef-server` gewired, node/telemetry blijven fail-closed 503. |
 | Auth: JWKS JWT, introspectie, SecretRef | Ja | Ja | Gedeeltelijk | Componenttests + httptest | Nee | Nee | `internal/auth` is in de control-plane chain gewired via JWKS-plus-RFC7662 introspection; node/telemetry planes zijn nog niet gewired. |
-| Valkey keys, Lua-single-slot primitives, DurabilityPin | Ja | Ja | Nee | M0-cluster-smoke | Nee | Nee | A1.4 met echte Valkey-cluster en vijf ACL's is nog open; M0-smoke is geen production-clusterbewijs. |
+| Valkey keys, Lua-single-slot primitives, DurabilityPin | Ja | Ja | Nee | Echte Valkey-cluster + ACL-matrix (#54/#57) | Nee | Nee | #54/#57 leveren op `main` `49441f4` A1.4-cluster- en canoniek ACL-bewijs; de productie-/cutovervariant en `DurabilityPin` op productie blijven open, en M0-smoke is geen production-clusterbewijs. |
 | ILB-scoring en simulator | Ja | Ja | Nee | Simulator/unit | Nee | Nee | `internal/ilb` en M3-componenten bestaan, maar er is nog geen live dispatcher die scores gebruikt. |
-| Control plane CRUD, ETag, idempotency, dry-run, SyncProposal | Ja | Ja | Ja | httptest introspection | Nee | Nee | A2.2/A2.3 zijn gemerged en PR #58 wiret de echte control-plane chain in `chef-server`; op de huidige PR-head bewijst de server-suite een real-store control-plane happy path via introspection. A2.5 real-Valkey/JWKS integratie- en acceptatiebewijs blijft open. |
+| Control plane CRUD, ETag, idempotency, dry-run, SyncProposal | Ja | Ja | Ja | Real Valkey + JWKS/introspection (A2.5, #68/#72) | Nee | Nee | A2.2/A2.3/A2.5 zijn gemerged op `main` `aba5107`; #58/#68/#70/#72 bewijzen de echte control-plane chain incl. approval-consumption en deploy-key config tegen echte Valkey/JWKS. |
+| Control mutation-journal exactly-once recovery | n.v.t. | Ja | Ja | Echte Valkey-cluster + lifecycle/crashmatrix (#61/#71) | Nee | Nee | D3 (#61) en lifecycle-incarnation binding (#71) zijn gemerged op `main` `aba5107` met atomische entity/job+journal Lua, replay-recovery en 404-delete semantics; 3-vlakken E2E-acceptatie blijft open (A7.1). |
 | Server plane lifecycle (`--planes=control,node,telemetry`) | Ja | Gedeeltelijk | Gedeeltelijk | httptest introspection | Nee | Nee | Plane-validatie en echte control-plane wiring bestaan; node/telemetry hebben nog geen applicatieservices en fail-closed 503. |
 | Node runtime, self-fencing primitives en `chef-runner` entrypoint | Ja | Ja | Nee | Componenttests | Nee | Nee | `internal/runtime` en A4.2-componenten bestaan; dispatch-loop en node-plane serverintegratie ontbreken. |
-| Job dispatch van control plane naar runner | Ja | Nee | Nee | Nee | Nee | Nee | Dit is de centrale ontbrekende end-to-end schakel. |
+| Job dispatch van control plane naar runner | Ja | Nee | Nee | Nee | Nee | Nee | Dit is de centrale ontbrekende end-to-end schakel, gepland in P0-issue `1GR-1249` (M4 runtime-integratie). |
 | GitHub webhookverificatie, Checks API batcher, bridge dry-run/canary | Ja | Ja | Gedeeltelijk | Componenttests | Nee | Nee | `chef-bridge` is bewust dry-run/canary; geen autoritaire live dispatch. |
 | Object storage multipart/cache isolation | Ja | Ja | Nee | Componenttests | Nee | Nee | A4.3-componenten bestaan, maar zijn nog niet in workload execution bewezen. |
 | Telemetry shards, K-way merge, SSE/replay | Ja | Ja | Nee | Componenttests | Nee | Nee | A5.1-componenten bestaan en de event-shardgrens is nu gedeeld tussen domein, schema en telemetry; telemetry-plane handlers/runtime wiring ontbreken. |
@@ -49,8 +50,8 @@ Broncontrole: 2026-11-27 UTC op `main` `587c0cfa1cf146e3823e23b43c9e13283b18d3e2
 ## Leesregels voor Linear
 
 1. Een Linear-status `Done` op A3/A4/A5/A6 betekent op dit moment vooral: het betreffende component of subsystem is op `main` aanwezig en getest. Het betekent nog niet automatisch `Wired`, `E2E/acceptatie` of `Cutover-ready`.
-2. M2 is de kritieke integratieas: zonder A2.2 t/m A2.5 kan geen echte dispatch, node-plane of telemetry-plane end-to-end bestaan.
-3. A1.4 moet apart bewezen worden; de huidige `VERIFY_PROFILE=m0` clustercheck is bewust een smoke-profiel.
+2. M0–M3 zijn op `main` `aba5107` 100% afgerond en afgedekt door `VERIFY_PROFILE=m3` (#80). De kritieke vervolg-as is M4 runtime-integratie (`1GR-1249`): zonder node-plane wiring, ILB-dispatch en runner-loop kan geen echte end-to-end workload draaien.
+3. A1.4 is inmiddels onderdeel van het cumulatieve profiel `m1`; het huidige actieve releaseprofiel is `m3`. `VERIFY_PROFILE=m0` blijft uitsluitend de historische smoke-baseline en is geen actuele acceptatie.
 4. CI-03 mag componentstatus niet als parity- of cutoverbewijs gebruiken. O4 shadow parity en O5 canary zijn verplichte afzonderlijke bewijslagen.
 
 ## Bijhouden

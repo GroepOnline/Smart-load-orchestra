@@ -47,12 +47,12 @@ func (s *Service) emitEvent(ctx context.Context, eventType, routingKey string, f
 	return s.emitEventWithID(ctx, id, eventType, routingKey, fromSys, toSys, data)
 }
 
-func (s *Service) emitEventWithID(ctx context.Context, id, eventType, routingKey string, fromSys, toSys *string, data map[string]any) error {
+func (s *Service) newEventWithID(id, eventType, routingKey string, fromSys, toSys *string, data map[string]any) domain.Event {
 	now := s.nowUTC()
 	if data == nil {
 		data = map[string]any{}
 	}
-	ev := domain.Event{
+	return domain.Event{
 		Envelope: domain.Envelope{
 			ID:            id,
 			SchemaVersion: domain.SchemaV1,
@@ -66,6 +66,13 @@ func (s *Service) emitEventWithID(ctx context.Context, id, eventType, routingKey
 		ToSystemID:   toSys,
 		Data:         data,
 	}
+}
+
+func (s *Service) emitEventWithID(ctx context.Context, id, eventType, routingKey string, fromSys, toSys *string, data map[string]any) error {
+	return s.appendEvent(ctx, s.newEventWithID(id, eventType, routingKey, fromSys, toSys, data))
+}
+
+func (s *Service) appendEvent(ctx context.Context, ev domain.Event) error {
 	return translateError(s.deps.Outbox.Append(ctx, ev))
 }
 
@@ -156,6 +163,33 @@ func prepareCreateID(s *Service, kind domain.EntityKind, env *domain.Envelope) (
 	return s.deps.IDs.NewEntityID(kind)
 }
 
+// runGuards executes the approval guards in order, stopping at the first
+// failure. Guards run after validation and before any store write, so a
+// request that fails 422 never spends an approval.
+func runGuards(ctx context.Context, guards []func(context.Context) error) error {
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runDeleteGuards(ctx context.Context, lifecycle string, guards []func(context.Context, string) error) error {
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx, lifecycle); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func createEntity[T any, PT validatablePtr[T]](
 	ctx context.Context,
 	s *Service,
@@ -164,6 +198,7 @@ func createEntity[T any, PT validatablePtr[T]](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterCreate func(context.Context, T) error,
+	guards ...func(context.Context) error,
 ) (T, int64, error) {
 	var zero T
 	reqEnv := envOf(&entity)
@@ -187,6 +222,9 @@ func createEntity[T any, PT validatablePtr[T]](
 				return out, err
 			}
 			if err := s.validateRawAndDomain(ctx, kind, raw, func() error { return PT(&cur).Validate() }); err != nil {
+				return out, err
+			}
+			if err := runGuards(ctx, guards); err != nil {
 				return out, err
 			}
 			if opts.DryRun {
@@ -250,6 +288,25 @@ func recoverCreatedEntity[T any](
 	return recovered, rev, true, nil
 }
 
+func preparePutEntity[T any](s *Service, kind domain.EntityKind, id string, opts MutateOptions, entity T, envOf func(*T) *domain.Envelope) (parsedPrecondition, string, error) {
+	if err := domain.ValidateEntityID(kind, id); err != nil {
+		return parsedPrecondition{}, "", badRequest(err.Error(), err)
+	}
+	pre, err := parsePrecondition(opts.Precondition, false)
+	if err != nil {
+		return parsedPrecondition{}, "", err
+	}
+	e := envOf(&entity)
+	if e.ID != "" && e.ID != id {
+		return parsedPrecondition{}, "", badRequest(fmt.Sprintf("path id %q does not match payload id %q", id, e.ID), nil)
+	}
+	mutationID, err := mutationEventID(opts, "put", kind, id, pre.revision, entity)
+	if err != nil {
+		return parsedPrecondition{}, "", err
+	}
+	return pre, mutationID, nil
+}
+
 func putEntity[T any, PT validatablePtr[T]](
 	ctx context.Context,
 	s *Service,
@@ -259,22 +316,25 @@ func putEntity[T any, PT validatablePtr[T]](
 	entity T,
 	envOf func(*T) *domain.Envelope,
 	afterSave func(ctx context.Context, prev, next T) error,
+	guards ...func(context.Context) error,
 ) (T, int64, error) {
 	var zero T
-	if err := domain.ValidateEntityID(kind, id); err != nil {
-		return zero, 0, badRequest(err.Error(), err)
-	}
-	pre, err := parsePrecondition(opts.Precondition, false)
+	pre, mutationID, err := preparePutEntity(s, kind, id, opts, entity, envOf)
 	if err != nil {
 		return zero, 0, err
 	}
 	e := envOf(&entity)
-	if e.ID != "" && e.ID != id {
-		return zero, 0, badRequest(fmt.Sprintf("path id %q does not match payload id %q", id, e.ID), nil)
-	}
-	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
 	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
+				return recovered, rev, recErr
+			}
+		}
 		return zero, 0, translateError(err)
+	}
+	if recovered, rev, handled, recErr := maybeRecoverPutMutation(ctx, s, kind, id, mutationID, opts.DryRun, afterSave); handled {
+		return recovered, rev, recErr
 	}
 	if curRev != pre.revision {
 		return zero, 0, preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
@@ -297,25 +357,28 @@ func putEntity[T any, PT validatablePtr[T]](
 	if err := s.validateRawAndDomain(ctx, kind, raw, func() error { return PT(&entity).Validate() }); err != nil {
 		return zero, 0, err
 	}
-	if opts.DryRun {
-		return entity, curRev + 1, nil
-	}
-	newRev, err := s.deps.Entities.Save(ctx, kind, raw, pre.revision)
-	if err != nil {
-		return zero, 0, translateError(err)
-	}
-	if afterSave != nil {
-		if err := afterSave(ctx, prev, entity); err != nil {
+	// Guards run after the If-Match and domain checks and before the mutation
+	// journal or store write. An approval is consumed here, so a request that
+	// would have failed with 412/422 must never reach it.
+	for _, guard := range guards {
+		if guard == nil {
+			continue
+		}
+		if err := guard(ctx); err != nil {
 			return zero, 0, err
 		}
 	}
-	if err := s.emitEvent(ctx, string(kind)+".updated", id, nil, nil, map[string]any{"id": id, "revision": newRev}); err != nil {
+	if opts.DryRun {
+		return entity, curRev + 1, nil
+	}
+	updated, newRev, err := executePutMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, raw, mutationID, lifecycle, prev, entity, afterSave)
+	if err != nil {
 		return zero, 0, err
 	}
-	return entity, newRev, nil
+	return updated, newRev, nil
 }
 
-func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error) error {
+func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id string, opts MutateOptions, afterDelete func(context.Context, json.RawMessage) error, guards ...func(context.Context, string) error) error {
 	if err := domain.ValidateEntityID(kind, id); err != nil {
 		return badRequest(err.Error(), err)
 	}
@@ -323,25 +386,39 @@ func deleteEntity(ctx context.Context, s *Service, kind domain.EntityKind, id st
 	if err != nil {
 		return err
 	}
-	prevRaw, curRev, err := s.deps.Entities.Load(ctx, kind, id)
+	mutationID, err := mutationEventID(opts, "delete", kind, id, pre.revision, struct{}{})
 	if err != nil {
+		return err
+	}
+	prevRaw, curRev, lifecycle, err := s.deps.Entities.LoadWithLifecycle(ctx, kind, id)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) && !opts.DryRun {
+			if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
+				return recErr
+			}
+			// No retained journal means the exactly-once window has closed: an
+			// absent entity and a committed-but-reaped delete are indistinguishable.
+			// Every delete operation documents the ordinary 404 for that case, so
+			// do not invent an undocumented 409 that would also fire for an id
+			// that never existed.
+		}
 		return translateError(err)
+	}
+	if !opts.DryRun {
+		if ok, recErr := recoverDeleteMutation(ctx, s, kind, id, mutationID, afterDelete); ok || recErr != nil {
+			return recErr
+		}
 	}
 	if curRev != pre.revision {
 		return preconditionFailed(fmt.Sprintf("revision mismatch: expected %d, got %d", curRev, pre.revision), nil)
 	}
+	if err := runDeleteGuards(ctx, lifecycle, guards); err != nil {
+		return err
+	}
 	if opts.DryRun {
 		return nil
 	}
-	if err := s.deps.Entities.Remove(ctx, kind, id, pre.revision); err != nil {
-		return translateError(err)
-	}
-	if afterDelete != nil {
-		if err := afterDelete(ctx, prevRaw); err != nil {
-			return err
-		}
-	}
-	return s.emitEvent(ctx, string(kind)+".deleted", id, nil, nil, map[string]any{"id": id})
+	return executeDeleteMutation(ctx, s, kind, id, pre.revision, curRev, prevRaw, mutationID, lifecycle, afterDelete)
 }
 
 // --- Standard CRUD Operations (Pool, ExecutionProfile, CacheStore, SecretRef, Source, TenantQuota, WebhookDestination) ---

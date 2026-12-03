@@ -308,7 +308,8 @@ func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
 func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
 		c.ApprovalPolicy = ApprovalPolicy{
-			ReviewerScopes: []string{"control:approve"},
+			ReviewerScopes:    []string{"control:approve"},
+			DeployKeyPrefixes: []string{"deploy:prod:"},
 			Required: map[domain.ApprovalAction]bool{
 				domain.ApprovalSystemsDelete:   true,
 				domain.ApprovalBudgetsIncrease: true,
@@ -357,12 +358,32 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 		t.Fatalf("PutBudget increase err=%v, want ApprovalRequiredError", err)
 	}
 	ap = ar.Approval
+	budgetApprovalID := ap.ID
 	ap.Status = domain.ApprovalApproved
 	if _, _, err := h.svc.PutApproval(ctx, ap.ID, approvalDecisionOptions(`"rev-1"`), ap); err != nil {
 		t.Fatal(err)
 	}
-	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bud); err != nil || rev != 2 {
+	budgetOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, budgetOpts, bud); err != nil || rev != 2 {
 		t.Fatalf("approved PutBudget rev=%d err=%v", rev, err)
+	}
+	consumed, _, err := h.svc.GetApproval(ctx, budgetApprovalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if consumed.Consumption == nil || consumed.Consumption.Token == "" {
+		t.Fatalf("approved mutation did not consume approval: %+v", consumed.Consumption)
+	}
+	// The exact same mutation may retry through the idempotent saga, but the
+	// consumed approval must not authorize the next mutation on the resource.
+	if _, rev, err := h.svc.PutBudget(ctx, bud.ID, budgetOpts, bud); err != nil || rev != 2 {
+		t.Fatalf("exact PutBudget replay rev=%d err=%v", rev, err)
+	}
+	bud.Limit = 150
+	_, _, err = h.svc.PutBudget(ctx, bud.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, bud)
+	var ar3 *ApprovalRequiredError
+	if !errors.As(err, &ar3) || ar3.Approval.ID == budgetApprovalID {
+		t.Fatalf("second PutBudget increase err=%v approval=%q, want fresh ApprovalRequiredError", err, budgetApprovalID)
 	}
 
 	// 3. Guarded deploy:prod ExclusiveLease -> 202

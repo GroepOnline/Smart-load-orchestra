@@ -16,6 +16,10 @@ readiness evidence.
 - A release tag must target a commit reachable from `main` whose exact-head
   required checks are green. Normal releases target the current `main` head;
   exceptional patch releases may target an older green ancestor.
+- Except for the historical M0 engineering prerelease, the release workflow must
+  also validate the `milestone-evidence` artifact produced by the exact-head
+  `Milestone verification` run. A `-m<N>` tag must be satisfied by profile `m<N>` or a higher cumulative profile;
+  other tags still require a valid artifact on the same target SHA.
 - Tags are immutable. Never delete, move or recreate a tag. A bad release is
   superseded by a new patch or prerelease number.
 - Do not infer production readiness from a version number. Production use still
@@ -53,8 +57,27 @@ builds both artifact archives, smoke-tests the native amd64 binaries, generates
 release notes and creates the GitHub prerelease/release. Tags containing a
 prerelease suffix produce a GitHub prerelease.
 
-The workflow is deliberately not a deploy pipeline. It needs only `contents:
-write` so it can create the GitHub Release and upload assets.
+The workflow is deliberately not a deploy pipeline. It needs `contents: write`
+so it can create the GitHub Release and upload assets, `checks: read` so it can
+validate the exact-head check runs, and `actions: read` so it can download the
+exact-head milestone-evidence artifact. See `docs/MILESTONE-VERIFICATION.md` for
+the cumulative profile contract.
+
+## Releasechecklist
+
+For every release candidate, record these exact values in the release notes and
+in the owning Linear releasepipeline issue before publication is treated as
+complete:
+
+1. immutable tag and target SHA;
+2. milestone profile required by the tag;
+3. exact-head `Milestone verification` run and artifact validation result;
+4. release workflow run and published artifact checksums;
+5. confirmation that publication is artifact-only and not deployment or cutover.
+
+Do not mark the Linear releasepipeline issue complete with only a version number
+or a green branch summary. The evidence must name the exact SHA and workflow
+runs. Notion may summarize the outcome, but Linear remains the planning record.
 
 ## Manual fallback
 

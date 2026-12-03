@@ -37,6 +37,13 @@ func TestControlKeysAndPinProviders(t *testing.T) {
 	if !SameSlot(k1, k2) {
 		t.Fatalf("entity slot %q and index %q differ", k1, k2)
 	}
+	lifeKey, err := EntityLifecycleKey(domain.KindPool, "polp_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SameSlot(k1, lifeKey) {
+		t.Fatalf("entity slot %q and lifecycle %q differ", k1, lifeKey)
+	}
 	if !SameSlot(RuleOrderSlotKey(), RuleOrderIndexKey()) {
 		t.Fatal("RuleOrder keys differ in slot")
 	}
@@ -199,6 +206,31 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("remove missing err=%v", err)
 	}
+	lifecycle, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil || lifecycle != "1" {
+		t.Fatalf("post-delete lifecycle=%q err=%v", lifecycle, err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, p1); err != nil {
+		t.Fatal(err)
+	}
+	_, rev, lifecycle, err = env.entities.LoadWithLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil || rev != 1 || lifecycle != "2" {
+		t.Fatalf("recreated rev=%d lifecycle=%q err=%v", rev, lifecycle, err)
+	}
+	updated := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"a3"}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_lifecycle"}`)
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "1"); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("prior-incarnation save err=%v, want ErrRevisionMismatch", err)
+	}
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "2"); err != nil {
+		t.Fatalf("current-incarnation save err=%v", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "1"); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("prior-incarnation remove err=%v, want ErrRevisionMismatch", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "2"); err != nil {
+		t.Fatalf("current-incarnation remove err=%v", err)
+	}
 }
 
 func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
@@ -300,21 +332,24 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	}
 
 	// ConfigRevision
-	if _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, ErrNotFound) {
+	if _, _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("initial LoadConfigRevision err=%v", err)
 	}
 	if err := entities.InitConfigRevision(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if rev, err := entities.BumpConfigRevision(ctx, 1); err != nil || rev != 2 {
+	if rev, err := entities.BumpConfigRevision(ctx, 1, "token-1"); err != nil || rev != 2 {
 		t.Fatalf("BumpConfigRevision rev=%d err=%v", rev, err)
+	}
+	if rev, token, err := entities.LoadConfigRevision(ctx); err != nil || rev != 2 || token != "token-1" {
+		t.Fatalf("LoadConfigRevision rev=%d token=%q err=%v", rev, token, err)
 	}
 
 	// Projections
-	if err := entities.SyncPoolSystemStatus(ctx, "p1", "s1", "online"); err != nil {
+	if err := entities.SyncPoolSystemStatus(ctx, "p1", "s1", "online", 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := entities.SyncBudgetLimit(ctx, "b1", 500); err != nil {
+	if err := entities.SyncBudgetLimit(ctx, "b1", 500, 1); err != nil {
 		t.Fatal(err)
 	}
 	if has, err := entities.HasPoolJobMeta(ctx, "p1", "j1"); err != nil || has {
@@ -325,6 +360,48 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	}
 	if has, err := entities.HasPoolJobMeta(ctx, "p1", "j1"); err != nil || !has {
 		t.Fatalf("HasPoolJobMeta after mark: has=%v err=%v", has, err)
+	}
+}
+
+func TestEntityStoreProjectionSyncIgnoresOlderRevisions(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", "online", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", "paused", 1); err != nil {
+		t.Fatal(err)
+	}
+	sysKey, err := PoolSystemKey("p1", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := env.pin.Cmdable(ctx, sysKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := status.HGet(ctx, sysKey, "status").Result()
+	if err != nil || got != "online" {
+		t.Fatalf("status=%q err=%v, want newer online projection retained", got, err)
+	}
+
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 200, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 100, 1); err != nil {
+		t.Fatal(err)
+	}
+	budKey, err := BudgetKey("b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud, err := env.pin.Cmdable(ctx, budKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, err := bud.HGet(ctx, budKey, "limit").Result()
+	if err != nil || limit != "200" {
+		t.Fatalf("limit=%q err=%v, want newer budget projection retained", limit, err)
 	}
 }
 
@@ -401,19 +478,19 @@ func TestEntityStoreEdgeErrors(t *testing.T) {
 	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 1); !errors.Is(err, ErrKey) {
 		t.Fatalf("SaveSyncProposal empty id err=%v", err)
 	}
-	if _, err := env.entities.BumpConfigRevision(ctx, 0); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.BumpConfigRevision(ctx, 0, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("BumpConfigRevision rev 0 err=%v", err)
 	}
-	if err := env.entities.SyncPoolSystemStatus(ctx, "", "s1", "online"); !errors.Is(err, ErrKey) {
+	if err := env.entities.SyncPoolSystemStatus(ctx, "", "s1", "online", 1); !errors.Is(err, ErrKey) {
 		t.Fatalf("SyncPoolSystemStatus empty pool err=%v", err)
 	}
-	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", ""); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", "", 1); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SyncPoolSystemStatus empty status err=%v", err)
 	}
-	if err := env.entities.SyncBudgetLimit(ctx, "", 10); !errors.Is(err, ErrKey) {
+	if err := env.entities.SyncBudgetLimit(ctx, "", 10, 1); !errors.Is(err, ErrKey) {
 		t.Fatalf("SyncBudgetLimit empty id err=%v", err)
 	}
-	if err := env.entities.SyncBudgetLimit(ctx, "b1", 0); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 0, 1); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("SyncBudgetLimit 0 err=%v", err)
 	}
 	if err := env.entities.MarkPoolJobMeta(ctx, "", "j1"); !errors.Is(err, ErrKey) {
@@ -434,5 +511,220 @@ func TestEntityStoreRejectsRevisionAndLimitOverflow(t *testing.T) {
 	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}`)
 	if _, err := (&EntityStore{}).Save(context.Background(), domain.KindPool, payload, math.MaxInt64); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("Save MaxInt64 err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"name":"a"}`)
+	if err := env.entities.Create(ctx, domain.KindPool, payload); err != nil {
+		t.Fatal(err)
+	}
+	journal := json.RawMessage(`{"mutation_id":"mut_1","op":"put"}`)
+	updated := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"b"}`)
+	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_1", journal, time.Minute, "")
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
+	}
+	got, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_1")
+	if err != nil || string(got) != string(journal) {
+		t.Fatalf("journal=%s err=%v", got, err)
+	}
+	pending, err := env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 1 || string(pending[0].Payload) != string(journal) {
+		t.Fatalf("pending=%d err=%v", len(pending), err)
+	}
+	isPending, err := env.entities.EntityJournalPending(ctx, domain.KindPool, "mut_1")
+	if err != nil || !isPending {
+		t.Fatalf("EntityJournalPending before complete=%v err=%v", isPending, err)
+	}
+	if err := env.entities.CompleteEntityJournal(ctx, domain.KindPool, "mut_1"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending after complete=%d err=%v", len(pending), err)
+	}
+	isPending, err = env.entities.EntityJournalPending(ctx, domain.KindPool, "mut_1")
+	if err != nil || isPending {
+		t.Fatalf("EntityJournalPending after complete=%v err=%v", isPending, err)
+	}
+	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey, EntityOutboxQuarantineKey} {
+		key, err := keyFn(domain.KindPool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entKey, _ := EntitySlotKey(domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+		if !SameSlot(entKey, key) {
+			t.Fatalf("%q not same slot as %q", key, entKey)
+		}
+	}
+	removeJournal := json.RawMessage(`{"mutation_id":"mut_2","op":"delete"}`)
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_2", removeJournal, time.Minute, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("load after remove err=%v", err)
+	}
+	got, err = env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2")
+	if err != nil || string(got) != string(removeJournal) {
+		t.Fatalf("remove journal=%s err=%v", got, err)
+	}
+	env.clock.Advance(2 * time.Minute)
+	reaped, err := env.entities.ReapEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || reaped != 1 {
+		t.Fatalf("reaped=%d err=%v", reaped, err)
+	}
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("completed journal after reap err=%v", err)
+	}
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2"); err != nil {
+		t.Fatalf("pending journal must survive reap: %v", err)
+	}
+	pending, err = env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 1 || string(pending[0].Payload) != string(removeJournal) {
+		t.Fatalf("pending after reap=%d err=%v", len(pending), err)
+	}
+}
+
+func TestEntityStoreQuarantineEntityJournal(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	if err := env.entities.Create(ctx, domain.KindPool, json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"name":"q"}`)); err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"q"}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_q","op":"put"}`)
+	rev, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "mut_q", journal, time.Minute, "")
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveWithJournal rev=%d err=%v", rev, err)
+	}
+	if err := env.entities.QuarantineEntityJournal(ctx, domain.KindPool, "mut_q"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := env.entities.PendingEntityJournals(ctx, domain.KindPool, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending after quarantine=%d err=%v", len(pending), err)
+	}
+	got, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_q")
+	if err != nil || string(got) != string(journal) {
+		t.Fatalf("quarantined journal payload=%s err=%v", got, err)
+	}
+	if err := env.entities.QuarantineEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty quarantine id err=%v", err)
+	}
+}
+
+func TestEntityStoreMutationJournalValidation(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_bad"}`)
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("SaveWithJournal zero revision err=%v", err)
+	}
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, math.MaxInt64, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveWithJournal MaxInt64 err=%v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload, math.MaxInt64, "tenant", "queued", "active", "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveJobAdmissionWithJournal MaxInt64 err=%v, want ErrBadInput", err)
+	}
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveWithJournal empty mutation err=%v", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("RemoveWithJournal zero revision err=%v", err)
+	}
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("RemoveWithJournal empty mutation err=%v", err)
+	}
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("LoadEntityJournal empty mutation err=%v", err)
+	}
+	if _, err := env.entities.PendingEntityJournals(ctx, domain.KindPool, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("PendingEntityJournals zero limit err=%v", err)
+	}
+	if err := env.entities.CompleteEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("CompleteEntityJournal empty mutation err=%v", err)
+	}
+	if _, err := env.entities.ReapEntityJournals(ctx, domain.KindPool, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("ReapEntityJournals zero limit err=%v", err)
+	}
+	jobPayload := json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2}`)
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 0, "t1", "queued", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("SaveJobAdmissionWithJournal zero revision err=%v", err)
+	}
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 1, "t1", "queued", "active", "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveJobAdmissionWithJournal empty mutation err=%v", err)
+	}
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "t1", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("RemoveJobAdmissionWithJournal zero revision err=%v", err)
+	}
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "t1", "active", "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("RemoveJobAdmissionWithJournal empty mutation err=%v", err)
+	}
+	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey} {
+		if _, err := keyFn(domain.EntityKind("bad")); err == nil {
+			t.Fatal("invalid journal key kind accepted")
+		}
+	}
+}
+
+func TestEntityStoreJobAdmissionDirectLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FA2"
+	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"tenant_id":"t1","state":"queued"}`)
+	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, 0); err != nil {
+		t.Fatal(err)
+	}
+	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"tenant_id":"t1","state":"active"}`)
+	rev, err := env.entities.SaveJobAdmission(ctx, updated, 1, "t1", "queued", "active")
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveJobAdmission rev=%d err=%v", rev, err)
+	}
+	if _, err := env.entities.SaveJobAdmission(ctx, updated, 0, "t1", "queued", "active"); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("SaveJobAdmission zero revision err=%v", err)
+	}
+	if _, err := env.entities.SaveJobAdmission(ctx, updated, 1, "", "queued", "active"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SaveJobAdmission empty tenant err=%v", err)
+	}
+	if err := env.entities.RemoveJobAdmission(ctx, id, 2, "t1", "active"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.RemoveJobAdmission(ctx, id, 0, "t1", "active"); !errors.Is(err, ErrPreconditionRequired) {
+		t.Fatalf("RemoveJobAdmission zero revision err=%v", err)
+	}
+	if err := env.entities.RemoveJobAdmission(ctx, id, 2, "", "active"); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("RemoveJobAdmission empty tenant err=%v", err)
+	}
+}
+
+func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FA1"
+	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"tenant_id":"t1","state":"queued"}`)
+	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, 0); err != nil {
+		t.Fatal(err)
+	}
+	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"tenant_id":"t1","state":"active"}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_job_1"}`)
+	rev, err := env.entities.SaveJobAdmissionWithJournal(ctx, updated, 1, "t1", "queued", "active", "mut_job_1", journal, time.Minute, "")
+	if err != nil || rev != 2 {
+		t.Fatalf("SaveJobAdmissionWithJournal rev=%d err=%v", rev, err)
+	}
+	pending, err := env.entities.PendingEntityJournals(ctx, domain.KindJob, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("job pending=%d err=%v", len(pending), err)
+	}
+	removeJournal := json.RawMessage(`{"mutation_id":"mut_job_2"}`)
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, id, 2, "t1", "active", "mut_job_2", removeJournal, time.Minute, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.entities.LoadEntityJournal(ctx, domain.KindJob, "mut_job_2")
+	if err != nil || string(got) != string(removeJournal) {
+		t.Fatalf("job remove journal=%s err=%v", got, err)
 	}
 }

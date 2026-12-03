@@ -1,9 +1,10 @@
 # Runbook: chef-server observability (M0)
 
 Scope: the M0 readiness signals served by `chef-server --listen <addr>` —
-`/healthz`, `/readyz`, `/metrics`, structured JSON logging and W3C Trace
-Context propagation. All knobs are Class-B/C inputs (env vars or CLI flags);
-the code hardcodes no endpoints, DSNs or timeouts.
+`/healthz`, `/readyz`, `/metrics`, structured JSON logging, W3C Trace
+Context propagation and the opt-in pprof admin listener. All knobs are
+Class-B/C inputs (env vars or CLI flags); the code hardcodes no endpoints,
+DSNs or timeouts.
 
 ## Endpoints
 
@@ -38,6 +39,43 @@ scrape_configs:
 
 Alert rules live in `configs/observability/alerts.yaml` (`ChefServerDown`,
 `ChefServerNotReady`, `ChefServerHighErrorRate`, `ChefServerSlowRequests`).
+
+## Profiling (opt-in)
+
+Set `CHEF_PPROF_LISTEN_ADDR` (for example `127.0.0.1:6060`) to start a
+**separate** admin listener that serves the standard Go pprof endpoints. The
+public API listener never mounts `/debug/pprof`: CPU, heap and goroutine
+profiles expose process internals, so the listener is opt-in and should be
+bound to loopback or a private network with access control in front of it.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /debug/pprof/` | index of available profiles |
+| `GET /debug/pprof/profile?seconds=N` | CPU profile for N seconds (`30` when unset) |
+| `GET /debug/pprof/heap`, `allocs`, `goroutine`, `block`, `mutex`, `threadcreate` | runtime profiles (`?debug=1` for text) |
+| `GET /debug/pprof/trace?seconds=N` | execution trace |
+| `GET`/`POST /debug/pprof/symbol`, `GET /debug/pprof/cmdline` | symbolization and process argv |
+
+Example capture:
+
+```sh
+go tool pprof -http=127.0.0.1:0 \
+  'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'
+go tool pprof 'http://127.0.0.1:6060/debug/pprof/heap'
+```
+
+The admin listener keeps its write timeout unset so long captures are not cut
+off; `CHEF_HTTP_READ_HEADER_TIMEOUT_MS` and `CHEF_HTTP_IDLE_TIMEOUT_MS` still
+apply. The sampling hooks are Class-C knobs:
+
+| Env | Effect |
+|---|---|
+| `CHEF_PPROF_MUTEX_FRACTION` | record mutex contention on 1/N events (unset/`0` = runtime default) |
+| `CHEF_PPROF_BLOCK_RATE` | record a goroutine block event every N events (unset/`0` = off) |
+| `CHEF_PPROF_MEM_PROFILE_RATE` | sample one heap allocation per N bytes (unset/`0` = runtime default) |
+
+Negative or non-numeric values fail startup. Profiling is disabled entirely
+when `CHEF_PPROF_LISTEN_ADDR` is empty, which is the default.
 
 ## Structured logging & scrubbing
 
@@ -76,6 +114,8 @@ exported with OTLP status `ERROR`.
 | `CHEF_HTTP_SHUTDOWN_TIMEOUT_MS` | env | graceful-drain cap (ms); unset = unbounded drain |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | env (Class B) | OTLP/HTTP base URL; unset = tracing stays in-process (when set, requires positive `CHEF_OTLP_EXPORT_TIMEOUT_MS`) |
 | `CHEF_OTLP_EXPORT_TIMEOUT_MS` | env | per-request OTLP export timeout (ms); required (`> 0`) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; unset or `0` is valid when OTLP export is disabled |
+| `CHEF_PPROF_LISTEN_ADDR` | env (Class B) | dedicated pprof admin listener (e.g. `127.0.0.1:6060`); unset = profiling disabled |
+| `CHEF_PPROF_MUTEX_FRACTION`, `CHEF_PPROF_BLOCK_RATE`, `CHEF_PPROF_MEM_PROFILE_RATE` | env | runtime sampling hooks; non-negative integers, unset/`0` keeps the runtime default |
 
 ## Triage
 

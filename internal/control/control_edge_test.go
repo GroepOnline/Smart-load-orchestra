@@ -31,6 +31,20 @@ func TestConfigAndDependenciesValidation(t *testing.T) {
 		func(c *Config) { c.EventShardCount = 0 },
 		func(c *Config) { c.DefaultDispatchMode = "bad" },
 		func(c *Config) { c.DefaultDedupePolicy = "bad" },
+		func(c *Config) {
+			c.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDeployProd: true}
+		},
+		func(c *Config) {
+			c.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDeployProd: true}
+			c.ApprovalPolicy.DeployKeyPrefixes = []string{"deploy:prod:", ""}
+		},
+		func(c *Config) {
+			c.ApprovalPolicy.Required = map[domain.ApprovalAction]bool{domain.ApprovalDeployProd: true}
+			c.ApprovalPolicy.DeployKeyPrefixes = []string{"deploy:secure:"}
+		},
+		func(c *Config) {
+			c.ApprovalPolicy.DeployKeyPrefixes = []string{"deploy:prod:"}
+		},
 		func(c *Config) { c.ILBPolicy.EWMADecay = 0 },
 	}
 	for i, mutate := range badConfigs {
@@ -428,7 +442,8 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 		c.DefaultPageLimit = 1
 		c.MaxPageLimit = 1
 		c.ApprovalPolicy = ApprovalPolicy{
-			ReviewerScopes: []string{"control:approve"},
+			ReviewerScopes:    []string{"control:approve"},
+			DeployKeyPrefixes: []string{"deploy:prod:"},
 			Required: map[domain.ApprovalAction]bool{
 				domain.ApprovalDeployProd: true,
 			},
@@ -516,6 +531,8 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}
 	if err := h.svc.DeletePool(ctx, "polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ", MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err == nil {
 		t.Fatal("expected 404")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 || ce.Code != ErrCodeNotFound {
+		t.Fatalf("delete of absent pool = %v, want 404 %s", err, ErrCodeNotFound)
 	}
 	pCreated, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "p-ok"}, domain.Pool{
 		Name: "p1", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
@@ -779,6 +796,184 @@ func TestSystemTransitionFailureAfterWriteRecoversExactlyOnce(t *testing.T) {
 	}
 }
 
+func TestImportConfigFailureAfterWriteRecoversWithoutReapply(t *testing.T) {
+	failAppend := false
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		d.Outbox = failOnceOutbox{EventOutbox: d.Outbox, fail: &failAppend}
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPoolID, err := h.ids.NewEntityID(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	newPoolRaw, err := json.Marshal(domain.Pool{
+		Envelope: domain.Envelope{ID: newPoolID, SchemaVersion: domain.SchemaV1, Revision: 99, CreatedAt: now, UpdatedAt: now},
+		Name:     "import-recovery-pool",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Resources = append(bundle.Resources, newPoolRaw)
+	opts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+
+	failAppend = true
+	if _, _, err := h.svc.ImportConfig(ctx, opts, bundle); err == nil {
+		t.Fatal("expected outbox append failure")
+	}
+	if rev, _, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
+		t.Fatalf("ConfigRevision after failed import=%d err=%v, want 2", rev, err)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
+		t.Fatalf("imported pool rev=%d err=%v, want 1", rev, err)
+	}
+	if _, _, err := h.svc.ImportConfig(ctx, opts, bundle); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	}
+
+	h.clock.Advance(31 * time.Second)
+	result, rev, err := h.svc.ImportConfig(ctx, opts, bundle)
+	if err != nil {
+		t.Fatalf("recovery after inflight TTL: %v", err)
+	}
+	if result.State != "accepted" || rev != 2 {
+		t.Fatalf("recovered import=%+v rev=%d, want accepted rev 2", result, rev)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
+		t.Fatalf("recovery re-applied imported pool: rev=%d err=%v, want 1", rev, err)
+	}
+	if got := len(h.store.outboxEvents("config.imported")); got != 1 {
+		t.Fatalf("recovery config.imported events=%d, want exactly 1", got)
+	}
+	replayed, replayRev, err := h.svc.ImportConfig(ctx, opts, bundle)
+	if err != nil || replayed.State != "accepted" || replayRev != 2 {
+		t.Fatalf("replayed import=%+v rev=%d err=%v, want accepted rev 2", replayed, replayRev, err)
+	}
+	if _, rev, err := h.svc.GetPool(ctx, newPoolID); err != nil || rev != 1 {
+		t.Fatalf("replay re-applied imported pool: rev=%d err=%v, want 1", rev, err)
+	}
+}
+
+func TestStaleImportConfigPreconditionDoesNotRecover(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	bundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, bundle); err != nil || rev != 2 {
+		t.Fatalf("initial ImportConfig rev=%d err=%v, want 2", rev, err)
+	}
+
+	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}
+	staleBundle := ConfigBundle{Resources: []json.RawMessage{}}
+	for i := range 3 {
+		if i == 2 {
+			h.clock.Advance(31 * time.Second)
+		}
+		_, _, err := h.svc.ImportConfig(ctx, staleOpts, staleBundle)
+		if err == nil {
+			t.Fatalf("stale import attempt %d succeeded", i+1)
+		}
+		ce, ok := AsControlError(err)
+		if !ok || ce.StatusHint != 412 {
+			t.Fatalf("stale import attempt %d err=%v, want 412", i+1, err)
+		}
+	}
+	if rev, _, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 2 {
+		t.Fatalf("ConfigRevision after stale retries=%d err=%v, want 2", rev, err)
+	}
+}
+
+type interleavingConfigStore struct {
+	*memStore
+	fired     bool
+	interfere func()
+}
+
+func (s *interleavingConfigStore) LoadConfigRevision(ctx context.Context) (int64, string, error) {
+	rev, token, err := s.memStore.LoadConfigRevision(ctx)
+	if err == nil && !s.fired {
+		s.fired = true
+		s.interfere()
+	}
+	return rev, token, err
+}
+
+func TestConcurrentImportRecoveryRequiresRevisionOwnership(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+
+	initial, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, rev, err := h.svc.ImportConfig(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, initial); err != nil || rev != 2 {
+		t.Fatalf("initial ImportConfig rev=%d err=%v, want 2", rev, err)
+	}
+	winnerBundle, err := h.svc.ExportConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolID, err := h.ids.NewEntityID(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	loserPool, err := json.Marshal(domain.Pool{
+		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Name:     "loser-import-pool",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loserBundle := ConfigBundle{Resources: []json.RawMessage{loserPool}}
+	staleOpts := MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}
+
+	racing := &interleavingConfigStore{memStore: h.store}
+	racing.interfere = func() {
+		if _, rev, err := h.svc.ImportConfig(ctx, staleOpts, winnerBundle); err != nil || rev != 3 {
+			t.Errorf("concurrent winner ImportConfig rev=%d err=%v, want 3", rev, err)
+		}
+	}
+	h.svc.deps.Aux = racing
+
+	if _, _, err := h.svc.ImportConfig(ctx, staleOpts, loserBundle); err == nil {
+		t.Fatal("expected loser import revision conflict")
+	}
+	if _, _, err := h.svc.ImportConfig(ctx, staleOpts, loserBundle); err == nil {
+		t.Fatal("expected inflight conflict before recovery window")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("retry before recovery err=%v, want 409 inflight", err)
+	}
+
+	h.clock.Advance(31 * time.Second)
+	_, _, err = h.svc.ImportConfig(ctx, staleOpts, loserBundle)
+	if err == nil {
+		t.Fatal("loser import recovered through the winner's config revision")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("loser recovery err=%v, want 412", err)
+	}
+	if _, _, err := h.svc.GetPool(ctx, poolID); err == nil {
+		t.Fatal("loser import persisted its pool through a foreign revision")
+	}
+	if rev, _, err := h.store.LoadConfigRevision(ctx); err != nil || rev != 3 {
+		t.Fatalf("ConfigRevision after foreign-recovery rejection=%d err=%v, want 3", rev, err)
+	}
+}
+
 func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
@@ -795,5 +990,76 @@ func TestEvaluateRuleRejectsCorruptRuleOrder(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "decode rule order") {
 		t.Fatalf("err=%v, want decode rule order context", err)
+	}
+}
+
+func TestDeployApprovalPolicyExtendsCanonicalKeyBoundary(t *testing.T) {
+	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
+		c.ApprovalPolicy = ApprovalPolicy{
+			ReviewerScopes:    []string{"control:approve"},
+			DeployKeyPrefixes: []string{"deploy:prod:", "deploy:secure:"},
+			Required: map[domain.ApprovalAction]bool{
+				domain.ApprovalDeployProd: true,
+			},
+		}
+	})
+	ctx := context.Background()
+	expires := h.clock.Now().Add(time.Minute)
+
+	for i, key := range []string{"deploy:prod:api", "deploy:secure:api"} {
+		_, _, err := h.svc.CreateExclusiveLease(ctx, MutateOptions{IdempotencyKey: "lease-guarded-prefix-" + key}, domain.ExclusiveLease{
+			Key: key, HolderID: "deployer", FenceToken: 1, ExpiresAt: expires,
+		})
+		var approvalRequired *ApprovalRequiredError
+		if !errors.As(err, &approvalRequired) {
+			t.Fatalf("guarded prefix[%d] %q err=%v, want ApprovalRequiredError", i, key, err)
+		}
+	}
+}
+
+func TestExecuteIdempotentRecoveryKeepsApprovalRecordInflight(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	tenant, scopedKey, reqHash := "tenant-a", "config:import:config-import:recover-key", "req-hash"
+
+	if _, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Second); err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	h.clock.Advance(2 * time.Second)
+	rec, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemRecover {
+		t.Fatalf("second Begin outcome=%v err=%v, want recover", rec.Outcome, err)
+	}
+	approvalErr := &ApprovalRequiredError{Approval: domain.Approval{Envelope: domain.Envelope{ID: "apr_recovery"}}}
+	_, err = executeIdempotent[string](ctx, h.svc, tenant, scopedKey, reqHash, "config-import", true,
+		func(context.Context, string, bool) (idemOutcome[string], error) {
+			return idemOutcome[string]{}, approvalErr
+		})
+	if !errors.Is(err, approvalErr) {
+		t.Fatalf("executeIdempotent err=%v, want approval error", err)
+	}
+	if _, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute); !errors.Is(err, redisstore.ErrIdempotencyInflight) {
+		t.Fatalf("recovery approval aborted the inflight record: Begin err=%v", err)
+	}
+}
+
+func TestExecuteIdempotentInitialApprovalStillAborts(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	tenant, scopedKey, reqHash := "tenant-a", "config:import:config-import:initial-key", "req-hash"
+	if _, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute); err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	approvalErr := &ApprovalRequiredError{Approval: domain.Approval{Envelope: domain.Envelope{ID: "apr_initial"}}}
+	_, err := executeIdempotent[string](ctx, h.svc, tenant, scopedKey, reqHash, "config-import", false,
+		func(context.Context, string, bool) (idemOutcome[string], error) {
+			return idemOutcome[string]{}, approvalErr
+		})
+	if !errors.Is(err, approvalErr) {
+		t.Fatalf("executeIdempotent err=%v, want approval error", err)
+	}
+	rec, err := h.store.Begin(ctx, tenant, scopedKey, reqHash, "config-import", "", time.Minute)
+	if err != nil || rec.Outcome != redisstore.IdemStarted {
+		t.Fatalf("initial approval did not abort cleanly: outcome=%v err=%v", rec.Outcome, err)
 	}
 }

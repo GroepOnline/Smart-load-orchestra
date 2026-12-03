@@ -92,6 +92,21 @@ type idemOutcome[T any] struct {
 	Status   int
 }
 
+// sideEffectFreeError marks validation/precondition failures that happened
+// before the operation crossed a store side-effect boundary. Only those errors
+// may safely abort an inflight idempotency record.
+type sideEffectFreeError struct{ err error }
+
+func (e *sideEffectFreeError) Error() string { return e.err.Error() }
+func (e *sideEffectFreeError) Unwrap() error { return e.err }
+
+func beforeSideEffects(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &sideEffectFreeError{err: err}
+}
+
 func runIdempotent[T any](
 	ctx context.Context,
 	s *Service,
@@ -161,16 +176,17 @@ func executeIdempotent[T any](
 	res, err := fn(ctx, assignedID, recovering)
 	if err != nil {
 		var ar *ApprovalRequiredError
-		if errors.As(err, &ar) {
+		var sf *sideEffectFreeError
+		if !recovering && (errors.As(err, &ar) || errors.As(err, &sf)) {
 			if abortErr := s.deps.Idempotency.Abort(ctx, tenant, scopedKey, reqHash); abortErr != nil {
 				return zero, translateError(abortErr)
 			}
 			return zero, err
 		}
 		// Once fn may have crossed a store side-effect boundary, aborting the
-		// inflight record would make a retry mint a second side effect. Keep the
-		// record for Phase 2 recovery; validation-only retries wait for the
-		// configured inflight TTL rather than trading correctness for latency.
+		// inflight record would make a retry mint a second side effect. Recovery
+		// mode means an earlier attempt may already have crossed that boundary,
+		// so even validation-looking failures keep the record for Phase 2 recovery.
 		return zero, err
 	}
 	body, err := json.Marshal(res.Value)
