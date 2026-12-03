@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,6 +93,7 @@ type valkeyCluster struct {
 	ip            string
 	ports         [3]int
 	busPorts      [3]int
+	container     testcontainers.Container
 }
 
 func startValkeyCluster(t *testing.T) *valkeyCluster {
@@ -170,10 +172,10 @@ exec tail -f /dev/null
 		testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) { cfg.PortBindings = bindings }),
 		testcontainers.WithWaitStrategy(wait.ForLog("A14 cluster ready").WithStartupTimeout(120*time.Second)),
 	)
-	testcontainers.CleanupContainer(t, running, testcontainers.StopTimeout(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
+	cluster.container = running
 	// ContainerIP is the address go-redis receives from the cluster
 	// topology (CLUSTER SHARDS/SLOTS), not a host-reachable dial target.
 	ip, err := running.ContainerIP(t.Context())
@@ -215,6 +217,50 @@ func waitForClusterWrites(t *testing.T, cluster *valkeyCluster) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("cluster did not accept keyed writes: %v", lastErr)
+}
+
+var sharedA14Cluster struct {
+	mu      sync.Mutex
+	cluster *valkeyCluster
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedA14Cluster.cluster != nil && sharedA14Cluster.cluster.container != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
+		cancel()
+	}
+	os.Exit(code)
+}
+
+func startSharedValkeyCluster(t *testing.T) *valkeyCluster {
+	t.Helper()
+	sharedA14Cluster.mu.Lock()
+	t.Cleanup(sharedA14Cluster.mu.Unlock)
+	if sharedA14Cluster.cluster == nil {
+		sharedA14Cluster.cluster = startValkeyCluster(t)
+	}
+	flushSharedValkeyCluster(t, sharedA14Cluster.cluster)
+	return sharedA14Cluster.cluster
+}
+
+func flushSharedValkeyCluster(t *testing.T, cluster *valkeyCluster) {
+	t.Helper()
+	for i := range cluster.ports {
+		node := redis.NewClient(&redis.Options{
+			Addr:     cluster.published[i],
+			Username: cluster.adminUser,
+			Password: cluster.adminPassword,
+		})
+		if err := node.Do(t.Context(), "FLUSHALL").Err(); err != nil {
+			_ = node.Close()
+			t.Fatalf("flush shared cluster node %d: %v", cluster.ports[i], err)
+		}
+		if err := node.Close(); err != nil {
+			t.Fatalf("close shared cluster flush client %d: %v", cluster.ports[i], err)
+		}
+	}
 }
 
 func (c *valkeyCluster) password(t *testing.T, name string) string {
