@@ -140,7 +140,11 @@ func assertLiveDispatchArtifacts(ctx context.Context, t *testing.T, client *redi
 	if att.JobID != jobID || att.SystemID != sysID || att.State != domain.AttemptOffered {
 		t.Fatalf("unexpected attempt: %+v", att)
 	}
-	reserved, err := client.HGet(ctx, "{bud:"+budID+"}:meta", "reserved").Int64()
+	budKey, err := redisstore.BudgetKey(budID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := client.HGet(ctx, budKey, "reserved").Int64()
 	if err != nil || reserved != 3 {
 		t.Fatalf("budget reserved=%d err=%v, want 3", reserved, err)
 	}
