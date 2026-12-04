@@ -125,7 +125,7 @@ func TestDispatchBudgetReservedBeforeOffer(t *testing.T) {
 	if rec.calls != 0 {
 		t.Fatalf("OfferAttempt was called %d times despite budget failure, want 0", rec.calls)
 	}
-	atts, _, err := h.store.List(ctx, domain.KindAttempt, "", 10)
+	atts, _, err := h.store.Scan(ctx, domain.KindAttempt, "", 10)
 	if err != nil || len(atts) != 0 {
 		t.Fatalf("expected 0 Attempt entities after budget failure, got %d err=%v", len(atts), err)
 	}
@@ -164,7 +164,7 @@ func TestDispatchRollsBackBudgetOnOfferFailure(t *testing.T) {
 	if account == nil || account.reserved != 0 || len(account.reservations) != 0 {
 		t.Fatalf("budget reservation was not rolled back after OfferAttempt failure: %+v", account)
 	}
-	atts, _, err := h.store.List(ctx, domain.KindAttempt, "", 10)
+	atts, _, err := h.store.Scan(ctx, domain.KindAttempt, "", 10)
 	if err != nil || len(atts) != 0 {
 		t.Fatalf("expected 0 Attempt entities after OfferAttempt failure, got %d err=%v", len(atts), err)
 	}
@@ -210,7 +210,7 @@ func TestCreateJobRecoveryDispatchesMissingAttempt(t *testing.T) {
 		t.Fatalf("expected 2 OfferAttempt calls (fail + retry), got %d", rec.calls)
 	}
 	wantTraceID, wantAttID := deterministicDispatchIDs(opts, job.ID)
-	atts, _, err := h.store.List(ctx, domain.KindAttempt, "", 10)
+	atts, _, err := h.store.Scan(ctx, domain.KindAttempt, "", 10)
 	if err != nil || len(atts) != 1 {
 		t.Fatalf("expected 1 Attempt after recovery, got %d err=%v", len(atts), err)
 	}
@@ -221,7 +221,7 @@ func TestCreateJobRecoveryDispatchesMissingAttempt(t *testing.T) {
 	if att.ID != wantAttID || att.JobID != job.ID || att.SystemID != sys.ID {
 		t.Fatalf("unexpected recovered attempt: %+v wantID=%s", att, wantAttID)
 	}
-	traces, _, err := h.store.List(ctx, domain.KindDecisionTrace, "", 10)
+	traces, _, err := h.store.Scan(ctx, domain.KindDecisionTrace, "", 10)
 	if err != nil || len(traces) != 1 {
 		t.Fatalf("expected 1 DecisionTrace after recovery, got %d err=%v", len(traces), err)
 	}

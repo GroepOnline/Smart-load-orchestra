@@ -80,7 +80,7 @@ func assertLiveDispatchArtifacts(t *testing.T, ctx context.Context, client *redi
 	if err != nil || !has {
 		t.Fatalf("Phase 2 job meta missing: has=%v err=%v", has, err)
 	}
-	traceRaws, _, err := entities.List(ctx, domain.KindDecisionTrace, "", 10)
+	traceRaws, _, err := entities.Scan(ctx, domain.KindDecisionTrace, "", 10)
 	if err != nil || len(traceRaws) != 1 {
 		t.Fatalf("expected 1 DecisionTrace, got %d err=%v", len(traceRaws), err)
 	}
@@ -91,7 +91,7 @@ func assertLiveDispatchArtifacts(t *testing.T, ctx context.Context, client *redi
 	if trace.JobID != jobID || trace.ToSystemID == nil || *trace.ToSystemID != sysID {
 		t.Fatalf("unexpected trace: job=%s to=%v want job=%s sys=%s", trace.JobID, trace.ToSystemID, jobID, sysID)
 	}
-	attRaws, _, err := entities.List(ctx, domain.KindAttempt, "", 10)
+	attRaws, _, err := entities.Scan(ctx, domain.KindAttempt, "", 10)
 	if err != nil || len(attRaws) != 1 {
 		t.Fatalf("expected 1 Attempt, got %d err=%v", len(attRaws), err)
 	}
