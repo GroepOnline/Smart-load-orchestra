@@ -25,6 +25,8 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
 type systemClock struct{}
@@ -57,6 +59,10 @@ type controlPlaneFile struct {
 	DefaultPageLimit          int                     `json:"default_page_limit"`
 	TelemetryWSTicketTTLMS    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
 	TelemetryWSTicketTenant   string                  `json:"telemetry_ws_ticket_tenant"`
+	NodeWSTicketTTLMS         int64                   `json:"node_ws_ticket_ttl_ms"`
+	NodeWSTicketTenant        string                  `json:"node_ws_ticket_tenant"`
+	TelemetryStreamPollMS     int64                   `json:"telemetry_stream_poll_ms"`
+	WebhookDeliveryTimeoutMS  int64                   `json:"webhook_delivery_timeout_ms"`
 	MaxPageLimit              int                     `json:"max_page_limit"`
 	EventShardCount           int                     `json:"event_shard_count"`
 	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
@@ -397,17 +403,26 @@ func buildNodePlaneRuntime(configPath string, client *redis.Client, contract off
 	if err != nil {
 		return nil, err
 	}
+	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
+	if err != nil {
+		return nil, err
+	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
-		AcceptLeaseTTL:    time.Duration(contract.AcceptTTLMS) * time.Millisecond,
-		RunningLeaseTTL:   time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
-		IdempotencyTTL:    time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		IdempotencyTenant: "node",
-		WritePin:          writePin,
+		AcceptLeaseTTL:      time.Duration(contract.AcceptTTLMS) * time.Millisecond,
+		RunningLeaseTTL:     time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
+		IdempotencyTTL:      time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		IdempotencyTenant:   "node",
+		TicketTTL:           time.Duration(cfg.NodeWSTicketTTLMS) * time.Millisecond,
+		TicketTenant:        cfg.NodeWSTicketTenant,
+		ChannelPollInterval: time.Duration(contract.HeartbeatIntervalMS) * time.Millisecond,
+		ChannelPageLimit:    cfg.DefaultPageLimit,
+		WritePin:            writePin,
 	}, nodeapi.Dependencies{
 		Entities:    entities,
 		Store:       store,
 		Slots:       pin,
 		Idempotency: idem,
+		Tickets:     tickets,
 		Clock:       clock,
 		IDs:         ids,
 	})
@@ -449,16 +464,33 @@ func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.H
 	if err != nil {
 		return nil, err
 	}
+	dlq, err := webhook.NewRedisDeadLetterQueue(pin, "webhook-dlq")
+	if err != nil {
+		return nil, err
+	}
+	resolver := webhook.SecretResolver(func(ctx context.Context, refs []string) ([]string, error) {
+		if len(refs) != 0 {
+			return nil, fmt.Errorf("webhook secret backing unavailable")
+		}
+		return nil, nil
+	})
+	dispatcher, err := webhook.NewDispatcher(version, resolver, dlq, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
+	if err != nil {
+		return nil, err
+	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
-		PageLimit:    cfg.DefaultPageLimit,
-		TicketTTL:    ticketTTL,
-		TicketTenant: cfg.TelemetryWSTicketTenant,
+		PageLimit:              cfg.DefaultPageLimit,
+		TicketTTL:              ticketTTL,
+		TicketTenant:           cfg.TelemetryWSTicketTenant,
+		StreamPollInterval:     time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
+		MutationIdempotencyTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
 	}, telemetryapi.Dependencies{
 		Entities:    entities,
 		Logs:        logs,
 		Ledger:      ledger,
 		Tickets:     tickets,
 		Idempotency: idem,
+		Replayer:    dispatcher,
 		Clock:       clock,
 	})
 	if err != nil {

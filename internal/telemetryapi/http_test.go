@@ -49,18 +49,36 @@ func TestHTTPEndpoints(t *testing.T) {
 		"/v1/telemetry/ledger":              200,
 		"/v1/telemetry/overview":            200,
 		"/v1/telemetry/attempts/att_1/logs": 200,
-		"/v1/telemetry/events/stream":       200,
 	} {
 		rec := get(t, h, path)
 		if rec.Code != want {
 			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
 		}
 	}
-	rec := get(t, h, "/v1/telemetry/events/stream")
-	if !strings.Contains(rec.Header().Get("Content-Type"), "text/event-stream") || !strings.Contains(rec.Body.String(), "event: attempt.offered") {
-		t.Fatalf("bad SSE headers=%v body=%q", rec.Header(), rec.Body.String())
+	server := httptest.NewServer(h)
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	reqSSE, err := http.NewRequestWithContext(ctx, "GET", server.URL+"/v1/telemetry/events/stream", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	rec = get(t, h, "/v1/telemetry/attempts/missing/logs")
+	reqSSE.Header.Set("Authorization", "Bearer ok")
+	res, err := server.Client().Do(reqSSE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	buf := make([]byte, 4096)
+	n, readErr := res.Body.Read(buf)
+	cancel()
+	if readErr != nil && n == 0 {
+		t.Fatalf("sse read: %v", readErr)
+	}
+	body := string(buf[:n])
+	if res.StatusCode != 200 || !strings.Contains(res.Header.Get("Content-Type"), "text/event-stream") || !strings.Contains(body, "event: attempt.offered") {
+		t.Fatalf("bad SSE status=%d headers=%v body=%q", res.StatusCode, res.Header, body)
+	}
+	rec := get(t, h, "/v1/telemetry/attempts/missing/logs")
 	if rec.Code != 404 {
 		t.Fatalf("missing logs status=%d", rec.Code)
 	}
@@ -141,5 +159,15 @@ func TestTelemetryWebSocketConsumesTicketAndStreamsEvents(t *testing.T) {
 
 	if protocol, token, ok := websocketTicket(httptest.NewRequest("GET", "/", nil)); protocol != "" || token != "" || ok {
 		t.Fatal("missing ticket accepted")
+	}
+}
+
+func TestTelemetryHandlerConstructorValidation(t *testing.T) {
+	if _, err := NewHandler(nil, nil, telemetry.Config{}); err == nil {
+		t.Fatal("nil service accepted")
+	}
+	svc, _ := env(t)
+	if _, err := NewHandler(svc, nil, telemetry.Config{}); err == nil {
+		t.Fatal("nil authenticator accepted")
 	}
 }

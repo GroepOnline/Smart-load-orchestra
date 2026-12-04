@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -156,7 +157,7 @@ func TestRedisTicketStoreIssueConsumeValidation(t *testing.T) {
 	if err != nil || got.Subject != "tester" {
 		t.Fatalf("consume %#v %v", got, err)
 	}
-	if _, err := store.Consume(ctx, rec.Token); !errors.Is(err, ErrNotFound) {
+	if _, err := store.Consume(ctx, rec.Token); !errors.Is(err, wsticket.ErrNotFound) {
 		t.Fatalf("second consume %v", err)
 	}
 	if _, err := NewRedisTicketStore(nil, "x", fixedClock{}); err == nil {

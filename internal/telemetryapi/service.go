@@ -2,9 +2,7 @@ package telemetryapi
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,14 +14,17 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/redis/go-redis/v9"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
 // Config carries Class-C telemetry read limits; chef-server injects control-plane values.
 type Config struct {
-	PageLimit    int
-	TicketTTL    time.Duration
-	TicketTenant string
+	PageLimit              int
+	TicketTTL              time.Duration
+	TicketTenant           string
+	StreamPollInterval     time.Duration
+	MutationIdempotencyTTL time.Duration
 }
 
 func (c Config) validate() error {
@@ -36,8 +37,17 @@ func (c Config) validate() error {
 	if c.TicketTenant == "" {
 		return errors.New("telemetryapi: ticket tenant is required")
 	}
+	if c.StreamPollInterval < time.Millisecond {
+		return errors.New("telemetryapi: stream poll interval must be positive")
+	}
+	if c.MutationIdempotencyTTL < time.Millisecond {
+		return errors.New("telemetryapi: mutation idempotency ttl must be positive")
+	}
 	return nil
 }
+
+type TicketStore = wsticket.Store
+type TicketRecord = wsticket.Record
 
 // LogReader reads the pool-slot attempt log projection without exposing Redis to the service.
 type LogReader interface {
@@ -49,90 +59,8 @@ type LedgerReader interface {
 	Settled(ctx context.Context, budgetID string) (map[string]string, error)
 }
 
-// TicketRecord is a validated or newly minted one-time WebSocket ticket.
-type TicketRecord struct {
-	Token     string    `json:"-"`
-	Subject   string    `json:"subject"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-// TicketStore mints and atomically consumes one-time WebSocket tickets.
-type TicketStore interface {
-	Issue(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error)
-	Consume(ctx context.Context, token string) (TicketRecord, error)
-}
-
-type redisTicketStore struct {
-	slots  redisstore.SlotClientProvider
-	tenant string
-	clock  domain.Clock
-}
-
 func NewRedisTicketStore(slots redisstore.SlotClientProvider, tenant string, clock domain.Clock) (TicketStore, error) {
-	if slots == nil {
-		return nil, errors.New("telemetryapi: nil ticket slot provider")
-	}
-	if tenant == "" {
-		return nil, errors.New("telemetryapi: empty ticket tenant")
-	}
-	if clock == nil {
-		return nil, errors.New("telemetryapi: nil ticket clock")
-	}
-	return redisTicketStore{slots: slots, tenant: tenant, clock: clock}, nil
-}
-
-func (s redisTicketStore) key(ctx context.Context, token string) (string, redis.Cmdable, error) {
-	sum := sha256.Sum256([]byte(token))
-	base, err := redisstore.TenantKey(s.tenant)
-	if err != nil {
-		return "", nil, err
-	}
-	key := base + ":ws-ticket:" + hex.EncodeToString(sum[:])
-	client, err := s.slots.Cmdable(ctx, key)
-	return key, client, err
-}
-
-func (s redisTicketStore) Issue(ctx context.Context, subject string, ttl time.Duration) (TicketRecord, error) {
-	if subject == "" || ttl < time.Millisecond {
-		return TicketRecord{}, errors.New("telemetryapi: invalid ticket issue input")
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return TicketRecord{}, fmt.Errorf("telemetryapi: ticket randomness: %w", err)
-	}
-	rec := TicketRecord{Token: base64.RawURLEncoding.EncodeToString(buf), Subject: subject, ExpiresAt: s.clock.Now().UTC().Add(ttl)}
-	key, client, err := s.key(ctx, rec.Token)
-	if err != nil {
-		return TicketRecord{}, err
-	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return TicketRecord{}, err
-	}
-	ok, err := client.SetNX(ctx, key, raw, ttl).Result()
-	if err != nil {
-		return TicketRecord{}, err
-	}
-	if !ok {
-		return TicketRecord{}, errors.New("telemetryapi: ticket collision")
-	}
-	return rec, nil
-}
-
-func (s redisTicketStore) Consume(ctx context.Context, token string) (TicketRecord, error) {
-	key, client, err := s.key(ctx, token)
-	if err != nil {
-		return TicketRecord{}, err
-	}
-	raw, err := client.GetDel(ctx, key).Result()
-	if err != nil {
-		return TicketRecord{}, ErrNotFound
-	}
-	var rec TicketRecord
-	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-		return TicketRecord{}, fmt.Errorf("telemetryapi: malformed ticket: %w", err)
-	}
-	return rec, nil
+	return wsticket.NewRedisStore(slots, tenant, clock)
 }
 
 type redisReadModel struct{ slots redisstore.SlotClientProvider }
@@ -173,6 +101,7 @@ func (r redisReadModel) Settled(ctx context.Context, budgetID string) (map[strin
 type IdempotencyStore interface {
 	Begin(ctx context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error)
 	Commit(ctx context.Context, tenantID, scopedKey, reqHash string, status int, etag string, body []byte, ttl time.Duration) error
+	Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error
 }
 
 type Dependencies struct {
@@ -181,6 +110,7 @@ type Dependencies struct {
 	Ledger      LedgerReader
 	Tickets     TicketStore
 	Idempotency IdempotencyStore
+	Replayer    DeadLetterReplayer
 	Clock       domain.Clock
 }
 
@@ -257,6 +187,61 @@ func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKin
 		nextp = &next
 	}
 	return page[T]{Items: items, Next: nextp}, nil
+}
+
+func (s *Service) StreamPollInterval() time.Duration { return s.cfg.StreamPollInterval }
+
+func eventCursor(items []telemetryhttp.Event, fallback *string) string {
+	if len(items) != 0 {
+		return items[len(items)-1].Id
+	}
+	if fallback != nil {
+		return *fallback
+	}
+	return ""
+}
+
+// DeadLetterReplayer is the owning webhook dispatcher replay port.
+type DeadLetterReplayer interface {
+	Replay(ctx context.Context, id string) webhook.Result
+}
+
+func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
+	if s.deps.Replayer == nil {
+		return 0, nil, ErrNotImplemented
+	}
+	if eventID == "" {
+		return 0, nil, ErrBadRequest
+	}
+	if idemKey == "" {
+		return 0, nil, ErrBadRequest
+	}
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
+	if err != nil {
+		return 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return rec.StatusCode, rec.Body, nil
+	}
+	result := s.deps.Replayer.Replay(ctx, eventID)
+	if result.Err != nil {
+		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
+		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
+	}
+	now := s.deps.Clock.Now().UTC()
+	audit := domain.Event{Envelope: domain.Envelope{ID: eventID + "_replay", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "webhook.deadletter.replayed", Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"}}
+	raw, err := json.Marshal(audit)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+		return 0, nil, err
+	}
+	body, _ := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
+	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
+		return 0, nil, err
+	}
+	return 202, body, nil
 }
 
 func (s *Service) ListEvents(ctx context.Context, cursor *string) (page[telemetryhttp.Event], error) {
@@ -513,6 +498,9 @@ func (s *Service) ConsumeTicket(ctx context.Context, token string) error {
 	}
 	rec, err := s.deps.Tickets.Consume(ctx, token)
 	if err != nil {
+		if errors.Is(err, wsticket.ErrNotFound) {
+			return ErrNotFound
+		}
 		return translateError(err)
 	}
 	if !rec.ExpiresAt.After(s.deps.Clock.Now()) {

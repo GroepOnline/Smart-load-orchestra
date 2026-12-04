@@ -12,17 +12,22 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 	"github.com/redis/go-redis/v9"
 )
 
 // Config carries Class-C node-plane policy. No operational timer or limit is
 // defaulted here; chef-server injects bootstrap/policy values explicitly.
 type Config struct {
-	AcceptLeaseTTL    time.Duration
-	RunningLeaseTTL   time.Duration
-	IdempotencyTTL    time.Duration
-	IdempotencyTenant string
-	WritePin          redisstore.Pin
+	AcceptLeaseTTL      time.Duration
+	RunningLeaseTTL     time.Duration
+	IdempotencyTTL      time.Duration
+	IdempotencyTenant   string
+	TicketTTL           time.Duration
+	TicketTenant        string
+	ChannelPollInterval time.Duration
+	ChannelPageLimit    int
+	WritePin            redisstore.Pin
 }
 
 func (c Config) validate() error {
@@ -35,6 +40,14 @@ func (c Config) validate() error {
 		return errors.New("nodeapi: idempotency TTL must be positive")
 	case c.IdempotencyTenant == "":
 		return errors.New("nodeapi: idempotency tenant is required")
+	case c.TicketTTL < time.Millisecond:
+		return errors.New("nodeapi: ticket TTL must be positive")
+	case c.TicketTenant == "":
+		return errors.New("nodeapi: ticket tenant is required")
+	case c.ChannelPollInterval < time.Millisecond:
+		return errors.New("nodeapi: channel poll interval must be positive")
+	case c.ChannelPageLimit < 1:
+		return errors.New("nodeapi: channel page limit must be positive")
 	default:
 		return nil
 	}
@@ -48,6 +61,7 @@ type Dependencies struct {
 	Store       *redisstore.Store
 	Slots       redisstore.SlotClientProvider
 	Idempotency *redisstore.IdempotencyStore
+	Tickets     wsticket.Store
 	Clock       domain.Clock
 	IDs         *domain.ULIDGenerator
 }
@@ -62,6 +76,8 @@ func (d Dependencies) validate() error {
 		return errors.New("nodeapi: nil slot client provider")
 	case d.Idempotency == nil:
 		return errors.New("nodeapi: nil idempotency store")
+	case d.Tickets == nil:
+		return errors.New("nodeapi: nil ticket store")
 	case d.Clock == nil:
 		return errors.New("nodeapi: nil clock")
 	case d.IDs == nil:
@@ -216,6 +232,99 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	}
 	return out, nil
 }
+
+// IssueTicket mints a one-time channel ticket for an online system under the
+// Idempotency-Key saga. The ticket subject is the system ID, so a ticket can
+// never be replayed against another system's channel.
+func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wsticket.Record, int, []byte, error) {
+	rawBody := []byte("ws-ticket:" + sysID)
+	rec, err := s.beginIdem(ctx, "ws-ticket", idemKey, rawBody)
+	if err != nil {
+		return wsticket.Record{}, 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return wsticket.Record{}, rec.StatusCode, rec.Body, nil
+	}
+	sys, err := s.loadSystem(ctx, sysID)
+	if err != nil {
+		s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+		return wsticket.Record{}, 0, nil, err
+	}
+	if sys.Status != domain.SystemOnline {
+		s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+		return wsticket.Record{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
+	}
+	ticket, err := s.deps.Tickets.Issue(ctx, sysID, s.cfg.TicketTTL)
+	if err != nil {
+		s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+		return wsticket.Record{}, 0, nil, err
+	}
+	body, err := json.Marshal(struct {
+		ExpiresAt time.Time `json:"expires_at"`
+		Ticket    string    `json:"ticket"`
+	}{ExpiresAt: ticket.ExpiresAt, Ticket: ticket.Token})
+	if err != nil {
+		return wsticket.Record{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, "ws-ticket", idemKey, rawBody, 200, body); err != nil {
+		return wsticket.Record{}, 0, nil, err
+	}
+	return ticket, 200, body, nil
+}
+
+// ConsumeTicket atomically consumes a ticket and binds it to sysID.
+func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error {
+	if sysID == "" || token == "" {
+		return ErrBadRequest
+	}
+	rec, err := s.deps.Tickets.Consume(ctx, token)
+	if err != nil {
+		if errors.Is(err, wsticket.ErrNotFound) {
+			return ErrForbidden
+		}
+		return err
+	}
+	if rec.Subject != sysID {
+		return ErrForbidden
+	}
+	if !rec.ExpiresAt.After(s.deps.Clock.Now()) {
+		return ErrForbidden
+	}
+	return nil
+}
+
+// OfferedAttempts scans the canonical attempt entities for work assigned to
+// this system. The scan is bounded by Class-C page settings; the channel uses
+// it as a recoverable projection rather than a second scheduler queue.
+func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]domain.Attempt, error) {
+	out := make([]domain.Attempt, 0)
+	cursor := ""
+	for len(out) < s.cfg.ChannelPageLimit {
+		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindAttempt, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			return nil, err
+		}
+		for _, raw := range raws {
+			var att domain.Attempt
+			if err := json.Unmarshal(raw, &att); err != nil {
+				return nil, fmt.Errorf("nodeapi: decode attempt entity: %w", err)
+			}
+			if att.SystemID == sysID && att.State == domain.AttemptOffered {
+				out = append(out, att)
+				if len(out) >= s.cfg.ChannelPageLimit {
+					break
+				}
+			}
+		}
+		if next == "" || len(raws) == 0 {
+			break
+		}
+		cursor = next
+	}
+	return out, nil
+}
+
+func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }
 
 // EnrollNode creates a registration document. Approval/binding to a System is
 // deliberately control-plane work; the node plane never self-promotes.

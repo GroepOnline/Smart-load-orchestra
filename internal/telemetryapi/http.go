@@ -1,18 +1,19 @@
 package telemetryapi
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
 func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config) (http.Handler, error) {
@@ -118,46 +119,74 @@ func (t *transport) GetOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, overview)
 }
 
-func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
-	page, err := t.svc.ListEvents(r.Context(), params.Cursor)
+func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev telemetryhttp.Event) error {
+	raw, err := json.Marshal(ev)
 	if err != nil {
-		writeProblem(w, err)
-		return
+		return err
 	}
+	return sse.WriteFrame(w, telemetry.Frame{ID: ev.Id, Event: ev.Type, Data: raw})
+}
+
+func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	_ = t.sse.WriteRetry(w)
-	for _, ev := range page.Items {
-		raw, err := json.Marshal(ev)
+	flush := func() {
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}
+	flush()
+	cursor := ""
+	if params.Cursor != nil {
+		cursor = *params.Cursor
+	}
+	poll := time.NewTicker(t.svc.StreamPollInterval())
+	defer poll.Stop()
+	for {
+		page, err := t.svc.ListEvents(r.Context(), &cursor)
 		if err != nil {
+			_ = t.sse.WriteComment(w, "event read failed")
+			flush()
 			return
 		}
-		id := ev.Id
-		if err := t.sse.WriteFrame(w, telemetry.Frame{ID: id, Event: ev.Type, Data: raw}); err != nil {
-			return
-		}
-	}
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-func unavailable(w http.ResponseWriter) { writeProblem(w, ErrNotImplemented) }
-
-func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
-	unavailable(w)
-}
-func websocketTicket(r *http.Request) (string, string, bool) {
-	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
-		for _, part := range strings.Split(header, ",") {
-			protocol := strings.TrimSpace(part)
-			if token, ok := strings.CutPrefix(protocol, "ticket."); ok && token != "" {
-				return protocol, token, true
+		for _, ev := range page.Items {
+			if err := writeEventSSE(w, t.sse, ev); err != nil {
+				return
 			}
 		}
+		cursor = eventCursor(page.Items, &cursor)
+		flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-poll.C:
+		}
 	}
-	return "", "", false
+}
+
+func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
+	defer func() { _ = r.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	var body telemetryhttp.ReplayDeadLetterJSONBody
+	if err := json.Unmarshal(raw, &body); err != nil || body.EventId == "" {
+		writeProblem(w, ErrBadRequest)
+		return
+	}
+	status, out, err := t.svc.ReplayDeadLetter(r.Context(), subId, body.EventId, params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSONStatus(w, status, out)
+}
+func websocketTicket(r *http.Request) (string, string, bool) {
+	return wsticket.FromSubprotocols(r)
 }
 
 func writeJSONStatus(w http.ResponseWriter, status int, raw []byte) {
@@ -180,20 +209,31 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return
 	}
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry page complete") }()
-	page, err := t.svc.ListEvents(context.Background(), nil)
-	if err != nil {
-		_ = conn.Close(websocket.StatusInternalError, "event read failed")
-		return
-	}
-	for _, ev := range page.Items {
-		raw, err := json.Marshal(ev)
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
+	poll := time.NewTicker(t.svc.StreamPollInterval())
+	defer poll.Stop()
+	cursor := ""
+	for {
+		page, err := t.svc.ListEvents(r.Context(), &cursor)
 		if err != nil {
-			_ = conn.Close(websocket.StatusInternalError, "event encode failed")
+			_ = conn.Close(websocket.StatusInternalError, "event read failed")
 			return
 		}
-		if err := conn.Write(r.Context(), websocket.MessageText, raw); err != nil {
+		for _, ev := range page.Items {
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				_ = conn.Close(websocket.StatusInternalError, "event encode failed")
+				return
+			}
+			if err := conn.Write(r.Context(), websocket.MessageText, raw); err != nil {
+				return
+			}
+		}
+		cursor = eventCursor(page.Items, &cursor)
+		select {
+		case <-r.Context().Done():
 			return
+		case <-poll.C:
 		}
 	}
 }

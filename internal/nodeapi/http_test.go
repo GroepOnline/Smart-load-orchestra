@@ -8,7 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -125,8 +129,6 @@ func TestHTTPAuthzValidationAndUnavailable(t *testing.T) {
 		t.Fatalf("missing idempotency status=%d", rec.Code)
 	}
 	for _, tc := range []struct{ method, path string }{
-		{"POST", "/v1/node/" + sysID + "/ws-ticket"},
-		{"GET", "/v1/node/" + sysID + "/channel"},
 		{"POST", "/v1/node/attempts/att_x/credentials"},
 		{"POST", "/v1/node/attempts/att_x/artifacts/presign"},
 	} {
@@ -230,5 +232,145 @@ func TestHTTPHelpersAndDiskResource(t *testing.T) {
 	rec = doJSON(t, h, "POST", "/v1/node/enroll", map[string]any{"capabilities": []string{"linux"}, "resources": map[string]any{"cpu_millis": 1, "memory_bytes": 1, "disk_bytes": 1024}}, map[string]string{"Idempotency-Key": "disk"})
 	if rec.Code != 201 {
 		t.Fatalf("disk enroll status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNodeTicketAndChannelDiscoversOfferedAttempt(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	attID := env.id(t, domain.KindAttempt)
+	att := domain.Attempt{
+		Envelope: domain.Envelope{ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		JobID:    env.id(t, domain.KindJob), SystemID: sysID,
+		State: domain.AttemptOffered, HandoffMode: domain.HandoffJITEphemeral, IsolationClass: "moby-rootless", EstimatedUnits: 1,
+	}
+	raw, err := json.Marshal(att)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(context.Background(), domain.KindAttempt, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	h := testHandler(t, env, sysID)
+	rec := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ticket-1"})
+	if rec.Code != 200 {
+		t.Fatalf("ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ticket); err != nil {
+		t.Fatal(err)
+	}
+	if ticket.Ticket == "" {
+		t.Fatal("empty ticket")
+	}
+	replay := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ticket-1"})
+	if replay.Code != 200 || replay.Body.String() != rec.Body.String() {
+		t.Fatalf("replay status=%d body=%s", replay.Code, replay.Body.String())
+	}
+
+	server := httptest.NewServer(h)
+	defer server.Close()
+	wsURL := "ws" + server.URL[len("http"):] + "/v1/node/" + sysID + "/channel"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") }()
+	typ, frameRaw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame: %v", err)
+	}
+	if typ != websocket.MessageText || !bytes.Contains(frameRaw, []byte(attID)) || !bytes.Contains(frameRaw, []byte(`"type":"offer"`)) {
+		t.Fatalf("frame type=%v body=%s", typ, frameRaw)
+	}
+
+	// Tickets are one-time: a second channel opening with the same ticket is forbidden.
+	conn2, res, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
+	if err == nil {
+		_ = conn2.Close(websocket.StatusNormalClosure, "unexpected")
+		t.Fatal("second ticket use succeeded")
+	}
+	if res != nil && res.StatusCode != 403 {
+		t.Fatalf("second ticket status=%d", res.StatusCode)
+	}
+}
+
+func TestHandlerConstructorValidation(t *testing.T) {
+	if _, err := NewHandler(nil, nil); err == nil {
+		t.Fatal("nil service accepted")
+	}
+	env := newNodeTestEnv(t)
+	if _, err := NewHandler(env.svc, nil); err == nil {
+		t.Fatal("nil authenticator accepted")
+	}
+}
+
+func TestTransportHelperBranches(t *testing.T) {
+	req := httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 1<<20+1)))
+	if _, err := readBody(req); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("oversize %v", err)
+	}
+	var v map[string]any
+	for _, raw := range []string{"", "{", `{} {}`} {
+		if err := decodeRaw([]byte(raw), &v); !errors.Is(err, ErrUnprocessable) {
+			t.Fatalf("decode %q %v", raw, err)
+		}
+	}
+	if _, err := principalSubject(httptest.NewRequest("GET", "/", nil)); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("principal %v", err)
+	}
+	for input, want := range map[error]error{redisstore.ErrNoAttempt: ErrNotFound, redisstore.ErrFenceMismatch: ErrConflict, redisstore.ErrNotHolder: ErrForbidden, redisstore.ErrNoLease: ErrConflict} {
+		if got := translateLeaseErr(input); !errors.Is(got, want) {
+			t.Fatalf("%v -> %v", input, got)
+		}
+	}
+}
+
+func TestDecodeAndProblemBranches(t *testing.T) {
+	if _, err := NewHandler(nil, nil); err == nil {
+		t.Fatal("nil service accepted")
+	}
+	env := newNodeTestEnv(t)
+	if _, err := NewHandler(env.svc, nil); err == nil {
+		t.Fatal("nil authenticator accepted")
+	}
+	var out map[string]string
+	if err := decodeRaw(nil, &out); err == nil {
+		t.Fatal("empty body accepted")
+	}
+	if err := decodeRaw([]byte(`{"x":1} trailing`), &out); err == nil {
+		t.Fatal("trailing body accepted")
+	}
+	if err := requireSubject(httptest.NewRequest("POST", "/", nil), "sys_x"); err == nil {
+		t.Fatal("missing principal accepted")
+	}
+	if err := translateLeaseErr(redisstore.ErrNoAttempt); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("translate no attempt %v", err)
+	}
+	if err := translateLeaseErr(redisstore.ErrNotHolder); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("translate not holder %v", err)
+	}
+}
+
+func TestWriteProblemMappings(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{ErrBadRequest, 400, "ERR_BAD_REQUEST"}, {ErrUnprocessable, 422, "ERR_UNPROCESSABLE"}, {ErrForbidden, 403, "ERR_SUBJECT_MISMATCH"}, {ErrNotFound, 404, "ERR_NOT_FOUND"}, {ErrConflict, 409, "ERR_STATE_CONFLICT"}, {errors.Join(ErrConflict, errors.New("ERR_FENCE_MISMATCH")), 409, "ERR_FENCE_MISMATCH"}, {ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"}, {errors.New("x"), 500, "ERR_INTERNAL"},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		writeProblem(rec, tc.err)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("%v status=%d body=%s", tc.err, rec.Code, rec.Body.String())
+		}
 	}
 }

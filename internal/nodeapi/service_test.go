@@ -10,7 +10,31 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
+
+type memNodeTickets struct {
+	items map[string]wsticket.Record
+	next  int
+}
+
+func (m *memNodeTickets) Issue(ctx context.Context, subject string, ttl time.Duration) (wsticket.Record, error) {
+	if m.items == nil {
+		m.items = map[string]wsticket.Record{}
+	}
+	m.next++
+	rec := wsticket.Record{Token: "node-ticket-" + string(rune('a'+m.next)), Subject: subject, ExpiresAt: time.UnixMilli(1700000000000).Add(ttl)}
+	m.items[rec.Token] = rec
+	return rec, nil
+}
+func (m *memNodeTickets) Consume(ctx context.Context, token string) (wsticket.Record, error) {
+	rec, ok := m.items[token]
+	if !ok {
+		return wsticket.Record{}, wsticket.ErrNotFound
+	}
+	delete(m.items, token)
+	return rec, nil
+}
 
 type nodeTestEnv struct {
 	fake     *fakeServer
@@ -34,17 +58,22 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		t.Fatal(err)
 	}
 	cfg := Config{
-		AcceptLeaseTTL:    20 * time.Second,
-		RunningLeaseTTL:   45 * time.Second,
-		IdempotencyTTL:    time.Minute,
-		IdempotencyTenant: "node-test",
-		WritePin:          redisstore.Pin{},
+		AcceptLeaseTTL:      20 * time.Second,
+		RunningLeaseTTL:     45 * time.Second,
+		IdempotencyTTL:      time.Minute,
+		IdempotencyTenant:   "node-test",
+		TicketTTL:           time.Minute,
+		TicketTenant:        "node-ws-test",
+		ChannelPollInterval: 10 * time.Millisecond,
+		ChannelPageLimit:    10,
+		WritePin:            redisstore.Pin{},
 	}
 	svc, err := NewService(cfg, Dependencies{
 		Entities:    base.entities,
 		Store:       store,
 		Slots:       pin,
 		Idempotency: base.idem,
+		Tickets:     &memNodeTickets{},
 		Clock:       base.clock,
 		IDs:         ids,
 	})
@@ -357,5 +386,56 @@ func TestConfigValidationBranches(t *testing.T) {
 		if _, err := NewService(cfg, deps); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+func TestNodeTicketServiceValidation(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	if _, _, _, err := env.svc.IssueTicket(context.Background(), sysID, ""); err == nil {
+		t.Fatal("missing idempotency accepted")
+	}
+	if err := env.svc.ConsumeTicket(context.Background(), sysID, ""); err == nil {
+		t.Fatal("empty consume accepted")
+	}
+	if err := env.svc.ConsumeTicket(context.Background(), sysID, "missing"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("missing ticket %v", err)
+	}
+	cfg := Config{}
+	if err := cfg.validate(); err == nil {
+		t.Fatal("empty config accepted")
+	}
+	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, ChannelPageLimit: 1, WritePin: redisstore.Pin{}}
+	if err := valid.validate(); err != nil {
+		t.Fatalf("valid config %v", err)
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.AcceptLeaseTTL = 0 }, func(c *Config) { c.RunningLeaseTTL = 0 }, func(c *Config) { c.IdempotencyTTL = 0 }, func(c *Config) { c.IdempotencyTenant = "" }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.ChannelPollInterval = 0 }, func(c *Config) { c.ChannelPageLimit = 0 },
+	} {
+		bad := valid
+		mutate(&bad)
+		if err := bad.validate(); err == nil {
+			t.Fatal("invalid config accepted")
+		}
+	}
+}
+
+func TestDependencyValidationBranches(t *testing.T) {
+	env := newNodeTestEnv(t)
+	valid := env.svc.deps
+	for _, mutate := range []func(*Dependencies){
+		func(d *Dependencies) { d.Entities = nil }, func(d *Dependencies) { d.Store = nil }, func(d *Dependencies) { d.Slots = nil }, func(d *Dependencies) { d.Idempotency = nil }, func(d *Dependencies) { d.Tickets = nil }, func(d *Dependencies) { d.Clock = nil }, func(d *Dependencies) { d.IDs = nil },
+	} {
+		bad := valid
+		mutate(&bad)
+		if err := bad.validate(); err == nil {
+			t.Fatal("invalid dependencies accepted")
+		}
+	}
+	if _, err := NewService(env.svc.cfg, Dependencies{}); err == nil {
+		t.Fatal("empty dependencies accepted")
+	}
+	if _, err := NewService(env.svc.cfg, valid); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,16 +1,21 @@
 package nodeapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
 // Handler composes plane-2 bearer authentication with the generated OpenAPI
@@ -25,8 +30,15 @@ func NewHandler(service *Service, authenticator auth.Authenticator) (http.Handle
 		return nil, errors.New("nodeapi: authenticator is required")
 	}
 	mux := http.NewServeMux()
-	core := nodehttp.HandlerFromMux(&transport{svc: service}, mux)
-	return auth.RequireAuthentication(authenticator, core), nil
+	tr := &transport{svc: service}
+	core := nodehttp.HandlerFromMux(tr, mux)
+	authed := auth.RequireAuthentication(authenticator, core)
+	root := http.NewServeMux()
+	root.HandleFunc("GET /v1/node/{sysId}/channel", func(w http.ResponseWriter, r *http.Request) {
+		tr.OpenNodeChannel(w, r, r.PathValue("sysId"))
+	})
+	root.Handle("/", authed)
+	return root, nil
 }
 
 type transport struct{ svc *Service }
@@ -304,10 +316,84 @@ func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Reque
 	unavailable(w)
 }
 func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysId string, params nodehttp.IssueNodeTicketParams) {
-	unavailable(w)
+	if err := requireSubject(r, sysId); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	_, status, body, err := t.svc.IssueTicket(r.Context(), sysId, params.IdempotencyKey)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, body)
 }
+
+type nodeFrame struct {
+	Type     string         `json:"type"`
+	Sequence int64          `json:"sequence"`
+	Payload  map[string]any `json:"payload"`
+}
+
+func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, sequence *int64, sent map[string]struct{}) error {
+	attempts, err := svc.OfferedAttempts(ctx, sysID)
+	if err != nil {
+		return err
+	}
+	for _, attempt := range attempts {
+		if _, ok := sent[attempt.ID]; ok {
+			continue
+		}
+		frame := nodeFrame{Type: "offer", Sequence: *sequence, Payload: map[string]any{"attempt": attempt}}
+		*sequence++
+		raw, err := json.Marshal(frame)
+		if err != nil {
+			return err
+		}
+		if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+			return err
+		}
+		sent[attempt.ID] = struct{}{}
+	}
+	return nil
+}
+
 func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysId string) {
-	unavailable(w)
+	protocol, token, ok := wsticket.FromSubprotocols(r)
+	if !ok {
+		writeProblem(w, ErrBadRequest)
+		return
+	}
+	if err := t.svc.ConsumeTicket(r.Context(), sysId, token); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "node channel closed") }()
+	ctx := r.Context()
+	var sequence int64
+	sent := make(map[string]struct{})
+	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &sequence, sent); err != nil {
+		_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
+		return
+	}
+	ticker := time.NewTicker(t.svc.ChannelPollInterval())
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := conn.Ping(ctx); err != nil {
+				return
+			}
+			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &sequence, sent); err != nil {
+				return
+			}
+		}
+	}
 }
 
 var _ nodehttp.ServerInterface = (*transport)(nil)

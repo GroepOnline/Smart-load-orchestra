@@ -10,6 +10,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -49,6 +50,14 @@ func (m *memEntities) LoadLifecycle(ctx context.Context, kind domain.EntityKind,
 	return "active", nil
 }
 func (m *memEntities) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	var env domain.Envelope
+	if err := json.Unmarshal(payload, &env); err != nil {
+		return err
+	}
+	if m.items[kind] == nil {
+		m.items[kind] = map[string]json.RawMessage{}
+	}
+	m.items[kind][env.ID] = append(json.RawMessage(nil), payload...)
 	return nil
 }
 func (m *memEntities) Save(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, ifMatch int64) (int64, error) {
@@ -147,10 +156,12 @@ func (m *memIdem) Commit(ctx context.Context, tenantID, scopedKey, reqHash strin
 	return nil
 }
 
+func (m *memIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error { return nil }
+
 func env(t *testing.T) (*Service, *memEntities) {
 	t.Helper()
 	entities := newMemEntities()
-	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +218,7 @@ func TestServiceReadModels(t *testing.T) {
 func TestAttemptLogsPaginationAndErrors(t *testing.T) {
 	entities := newMemEntities()
 	logs := memLogs{"pool_1/att_1": {"0": "zero", "2": "two", "1": "one"}}
-	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +246,7 @@ func TestValidationAndLedger(t *testing.T) {
 		t.Fatal("empty config accepted")
 	}
 	entities := newMemEntities()
-	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{"bud_1": {"att_1": "4"}}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{"bud_1": {"att_1": "4"}}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +355,7 @@ func TestTicketIssueReplayConsumeAndValidation(t *testing.T) {
 func TestConstructorDependencyValidation(t *testing.T) {
 	entities := newMemEntities()
 	good := Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}}
-	cfg := Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry"}
+	cfg := Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}
 	cases := []func(*Dependencies){
 		func(d *Dependencies) { d.Entities = nil },
 		func(d *Dependencies) { d.Logs = nil },
@@ -370,11 +381,62 @@ func TestConstructorDependencyValidation(t *testing.T) {
 func TestExpiredTicketRejected(t *testing.T) {
 	tickets := &memTickets{byToken: map[string]TicketRecord{"old": {Token: "old", Subject: "tester", ExpiresAt: time.UnixMilli(1700000000000)}}}
 	entities := newMemEntities()
-	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry"}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: tickets, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: tickets, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.ConsumeTicket(context.Background(), "old"); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("expired=%v", err)
+	}
+}
+
+type okReplayer struct{ called int }
+
+func (r *okReplayer) Replay(ctx context.Context, id string) webhook.Result {
+	r.called++
+	return webhook.Result{DeliveryID: id, OK: true, StatusCode: 204}
+}
+
+func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
+	svc, entities := env(t)
+	replayer := &okReplayer{}
+	svc.deps.Replayer = replayer
+	status, body, err := svc.ReplayDeadLetter(context.Background(), "sub_1", "evt_9", "replay-key", []byte(`{"event_id":"evt_9"}`))
+	if err != nil || status != 202 || len(body) == 0 || replayer.called != 1 {
+		t.Fatalf("replay status=%d body=%s err=%v calls=%d", status, body, err, replayer.called)
+	}
+	status2, body2, err := svc.ReplayDeadLetter(context.Background(), "sub_1", "evt_9", "replay-key", []byte(`{"event_id":"evt_9"}`))
+	if err != nil || status2 != 202 || string(body2) != string(body) || replayer.called != 1 {
+		t.Fatalf("replay again status=%d err=%v calls=%d", status2, err, replayer.called)
+	}
+	raw, _, err := entities.Load(context.Background(), domain.KindEvent, "evt_9_replay")
+	if err != nil || len(raw) == 0 {
+		t.Fatalf("audit missing raw=%s err=%v", raw, err)
+	}
+}
+
+func TestTelemetryConfigValidationBranches(t *testing.T) {
+	valid := Config{PageLimit: 1, TicketTTL: time.Millisecond, TicketTenant: "x", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}
+	if err := valid.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*Config){func(c *Config) { c.PageLimit = 0 }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.StreamPollInterval = 0 }} {
+		bad := valid
+		mutate(&bad)
+		if err := bad.validate(); err == nil {
+			t.Fatal("invalid config accepted")
+		}
+	}
+}
+
+func TestTelemetryDependencyValidationBranches(t *testing.T) {
+	svc, _ := env(t)
+	valid := svc.deps
+	for _, mutate := range []func(*Dependencies){func(d *Dependencies) { d.Entities = nil }, func(d *Dependencies) { d.Logs = nil }, func(d *Dependencies) { d.Ledger = nil }, func(d *Dependencies) { d.Tickets = nil }, func(d *Dependencies) { d.Idempotency = nil }, func(d *Dependencies) { d.Clock = nil }} {
+		bad := valid
+		mutate(&bad)
+		if err := bad.validate(); err == nil {
+			t.Fatal("invalid dependencies accepted")
+		}
 	}
 }

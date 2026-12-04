@@ -152,10 +152,10 @@ func New(component, version string, opts ...Option) (*http.Client, error) {
 	}, nil
 }
 
-func Dial(ctx context.Context, endpoint, component, version string) (*websocket.Conn, *http.Response, error) {
+func Dial(ctx context.Context, endpoint, component, version string, subprotocols ...string) (*websocket.Conn, *http.Response, error) {
 	client, err := New(component, version)
 	if err != nil {
 		return nil, nil, err
 	}
-	return websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client})
+	return websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client, Subprotocols: subprotocols})
 }

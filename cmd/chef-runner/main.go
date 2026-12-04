@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/coder/websocket"
 )
 
 // version is stamped at build time via -ldflags "-X main.version=...".
@@ -38,6 +39,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	checkPSI := fs.Bool("check-psi", false, "read Linux PSI pressure stats and exit")
 	validateTimers := fs.Bool("validate-timers", false, "validate Class-C timer policy and exit")
 	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
+	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
 
 	psiRoot := fs.String("psi-root", "", "pressure file root (default /proc/pressure)")
 
@@ -66,31 +68,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if fs.NArg() > 0 && *runAttempt == "" {
-		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
-		fs.Usage()
-		return 2
-	}
-	if *runAttempt != "" && fs.NArg() == 0 {
-		report(stderr, "chef-runner: execution command is required after flags\n")
-		fs.Usage()
-		return 2
-	}
-
-	actions := 0
-	for _, set := range []bool{*showVersion, *checkPSI, *validateTimers, *runAttempt != ""} {
-		if set {
-			actions++
-		}
-	}
-	if actions == 0 {
-		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers or --run-attempt\n")
-		fs.Usage()
-		return 2
-	}
-	if actions > 1 {
-		report(stderr, "chef-runner: action flags are mutually exclusive\n")
-		return 2
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *showVersion, *checkPSI, *validateTimers, stderr); done {
+		return code
 	}
 
 	switch {
@@ -99,15 +78,45 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case *checkPSI:
 		return checkPSIAction(*psiRoot, stdout, stderr)
-	case *runAttempt != "":
+	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
-			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, fs.Args())
+			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *runNext, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes,
 			stdout, stderr)
 	}
+}
+
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
+	if fs.NArg() > 0 && runAttempt == "" && !runNext {
+		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
+		return 2, true
+	}
+	if (runAttempt != "" || runNext) && fs.NArg() == 0 {
+		report(stderr, "chef-runner: execution command is required after flags\n")
+		fs.Usage()
+		return 2, true
+	}
+	actions := 0
+	for _, set := range []bool{showVersion, checkPSI, validateTimers, runAttempt != "", runNext} {
+		if set {
+			actions++
+		}
+	}
+	if actions == 0 {
+		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers or --run-attempt/--run-next\n")
+		fs.Usage()
+		return 2, true
+	}
+	if actions > 1 {
+		report(stderr, "chef-runner: action flags are mutually exclusive\n")
+		fs.Usage()
+		return 2, true
+	}
+	return 0, false
 }
 
 func checkPSIAction(root string, stdout, stderr io.Writer) int {
@@ -280,7 +289,7 @@ func endpointsFromCSV(raw string) []string {
 	return endpoints
 }
 
-func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, error) {
+func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
 	timeout := time.Duration(in.policy.HeartbeatIntervalMs) * time.Millisecond
 	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
 		Endpoints: endpointsFromCSV(in.endpointsRaw),
@@ -294,15 +303,15 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 		RequestTimeout:   timeout,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("node client: %w", err)
+		return nil, nil, fmt.Errorf("node client: %w", err)
 	}
 	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
 	if err != nil {
-		return nil, fmt.Errorf("self fence: %w", err)
+		return nil, nil, fmt.Errorf("self fence: %w", err)
 	}
 	logbuf, err := runtime.NewLogBuffer(in.policy.OfflineLogBufferBytes)
 	if err != nil {
-		return nil, fmt.Errorf("log buffer: %w", err)
+		return nil, nil, fmt.Errorf("log buffer: %w", err)
 	}
 	runner, err := runtime.NewAttemptRunner(client, runtime.RunnerConfig{
 		Policy:         in.policy,
@@ -311,16 +320,16 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 		Command:        in.command,
 	}, fence, logbuf)
 	if err != nil {
-		return nil, fmt.Errorf("runner config: %w", err)
+		return nil, nil, fmt.Errorf("runner config: %w", err)
 	}
-	return runner, nil
+	return runner, client, nil
 }
 
 func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
 	attemptID, endpointsRaw, systemID, tokenFile string,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes int64,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes int64, discover bool,
 	command []string) int {
 
 	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile,
@@ -335,10 +344,24 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: read token file: %v\n", err)
 		return 2
 	}
-	runner, err := buildAttemptRunner(in, strings.TrimSpace(string(tokenRaw)))
+	runner, client, err := buildAttemptRunner(in, strings.TrimSpace(string(tokenRaw)))
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
+	}
+	if discover {
+		conn, err := client.OpenOfferChannel(context.Background())
+		if err != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", err)
+			return 1
+		}
+		discovered, err := runtime.WaitOffer(context.Background(), conn)
+		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
+		if err != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", err)
+			return 1
+		}
+		attemptID = discovered
 	}
 	code, err := runner.Run(context.Background(), attemptID)
 	if err != nil {
