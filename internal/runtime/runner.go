@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 // NodePlane is the node-plane surface the execution loop needs. It is narrow
@@ -140,13 +142,14 @@ type attemptWaitResult struct {
 	cancelledByFence bool
 	logOffset        int64
 	flushErr         error
+	leaseExpiresAtMs int64
 }
 
-func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan error, fenceEpoch <-chan struct{}) attemptWaitResult {
+func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan error, fenceEpoch <-chan struct{}, leaseExpiresAtMs int64) attemptWaitResult {
 	interval := time.Duration(r.cfg.Policy.HeartbeatIntervalMs) * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	var out attemptWaitResult
+	out := attemptWaitResult{leaseExpiresAtMs: leaseExpiresAtMs}
 	running := true
 	for running {
 		select {
@@ -160,6 +163,7 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 			_ = r.node.Heartbeat(ctx, hb)
 			if renewed, err := r.node.RenewLease(ctx, attemptID, fenceToken); err == nil {
 				fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
+				out.leaseExpiresAtMs = renewed.LeaseExpiresAtMs
 			}
 			out.logOffset, out.flushErr = r.flushLogs(ctx, attemptID, fenceToken, out.logOffset)
 		case <-fenceEpoch:
@@ -178,6 +182,39 @@ func commandExitCode(waitErr error, cancelled bool) int {
 		return 125
 	}
 	return code
+}
+
+// withBreakerRetry honors the breaker contract: ErrCircuitOpen is a local
+// transient rejection, not proof that the mutation reached or missed the
+// control plane. Retry it inside the remaining lease fence; all API errors
+// stay authoritative and are returned immediately.
+func withBreakerRetry[T any](ctx context.Context, leaseExpiresAtMs int64, call func() (T, error)) (T, error) {
+	deadline := time.UnixMilli(leaseExpiresAtMs)
+	for {
+		out, err := call()
+		if !errors.Is(err, httpclient.ErrCircuitOpen) {
+			return out, err
+		}
+		wait := 100 * time.Millisecond
+		var openErr *httpclient.CircuitOpenError
+		if errors.As(err, &openErr) && openErr.RetryIn > 0 {
+			wait = openErr.RetryIn + 25*time.Millisecond
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return out, err
+		}
+		if wait > remaining {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return out, err
+		case <-timer.C:
+		}
+	}
 }
 
 // Run executes cfg.Command under the attempt lease. It returns the process
@@ -210,13 +247,24 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, fenceEpoch)
+	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, fenceEpoch, att.LeaseExpiresAtMs)
 	stdout.Flush()
 	stderr.Flush()
-	_, flushErr := r.flushLogs(ctx, attemptID, att.FenceToken, result.logOffset)
+	_, flushErr := withBreakerRetry(ctx, result.leaseExpiresAtMs, func() (struct{}, error) {
+		offset, err := r.flushLogs(ctx, attemptID, att.FenceToken, result.logOffset)
+		if err == nil {
+			result.logOffset = offset
+		}
+		return struct{}{}, err
+	})
+	if flushErr == nil {
+		result.flushErr = nil
+	}
 	cancelled := result.cancelledByFence || flushErr != nil || result.flushErr != nil
 	exitCode := commandExitCode(result.waitErr, cancelled)
-	_, completeErr := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
+	_, completeErr := withBreakerRetry(ctx, result.leaseExpiresAtMs, func() (Attempt, error) {
+		return r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
+	})
 	if completeErr != nil {
 		return exitCode, fmt.Errorf("runtime: complete attempt: %w", completeErr)
 	}

@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -362,4 +363,88 @@ func BuildRunner(t *testing.T) string {
 		t.Fatalf("build chef-runner: %v\n%s", err, out)
 	}
 	return bin
+}
+
+// TCPProxy is a deliberately small controllable loopback proxy for failover
+// and offline-recovery evidence. Pause closes live connections and refuses new
+// ones at the proxy boundary; Resume accepts and forwards again on the same
+// loopback port.
+type TCPProxy struct {
+	listener net.Listener
+	target   string
+	mu       sync.Mutex
+	conns    map[net.Conn]struct{}
+	paused   atomic.Bool
+}
+
+func StartTCPProxy(t *testing.T, target string) *TCPProxy {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &TCPProxy{listener: ln, target: target, conns: map[net.Conn]struct{}{}}
+	go proxy.acceptLoop()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		proxy.closeConns()
+	})
+	return proxy
+}
+
+func (p *TCPProxy) URL() string { return "http://" + p.listener.Addr().String() }
+
+func (p *TCPProxy) Pause() {
+	p.paused.Store(true)
+	p.closeConns()
+}
+
+func (p *TCPProxy) Resume() { p.paused.Store(false) }
+
+func (p *TCPProxy) closeConns() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for conn := range p.conns {
+		_ = conn.Close()
+	}
+}
+
+func (p *TCPProxy) track(conn net.Conn, add bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if add {
+		p.conns[conn] = struct{}{}
+		return
+	}
+	delete(p.conns, conn)
+}
+
+func (p *TCPProxy) acceptLoop() {
+	for {
+		client, err := p.listener.Accept()
+		if err != nil {
+			return
+		}
+		if p.paused.Load() {
+			_ = client.Close()
+			continue
+		}
+		upstream, err := net.DialTimeout("tcp", p.target, 2*time.Second)
+		if err != nil {
+			_ = client.Close()
+			continue
+		}
+		p.track(client, true)
+		p.track(upstream, true)
+		go proxyCopy(client, upstream, p)
+		go proxyCopy(upstream, client, p)
+	}
+}
+
+func proxyCopy(dst, src net.Conn, owner *TCPProxy) {
+	_, _ = io.Copy(dst, src)
+	_ = dst.Close()
+	_ = src.Close()
+	owner.track(dst, false)
+	owner.track(src, false)
 }

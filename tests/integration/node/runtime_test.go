@@ -3,6 +3,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -188,6 +189,21 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	}
 }
 
+func waitForAttemptLog(t *testing.T, base, operator, attemptID, line string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), line) {
+			return string(body)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("logs status=%d body=%s missing %q", status, body, line)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func isFenceMismatch(err error) bool {
 	var apiErr *runtimeclient.APIError
 	return errors.As(err, &apiErr) && apiErr.Problem.Code == "ERR_FENCE_MISMATCH"
@@ -316,5 +332,93 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	}
 	if _, err := client.CompleteAttempt(t.Context(), attemptID, att.FenceToken, runtimeclient.Completion{ExitCode: 0, CompletionID: "stale-holder"}); !isFenceMismatch(err) {
 		t.Fatalf("stale holder completion err=%v, want ERR_FENCE_MISMATCH", err)
+	}
+}
+
+// TestM4OfflineRecoveryDrainsBufferedLogs proves the partition path that a
+// simple endpoint-fallback test cannot: the runner is already leased through
+// the proxy, the control plane becomes unreachable mid-command, the workload
+// keeps running within its fenced lease, log lines remain bounded offline, and
+// the first successful post-recovery flush drains them before completion.
+func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-offline-job","state":"queued"}`, poolID, sourceID, profileID)
+	headers := http.Header{"Idempotency-Key": {"create-m4-offline-job"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	proxy := harness.StartTCPProxy(t, strings.TrimPrefix(base, "http://"))
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "15000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536",
+		"/bin/sh", "-c", "printf 'before-partition\\n'; sleep 0.8; printf 'offline-line\\n'; sleep 0.5; printf 'post-resume\\n'; sleep 0.4",
+	)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+
+	waitForAttemptLog(t, base, operator, attemptID, "before-partition")
+	proxy.Pause()
+	time.Sleep(1000 * time.Millisecond)
+	proxy.Resume()
+	if err := <-waited; err != nil {
+		t.Fatalf("chef-runner offline recovery err=%v out=%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(output.String(), `"ok":true`) {
+		t.Fatalf("runner output does not prove recovered attempt %q: %s", attemptID, output.String())
+	}
+	logs := waitForAttemptLog(t, base, operator, attemptID, "offline-line")
+	if !strings.Contains(logs, "post-resume") {
+		t.Fatalf("post-resume line missing after offline drain: %s", logs)
 	}
 }
