@@ -10,6 +10,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -40,19 +41,37 @@ import (
 // container runs a single ephemeral node without any cluster or ACL setup.
 const ValkeyTestImage = "valkey/valkey@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e"
 
-// StartValkey starts one throwaway Valkey node published loopback-only on a
-// random host port and returns its host endpoint. There is no service reuse:
-// every test owns the full container lifecycle.
+type ValkeyInstance struct {
+	Endpoint  string
+	Container testcontainers.Container
+}
+
+// StartValkey starts one throwaway Valkey node published loopback-only and
+// returns its host endpoint. There is no service reuse: every test owns the
+// full container lifecycle.
 func StartValkey(t *testing.T) string {
 	t.Helper()
+	return StartValkeyInstance(t).Endpoint
+}
+
+func StartValkeyInstance(t *testing.T) ValkeyInstance {
+	t.Helper()
 	const port = "6379/tcp"
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostPort := fmt.Sprint(probe.Addr().(*net.TCPAddr).Port)
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
 	c, err := testcontainers.Run(t.Context(), ValkeyTestImage,
 		testcontainers.WithEntrypoint("valkey-server"),
 		testcontainers.WithCmd("--appendonly", "yes", "--appendfsync", "always"),
 		testcontainers.WithExposedPorts(port),
 		testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) {
 			cfg.PortBindings = network.PortMap{
-				network.MustParsePort(port): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}},
+				network.MustParsePort(port): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: hostPort}},
 			}
 		}),
 		testcontainers.WithWaitStrategy(wait.ForListeningPort(port).WithStartupTimeout(60*time.Second)),
@@ -61,11 +80,31 @@ func StartValkey(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := c.MappedPort(t.Context(), port)
-	if err != nil {
-		t.Fatal(err)
+	return ValkeyInstance{Endpoint: net.JoinHostPort("127.0.0.1", hostPort), Container: c}
+}
+
+func (v ValkeyInstance) Restart(t *testing.T) {
+	t.Helper()
+	timeout := 5 * time.Second
+	if err := v.Container.Stop(t.Context(), &timeout); err != nil {
+		t.Fatalf("stop valkey: %v", err)
 	}
-	return net.JoinHostPort("127.0.0.1", mapped.Port())
+	time.Sleep(500 * time.Millisecond)
+	if err := v.Container.Start(t.Context()); err != nil {
+		t.Fatalf("start valkey: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		conn, err := net.DialTimeout("tcp", v.Endpoint, 200*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("valkey did not listen after restart: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // StartJWKS serves a one-key Ed25519 JWKS document over httptest and records

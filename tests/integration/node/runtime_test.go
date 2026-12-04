@@ -422,3 +422,88 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 		t.Fatalf("post-resume line missing after offline drain: %s", logs)
 	}
 }
+
+// TestM7ValkeyRestartRecovery proves persistence and execution recovery when
+// the authoritative Valkey process itself restarts mid-attempt: pre-restart
+// logs survive, renewal/log failure does not kill the workload, and post-restart
+// drain plus completion use the same attempt and fence.
+func TestM7ValkeyRestartRecovery(t *testing.T) {
+	valkey := harness.StartValkeyInstance(t)
+	valkeyAddr := valkey.Endpoint
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m7-valkey-restart-job","state":"queued"}`, poolID, sourceID, profileID)
+	headers := http.Header{"Idempotency-Key": {"create-m7-valkey-restart-job"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "15000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536",
+		"/bin/sh", "-c", "printf 'before-restart\\n'; sleep 2.0; printf 'after-restart\\n'; sleep 0.4",
+	)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+
+	waitForAttemptLog(t, base, operator, attemptID, "before-restart")
+	valkey.Restart(t)
+	if err := <-waited; err != nil {
+		t.Fatalf("chef-runner valkey restart recovery err=%v out=%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(output.String(), `"ok":true`) {
+		t.Fatalf("runner output does not prove restart-recovered attempt %q: %s", attemptID, output.String())
+	}
+	logs := waitForAttemptLog(t, base, operator, attemptID, "before-restart")
+	if !strings.Contains(logs, "after-restart") {
+		t.Fatalf("post-restart line missing after recovery drain: %s", logs)
+	}
+}
