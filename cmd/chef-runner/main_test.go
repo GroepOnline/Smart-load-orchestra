@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,5 +279,59 @@ func TestValidateTimersConflicts(t *testing.T) {
 	}
 	if code, _, _ := runCLI(t, "--validate-timers", "--timers-file", filepath.Join(t.TempDir(), "missing.json")); code != 2 {
 		t.Fatalf("missing file code=%d", code)
+	}
+}
+
+func TestRunAttemptEndToEndAgainstNodePlane(t *testing.T) {
+	attempt := map[string]any{
+		"id": "att_1", "schema_version": "v1", "revision": 1,
+		"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+		"job_id": "job_1", "system_id": "sys_1", "fence_token": 1,
+		"lease_expires_at_ms": 4102444800000, "handoff_mode": "process", "isolation_class": "process",
+		"estimated_units": 1, "measured_usage": 0, "state": "CLAIMED",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(202)
+		case strings.HasSuffix(r.URL.Path, "/leases/claim"), strings.HasSuffix(r.URL.Path, "/lease/renew"), strings.HasSuffix(r.URL.Path, "/complete"):
+			_ = json.NewEncoder(w).Encode(attempt)
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.WriteHeader(202)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runCLI(t,
+		"--run-attempt", "att_1",
+		"--node-endpoints", srv.URL,
+		"--system-id", "sys_1",
+		"--token-file", tokenFile,
+		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
+		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "100",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "4096",
+		"/bin/sh", "-c", "printf 'ok\\n'",
+	)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestRunAttemptValidation(t *testing.T) {
+	code, _, errOut := runCLI(t, "--run-attempt", "att_1", "/bin/true")
+	if code != 2 || !strings.Contains(errOut, "timers source required") {
+		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	if got := endpointsFromCSV(" http://a, ,http://b "); len(got) != 2 || got[0] != "http://a" || got[1] != "http://b" {
+		t.Fatalf("endpoints %#v", got)
 	}
 }

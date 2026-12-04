@@ -1,0 +1,402 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fakeNodePlane struct {
+	mu           sync.Mutex
+	attempt      Attempt
+	heartbeats   int
+	renews       int
+	logs         []string
+	completed    *Completion
+	claimErr     error
+	appendErr    error
+	disableRenew bool
+}
+
+func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.heartbeats++
+	return nil
+}
+func (f *fakeNodePlane) ClaimLease(context.Context, string) (Attempt, error) {
+	if f.claimErr != nil {
+		return Attempt{}, f.claimErr
+	}
+	return f.attempt, nil
+}
+func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (Attempt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.renews++
+	if f.disableRenew {
+		return f.attempt, errors.New("renew failed")
+	}
+	f.attempt.FenceToken = fence
+	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
+	return f.attempt, nil
+}
+func (f *fakeNodePlane) AppendLogs(_ context.Context, _ string, _ int64, offset int64, messages []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.appendErr != nil {
+		return f.appendErr
+	}
+	if offset != int64(len(f.logs)) {
+		return fmt.Errorf("offset mismatch")
+	}
+	f.logs = append(f.logs, messages...)
+	return nil
+}
+func (f *fakeNodePlane) CompleteAttempt(_ context.Context, _ string, _ int64, completion Completion) (Attempt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	copy := completion
+	f.completed = &copy
+	return f.attempt, nil
+}
+
+func runnerTestPolicy() RuntimePolicy {
+	return RuntimePolicy{
+		HeartbeatIntervalMs:   20,
+		AcceptTTLMs:           100,
+		RunningLeaseTTLMs:     100,
+		ReaperIntervalMs:      10,
+		FailoverBudgetMs:      10,
+		SelfFenceMarginMs:     5,
+		OfflineLogBufferBytes: 4096,
+	}
+}
+
+func newTestAttemptRunner(t *testing.T, node NodePlane, command []string) *AttemptRunner {
+	t.Helper()
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        command,
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
+}
+
+func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'out-one\\n'; printf 'err-one\\n' >&2; sleep 0.05"})
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completion %+v", node.completed)
+	}
+	joined := strings.Join(node.logs, "\n")
+	if !strings.Contains(joined, "out-one") || !strings.Contains(joined, "err-one") {
+		t.Fatalf("logs %q", joined)
+	}
+	if node.heartbeats < 1 || node.renews < 1 {
+		t.Fatalf("heartbeats=%d renews=%d", node.heartbeats, node.renews)
+	}
+}
+
+func TestAttemptRunnerPropagatesNonzeroExit(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "exit 3"})
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 3 {
+		t.Fatalf("exit code %d", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 3 {
+		t.Fatalf("completion %+v", node.completed)
+	}
+}
+
+func TestAttemptRunnerSelfFenceCancelsLongCommand(t *testing.T) {
+	node := &fakeNodePlane{disableRenew: true, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
+	// Disable renewal by racing the fence before the first ticker where practical;
+	// the exact outcome is deterministic because 30ms is far below one hour and
+	// the command would otherwise outlive it.
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 2"})
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit code %d", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 125 {
+		t.Fatalf("completion %+v", node.completed)
+	}
+}
+
+func TestAttemptRunnerValidationAndFailures(t *testing.T) {
+	if _, err := NewAttemptRunner(nil, RunnerConfig{}, nil, nil); err == nil {
+		t.Fatal("expected nil node error")
+	}
+	policy := runnerTestPolicy()
+	fence, _ := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	buf, _ := NewLogBuffer(policy.OfflineLogBufferBytes)
+	bad := RunnerConfig{Policy: policy, Capacity: Capacity{CPUMillis: 1, MemoryBytes: 1, DiskBytes: 1}, AvailableSlots: 1}
+	if _, err := NewAttemptRunner(&fakeNodePlane{}, bad, fence, buf); err == nil {
+		t.Fatal("expected command error")
+	}
+	bad.Command = []string{"ok", "bad\x00arg"}
+	if _, err := NewAttemptRunner(&fakeNodePlane{}, bad, fence, buf); err == nil {
+		t.Fatal("expected NUL error")
+	}
+
+	node := &fakeNodePlane{claimErr: errors.New("claim failed")}
+	bad.Command = []string{"/bin/sh", "-c", "true"}
+	runner, err := NewAttemptRunner(node, bad, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Run(context.Background(), "att"); err == nil || !strings.Contains(err.Error(), "claim lease") {
+		t.Fatalf("claim error %v", err)
+	}
+}
+
+func TestLineWriterPartialAndEmptyLines(t *testing.T) {
+	var lines []string
+	w := &lineWriter{append: func(line string) { lines = append(lines, line) }}
+	if n, err := w.Write([]byte("a\n\nb")); err != nil || n != 4 {
+		t.Fatalf("write %d %v", n, err)
+	}
+	w.Flush()
+	if strings.Join(lines, ",") != "a,b" {
+		t.Fatalf("lines %#v", lines)
+	}
+}
+
+func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
+	var heartbeats atomic.Int64
+	var renews atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			heartbeats.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+		case strings.HasSuffix(r.URL.Path, "/lease/renew"):
+			renews.Add(1)
+			_ = json.NewEncoder(w).Encode(Attempt{
+				ID:               "att-fence",
+				SchemaVersion:    "v1",
+				Revision:         2,
+				CreatedAt:        "2026-01-01T00:00:00Z",
+				UpdatedAt:        "2026-01-01T00:00:00Z",
+				JobID:            "job-1",
+				SystemID:         "sys-1",
+				FenceToken:       7,
+				LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+				HandoffMode:      "process",
+				IsolationClass:   "process",
+				EstimatedUnits:   1,
+				State:            "RUNNING",
+			})
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	policy := runnerTestPolicy()
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{srv.URL},
+		SystemID:         "sys-1",
+		Token:            "test-token",
+		Version:          "1.0.0",
+		MaxResponseBytes: policy.OfflineLogBufferBytes,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fence.Disarm()
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20}
+	runner, err := NewAttemptRunner(client, RunnerConfig{
+		Policy:         policy,
+		Capacity:       cap,
+		AvailableSlots: 1,
+		Command:        []string{"/bin/sh", "-c", "sleep 2"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fenceEpoch := fence.Arm(time.Now().Add(10 * time.Millisecond).UnixMilli())
+	done := make(chan error, 1)
+	var cancelOnce sync.Once
+	cancel := func() {
+		cancelOnce.Do(func() {
+			go func() {
+				time.Sleep(90 * time.Millisecond)
+				done <- errors.New("killed after fence")
+			}()
+		})
+	}
+	hb := Heartbeat{Capacity: cap, AvailableSlots: 1}
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, fenceEpoch)
+	if !res.cancelledByFence {
+		t.Fatalf("expected cancelledByFence=true, got %+v", res)
+	}
+	if got := heartbeats.Load(); got != 0 {
+		t.Fatalf("expected 0 heartbeats after self-fence, got %d", got)
+	}
+	if got := renews.Load(); got != 0 {
+		t.Fatalf("expected 0 lease renewals after self-fence, got %d", got)
+	}
+	if _, _, armed := fence.Deadlines(); armed {
+		t.Fatal("self-fence must not be re-armed after firing")
+	}
+}
+
+func TestAttemptRunnerLogFlushFailurePreservesZeroExitCode(t *testing.T) {
+	var logAttempts atomic.Int64
+	var mu sync.Mutex
+	var completed *Completion
+
+	attemptBody := func() Attempt {
+		return Attempt{
+			ID:               "att-logfail",
+			SchemaVersion:    "v1",
+			Revision:         1,
+			CreatedAt:        "2026-01-01T00:00:00Z",
+			UpdatedAt:        "2026-01-01T00:00:00Z",
+			JobID:            "job-1",
+			SystemID:         "sys-1",
+			FenceToken:       7,
+			LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+			HandoffMode:      "process",
+			IsolationClass:   "process",
+			EstimatedUnits:   1,
+			State:            "CLAIMED",
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(http.StatusAccepted)
+		case strings.HasSuffix(r.URL.Path, "/leases/claim"), strings.HasSuffix(r.URL.Path, "/lease/renew"):
+			_ = json.NewEncoder(w).Encode(attemptBody())
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			logAttempts.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(Problem{
+				Type:   "about:blank",
+				Title:  "log sink unavailable",
+				Status: http.StatusServiceUnavailable,
+			})
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			var c Completion
+			if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			completed = &c
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(attemptBody())
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	policy := runnerTestPolicy()
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{srv.URL},
+		SystemID:         "sys-1",
+		Token:            "test-token",
+		Version:          "1.0.0",
+		MaxResponseBytes: policy.OfflineLogBufferBytes,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(client, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        []string{"/bin/sh", "-c", "printf 'line-one\n'; sleep 0.05"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, err := runner.Run(context.Background(), "att-logfail")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("expected exit code 0 despite log flush failure, got %d", code)
+	}
+	if logAttempts.Load() < 1 {
+		t.Fatal("expected at least one failed log flush attempt")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if completed == nil || completed.ExitCode != 0 {
+		t.Fatalf("expected CompleteAttempt with exit_code=0, got %+v", completed)
+	}
+	if len(buf.Snapshot()) == 0 {
+		t.Fatal("expected buffered logs to remain undrained after failed flush")
+	}
+}
