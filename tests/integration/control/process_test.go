@@ -27,6 +27,11 @@ import (
 // the port while the process owns it.
 func startControl(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL string) string {
 	t.Helper()
+	return startControlPlanes(t, valkeyAddr, issuer, jwksURL, introspectionURL, "control")
+}
+
+func startControlPlanes(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string) string {
+	t.Helper()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +49,7 @@ func startControl(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL st
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), bin, "--planes=control", "--listen=127.0.0.1:0", "--log-level=info")
+	cmd := exec.CommandContext(t.Context(), bin, "--planes="+planes, "--listen=127.0.0.1:0", "--log-level=info")
 	cmd.Dir = root
 	env := make([]string, 0)
 	for _, entry := range os.Environ() {
@@ -81,6 +86,13 @@ func startControl(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL st
 		waitErr = cmd.Wait()
 		close(stopped)
 	}()
+	t.Cleanup(func() {
+		if t.Failed() {
+			if data, err := os.ReadFile(logFile.Name()); err == nil {
+				t.Logf("chef-server log:\n%s", data)
+			}
+		}
+	})
 	t.Cleanup(func() {
 		select {
 		case <-stopped:

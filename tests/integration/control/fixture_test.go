@@ -106,9 +106,14 @@ func startJWKS(t *testing.T) (*httptest.Server, ed25519.PrivateKey, *atomic.Bool
 // branch, mirroring the claim shape the unit tests in cmd/chef-server use.
 func controlToken(t *testing.T, key ed25519.PrivateKey, issuer, scope string) string {
 	t.Helper()
+	return scopedToken(t, key, issuer, "a25-operator", scope)
+}
+
+func scopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope string) string {
+	t.Helper()
 	now := time.Now()
 	token, err := jwt.NewBuilder().
-		Subject("a25-operator").
+		Subject(subject).
 		Issuer(issuer).
 		Audience([]string{"chefgroep-orchestrator"}).
 		IssuedAt(now).

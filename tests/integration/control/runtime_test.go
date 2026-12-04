@@ -1,0 +1,195 @@
+//go:build integration
+
+package control
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/redis/go-redis/v9"
+)
+
+type runtimeClock struct{}
+
+func (runtimeClock) Now() time.Time { return time.Now().UTC() }
+
+func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := runtimeClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := func(kind domain.EntityKind) string {
+		id, err := ids.NewEntityID(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	poolID, systemID, profileID, sourceID = newID(domain.KindPool), newID(domain.KindSystem), newID(domain.KindExecutionProfile), newID(domain.KindSource)
+	adapterID, rateCardID, secretID := newID(domain.KindAdapterType), newID(domain.KindRateCard), newID(domain.KindSecretRef)
+	now := clock.Now()
+	env := func(id string) domain.Envelope {
+		return domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	}
+	disk := int64(1 << 30)
+	docs := []struct {
+		kind domain.EntityKind
+		v    any
+	}{
+		{domain.KindPlatformPolicy, domain.PlatformPolicy{
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 1000,
+			RunningLeaseTTLMs: 2000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
+			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
+			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
+			DispatchMode: domain.DispatchLive, DedupePolicy: domain.DedupeNone,
+		}},
+		{domain.KindAdapterType, domain.AdapterType{Envelope: env(adapterID), Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}}},
+		{domain.KindRateCard, domain.RateCard{Envelope: env(rateCardID), Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now}},
+		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"}}},
+		{domain.KindPool, domain.Pool{Envelope: env(poolID), Name: "m4-integration", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}},
+		{domain.KindExecutionProfile, domain.ExecutionProfile{
+			Envelope: env(profileID), PreferredIsolationOrder: []string{"moby-rootless"},
+			SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
+			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{},
+		}},
+		{domain.KindSystem, domain.System{
+			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,
+			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
+			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 1, Status: domain.SystemOnline,
+		}},
+		{domain.KindRule, domain.Rule{
+			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
+			AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{"fit": 1, "load": 1, "pressure": 1, "latency": 1, "health": 1, "cost": 1},
+			PsiThresholds: map[string]float64{"cpu_avg10_micro_pct": 0, "memory_avg10_micro_pct": 0, "io_avg10_micro_pct": 0, "max_age_ms": 0}, TierHysteresis: 0, Preemption: false,
+		}},
+		{domain.KindSource, domain.Source{Envelope: env(sourceID), TrustTier: "trusted", SecretRef: secretID, CronPriorityCap: 100, LabelMapping: map[string]string{}}},
+		{domain.KindTenantQuota, domain.TenantQuota{Envelope: env(newID(domain.KindTenantQuota)), TenantID: "m4-integration", MaxConcurrentJobs: 4, MaxQueuedJobs: 4, MaxBurstSpendUSD24h: 0, MaxAPIRPS: 100, MaxActiveWSStreams: 4}},
+	}
+	for _, doc := range docs {
+		raw, err := json.Marshal(doc.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := entities.Create(context.Background(), doc.kind, raw); err != nil {
+			t.Fatalf("seed %s: %v", doc.kind, err)
+		}
+	}
+	if err := entities.SyncPoolSystemStatus(context.Background(), poolID, systemID, string(domain.SystemOnline), 1); err != nil {
+		t.Fatalf("project runtime system: %v", err)
+	}
+	return poolID, systemID, profileID, sourceID
+}
+
+func buildRunner(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "chef-runner")
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/chef-runner")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build chef-runner: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestM4RuntimeProcessEvidence is the first real-Valkey live-dispatch slice:
+// control admission creates an offered attempt, a real chef-runner discovers it
+// through the authenticated node channel, claims/renews/logs/completes it, and
+// telemetry reads back the attempt log. Failover and restart chaos are separate
+// M7 evidence and are not claimed here.
+func TestM4RuntimeProcessEvidence(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	jwks, key, _ := startJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := startControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry")
+	operator := controlToken(t, key, jwks.URL, "control:read control:write")
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-1","state":"queued"}`, poolID, sourceID, profileID)
+	headers := http.Header{"Idempotency-Key": {"create-m4-job"}}
+	status, body, _ := request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+
+	status, body, _ = request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := scopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, buildRunner(t),
+		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "2000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536",
+		"/bin/sh", "-c", "printf 'm4-integration-log\\n'",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("chef-runner err=%v out=%s", err, out)
+	}
+	if !strings.Contains(string(out), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(string(out), `"ok":true`) {
+		t.Fatalf("runner output does not prove discovered attempt %q: %s", attemptID, out)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ = request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), "m4-integration-log") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("logs status=%d body=%s", status, body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
