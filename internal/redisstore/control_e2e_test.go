@@ -74,6 +74,44 @@ func (v *realSchemaValidator) Validate(_ context.Context, kind domain.EntityKind
 	return v.byKind[kind].Validate(doc)
 }
 
+func seedLivePlatformPolicy(ctx context.Context, t *testing.T, entities *redisstore.EntityStore, ids *domain.ULIDGenerator, clock fixedClock) {
+	t.Helper()
+	id, err := ids.NewEntityID(domain.KindPlatformPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := clock.Now().UTC()
+	pol := domain.PlatformPolicy{
+		Envelope: domain.Envelope{
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		HeartbeatIntervalMs:   5000,
+		AcceptTTLMs:           20000,
+		RunningLeaseTTLMs:     45000,
+		ReaperIntervalMs:      5000,
+		FailoverBudgetMs:      15000,
+		SelfFenceMarginMs:     5000,
+		OfflineLogBufferBytes: 1048576,
+		NodeJWTMaxTTLSec:      600,
+		RunnerImageMaxAgeDays: 63,
+		Limits:                []domain.Limit{{Name: "burst_body", Value: 104857600, Unit: "bytes"}},
+		ControlEndpoints:      []string{"https://exec-control.chefgroep.online"},
+		DispatchMode:          domain.DispatchLive,
+		DedupePolicy:          domain.DedupeNone,
+	}
+	raw, err := json.Marshal(pol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(ctx, domain.KindPlatformPolicy, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func assertLiveDispatchArtifacts(ctx context.Context, t *testing.T, client *redis.Client, entities *redisstore.EntityStore, attempts *redisstore.Store, wPin redisstore.Pin, poolID, sysID, budID, jobID string) {
 	t.Helper()
 	has, err := entities.HasPoolJobMeta(ctx, poolID, jobID)
@@ -191,6 +229,8 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	if gotWrites := writes.Load(); gotWrites != beforeWrites {
 		t.Fatalf("dry_run executed %d mutating Redis commands, want 0", gotWrites-beforeWrites)
 	}
+
+	seedLivePlatformPolicy(ctx, t, entities, ids, clock)
 
 	// Live job creation writes Phase 2 marker {pool:<pid>}:job:<jid>:meta,
 	// dispatches via ILB, reserves budget, and offers the Attempt in Valkey.

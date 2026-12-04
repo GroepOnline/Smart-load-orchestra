@@ -57,6 +57,7 @@ func TestDispatchDeterministicIDsAndUniqueSagaEventIDs(t *testing.T) {
 	})
 	ctx := context.Background()
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 
 	job1, _, err := h.svc.CreateJob(ctx, MutateOptions{TenantID: "t1", IdempotencyKey: "disp-job-1"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
@@ -104,6 +105,7 @@ func TestDispatchBudgetReservedBeforeOffer(t *testing.T) {
 	})
 	ctx := context.Background()
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "bud-small"}, domain.Budget{
 		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 2,
 	})
@@ -142,6 +144,7 @@ func TestDispatchRollsBackBudgetOnOfferFailure(t *testing.T) {
 	})
 	ctx := context.Background()
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "bud-rollback"}, domain.Budget{
 		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10,
 	})
@@ -181,6 +184,7 @@ func TestCreateJobRecoveryDispatchesMissingAttempt(t *testing.T) {
 	})
 	ctx := context.Background()
 	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "bud-recover"}, domain.Budget{
 		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10,
 	})
