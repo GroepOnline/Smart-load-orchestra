@@ -20,6 +20,9 @@ func newScript(name, src string) *Script {
 	return &Script{Name: name, Src: src, SHA: hex.EncodeToString(sum[:])}
 }
 
+//go:embed lua/offer_attempt.lua
+var offerAttemptLua string
+
 //go:embed lua/claim_attempt.lua
 var claimAttemptLua string
 
@@ -43,6 +46,9 @@ var budgetSettleLua string
 
 //go:embed lua/reap_expired_reservations.lua
 var reapExpiredReservationsLua string
+
+// OfferAttempt creates an offered attempt on an online system.
+var OfferAttempt = newScript("offer_attempt", offerAttemptLua)
 
 // ClaimAttempt leases an offered attempt to an online system.
 var ClaimAttempt = newScript("claim_attempt", claimAttemptLua)
@@ -70,6 +76,7 @@ var ReapExpiredReservations = newScript("reap_expired_reservations", reapExpired
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
+	OfferAttempt,
 	ClaimAttempt,
 	RenewLease,
 	CompleteAttempt,

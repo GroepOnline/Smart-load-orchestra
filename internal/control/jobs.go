@@ -153,7 +153,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}
 
 	eventID := sagaEventID(opts, "create:job", "")
-	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, dispatchMode); err != nil {
+	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, opts, eventID, job.PoolID, assignedID, recovering, dispatchMode); err != nil {
 		return out, err
 	} else if ok {
 		return recovered, nil
@@ -186,6 +186,9 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}); err != nil {
 		return out, err
 	}
+	if err := s.dispatchAcceptedJob(ctx, opts, job, dispatchMode); err != nil {
+		return out, err
+	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 }
 
@@ -202,7 +205,7 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 	return nil
 }
 
-func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode) (idemOutcome[domain.Job], bool, error) {
+func (s *Service) recoverCreatedJobOutcome(ctx context.Context, opts MutateOptions, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode) (idemOutcome[domain.Job], bool, error) {
 	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {
 		return idemOutcome[domain.Job]{}, false, err
@@ -214,7 +217,37 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 	}); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
+	if dispatchMode == domain.DispatchLive {
+		hasAttempt, err := s.jobHasAttempt(ctx, recovered.ID)
+		if err != nil {
+			return idemOutcome[domain.Job]{}, false, err
+		}
+		if !hasAttempt {
+			if err := s.dispatchAcceptedJob(ctx, opts, recovered, dispatchMode); err != nil {
+				return idemOutcome[domain.Job]{}, false, err
+			}
+		}
+	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
+}
+
+func (s *Service) jobHasAttempt(ctx context.Context, jobID string) (bool, error) {
+	cursor := ""
+	for {
+		page, err := listEntities[domain.Attempt](ctx, s, domain.KindAttempt, cursor, s.cfg.MaxPageLimit)
+		if err != nil {
+			return false, err
+		}
+		for _, att := range page.Items {
+			if att.JobID == jobID {
+				return true, nil
+			}
+		}
+		if page.NextCursor == "" {
+			return false, nil
+		}
+		cursor = page.NextCursor
+	}
 }
 
 func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchMode, domain.DedupePolicy, error) {

@@ -65,6 +65,7 @@ redis.call('HSET', KEYS[2],
   'state', outcome,
   'completed_ms', now_ms,
   'outcome_reason', reason)
+redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
 

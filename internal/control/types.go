@@ -207,6 +207,12 @@ type SystemProber interface {
 	Probe(ctx context.Context, sys domain.System) error
 }
 
+// AttemptOfferStore is the runtime pool-slot write boundary used by live
+// dispatch. *redisstore.Store implements it; tests can substitute a fake.
+type AttemptOfferStore interface {
+	OfferAttempt(ctx context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin redisstore.Pin) error
+}
+
 // Dependencies bundles all ports and adapters required by Service.
 type Dependencies struct {
 	Entities    domain.EntityStore
@@ -219,6 +225,8 @@ type Dependencies struct {
 	IDs         *domain.ULIDGenerator
 	Pricing     PricingSource
 	Prober      SystemProber
+	Attempts    AttemptOfferStore
+	AttemptPin  redisstore.Pin
 }
 
 func (d Dependencies) validate() error {

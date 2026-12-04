@@ -73,6 +73,26 @@ func int64Reply(reply any) (int64, error) {
 	}
 }
 
+// OfferAttempt atomically creates an offered attempt on an online system.
+func (s *Store) OfferAttempt(ctx context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin Pin) error {
+	if jobID == "" || isolation == "" || estimatedUnits < 1 {
+		return ErrBadInput
+	}
+	sys, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, OfferAttempt,
+		[]string{sys, att},
+		[]any{s.nowMs(), sysID, attemptID, jobID, string(handoffMode), isolation, estimatedUnits},
+		pin)
+	return translate(err)
+}
+
 // ClaimAttempt leases an offered attempt to an online system and
 // returns its fence token and lease expiry (ms).
 func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {

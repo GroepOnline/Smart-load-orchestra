@@ -63,5 +63,6 @@ if not prev or now_ms >= prev then
 end
 local lease_exp = now_ms + ttl_ms
 redis.call('HSET', KEYS[2], 'state', 'running', 'lease_exp', lease_exp, 'renewed_ms', now_ms)
+redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('ZADD', KEYS[3], lease_exp, aid)
 return { lease_exp }

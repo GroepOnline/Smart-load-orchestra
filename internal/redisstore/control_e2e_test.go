@@ -74,6 +74,44 @@ func (v *realSchemaValidator) Validate(_ context.Context, kind domain.EntityKind
 	return v.byKind[kind].Validate(doc)
 }
 
+func assertLiveDispatchArtifacts(t *testing.T, ctx context.Context, client *redis.Client, entities *redisstore.EntityStore, attempts *redisstore.Store, wPin redisstore.Pin, poolID, sysID, budID, jobID string) {
+	t.Helper()
+	has, err := entities.HasPoolJobMeta(ctx, poolID, jobID)
+	if err != nil || !has {
+		t.Fatalf("Phase 2 job meta missing: has=%v err=%v", has, err)
+	}
+	traceRaws, _, err := entities.List(ctx, domain.KindDecisionTrace, "", 10)
+	if err != nil || len(traceRaws) != 1 {
+		t.Fatalf("expected 1 DecisionTrace, got %d err=%v", len(traceRaws), err)
+	}
+	var trace domain.DecisionTrace
+	if err := json.Unmarshal(traceRaws[0], &trace); err != nil {
+		t.Fatal(err)
+	}
+	if trace.JobID != jobID || trace.ToSystemID == nil || *trace.ToSystemID != sysID {
+		t.Fatalf("unexpected trace: job=%s to=%v want job=%s sys=%s", trace.JobID, trace.ToSystemID, jobID, sysID)
+	}
+	attRaws, _, err := entities.List(ctx, domain.KindAttempt, "", 10)
+	if err != nil || len(attRaws) != 1 {
+		t.Fatalf("expected 1 Attempt, got %d err=%v", len(attRaws), err)
+	}
+	var att domain.Attempt
+	if err := json.Unmarshal(attRaws[0], &att); err != nil {
+		t.Fatal(err)
+	}
+	if att.JobID != jobID || att.SystemID != sysID || att.State != domain.AttemptOffered {
+		t.Fatalf("unexpected attempt: %+v", att)
+	}
+	reserved, err := client.HGet(ctx, "{bud:"+budID+"}:meta", "reserved").Int64()
+	if err != nil || reserved != 3 {
+		t.Fatalf("budget reserved=%d err=%v, want 3", reserved, err)
+	}
+	fence, _, err := attempts.ClaimAttempt(ctx, poolID, sysID, att.ID, 30*time.Second, wPin)
+	if err != nil || fence != 1 {
+		t.Fatalf("ClaimAttempt fence=%d err=%v, want fence=1 nil", fence, err)
+	}
+}
+
 func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	addr, writes := redisstore.TrackFakeServerWritesForTest(t)
 	client := redis.NewClient(&redis.Options{Addr: addr})
@@ -96,6 +134,10 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	idem, err := redisstore.NewIdempotencyStore(pin, clock, wPin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts, err := redisstore.NewStore(pin, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +166,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	}, control.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: newRealValidator(t), Clock: clock, IDs: ids,
+		Attempts: attempts, AttemptPin: wPin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +192,30 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		t.Fatalf("dry_run executed %d mutating Redis commands, want 0", gotWrites-beforeWrites)
 	}
 
-	// Live job creation writes Phase 2 marker {pool:<pid>}:job:<jid>:meta and emits outbox event
+	// Live job creation writes Phase 2 marker {pool:<pid>}:job:<jid>:meta,
+	// dispatches via ILB, reserves budget, and offers the Attempt in Valkey.
+	bud, _, err := svc.CreateBudget(ctx, control.MutateOptions{IdempotencyKey: "e2e-bud"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adtID, err := ids.NewEntityID(domain.KindAdapterType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys, _, err := svc.CreateSystem(ctx, control.MutateOptions{IdempotencyKey: "e2e-sys"}, domain.System{
+		AdapterTypeID: adtID, PoolID: pool.ID, Tier: 1,
+		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		SupportedIsolation: []string{"moby-rootless"},
+		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities:       []string{"linux"}, Labels: []string{"amd64"},
+		TrustPolicy: "trusted", MaxConcurrency: 4, Status: domain.SystemOnline,
+		BudgetRef: &bud.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	sec, _, err := svc.CreateSecretRef(ctx, control.MutateOptions{IdempotencyKey: "e2e-sec"}, domain.SecretRef{
 		Provider: domain.SecretEnv, ExternalURI: "env://X", RotationVersion: 1, AllowedBindings: []string{"src"},
 	})
@@ -173,13 +239,11 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	}
 	job, _, err := svc.CreateJob(ctx, control.MutateOptions{IdempotencyKey: "e2e-job", TenantID: "t1"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "e2e-j1",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 3, IdempotencyKey: "e2e-j1", BudgetID: &bud.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	has, err := entities.HasPoolJobMeta(ctx, pool.ID, job.ID)
-	if err != nil || !has {
-		t.Fatalf("Phase 2 job meta missing: has=%v err=%v", has, err)
-	}
+	assertLiveDispatchArtifacts(t, ctx, client, entities, attempts, wPin, pool.ID, sys.ID, bud.ID, job.ID)
 }
