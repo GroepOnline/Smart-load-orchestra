@@ -50,8 +50,8 @@ Broncontrole: 2026-12-02 UTC op `main` `aba5107cbba1981b9f6182c0c2e170fc3bd4e875
 ## Leesregels voor Linear
 
 1. Een Linear-status `Done` op A3/A4/A5/A6 betekent op dit moment vooral: het betreffende component of subsystem is op `main` aanwezig en getest. Het betekent nog niet automatisch `Wired`, `E2E/acceptatie` of `Cutover-ready`.
-2. M0–M3 zijn op `main` `aba5107` 100% afgerond en afgedekt door `VERIFY_PROFILE=m3` (#80). De kritieke vervolg-as is M4 runtime-integratie (`1GR-1249`): zonder node-plane wiring, ILB-dispatch en runner-loop kan geen echte end-to-end workload draaien.
-3. A1.4 is inmiddels onderdeel van het cumulatieve profiel `m1`; het huidige actieve releaseprofiel is `m3`. `VERIFY_PROFILE=m0` blijft uitsluitend de historische smoke-baseline en is geen actuele acceptatie.
+2. M0–M3 zijn op `main` `aba5107` afgedekt; deze PR verhoogt de actieve gate naar `VERIFY_PROFILE=m4` met echte Valkey/server/runner-dispatch, lease-renewal, enrollment/auth, failover/reaper en fence-mismatch evidence in `tests/integration/node`. M4 betekent nog geen M5 telemetryvolledigheid, M7-chaos of CI-03-cutover.
+3. A1.4 is inmiddels onderdeel van het cumulatieve profiel `m1`; het huidige actieve releaseprofiel in deze PR is `m4`. `VERIFY_PROFILE=m0` blijft uitsluitend de historische smoke-baseline en is geen actuele acceptatie.
 4. CI-03 mag componentstatus niet als parity- of cutoverbewijs gebruiken. O4 shadow parity en O5 canary zijn verplichte afzonderlijke bewijslagen.
 
 ## Bijhouden

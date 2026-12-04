@@ -62,5 +62,6 @@
     "max_burst_starts_per_minute": 60,
     "source_class_caps": {"cron": 4},
     "min_estimated_units": 1
-  }
+  },
+  "node_reaper_batch_size": 32
 }

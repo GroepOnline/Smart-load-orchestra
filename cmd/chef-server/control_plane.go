@@ -61,6 +61,7 @@ type controlPlaneFile struct {
 	TelemetryWSTicketTenant   string                  `json:"telemetry_ws_ticket_tenant"`
 	NodeWSTicketTTLMS         int64                   `json:"node_ws_ticket_ttl_ms"`
 	NodeWSTicketTenant        string                  `json:"node_ws_ticket_tenant"`
+	NodeReaperBatchSize       int                     `json:"node_reaper_batch_size"`
 	TelemetryStreamPollMS     int64                   `json:"telemetry_stream_poll_ms"`
 	WebhookDeliveryTimeoutMS  int64                   `json:"webhook_delivery_timeout_ms"`
 	MaxPageLimit              int                     `json:"max_page_limit"`
@@ -132,6 +133,9 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
 		return cfg, fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
 	}
+	if cfg.NodeReaperBatchSize < 1 {
+		return cfg, fmt.Errorf("control plane config node reaper batch size must be positive")
+	}
 	for _, action := range cfg.ApprovalRequiredActions {
 		if !domain.ApprovalAction(action).Valid() {
 			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
@@ -153,6 +157,13 @@ type controlPlaneRuntime struct {
 	service             *controlsvc.Service
 	maintenanceInterval time.Duration
 	maintenanceBatch    int
+}
+
+type nodePlaneRuntime struct {
+	handler         http.Handler
+	service         *nodeapi.Service
+	reaperInterval  time.Duration
+	reaperBatchSize int
 }
 
 func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client) (*controlPlaneRuntime, error) {
@@ -279,6 +290,37 @@ func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, h
 	}()
 }
 
+func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handlers planeHandlers) {
+	svc := handlers.nodeService
+	if svc == nil {
+		return
+	}
+	interval := handlers.nodeReaperInterval
+	batch := handlers.nodeReaperBatchSize
+	if interval < time.Millisecond || batch < 1 {
+		logger.Error("node reaper disabled by invalid runtime config", "interval", interval, "batch_size", batch)
+		return
+	}
+	runOnce := func() {
+		if _, err := svc.ReapExpiredLeases(ctx); err != nil {
+			logger.Warn("node lease reaper pass failed", "error", err)
+		}
+	}
+	go func() {
+		runOnce()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				runOnce()
+			}
+		}
+	}()
+}
+
 func controlILBPolicy(cfg controlPlaneFile) ilb.PolicyConfig {
 	return ilb.PolicyConfig{
 		EWMADecay: cfg.ILB.EWMADecay, PeakDecay: cfg.ILB.PeakDecay, UCB1Mu: cfg.ILB.UCB1Mu,
@@ -344,14 +386,77 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func buildNodePlaneRuntime(configPath string, client *redis.Client, contract offlineContract) (http.Handler, error) {
+func buildNodePlaneRuntime(configPath string, client *redis.Client, contract offlineContract) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
-		return nil, err
+		return nodePlaneRuntime{}, err
 	}
 	if client == nil {
-		return nil, fmt.Errorf("node plane requires a Valkey client")
+		return nodePlaneRuntime{}, fmt.Errorf("node plane requires a Valkey client")
 	}
+	authenticator, err := nodePlaneAuthenticator(cfg, contract)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	clock := systemClock{}
+	pin := redisstore.NewStandalonePin(client)
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	store, err := redisstore.NewStore(pin, clock)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	svc, err := nodeapi.NewService(nodeapi.Config{
+		AcceptLeaseTTL:      time.Duration(contract.AcceptTTLMS) * time.Millisecond,
+		RunningLeaseTTL:     time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
+		IdempotencyTTL:      time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		IdempotencyTenant:   "node",
+		TicketTTL:           time.Duration(cfg.NodeWSTicketTTLMS) * time.Millisecond,
+		TicketTenant:        cfg.NodeWSTicketTenant,
+		ChannelPollInterval: time.Duration(contract.HeartbeatIntervalMS) * time.Millisecond,
+		ChannelPageLimit:    cfg.DefaultPageLimit,
+		ReaperBatchSize:     cfg.NodeReaperBatchSize,
+		WritePin:            writePin,
+	}, nodeapi.Dependencies{
+		Entities:    entities,
+		Store:       store,
+		Slots:       pin,
+		Idempotency: idem,
+		Tickets:     tickets,
+		Clock:       clock,
+		IDs:         ids,
+	})
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	handler, err := nodeapi.NewHandler(svc, authenticator)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
+	return nodePlaneRuntime{
+		handler:         handler,
+		service:         svc,
+		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
+		reaperBatchSize: cfg.NodeReaperBatchSize,
+	}, nil
+}
+
+func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (auth.Authenticator, error) {
 	issuer := os.Getenv("CHEF_BOOTSTRAP_OIDC_ISSUER")
 	jwksURL := os.Getenv("CHEF_BOOTSTRAP_OIDC_JWKS_URL")
 	if issuer == "" || jwksURL == "" {
@@ -380,56 +485,7 @@ func buildNodePlaneRuntime(configPath string, client *redis.Client, contract off
 	if err != nil {
 		return nil, err
 	}
-	authenticator, err := auth.NewNodeAuthenticator(verifier, nil)
-	if err != nil {
-		return nil, err
-	}
-	clock := systemClock{}
-	pin := redisstore.NewStandalonePin(client)
-	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
-	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
-	if err != nil {
-		return nil, err
-	}
-	store, err := redisstore.NewStore(pin, clock)
-	if err != nil {
-		return nil, err
-	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
-	if err != nil {
-		return nil, err
-	}
-	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	tickets, err := wsticket.NewRedisStore(pin, cfg.NodeWSTicketTenant, clock)
-	if err != nil {
-		return nil, err
-	}
-	svc, err := nodeapi.NewService(nodeapi.Config{
-		AcceptLeaseTTL:      time.Duration(contract.AcceptTTLMS) * time.Millisecond,
-		RunningLeaseTTL:     time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
-		IdempotencyTTL:      time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		IdempotencyTenant:   "node",
-		TicketTTL:           time.Duration(cfg.NodeWSTicketTTLMS) * time.Millisecond,
-		TicketTenant:        cfg.NodeWSTicketTenant,
-		ChannelPollInterval: time.Duration(contract.HeartbeatIntervalMS) * time.Millisecond,
-		ChannelPageLimit:    cfg.DefaultPageLimit,
-		WritePin:            writePin,
-	}, nodeapi.Dependencies{
-		Entities:    entities,
-		Store:       store,
-		Slots:       pin,
-		Idempotency: idem,
-		Tickets:     tickets,
-		Clock:       clock,
-		IDs:         ids,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return nodeapi.NewHandler(svc, authenticator)
+	return auth.NewNodeAuthenticator(verifier, nil)
 }
 
 func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.Handler, error) {
@@ -522,11 +578,14 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client
 			if len(contracts) == 0 {
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
 			}
-			handler, err := buildNodePlaneRuntime(controlConfig, client, contracts[0])
+			runtime, err := buildNodePlaneRuntime(controlConfig, client, contracts[0])
 			if err != nil {
 				return planeHandlers{}, err
 			}
-			handlers.node = handler
+			handlers.node = runtime.handler
+			handlers.nodeService = runtime.service
+			handlers.nodeReaperInterval = runtime.reaperInterval
+			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
 		case domain.Telemetry:
 			handler, err := buildTelemetryPlaneRuntime(controlConfig, client)
 			if err != nil {

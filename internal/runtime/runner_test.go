@@ -11,15 +11,16 @@ import (
 )
 
 type fakeNodePlane struct {
-	mu           sync.Mutex
-	attempt      Attempt
-	heartbeats   int
-	renews       int
-	logs         []string
-	completed    *Completion
-	claimErr     error
-	appendErr    error
-	disableRenew bool
+	mu             sync.Mutex
+	attempt        Attempt
+	heartbeats     int
+	renews         int
+	logs           []string
+	completed      *Completion
+	claimErr       error
+	appendErr      error
+	disableRenew   bool
+	failFirstRenew bool
 }
 
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
@@ -38,7 +39,8 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.renews++
-	if f.disableRenew {
+	if f.disableRenew || f.failFirstRenew {
+		f.failFirstRenew = false
 		return f.attempt, errors.New("renew failed")
 	}
 	f.attempt.FenceToken = fence
@@ -121,6 +123,23 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	if node.heartbeats < 1 || node.renews < 1 {
 		t.Fatalf("heartbeats=%d renews=%d", node.heartbeats, node.renews)
+	}
+}
+
+func TestAttemptRunnerTransientRenewalFailureRecovers(t *testing.T) {
+	node := &fakeNodePlane{failFirstRenew: true, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(80 * time.Millisecond).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 0.07; printf 'recovered\n'"})
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.renews < 2 || node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("renews=%d completion=%+v", node.renews, node.completed)
 	}
 }
 

@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DELETE_ON_ERROR:
 
-VERIFY_PROFILE ?= m3
+VERIFY_PROFILE ?= m4
 GOLANGCI_VERSION := 2.15.0
 GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
 GOLANGCI_ARCH := $(shell go env GOARCH)

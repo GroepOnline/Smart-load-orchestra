@@ -66,6 +66,7 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		TicketTenant:        "node-ws-test",
 		ChannelPollInterval: 10 * time.Millisecond,
 		ChannelPageLimit:    10,
+		ReaperBatchSize:     10,
 		WritePin:            redisstore.Pin{},
 	}
 	svc, err := NewService(cfg, Dependencies{
@@ -161,6 +162,9 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("heartbeat replay")
 	}
 
+	if err := env.entities.SyncPoolSystemStatus(ctx, poolID, sysID, string(domain.SystemOnline), 1); err != nil {
+		t.Fatal(err)
+	}
 	attemptID := env.id(t, domain.KindAttempt)
 	jobID := env.id(t, domain.KindJob)
 	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
@@ -211,6 +215,52 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	}
 	if _, st, replay, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-1", completeRaw); err != nil || st != 200 || string(replay) != string(completeBody) {
 		t.Fatalf("complete replay")
+	}
+}
+
+func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	rawPool, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.SyncPoolSystemStatus(ctx, poolID, sysID, string(domain.SystemOnline), 1); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-reaper", claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(env.svc.cfg.AcceptLeaseTTL + time.Millisecond)
+	reaped, err := env.svc.ReapExpiredLeases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reaped != 1 {
+		t.Fatalf("reaped=%d", reaped)
+	}
+	after, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State != domain.AttemptReconciling || after.FenceToken == att.FenceToken {
+		t.Fatalf("bad reaped attempt %#v", after)
+	}
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-stale", []byte(`{"exit_code":0}`)); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale completion=%v", err)
 	}
 }
 
@@ -405,12 +455,12 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	if err := cfg.validate(); err == nil {
 		t.Fatal("empty config accepted")
 	}
-	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, ChannelPageLimit: 1, WritePin: redisstore.Pin{}}
+	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, ChannelPageLimit: 1, ReaperBatchSize: 1, WritePin: redisstore.Pin{}}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config %v", err)
 	}
 	for _, mutate := range []func(*Config){
-		func(c *Config) { c.AcceptLeaseTTL = 0 }, func(c *Config) { c.RunningLeaseTTL = 0 }, func(c *Config) { c.IdempotencyTTL = 0 }, func(c *Config) { c.IdempotencyTenant = "" }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.ChannelPollInterval = 0 }, func(c *Config) { c.ChannelPageLimit = 0 },
+		func(c *Config) { c.AcceptLeaseTTL = 0 }, func(c *Config) { c.RunningLeaseTTL = 0 }, func(c *Config) { c.IdempotencyTTL = 0 }, func(c *Config) { c.IdempotencyTenant = "" }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.ChannelPollInterval = 0 }, func(c *Config) { c.ChannelPageLimit = 0 }, func(c *Config) { c.ReaperBatchSize = 0 },
 	} {
 		bad := valid
 		mutate(&bad)

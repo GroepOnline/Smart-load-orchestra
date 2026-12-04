@@ -1,0 +1,365 @@
+//go:build integration
+
+// Package harness owns the real-process integration harness shared by control,
+// node and telemetry acceptance tests. Keeping the process/container/JWT
+// mechanics here prevents each milestone lane from growing a divergent copy.
+package harness
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
+	"github.com/lestrrat-go/jwx/v4/jwt"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+// ValkeyTestImage is the same pinned digest the A1.4 harness uses; here the
+// container runs a single ephemeral node without any cluster or ACL setup.
+const ValkeyTestImage = "valkey/valkey@sha256:3ab0eca823ebbf0fe352476ebac330ac9e5f14b592b9a954eab296d341e81b0e"
+
+// StartValkey starts one throwaway Valkey node published loopback-only on a
+// random host port and returns its host endpoint. There is no service reuse:
+// every test owns the full container lifecycle.
+func StartValkey(t *testing.T) string {
+	t.Helper()
+	const port = "6379/tcp"
+	c, err := testcontainers.Run(t.Context(), ValkeyTestImage,
+		testcontainers.WithEntrypoint("valkey-server"),
+		testcontainers.WithCmd("--appendonly", "yes", "--appendfsync", "always"),
+		testcontainers.WithExposedPorts(port),
+		testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) {
+			cfg.PortBindings = network.PortMap{
+				network.MustParsePort(port): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"}},
+			}
+		}),
+		testcontainers.WithWaitStrategy(wait.ForListeningPort(port).WithStartupTimeout(60*time.Second)),
+	)
+	testcontainers.CleanupContainer(t, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped, err := c.MappedPort(t.Context(), port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return net.JoinHostPort("127.0.0.1", mapped.Port())
+}
+
+// StartJWKS serves a one-key Ed25519 JWKS document over httptest and records
+// whether the fetching client used the required chefgroep-exec-server
+// User-Agent. Keys are ephemeral test material, never credentials.
+func StartJWKS(t *testing.T) (*httptest.Server, ed25519.PrivateKey, *atomic.Bool) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwkKey, err := jwk.Import[jwk.Key](pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jwkKey.Set(jwk.KeyIDKey, "a25-ed25519"); err != nil {
+		t.Fatal(err)
+	}
+	if err := jwkKey.Set(jwk.AlgorithmKey, jwa.EdDSA()); err != nil {
+		t.Fatal(err)
+	}
+	set := jwk.NewSet()
+	if err := set.AddKey(jwkKey); err != nil {
+		t.Fatal(err)
+	}
+	document, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	correctUA := &atomic.Bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/jwks.json" {
+			http.NotFound(w, r)
+			return
+		}
+		correctUA.Store(strings.HasPrefix(r.UserAgent(), "chefgroep-exec-server/"))
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write(document); err != nil {
+			t.Errorf("write JWKS: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, priv, correctUA
+}
+
+// ControlToken mints a short-lived EdDSA operator token for the local JWKS
+// branch, mirroring the claim shape the unit tests in cmd/chef-server use.
+func ControlToken(t *testing.T, key ed25519.PrivateKey, issuer, scope string) string {
+	t.Helper()
+	return ScopedToken(t, key, issuer, "a25-operator", scope)
+}
+
+func ScopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope string) string {
+	t.Helper()
+	now := time.Now()
+	token, err := jwt.NewBuilder().
+		Subject(subject).
+		Issuer(issuer).
+		Audience([]string{"chefgroep-orchestrator"}).
+		IssuedAt(now).
+		Expiration(now.Add(5*time.Minute)).
+		Claim("scope", scope).
+		Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := jws.NewHeaders()
+	if err := headers.Set("kid", "a25-ed25519"); err != nil {
+		t.Fatal(err)
+	}
+	signed, err := jwt.Sign(token, jwt.WithKey(jwa.EdDSA(), key, jws.WithProtectedHeaders(headers)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(signed)
+}
+
+// request performs one bounded HTTP call against the process under test and
+// returns status, a body bounded to 1MiB and the full response headers.
+func Request(t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
+	t.Helper()
+	client := &http.Client{Timeout: 3 * time.Second}
+	var body io.Reader
+	if payload != "" {
+		body = strings.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if headers != nil {
+		req.Header = headers.Clone()
+	}
+	if payload != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		t.Fatalf("read %s body: %v", url, err)
+	}
+	return resp.StatusCode, data, resp.Header
+}
+
+// HTTPGet performs one bounded GET without extra headers and additionally
+// parses the media type and bearer challenge the read-only assertions need.
+func HTTPGet(t *testing.T, url, bearer string) (int, []byte, string, string) {
+	t.Helper()
+	status, body, headers := Request(t, http.MethodGet, url, bearer, "", nil)
+	mediaType := ""
+	if ct := headers.Get("Content-Type"); ct != "" {
+		var err error
+		mediaType, _, err = mime.ParseMediaType(ct)
+		if err != nil {
+			t.Fatalf("parse content type %q: %v", ct, err)
+		}
+	}
+	return status, body, mediaType, headers.Get("WWW-Authenticate")
+}
+
+// StartControl builds the real chef-server binary and runs it as a child
+// process against the given Valkey endpoint and JWKS trust roots. The
+// environment is scrubbed of inherited CHEF_/OTEL_ entries so no live
+// credentials or operator configuration leak into the test process. It
+// returns the base URL once the structured startup log reports the bound
+// loopback address; there is no bind/free race because the kernel assigns
+// the port while the process owns it.
+func StartControl(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL string) string {
+	t.Helper()
+	return StartControlPlanes(t, valkeyAddr, issuer, jwksURL, introspectionURL, "control")
+}
+
+func StartControlPlanes(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string) string {
+	t.Helper()
+	return StartControlPlanesWithEnv(t, valkeyAddr, issuer, jwksURL, introspectionURL, planes, nil)
+}
+
+// StartControlPlanesWithEnv is StartControlPlanes with explicit test-local
+// CHEF_BOOTSTRAP/offline-contract overrides. The harness still scrubs inherited
+// operator configuration; only these deliberate test values are added back.
+func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string, extraEnv map[string]string) string {
+	t.Helper()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "chef-server")
+	buildCtx, buildCancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer buildCancel()
+	build := exec.CommandContext(buildCtx, "go", "build", "-o", bin, "./cmd/chef-server")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build chef-server: %v\n%s", err, out)
+	}
+
+	logFile, err := os.Create(filepath.Join(t.TempDir(), "chef-server.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "--planes="+planes, "--listen=127.0.0.1:0", "--log-level=info")
+	cmd.Dir = root
+	cmd.Env = controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL, extraEnv)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	// Ask for a graceful stop first: SIGTERM instead of the default Kill, and
+	// never wait longer than WaitDelay for the process to exit after cancel.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 3 * time.Second
+	if err := cmd.Start(); err != nil {
+		if closeErr := logFile.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		t.Fatal(err)
+	}
+	// Exactly one consumer waits on the process; closing stopped is the single
+	// synchronization point for both startup polling and cleanup.
+	var waitErr error
+	stopped := make(chan struct{})
+	go func() {
+		waitErr = cmd.Wait()
+		close(stopped)
+	}()
+	t.Cleanup(func() {
+		if t.Failed() {
+			if data, err := os.ReadFile(logFile.Name()); err == nil {
+				t.Logf("chef-server log:\n%s", data)
+			}
+		}
+	})
+	t.Cleanup(func() {
+		select {
+		case <-stopped:
+		case <-time.After(10 * time.Second):
+			t.Error("chef-server cleanup did not finish in time")
+		}
+		if err := logFile.Close(); err != nil {
+			t.Errorf("close chef-server log: %v", err)
+		}
+	})
+	return AwaitControl(t, logFile.Name(), stopped, func() error { return waitErr })
+}
+
+func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, extraEnv map[string]string) []string {
+	env := make([]string, 0)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "CHEF_") || strings.HasPrefix(entry, "OTEL_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	for key, value := range map[string]string{
+		"CHEF_REDIS_ADDR":                 valkeyAddr,
+		"CHEF_REDIS_READINESS_TIMEOUT_MS": "1500",
+		"CHEF_BOOTSTRAP_OIDC_ISSUER":      issuer,
+		"CHEF_BOOTSTRAP_OIDC_JWKS_URL":    jwksURL,
+		"CHEF_AUTH_INTROSPECT_URL":        introspectionURL,
+	} {
+		if _, overridden := extraEnv[key]; !overridden {
+			env = append(env, key+"="+value)
+		}
+	}
+	for key, value := range extraEnv {
+		env = append(env, key+"="+value)
+	}
+	return env
+}
+
+// AwaitControl polls the process log for the structured listening record,
+// bounded to 15 seconds, exiting early when the process dies first.
+func AwaitControl(t *testing.T, logPath string, stopped <-chan struct{}, earlyExit func() error) string {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		select {
+		case <-stopped:
+			data, _ := os.ReadFile(logPath)
+			t.Fatalf("chef-server exited during startup: %v\n%s", earlyExit(), data)
+		default:
+		}
+		if time.Now().After(deadline) {
+			data, _ := os.ReadFile(logPath)
+			t.Fatalf("chef-server did not report listening within 15s\n%s", data)
+		}
+		if data, err := os.ReadFile(logPath); err == nil {
+			if addr := ListeningAddr(data); addr != "" {
+				host, port, err := net.SplitHostPort(addr)
+				if err != nil {
+					t.Fatalf("listening addr %q: %v", addr, err)
+				}
+				if host != "127.0.0.1" || port == "0" || port == "" {
+					t.Fatalf("listening addr %q is not a bound loopback endpoint", addr)
+				}
+				return "http://" + addr
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// ListeningAddr extracts the bound address from the one structured startup
+// record, ignoring everything else the process logs.
+func ListeningAddr(log []byte) string {
+	for _, line := range strings.Split(string(log), "\n") {
+		var record struct {
+			Msg  string `json:"msg"`
+			Addr string `json:"addr"`
+		}
+		if json.Unmarshal([]byte(line), &record) != nil || record.Msg != "chef-server listening" {
+			continue
+		}
+		return record.Addr
+	}
+	return ""
+}
+
+func BuildRunner(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "chef-runner")
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/chef-runner")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build chef-runner: %v\n%s", err, out)
+	}
+	return bin
+}

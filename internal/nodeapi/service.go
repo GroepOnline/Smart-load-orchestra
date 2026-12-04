@@ -27,6 +27,7 @@ type Config struct {
 	TicketTenant        string
 	ChannelPollInterval time.Duration
 	ChannelPageLimit    int
+	ReaperBatchSize     int
 	WritePin            redisstore.Pin
 }
 
@@ -48,6 +49,8 @@ func (c Config) validate() error {
 		return errors.New("nodeapi: channel poll interval must be positive")
 	case c.ChannelPageLimit < 1:
 		return errors.New("nodeapi: channel page limit must be positive")
+	case c.ReaperBatchSize < 1:
+		return errors.New("nodeapi: reaper batch size must be positive")
 	default:
 		return nil
 	}
@@ -275,6 +278,36 @@ func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wstic
 	return ticket, 200, body, nil
 }
 
+// ReapExpiredLeases runs the durable failover boundary for every configured
+// pool. Expired claimed/running attempts become reconciling with a fresh fence
+// generation; they are never blindly returned to queued. The scan is bounded
+// by the same Class-C page/batch knobs as the rest of the node plane.
+func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
+	total := 0
+	cursor := ""
+	for {
+		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			return total, fmt.Errorf("nodeapi: scan pools for reaper: %w", err)
+		}
+		for _, raw := range items {
+			var pool domain.Pool
+			if err := json.Unmarshal(raw, &pool); err != nil {
+				return total, fmt.Errorf("nodeapi: decode pool for reaper: %w", err)
+			}
+			reaped, err := s.deps.Store.ReapExpiredLeases(ctx, pool.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
+			if err != nil {
+				return total, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err)
+			}
+			total += len(reaped)
+		}
+		if next == "" {
+			return total, nil
+		}
+		cursor = next
+	}
+}
+
 // ConsumeTicket atomically consumes a ticket and binds it to sysID.
 func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error {
 	if sysID == "" || token == "" {
@@ -337,7 +370,11 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 		return Enrollment{}, 0, nil, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
-		return Enrollment{}, rec.StatusCode, rec.Body, nil
+		var replayed Enrollment
+		if err := json.Unmarshal(rec.Body, &replayed); err != nil {
+			return Enrollment{}, 0, nil, fmt.Errorf("nodeapi: decode enrollment replay: %w", err)
+		}
+		return replayed, rec.StatusCode, rec.Body, nil
 	}
 	if len(capabilities) == 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
 		s.abortIdem(ctx, "enroll", idemKey, rawBody)

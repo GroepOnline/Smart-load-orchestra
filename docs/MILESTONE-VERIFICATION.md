@@ -7,10 +7,10 @@ Dit document is de canonieke uitleg van de cumulatieve verificatieprofielen voor
 De huidige source-of-truth in CI is:
 
 ```sh
-VERIFY_PROFILE=m3 make verify
+VERIFY_PROFILE=m4 make verify
 ```
 
-`m3` is actief omdat M1/M2-cluster- en control-integratie en de M3 cross-architectuur-deterministische simulator op `main` aanwezig zijn. `m4` is al gedefinieerd maar faalt bewust fail-closed zolang de live node/runner-dispatchintegratie ontbreekt.
+`m4` is actief omdat de M0–M3-bewijslagen cumulatief aanwezig zijn en `tests/integration/node` nu echte Valkey/server/runner-dispatch, lease-renewal, enrollment/auth, failover/reaper en fence-mismatch evidence bevat.
 
 ## Cumulatieve profielen
 
@@ -33,7 +33,7 @@ VERIFY_PROFILE=m3 make verify
 - `verify-cluster`
 - `verify`
 
-De workflow gebruikt standaard profiel `m3`; `workflow_dispatch` kan expliciet een lager profiel of het fail-closed `m4`-profiel kiezen. De aggregatiejob schrijft na groene lanes een artifact `milestone-evidence` met schema-versie, profiel, exacte `github.sha`, run-id en de vereiste check-namen. Het artifact is bewijsmetadata, geen vervanging voor de checks zelf.
+De workflow gebruikt standaard profiel `m4`; `workflow_dispatch` kan expliciet een lager profiel kiezen voor historische reproduceerbaarheid. De aggregatiejob schrijft na groene lanes een artifact `milestone-evidence` met schema-versie, profiel, exacte `github.sha`, run-id en de vereiste check-namen. Het artifact is bewijsmetadata, geen vervanging voor de checks zelf.
 
 ## Release-evidence gate
 

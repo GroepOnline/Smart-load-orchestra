@@ -153,12 +153,13 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 		case out.waitErr = <-done:
 			running = false
 		case <-ticker.C:
-			if err := r.node.Heartbeat(ctx, hb); err == nil {
-				if renewed, err := r.node.RenewLease(ctx, attemptID, fenceToken); err == nil {
-					fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
-				} else {
-					cancel()
-				}
+			// A transient control-plane or network failure must not kill the
+			// workload immediately. The lease holder remains authoritative until
+			// the armed self-fence deadline; if a later renewal succeeds first,
+			// that deadline moves forward and buffered logs drain again.
+			_ = r.node.Heartbeat(ctx, hb)
+			if renewed, err := r.node.RenewLease(ctx, attemptID, fenceToken); err == nil {
+				fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
 			}
 			out.logOffset, out.flushErr = r.flushLogs(ctx, attemptID, fenceToken, out.logOffset)
 		case <-fenceEpoch:

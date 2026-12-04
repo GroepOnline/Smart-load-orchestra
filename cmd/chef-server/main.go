@@ -311,6 +311,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		return err
 	}
 	startMutationJournalMaintenance(ctx, logger, cfg.handlers)
+	startNodeReaperMaintenance(ctx, logger, cfg.handlers)
 
 	handler := metrics.Instrument(mux)
 	handler = observability.LogRequests(logger)(handler)
