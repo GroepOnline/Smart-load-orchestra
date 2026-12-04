@@ -1,0 +1,824 @@
+package nodeapi
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+func init() {
+	for _, s := range redisstore.ControlScripts {
+		impl := controlScriptImpls[s.Name]
+		if impl == nil {
+			panic("redisstore: no fake mirror for control script " + s.Name)
+		}
+		shaToName[s.SHA] = s.Name
+		scriptImpls[s.Name] = impl
+	}
+}
+
+var controlScriptImpls = map[string]scriptImpl{
+	"control_entity_create":           mirrorControlEntityCreate,
+	"control_entity_create_lifecycle": mirrorControlEntityCreateLifecycle,
+	"control_entity_save":             mirrorControlEntitySave,
+	"control_entity_remove":           mirrorControlEntityRemove,
+	"control_entity_save_journal":     mirrorControlEntitySaveJournal,
+	"control_entity_remove_journal":   mirrorControlEntityRemoveJournal,
+	"entity_journal_complete":         mirrorEntityJournalComplete,
+	"entity_journal_reap":             mirrorEntityJournalReap,
+	"entity_journal_quarantine":       mirrorEntityJournalQuarantine,
+	"control_job_admission_create":    mirrorControlJobAdmissionCreate,
+	"control_job_save":                mirrorControlJobSave,
+	"control_job_remove":              mirrorControlJobRemove,
+	"control_job_save_journal":        mirrorControlJobSaveJournal,
+	"control_job_remove_journal":      mirrorControlJobRemoveJournal,
+	"control_rule_version_put":        mirrorControlRuleVersionPut,
+	"control_exl_acquire":             mirrorControlExlAcquire,
+	"control_exl_renew":               mirrorControlExlRenew,
+	"control_exl_release":             mirrorControlExlRelease,
+	"control_exl_reap":                mirrorControlExlReap,
+	"control_idem_begin":              mirrorControlIdemBegin,
+	"control_idem_commit":             mirrorControlIdemCommit,
+	"control_idem_abort":              mirrorControlIdemAbort,
+	"control_outbox_append":           mirrorControlOutboxAppend,
+	"control_outbox_ack":              mirrorControlOutboxAck,
+	"control_pool_sync_sys":           mirrorControlPoolSyncSys,
+	"control_pool_job_meta":           mirrorControlPoolJobMeta,
+	"control_budget_sync":             mirrorControlBudgetSync,
+}
+
+func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs := atoi(args[0])
+	id, payload := args[1], args[2]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; exists {
+		return nil, errReply("ERR_ALREADY_EXISTS")
+	}
+	h := f.hash(keys[0])
+	h["id"] = id
+	h["rev"] = "1"
+	h["payload"] = payload
+	h["created_ms"] = strconv.FormatInt(nowMs, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[id] = 0
+	return int64(1), nil
+}
+
+func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 3 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id := args[1]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || keys[2] != base+":life:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	res, rerr := mirrorControlEntityCreate(f, keys[:2], args)
+	if rerr != nil {
+		return nil, rerr
+	}
+	generation := atoi(f.hash(keys[2])["value"]) + 1
+	f.hash(keys[2])["value"] = strconv.FormatInt(generation, 10)
+	f.hash(keys[0])["generation"] = strconv.FormatInt(generation, 10)
+	return res, nil
+}
+
+func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs := atoi(args[0])
+	id, ifMatch, payload := args[1], atoi(args[2]), args[3]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" || ifMatch < 1 || payload == "" || keys[0] != base+":ent:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur, ok := fakeGet(f, keys[0], "rev")
+	if !ok {
+		return nil, errReply("ERR_NOT_FOUND")
+	}
+	if atoi(cur) != ifMatch {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	nextRev := ifMatch + 1
+	h := f.hash(keys[0])
+	h["rev"] = strconv.FormatInt(nextRev, 10)
+	h["payload"] = payload
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[id] = 0
+	return nextRev, nil
+}
+
+func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, ifMatch := args[0], atoi(args[1])
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || id == "" || ifMatch < 1 || keys[0] != base+":ent:"+id {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur, ok := fakeGet(f, keys[0], "rev")
+	if !ok {
+		return nil, errReply("ERR_NOT_FOUND")
+	}
+	if atoi(cur) != ifMatch {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	delete(f.db, keys[0])
+	delete(f.zsets[keys[1]], id)
+	return int64(1), nil
+}
+
+func validEntityJournalAt(base, mutationID, journal string, ttlMs int64, keys []string, at int) bool {
+	return len(keys) >= at+4 && mutationID != "" && journal != "" && ttlMs >= 1 &&
+		keys[at] == base+":outbox:items" && keys[at+1] == base+":outbox:pending" &&
+		keys[at+2] == base+":outbox:expires" && keys[at+3] == base+":outbox:meta"
+}
+
+func writeEntityJournalAt(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string, at int) bool {
+	if !validEntityJournalAt(base, mutationID, journal, ttlMs, keys, at) {
+		return false
+	}
+	seq := atoi(f.hash(keys[at+3])["seq"]) + 1
+	f.hash(keys[at+3])["seq"] = strconv.FormatInt(seq, 10)
+	f.hash(keys[at])[mutationID] = journal
+	f.zset(keys[at+1])[mutationID] = int64(seq)
+	f.zset(keys[at+2])[mutationID] = nowMs + ttlMs
+	return true
+}
+
+func writeEntityJournal(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string) bool {
+	return writeEntityJournalAt(f, base, mutationID, journal, nowMs, ttlMs, keys, 2)
+}
+
+func entityJournalBase(keys []string) (string, bool) {
+	if len(keys) < 3 {
+		return "", false
+	}
+	base, ok := poolShapeBase(keys[0], ":outbox:items")
+	if !ok || keys[1] != base+":outbox:pending" || keys[2] != base+":outbox:expires" {
+		return "", false
+	}
+	return base, true
+}
+
+func mirrorEntityJournalComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 3 || len(args) < 1 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := entityJournalBase(keys); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.hash(keys[0])[args[0]]; !ok {
+		return int64(0), nil
+	}
+	delete(f.zset(keys[1]), args[0])
+	return int64(1), nil
+}
+
+func mirrorEntityJournalQuarantine(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 4 || len(args) < 2 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := entityJournalBase(keys)
+	if !ok || keys[3] != base+":outbox:quarantine" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.hash(keys[0])[args[0]]; !ok {
+		return int64(0), nil
+	}
+	delete(f.zset(keys[1]), args[0])
+	f.zset(keys[3])[args[0]] = atoi(args[1])
+	return int64(1), nil
+}
+
+func mirrorEntityJournalReap(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 3 || len(args) < 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := entityJournalBase(keys); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now := atoi(args[0])
+	limit := atoi(args[1])
+	if limit < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	ids := make([]string, 0, limit)
+	for id, exp := range f.zset(keys[2]) {
+		if exp <= now && int64(len(ids)) < limit {
+			ids = append(ids, id)
+		}
+	}
+	var reaped int64
+	for _, id := range ids {
+		// A pending journal is an unacknowledged post-commit event and must
+		// survive reap even when its expiry is in the past.
+		if _, pending := f.zset(keys[1])[id]; pending {
+			continue
+		}
+		delete(f.hash(keys[0]), id)
+		delete(f.zset(keys[1]), id)
+		delete(f.zset(keys[2]), id)
+		reaped++
+	}
+	return reaped, nil
+}
+
+func fakeLifecycleMatches(f *fakeServer, entityKey, expected string) bool {
+	if expected == "" {
+		return true
+	}
+	generation, ok := fakeGet(f, entityKey, "generation")
+	return ok && generation == expected
+}
+
+func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 6 || len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[6]), keys, 2) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[7]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !writeEntityJournal(f, base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
+}
+
+func mirrorControlEntityRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 6 || len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[5]), keys, 2) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[6]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !writeEntityJournal(f, base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
+}
+
+func controlJobBase(keys []string) (string, bool) {
+	if len(keys) < 4 {
+		return "", false
+	}
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || keys[2] != base+":adm" || keys[3] != base+":adm_members" {
+		return "", false
+	}
+	return base, true
+}
+
+func controlTenantField(tenant string) (string, bool) {
+	raw, err := json.Marshal(tenant)
+	if err != nil || tenant == "" {
+		return "", false
+	}
+	return string(raw), true
+}
+
+func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
+	maxQueued, maxActive, superseded := atoi(args[5]), atoi(args[6]), atoi(args[7])
+	base, ok := controlJobBase(keys)
+	if len(keys) < 5 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
+		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	tenantKey, ok := controlTenantField(tenant)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, exists := f.db[keys[0]]; exists {
+		return nil, errReply("ERR_ALREADY_EXISTS")
+	}
+	queued, _ := fakeGet(f, keys[2], tenantKey+":queued")
+	active, _ := fakeGet(f, keys[2], tenantKey+":active")
+	effectiveQueued := atoi(queued) - superseded
+	if effectiveQueued < 0 {
+		effectiveQueued = 0
+	}
+	if maxActive > 0 && atoi(active) >= maxActive {
+		return nil, errReply("ERR_QUOTA_EXCEEDED")
+	}
+	if class == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
+		return nil, errReply("ERR_QUOTA_EXCEEDED")
+	}
+	generation := atoi(f.hash(keys[4])["value"]) + 1
+	f.hash(keys[4])["value"] = strconv.FormatInt(generation, 10)
+	h := f.hash(keys[0])
+	h["id"] = id
+	h["rev"] = "1"
+	h["generation"] = strconv.FormatInt(generation, 10)
+	h["payload"] = payload
+	h["created_ms"] = strconv.FormatInt(nowMs, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[id] = 0
+	f.hash(keys[2])[tenantKey+":"+class] = strconv.FormatInt(atoi(f.hash(keys[2])[tenantKey+":"+class])+1, 10)
+	f.hash(keys[3])[tenantKey+":"+id] = class
+	return int64(1), nil
+}
+
+func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
+	tenant, oldClass, newClass := args[4], args[5], args[6]
+	base, ok := controlJobBase(keys)
+	validClass := func(v string) bool { return v == "queued" || v == "active" || v == "none" }
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	tenantKey, ok := controlTenantField(tenant)
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur, ok := fakeGet(f, keys[0], "rev")
+	if !ok {
+		return nil, errReply("ERR_NOT_FOUND")
+	}
+	if atoi(cur) != ifMatch {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	nextRev := ifMatch + 1
+	h := f.hash(keys[0])
+	h["rev"] = strconv.FormatInt(nextRev, 10)
+	h["payload"] = payload
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[id] = 0
+	memberKey := tenantKey + ":" + id
+	if oldClass != "none" && oldClass != newClass {
+		field := tenantKey + ":" + oldClass
+		if n := atoi(f.hash(keys[2])[field]); n > 0 {
+			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+		}
+	}
+	if newClass != "none" && oldClass != newClass {
+		field := tenantKey + ":" + newClass
+		f.hash(keys[2])[field] = strconv.FormatInt(atoi(f.hash(keys[2])[field])+1, 10)
+	}
+	if newClass == "none" {
+		delete(f.hash(keys[3]), memberKey)
+	} else {
+		f.hash(keys[3])[memberKey] = newClass
+	}
+	return nextRev, nil
+}
+
+func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
+	base, ok := controlJobBase(keys)
+	if !ok || id == "" || keys[0] != base+":ent:"+id || ifMatch < 1 ||
+		(oldClass != "queued" && oldClass != "active" && oldClass != "none") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur, ok := fakeGet(f, keys[0], "rev")
+	if !ok {
+		return nil, errReply("ERR_NOT_FOUND")
+	}
+	if atoi(cur) != ifMatch {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	delete(f.db, keys[0])
+	delete(f.zsets[keys[1]], id)
+	if oldClass != "none" {
+		tenantKey, ok := controlTenantField(tenant)
+		if !ok {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		field := tenantKey + ":" + oldClass
+		if n := atoi(f.hash(keys[2])[field]); n > 0 {
+			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+		}
+		delete(f.hash(keys[3]), tenantKey+":"+id)
+	}
+	return int64(1), nil
+}
+
+func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 8 || len(args) < 11 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := controlJobBase(keys)
+	if !ok || !validEntityJournalAt(base, args[7], args[8], atoi(args[9]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[10]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	res, rerr := mirrorControlJobSave(f, keys[:4], args[:7])
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !writeEntityJournalAt(f, base, args[7], args[8], atoi(args[0]), atoi(args[9]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
+}
+
+func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 8 || len(args) < 9 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := controlJobBase(keys)
+	if !ok || !validEntityJournalAt(base, args[5], args[6], atoi(args[7]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if !fakeLifecycleMatches(f, keys[0], args[8]) {
+		return nil, errReply("ERR_REVISION_MISMATCH")
+	}
+	res, rerr := mirrorControlJobRemove(f, keys[:4], args[:4])
+	if rerr != nil {
+		return nil, rerr
+	}
+	if !writeEntityJournalAt(f, base, args[5], args[6], atoi(args[4]), atoi(args[7]), keys, 4) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return res, nil
+}
+
+func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, rev, payload := atoi(args[0]), atoi(args[1]), args[2]
+	base, ok := poolShapeBase(keys[1], ":idx")
+	if !ok || rev < 1 || payload == "" || keys[0] != base+":v:"+strconv.FormatInt(rev, 10) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.hash(keys[0])
+	h["rev"] = strconv.FormatInt(rev, 10)
+	h["payload"] = payload
+	h["recorded_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[strconv.FormatInt(rev, 10)] = rev
+	return int64(1), nil
+}
+
+func mirrorControlExlAcquire(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 5 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, expMs := atoi(args[0]), atoi(args[1])
+	key, holderID, fence := args[2], args[3], atoi(args[4])
+	base, ok := poolShapeBase(keys[1], ":exp")
+	if !ok || expMs <= nowMs || key == "" || holderID == "" || fence < 1 || keys[0] != base+":lease:"+key {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.db[keys[0]]
+	state := h["state"]
+	curHolder := h["holder"]
+	curFence := atoi(h["fence"])
+	lastFence := atoi(h["last_fence"])
+	curExp := atoi(h["exp_ms"])
+	if state == "held" && curExp > nowMs {
+		if curHolder == holderID && curFence == fence {
+			h["exp_ms"] = strconv.FormatInt(expMs, 10)
+			h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+			f.zset(keys[1])[key] = expMs
+			return int64(0), nil
+		}
+		if fence <= lastFence {
+			return nil, errReply("ERR_FENCE_MISMATCH")
+		}
+		return nil, errReply("ERR_LEASE_HELD")
+	}
+	if fence <= lastFence {
+		return nil, errReply("ERR_FENCE_MISMATCH")
+	}
+	h = f.hash(keys[0])
+	h["key"] = key
+	h["state"] = "held"
+	h["holder"] = holderID
+	h["fence"] = strconv.FormatInt(fence, 10)
+	h["last_fence"] = strconv.FormatInt(fence, 10)
+	h["exp_ms"] = strconv.FormatInt(expMs, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[key] = expMs
+	return int64(1), nil
+}
+
+func mirrorControlExlRenew(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 5 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, expMs := atoi(args[0]), atoi(args[1])
+	key, holderID, fence := args[2], args[3], atoi(args[4])
+	base, ok := poolShapeBase(keys[1], ":exp")
+	if !ok || expMs <= nowMs || key == "" || holderID == "" || fence < 1 || keys[0] != base+":lease:"+key {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.db[keys[0]]
+	if h["state"] != "held" {
+		return nil, errReply("ERR_NO_LEASE")
+	}
+	if atoi(h["fence"]) != fence {
+		return nil, errReply("ERR_FENCE_MISMATCH")
+	}
+	if h["holder"] != holderID {
+		return nil, errReply("ERR_NOT_HOLDER")
+	}
+	curExp := atoi(h["exp_ms"])
+	if nowMs >= curExp {
+		return nil, errReply("ERR_LEASE_EXPIRED")
+	}
+	if expMs <= curExp {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h["exp_ms"] = strconv.FormatInt(expMs, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[key] = expMs
+	return int64(1), nil
+}
+
+func mirrorControlExlRelease(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs := atoi(args[0])
+	key, holderID, fence := args[1], args[2], atoi(args[3])
+	base, ok := poolShapeBase(keys[1], ":exp")
+	if !ok || key == "" || holderID == "" || fence < 1 || keys[0] != base+":lease:"+key {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.db[keys[0]]
+	if h["state"] != "held" {
+		return nil, errReply("ERR_NO_LEASE")
+	}
+	if atoi(h["fence"]) != fence {
+		return nil, errReply("ERR_FENCE_MISMATCH")
+	}
+	if h["holder"] != holderID {
+		return nil, errReply("ERR_NOT_HOLDER")
+	}
+	if nowMs >= atoi(h["exp_ms"]) {
+		return nil, errReply("ERR_LEASE_EXPIRED")
+	}
+	h["state"] = "released"
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	delete(h, "holder")
+	delete(h, "exp_ms")
+	delete(f.zsets[keys[1]], key)
+	return int64(1), nil
+}
+
+func mirrorControlExlReap(f *fakeServer, keys, args []string) (any, *replyError) {
+	n := len(keys) - 1
+	base, ok := poolShapeBase(keys[0], ":exp")
+	if !ok || n < 0 || len(args) != n+1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs := atoi(args[0])
+	for i := 1; i <= n; i++ {
+		k := args[i]
+		if k == "" || strings.ContainsAny(k, "{}") || keys[i] != base+":lease:"+k {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+	reaped := int64(0)
+	for i := 1; i <= n; i++ {
+		k := args[i]
+		exp, ok := f.zsets[keys[0]][k]
+		if ok && exp <= nowMs {
+			h := f.db[keys[i]]
+			if h["state"] == "held" && atoi(h["exp_ms"]) <= nowMs {
+				h["state"] = "expired"
+				h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+				delete(h, "holder")
+				delete(h, "exp_ms")
+				reaped++
+			}
+			delete(f.zsets[keys[0]], k)
+		}
+	}
+	return reaped, nil
+}
+
+func mirrorControlIdemBegin(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 5 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, ttlMs := atoi(args[0]), atoi(args[1])
+	reqHash, resourceID, poolID := args[2], args[3], args[4]
+	if ttlMs < 1 || reqHash == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	cur := f.db[keys[0]]
+	state := cur["state"]
+	prevHash := cur["req_hash"]
+	expMs := atoi(cur["exp_ms"])
+
+	if state == "DONE" && expMs > nowMs {
+		if prevHash != reqHash {
+			return nil, errReply("ERR_IDEM_MISMATCH")
+		}
+		return []any{"REPLAY", cur["status"], cur["etag"], cur["body"]}, nil
+	}
+	if state == "IN_PROGRESS" && expMs > nowMs {
+		if prevHash != reqHash {
+			return nil, errReply("ERR_IDEM_MISMATCH")
+		}
+		return nil, errReply("ERR_IDEM_INFLIGHT")
+	}
+	if state == "IN_PROGRESS" && expMs <= nowMs && prevHash == reqHash && cur["resource_id"] != "" {
+		cur["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
+		return []any{"RECOVER", cur["resource_id"], cur["pool_id"]}, nil
+	}
+	h := f.hash(keys[0])
+	h["state"] = "IN_PROGRESS"
+	h["req_hash"] = reqHash
+	h["resource_id"] = resourceID
+	h["pool_id"] = poolID
+	h["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
+	delete(h, "status")
+	delete(h, "etag")
+	delete(h, "body")
+	return []any{"STARTED", resourceID, poolID}, nil
+}
+
+func mirrorControlIdemCommit(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 6 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, ttlMs := atoi(args[0]), atoi(args[1])
+	reqHash, status, etag, body := args[2], args[3], args[4], args[5]
+	if ttlMs < 1 || reqHash == "" || status == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if prevHash, ok := fakeGet(f, keys[0], "req_hash"); ok && prevHash != reqHash {
+		return nil, errReply("ERR_IDEM_MISMATCH")
+	}
+	h := f.hash(keys[0])
+	h["state"] = "DONE"
+	h["req_hash"] = reqHash
+	h["status"] = status
+	h["etag"] = etag
+	h["body"] = body
+	h["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
+	return int64(1), nil
+}
+
+func mirrorControlIdemAbort(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 1 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.db[keys[0]]
+	if h["state"] == "IN_PROGRESS" && h["req_hash"] == args[0] {
+		delete(f.db, keys[0])
+		return int64(1), nil
+	}
+	return int64(0), nil
+}
+
+func mirrorControlOutboxAppend(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	id, payload := args[0], args[1]
+	base, ok := poolShapeBase(keys[1], ":pending")
+	if !ok || id == "" || payload == "" || keys[0] != base+":items" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])[id] = payload
+	f.zset(keys[1])[id] = 0
+	return int64(1), nil
+}
+
+func mirrorControlOutboxAck(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[1], ":pending")
+	if !ok || keys[0] != base+":items" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	acked := int64(0)
+	for _, id := range args {
+		if id == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if _, ok := f.zsets[keys[1]][id]; ok {
+			delete(f.zsets[keys[1]], id)
+			acked++
+		}
+		delete(f.db[keys[0]], id)
+	}
+	return acked, nil
+}
+
+func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 2 || args[0] == "" || atoi(args[1]) < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	rev := atoi(args[1])
+	h := f.hash(keys[0])
+	if atoi(h["entity_rev"]) > rev {
+		return int64(0), nil
+	}
+	h["status"] = args[0]
+	h["entity_rev"] = strconv.FormatInt(rev, 10)
+	return int64(1), nil
+}
+
+func mirrorControlPoolJobMeta(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 2 || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs := atoi(args[0])
+	h := f.hash(keys[0])
+	h["job_id"] = args[1]
+	h["created_ms"] = strconv.FormatInt(nowMs, 10)
+	return int64(1), nil
+}
+
+func mirrorControlBudgetSync(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 1 || len(args) < 2 || atoi(args[0]) < 1 || atoi(args[1]) < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	rev := atoi(args[1])
+	h := f.hash(keys[0])
+	if atoi(h["entity_rev"]) > rev {
+		return int64(0), nil
+	}
+	h["limit"] = strconv.FormatInt(atoi(args[0]), 10)
+	h["entity_rev"] = strconv.FormatInt(rev, 10)
+	return int64(1), nil
+}
+
+type controlTestEnv struct {
+	fake     *fakeServer
+	clock    *testClock
+	pin      redisstore.SlotClientProvider
+	entities *redisstore.EntityStore
+	leases   *redisstore.ExclusiveLeaseStore
+	outbox   *redisstore.OutboxStore
+	idem     *redisstore.IdempotencyStore
+}
+
+func newControlTestEnv(t *testing.T, shardCount int) *controlTestEnv {
+	t.Helper()
+	f := newFakeServer(t)
+	clock := newTestClock()
+	pin := redisstore.NewStandalonePin(newClient(t, f.addr))
+	entities, err := redisstore.NewEntityStore(pin, clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, shardCount, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idem, err := redisstore.NewIdempotencyStore(pin, clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &controlTestEnv{
+		fake:     f,
+		clock:    clock,
+		pin:      pin,
+		entities: entities,
+		leases:   leases,
+		outbox:   outbox,
+		idem:     idem,
+	}
+}
