@@ -74,7 +74,7 @@ func (v *realSchemaValidator) Validate(_ context.Context, kind domain.EntityKind
 	return v.byKind[kind].Validate(doc)
 }
 
-func assertLiveDispatchArtifacts(t *testing.T, ctx context.Context, client *redis.Client, entities *redisstore.EntityStore, attempts *redisstore.Store, wPin redisstore.Pin, poolID, sysID, budID, jobID string) {
+func assertLiveDispatchArtifacts(ctx context.Context, t *testing.T, client *redis.Client, entities *redisstore.EntityStore, attempts *redisstore.Store, wPin redisstore.Pin, poolID, sysID, budID, jobID string) {
 	t.Helper()
 	has, err := entities.HasPoolJobMeta(ctx, poolID, jobID)
 	if err != nil || !has {
@@ -245,5 +245,5 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertLiveDispatchArtifacts(t, ctx, client, entities, attempts, wPin, pool.ID, sys.ID, bud.ID, job.ID)
+	assertLiveDispatchArtifacts(ctx, t, client, entities, attempts, wPin, pool.ID, sys.ID, bud.ID, job.ID)
 }
