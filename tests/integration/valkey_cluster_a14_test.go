@@ -783,7 +783,11 @@ func TestA14SharedResetIsolationProbe(t *testing.T) {
 	}
 	before := sharedACLState(t, cluster)
 	flushSharedValkeyCluster(t, cluster)
-	if keys := client.Exists(ctx, canary, stream).Val(); keys != 0 {
+	keys, err := client.Exists(ctx, canary, stream).Result()
+	if err != nil {
+		t.Fatalf("read canary keys after reset: %v", err)
+	}
+	if keys != 0 {
 		t.Fatalf("reset left %d canary keys", keys)
 	}
 	if err := client.XGroupCreateMkStream(ctx, stream, "reset-probe-group", "0").Err(); err != nil {
