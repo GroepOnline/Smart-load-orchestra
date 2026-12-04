@@ -169,7 +169,10 @@ func (s *Service) abortIdem(ctx context.Context, scope, key string, raw []byte) 
 func (s *Service) loadSystem(ctx context.Context, sysID string) (domain.System, error) {
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindSystem, sysID)
 	if err != nil {
-		return domain.System{}, fmt.Errorf("%w: system %q", ErrNotFound, sysID)
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return domain.System{}, fmt.Errorf("%w: system %q", ErrNotFound, sysID)
+		}
+		return domain.System{}, fmt.Errorf("nodeapi: load system %q: %w", sysID, err)
 	}
 	var sys domain.System
 	if err := json.Unmarshal(raw, &sys); err != nil {

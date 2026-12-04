@@ -290,7 +290,7 @@ func endpointsFromCSV(raw string) []string {
 }
 
 func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
-	timeout := time.Duration(in.policy.HeartbeatIntervalMs) * time.Millisecond
+	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
 	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
 		Endpoints: endpointsFromCSV(in.endpointsRaw),
 		SystemID:  in.systemID,
@@ -300,7 +300,7 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 		// documents are small; the offline byte budget is the operator-controlled
 		// upper bound already carried by the runtime policy.
 		MaxResponseBytes: in.policy.OfflineLogBufferBytes,
-		RequestTimeout:   timeout,
+		RequestTimeout:   timeout, // lifecycle operations must finish inside the Class-C running lease window
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("node client: %w", err)
