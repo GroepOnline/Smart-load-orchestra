@@ -141,6 +141,25 @@ func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string,
 	return int64At(reply, 0)
 }
 
+// AppendAttemptLogs atomically validates holder, fence, mutable state, and
+// lease expiry before writing monotonically keyed log fields in the same slot.
+func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID string, fence, offset int64, messages []string, pin Pin) error {
+	if fence < 1 || offset < 0 || len(messages) == 0 {
+		return ErrBadInput
+	}
+	_, sys, att, _, err := poolKeys(poolID, sysID, attemptID)
+	if err != nil {
+		return err
+	}
+	args := make([]any, 0, len(messages)+6)
+	args = append(args, s.nowMs(), strconv.FormatInt(fence, 10), sysID, attemptID, offset, len(messages))
+	for _, msg := range messages {
+		args = append(args, msg)
+	}
+	_, err = s.pin.Run(ctx, AppendAttemptLogs, []string{sys, att, att + ":logs"}, args, pin)
+	return translate(err)
+}
+
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
 func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)

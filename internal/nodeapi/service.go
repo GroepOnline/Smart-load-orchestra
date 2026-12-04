@@ -613,25 +613,9 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	return att, 200, body, nil
 }
 
-// AppendAttemptLogs validates the live lease before appending the bounded log
-// batch into the pool slot. The append itself is keyed monotonically by the
+// AppendAttemptLogs validates the live lease and appends the bounded log
+// batch atomically in the pool slot. The append is keyed monotonically by the
 // runner-supplied offset, making exact replays converge on the same fields.
-func validateLogMutation(att Attempt, sysID string, fence, nowMs int64) error {
-	if att.FenceToken != fence {
-		return fmt.Errorf("%w: ERR_FENCE_MISMATCH", ErrConflict)
-	}
-	if att.SystemID != sysID {
-		return fmt.Errorf("%w: not lease holder", ErrForbidden)
-	}
-	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
-		return fmt.Errorf("%w: attempt is not mutable", ErrConflict)
-	}
-	if att.LeaseExpiresAtMs <= nowMs {
-		return fmt.Errorf("%w: lease expired", ErrConflict)
-	}
-	return nil
-}
-
 func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
 	if offset < 0 || len(messages) == 0 {
 		return fmt.Errorf("%w: offset must be >= 0 and messages non-empty", ErrUnprocessable)
@@ -647,29 +631,8 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 	if err != nil {
 		return err
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
-	if err != nil {
-		return err
-	}
-	nowMs := s.deps.Clock.Now().UnixMilli()
-	if err := validateLogMutation(att, sysID, fence, nowMs); err != nil {
-		return err
-	}
-	key, err := redisstore.PoolAttemptKey(sys.PoolID, attemptID)
-	if err != nil {
-		return err
-	}
-	logKey := key + ":logs"
-	c, err := s.cmd(ctx, key)
-	if err != nil {
-		return err
-	}
-	fields := make([]any, 0, len(messages)*2)
-	for i, msg := range messages {
-		fields = append(fields, strconv.FormatInt(offset+int64(i), 10), msg)
-	}
-	if err := c.HSet(ctx, logKey, fields...).Err(); err != nil {
-		return fmt.Errorf("nodeapi: append logs: %w", err)
+	if err := s.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, messages, s.cfg.WritePin); err != nil {
+		return translateLeaseErr(err)
 	}
 	body, _ := json.Marshal(map[string]string{"id": attemptID, "state": "accepted"})
 	return s.commitIdem(ctx, "logs/"+attemptID, idemKey, rawBody, 202, body)

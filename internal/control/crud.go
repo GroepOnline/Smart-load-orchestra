@@ -95,6 +95,10 @@ func sagaEventID(opts MutateOptions, op, target string) string {
 }
 
 func deterministicEventID(parts ...string) string {
+	return deterministicEntityID(domain.KindEvent, parts...)
+}
+
+func deterministicEntityID(kind domain.EntityKind, parts ...string) string {
 	h := sha256.New()
 	for _, part := range parts {
 		var size [8]byte
@@ -103,7 +107,7 @@ func deterministicEventID(parts ...string) string {
 		_, _ = h.Write([]byte(part))
 	}
 	sum := h.Sum(nil)
-	ms := int64(binary.BigEndian.Uint64(sum[:8]) & 0x0000ffffffffffff)
+	ms := int64(binary.BigEndian.Uint64(sum[:8]) & 0x000007ffffffffff)
 	var entropy [10]byte
 	copy(entropy[:], sum[8:18])
 	var u domain.ULID
@@ -114,7 +118,7 @@ func deterministicEventID(parts ...string) string {
 	u[4] = byte(ms >> 8)
 	u[5] = byte(ms)
 	copy(u[6:], entropy[:])
-	return domain.KindEvent.Prefix() + "_" + u.String()
+	return kind.Prefix() + "_" + u.String()
 }
 
 func (s *Service) validateRawAndDomain(ctx context.Context, kind domain.EntityKind, payload json.RawMessage, v func() error) error {

@@ -698,6 +698,38 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{exp}, nil
 }
 
+func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyError) {
+	now, fence, sysID, aid := atoi(args[0]), args[1], args[2], args[3]
+	offset, count := atoi(args[4]), int(atoi(args[5]))
+	base, ok := poolShapeBase(keys[1], ":att:"+aid)
+	if !ok || sysID == "" || aid == "" || offset < 0 || count < 1 || len(args) < 6+count ||
+		keys[0] != base+":sys:"+sysID || keys[2] != keys[1]+":logs" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	att := f.db[keys[1]]
+	state, exists := att["state"]
+	if !exists {
+		return nil, errReply("ERR_NO_ATTEMPT")
+	}
+	if cur, ok := att["fence"]; !ok || fence != cur {
+		return nil, errReply("ERR_FENCE_MISMATCH")
+	}
+	if att["sys"] != sysID {
+		return nil, errReply("ERR_NOT_HOLDER")
+	}
+	if state != "claimed" && state != "running" {
+		return nil, errReply("ERR_ATTEMPT_STATE")
+	}
+	if now >= atoi(att["lease_exp"]) {
+		return nil, errReply("ERR_NO_LEASE")
+	}
+	logs := f.hash(keys[2])
+	for i := 0; i < count; i++ {
+		logs[strconv.FormatInt(offset+int64(i), 10)] = args[6+i]
+	}
+	return int64(count), nil
+}
+
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
 	base, ok := poolShapeBase(keys[0], ":ctr")
@@ -906,6 +938,7 @@ var scriptImpls = map[string]scriptImpl{
 	"claim_attempt":             mirrorClaim,
 	"renew_lease":               mirrorRenew,
 	"complete_attempt":          mirrorComplete,
+	"append_attempt_logs":       mirrorAppendAttemptLogs,
 	"reap_expired_leases":       mirrorReapLeases,
 	"budget_reserve":            mirrorReserve,
 	"budget_release":            mirrorRelease,

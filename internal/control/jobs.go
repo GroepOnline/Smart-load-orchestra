@@ -217,6 +217,9 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 	}); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
+	if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode); err != nil {
+		return idemOutcome[domain.Job]{}, false, err
+	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
 }
 
