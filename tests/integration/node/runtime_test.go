@@ -24,6 +24,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
+	"github.com/coder/websocket"
 )
 
 type runtimeClock struct{}
@@ -152,6 +153,42 @@ func seedAdditionalSystem(t *testing.T, valkeyAddr, poolID, templateSystemID str
 	return id
 }
 
+func seedRuntimeBudget(t *testing.T, valkeyAddr string) string {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := runtimeClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := ids.NewEntityID(domain.KindBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := clock.Now()
+	raw, err := json.Marshal(domain.Budget{
+		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Unit:     domain.UnitCredits,
+		Window:   domain.WindowTotal,
+		Limit:    10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(context.Background(), domain.KindBudget, raw); err != nil {
+		t.Fatalf("seed budget: %v", err)
+	}
+	if err := entities.SyncBudgetLimit(context.Background(), id, 10, 1); err != nil {
+		t.Fatalf("project budget limit: %v", err)
+	}
+	return id
+}
+
 // TestM4RuntimeProcessEvidence is the first real-Valkey live-dispatch slice:
 // control admission creates an offered attempt, a real chef-runner discovers it
 // through the authenticated node channel, claims/renews/logs/completes it, and
@@ -161,6 +198,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	budgetID := seedRuntimeBudget(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
 		"CHEF_RUNNING_LEASE_TTL_MS":  "2000",
@@ -171,7 +209,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-1","state":"queued"}`, poolID, sourceID, profileID)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-1","budget_id":%q,"state":"queued"}`, poolID, sourceID, profileID, budgetID)
 	headers := http.Header{"Idempotency-Key": {"create-m4-job"}}
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
@@ -233,6 +271,67 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 			t.Fatalf("logs status=%d body=%s", status, body)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/audit", operator, "", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), `"resource_id":"`+attemptID+`"`) || !strings.Contains(string(body), `"action":"attempt.offered"`) {
+		t.Fatalf("audit status=%d body=%s", status, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/overview", operator, "", nil)
+	if status != http.StatusOK || !strings.Contains(string(body), `"systems":1`) || !strings.Contains(string(body), `"snapshot_cursor"`) {
+		t.Fatalf("overview status=%d body=%s", status, body)
+	}
+
+	ledgerDeadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/ledger", operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), `"item_id":"`+attemptID+`"`) && strings.Contains(string(body), `"budget_id":"`+budgetID+`"`) && strings.Contains(string(body), `"units":1`) {
+			break
+		}
+		if time.Now().After(ledgerDeadline) {
+			t.Fatalf("ledger status=%d body=%s", status, body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	readOnly := harness.ControlToken(t, key, jwks.URL, "control:read")
+	status, body, _ = harness.Request(t, http.MethodPost, base+"/v1/telemetry/ws-tickets", readOnly, "", http.Header{"Idempotency-Key": {"telemetry-read-only-forbidden"}})
+	if status != http.StatusForbidden {
+		t.Fatalf("read-only ticket mutation status=%d body=%s", status, body)
+	}
+
+	status, body, _ = harness.Request(t, http.MethodPost, base+"/v1/telemetry/ws-tickets", operator, "", http.Header{"Idempotency-Key": {"telemetry-ws-ticket"}})
+	if status != http.StatusOK {
+		t.Fatalf("ticket status=%d body=%s", status, body)
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(body, &ticket); err != nil || ticket.Ticket == "" {
+		t.Fatalf("ticket decode err=%v body=%s", err, body)
+	}
+	wsURL := "ws" + strings.TrimPrefix(base, "http") + "/v1/telemetry/ws"
+	wsCtx, wsCancel := context.WithTimeout(t.Context(), 3*time.Second)
+	conn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
+	if err != nil {
+		wsCancel()
+		t.Fatalf("websocket dial: %v", err)
+	}
+	var raw []byte
+	for {
+		var err error
+		_, raw, err = conn.Read(wsCtx)
+		if err != nil || strings.Contains(string(raw), "attempt.offered") {
+			break
+		}
+	}
+	_ = conn.Close(websocket.StatusNormalClosure, "test done")
+	wsCancel()
+	if err := wsCtx.Err(); err != nil && !strings.Contains(string(raw), "attempt.offered") {
+		t.Fatalf("websocket event wait err=%v last=%s", err, raw)
+	}
+	if !strings.Contains(string(raw), "attempt.offered") {
+		t.Fatalf("websocket event body=%s", raw)
 	}
 }
 
