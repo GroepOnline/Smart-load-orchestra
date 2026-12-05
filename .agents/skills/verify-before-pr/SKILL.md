@@ -14,12 +14,12 @@ This repository is evolving into the runner/backend control plane. Do not freeze
 3. Print the worktree path, branch, and exact `HEAD` as the first verification unit.
 4. Claim or confirm the required repo/deployment lease as its own command. Do not combine lease setup, environment setup, and payload into one shell chain.
 5. Export or pass environment variables in a separate unit. Never mix prerequisite `&&` chains with `;` before the payload.
-6. Before building, prove the intended native toolchain: `command -v go`, `go version`, `go env GOHOSTARCH GOVERSION`, and the effective temporary/build cache settings.
+6. Before building, prove the intended native toolchain: `command -v go`, `go version`, `go env GOHOSTARCH GOVERSION`, and the effective temporary/build cache settings. Choose temporary and cache locations deliberately: measure filesystem type and free space, use a per-run directory on a filesystem with enough capacity for the repository's documented cold tool build, and clean only that per-run directory afterward. Treat quota/no-space failures as environmental setup failures; correct the location and rerun once from a clean per-run directory instead of counting them as code failures.
 7. Resolve the build entrypoint and verification profile from canonical repo sources such as `AGENTS.md`, `GNUmakefile`/`Makefile`, verify workflows, and current milestone/evidence documentation. Never copy a historical `m<N>` value or assume a makefile name.
 
 ## Exact-candidate verification
 
-Run `make build` and the resolved active verification command from the exact candidate tree. Preserve output and exit codes. Require the currently mandated unit/race/coverage, OpenAPI/codegen, lint, integration/cluster, security, and exact-head CI evidence for the stable `verify` check.
+Run the resolved build command and the resolved active verification command from the exact candidate tree. Preserve output and exit codes. Require the currently mandated unit/race/coverage, OpenAPI/codegen, lint, integration/cluster, security, and exact-head CI evidence for the currently required aggregate verification check.
 
 For long-running verification:
 
