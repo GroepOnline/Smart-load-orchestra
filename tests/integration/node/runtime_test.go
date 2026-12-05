@@ -776,8 +776,10 @@ func TestM7OfflineLogLossIsBounded(t *testing.T) {
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "15000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
-		"/bin/sh", "-c", "printf 'before-loss\\n'; sleep 0.5; i=0; while [ \"$i\" -lt 60 ]; do printf 'offline-%02d-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n' \"$i\"; i=$((i+1)); sleep 0.01; done; printf 'after-loss\\n'; sleep 0.2",
+		"/bin/sh", "-c", "printf 'before-loss\\n'; while [ ! -e \"$LOSS_GATE\" ]; do sleep 0.02; done; i=0; while [ \"$i\" -lt 60 ]; do printf 'offline-%02d-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n' \"$i\"; i=$((i+1)); sleep 0.01; done; printf 'after-loss\\n'; sleep 0.2",
 	)
+	gateFile := filepath.Join(t.TempDir(), "loss-gate")
+	cmd.Env = append(os.Environ(), "LOSS_GATE="+gateFile)
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
@@ -804,6 +806,9 @@ func TestM7OfflineLogLossIsBounded(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	proxy.Pause()
+	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	time.Sleep(1800 * time.Millisecond)
 	proxy.Resume()
 	if err := <-waited; err != nil {
