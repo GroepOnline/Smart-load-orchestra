@@ -124,6 +124,10 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	controlStore := a14Store(t, controlClient, clock)
 	relayStore := a14Store(t, relayClient, clock)
 	pin := a14Pin()
+	entityStore, err := redisstore.NewEntityStore(redisstore.NewClusterPin(controlClient), clock, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const poolID = "pa14"
 	const sysID = "sysa14"
@@ -205,6 +209,24 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	}
 	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, "stale holder", pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("reaped stale complete error = %v, want ErrFenceMismatch", err)
+	}
+
+	syncedSystem := domain.System{
+		Envelope: domain.Envelope{ID: "sysa14sync", SchemaVersion: domain.SchemaV1, Revision: 1},
+		PoolID:   "pa14sync", Tier: 1, Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
+		SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities: []string{"linux"}, TrustPolicy: "trusted", MaxConcurrency: 1, Status: domain.SystemOnline,
+	}
+	if err := entityStore.SyncPoolSystem(ctx, syncedSystem, 1); err != nil {
+		t.Fatalf("sync projection: %v", err)
+	}
+	syncedSystem.Status = domain.SystemDecommissioned
+	if err := entityStore.SyncPoolSystem(ctx, syncedSystem, 1); err != nil {
+		t.Fatalf("same-revision tombstone projection: %v", err)
+	}
+	tombstoneStatus, err := admin.HGet(ctx, mk(redisstore.PoolSystemKey(syncedSystem.PoolID, syncedSystem.ID)), "status").Result()
+	if err != nil || tombstoneStatus != "decommissioned" {
+		t.Fatalf("same-revision tombstone status = %q, %v", tombstoneStatus, err)
 	}
 
 	const offerPool = "pa14offer"

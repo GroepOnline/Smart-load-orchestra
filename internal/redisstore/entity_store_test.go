@@ -393,6 +393,13 @@ func TestEntityStoreProjectionSyncIgnoresOlderRevisions(t *testing.T) {
 	if err != nil || got != "online" {
 		t.Fatalf("status=%q err=%v, want newer online projection retained", got, err)
 	}
+	if err := env.entities.SyncPoolSystem(ctx, testProjectionSystem("p1", "s1", domain.SystemDecommissioned), 2); err != nil {
+		t.Fatal(err)
+	}
+	got, err = status.HGet(ctx, sysKey, "status").Result()
+	if err != nil || got != "decommissioned" {
+		t.Fatalf("status=%q err=%v, want same-revision decommission tombstone projected", got, err)
+	}
 
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 200, 2); err != nil {
 		t.Fatal(err)

@@ -772,7 +772,8 @@ func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyEr
 	}
 	rev := atoi(args[1])
 	h := f.hash(keys[0])
-	if atoi(h["entity_rev"]) >= rev {
+	currentRev := atoi(h["entity_rev"])
+	if currentRev > rev || (currentRev == rev && args[0] != "decommissioned") {
 		return int64(0), nil
 	}
 	for field := range h {

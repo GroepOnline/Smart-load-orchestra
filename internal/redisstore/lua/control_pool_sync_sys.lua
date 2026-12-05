@@ -52,7 +52,7 @@ if not modes or not isolations or not capabilities or idx ~= #ARGV + 1 then
 end
 
 local current_rev = tonumber(redis.call('HGET', KEYS[1], 'entity_rev')) or 0
-if current_rev >= entity_rev then
+if current_rev > entity_rev or (current_rev == entity_rev and status ~= 'decommissioned') then
   return 0
 end
 
