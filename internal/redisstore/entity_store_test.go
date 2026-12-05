@@ -13,6 +13,15 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
+func testProjectionSystem(poolID, sysID string, status domain.SystemStatus) domain.System {
+	return domain.System{
+		Envelope: domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1},
+		PoolID:   poolID, Tier: 1, Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024},
+		SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities: []string{"linux"}, TrustPolicy: "trusted", MaxConcurrency: 1, Status: status,
+	}
+}
+
 func TestControlKeysAndPinProviders(t *testing.T) {
 	if _, err := EntitySlotKey("unknown", "id1"); !errors.Is(err, ErrKey) {
 		t.Fatalf("bad kind err=%v", err)
@@ -346,7 +355,7 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	}
 
 	// Projections
-	if err := entities.SyncPoolSystemStatus(ctx, "p1", "s1", "online", 1); err != nil {
+	if err := entities.SyncPoolSystem(ctx, testProjectionSystem("p1", "s1", domain.SystemOnline), 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := entities.SyncBudgetLimit(ctx, "b1", 500, 1); err != nil {
@@ -366,10 +375,10 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 func TestEntityStoreProjectionSyncIgnoresOlderRevisions(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
-	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", "online", 2); err != nil {
+	if err := env.entities.SyncPoolSystem(ctx, testProjectionSystem("p1", "s1", domain.SystemOnline), 2); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", "paused", 1); err != nil {
+	if err := env.entities.SyncPoolSystem(ctx, testProjectionSystem("p1", "s1", domain.SystemPaused), 1); err != nil {
 		t.Fatal(err)
 	}
 	sysKey, err := PoolSystemKey("p1", "s1")
@@ -383,6 +392,13 @@ func TestEntityStoreProjectionSyncIgnoresOlderRevisions(t *testing.T) {
 	got, err := status.HGet(ctx, sysKey, "status").Result()
 	if err != nil || got != "online" {
 		t.Fatalf("status=%q err=%v, want newer online projection retained", got, err)
+	}
+	if err := env.entities.SyncPoolSystem(ctx, testProjectionSystem("p1", "s1", domain.SystemDecommissioned), 2); err != nil {
+		t.Fatal(err)
+	}
+	got, err = status.HGet(ctx, sysKey, "status").Result()
+	if err != nil || got != "decommissioned" {
+		t.Fatalf("status=%q err=%v, want same-revision decommission tombstone projected", got, err)
 	}
 
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 200, 2); err != nil {
@@ -481,11 +497,13 @@ func TestEntityStoreEdgeErrors(t *testing.T) {
 	if _, err := env.entities.BumpConfigRevision(ctx, 0, ""); !errors.Is(err, ErrPreconditionRequired) {
 		t.Fatalf("BumpConfigRevision rev 0 err=%v", err)
 	}
-	if err := env.entities.SyncPoolSystemStatus(ctx, "", "s1", "online", 1); !errors.Is(err, ErrKey) {
-		t.Fatalf("SyncPoolSystemStatus empty pool err=%v", err)
+	badKeySys := testProjectionSystem("", "s1", domain.SystemOnline)
+	if err := env.entities.SyncPoolSystem(ctx, badKeySys, 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("SyncPoolSystem empty pool err=%v", err)
 	}
-	if err := env.entities.SyncPoolSystemStatus(ctx, "p1", "s1", "", 1); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("SyncPoolSystemStatus empty status err=%v", err)
+	badInputSys := testProjectionSystem("p1", "s1", "")
+	if err := env.entities.SyncPoolSystem(ctx, badInputSys, 1); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("SyncPoolSystem empty status err=%v", err)
 	}
 	if err := env.entities.SyncBudgetLimit(ctx, "", 10, 1); !errors.Is(err, ErrKey) {
 		t.Fatalf("SyncBudgetLimit empty id err=%v", err)

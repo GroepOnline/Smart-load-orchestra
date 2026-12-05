@@ -514,7 +514,7 @@ func (s *Service) persistBundleItem(ctx context.Context, it validatedBundleItem,
 
 func (s *Service) syncBundleItemProjections(ctx context.Context, it validatedBundleItem, entityRev int64) error {
 	if it.poolSys != nil {
-		if err := s.deps.Aux.SyncPoolSystemStatus(ctx, it.poolSys.PoolID, it.poolSys.ID, string(it.poolSys.Status), entityRev); err != nil {
+		if err := s.deps.Aux.SyncPoolSystem(ctx, *it.poolSys, entityRev); err != nil {
 			return translateError(err)
 		}
 	}

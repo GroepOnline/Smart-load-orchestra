@@ -536,7 +536,7 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
 	}
-	_, _, err = s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.AcceptLeaseTTL, s.cfg.WritePin)
+	_, _, err = s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}

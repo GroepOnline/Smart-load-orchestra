@@ -15,9 +15,12 @@ var (
 	ErrPinConfig           = errors.New("redisstore: invalid durability pin")
 	ErrDurabilityNotMet    = errors.New("redisstore: durability target not met")
 	ErrSystemNotOnline     = errors.New("redisstore: system not online")
+	ErrSystemNotEligible   = errors.New("redisstore: system does not satisfy dispatch admission")
+	ErrSystemAtCapacity    = errors.New("redisstore: system at capacity")
 	ErrNoAttempt           = errors.New("redisstore: attempt not found")
 	ErrAttemptNotClaimable = errors.New("redisstore: attempt not claimable")
 	ErrAttemptExists       = errors.New("redisstore: attempt already exists")
+	ErrAttemptConflict     = errors.New("redisstore: attempt conflicts with stored dispatch")
 	ErrAttemptState        = errors.New("redisstore: attempt in unexpected state")
 	ErrNoLease             = errors.New("redisstore: attempt has no active lease")
 	ErrFenceMismatch       = errors.New("redisstore: fence token mismatch")
@@ -36,9 +39,12 @@ var scriptErrorSentinels = []struct {
 }{
 	{"ERR_BAD_INPUT", ErrBadInput},
 	{"ERR_SYSTEM_NOT_ONLINE", ErrSystemNotOnline},
+	{"ERR_SYSTEM_NOT_ELIGIBLE", ErrSystemNotEligible},
+	{"ERR_SYSTEM_AT_CAPACITY", ErrSystemAtCapacity},
 	{"ERR_NO_ATTEMPT", ErrNoAttempt},
 	{"ERR_ATTEMPT_NOT_CLAIMABLE", ErrAttemptNotClaimable},
 	{"ERR_ATTEMPT_EXISTS", ErrAttemptExists},
+	{"ERR_ATTEMPT_CONFLICT", ErrAttemptConflict},
 	{"ERR_ATTEMPT_STATE", ErrAttemptState},
 	{"ERR_NO_LEASE", ErrNoLease},
 	{"ERR_FENCE_MISMATCH", ErrFenceMismatch},

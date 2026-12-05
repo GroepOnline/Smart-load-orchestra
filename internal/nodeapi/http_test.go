@@ -61,7 +61,6 @@ func TestHTTPNodeLifecycle(t *testing.T) {
 	env := newNodeTestEnv(t)
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	h := testHandler(t, env, sysID)
-	ctx := context.Background()
 
 	enrollBody := map[string]any{"capabilities": []string{"linux"}, "resources": map[string]any{"cpu_millis": 1000, "memory_bytes": 1024}}
 	rec := doJSON(t, h, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "http-enroll"})
@@ -85,9 +84,7 @@ func TestHTTPNodeLifecycle(t *testing.T) {
 
 	attemptID := env.id(t, domain.KindAttempt)
 	jobID := env.id(t, domain.KindJob)
-	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
-		t.Fatal(err)
-	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "http-claim"})
 	if rec.Code != 200 {
 		t.Fatalf("claim status=%d body=%s", rec.Code, rec.Body.String())

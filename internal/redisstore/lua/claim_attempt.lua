@@ -7,7 +7,7 @@
 -- KEYS[3] = {pool:<pid>}:att:<aid>  hash: state, kind, sys, fence, lease_exp, ...
 -- KEYS[4] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- ARGV[1] = now_ms         caller-supplied deterministic clock (no Lua TIME)
--- ARGV[2] = lease_ttl_ms   accept-lease TTL from policy
+-- ARGV[2] = lease_ttl_ms   running-lease TTL from policy
 -- ARGV[3] = sys_id         claiming system
 -- ARGV[4] = attempt_id     attempt leased (zset member)
 -- Returns {fence_token, lease_exp_ms} or redis.error_reply.
@@ -54,8 +54,11 @@ if assigned and assigned ~= '' and assigned ~= sys_id then
   return redis.error_reply('ERR_NOT_HOLDER')
 end
 
-redis.call('HINCRBY', KEYS[1], 'seq', 1)
-local fence = redis.call('HGET', KEYS[1], 'seq')
+local fence = tonumber(redis.call('HGET', KEYS[3], 'fence'))
+if not fence or fence < 1 then
+  redis.call('HINCRBY', KEYS[1], 'seq', 1)
+  fence = tonumber(redis.call('HGET', KEYS[1], 'seq'))
+end
 local lease_exp = now_ms + ttl_ms
 redis.call('HSET', KEYS[3],
   'state', 'claimed',

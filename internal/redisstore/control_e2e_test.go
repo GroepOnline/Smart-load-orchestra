@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -279,6 +280,31 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	}
 	if trace.JobID != job.ID || trace.ToSystemID == nil || *trace.ToSystemID != sys.ID {
 		t.Fatalf("unexpected decision trace %+v", trace)
+	}
+	attemptKey, err := redisstore.PoolAttemptKey(pool.ID, attempt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolAttempt, err := client.HGetAll(ctx, attemptKey).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if poolAttempt["job"] != job.ID || poolAttempt["sys"] != sys.ID || poolAttempt["state"] != "offered" {
+		t.Fatalf("unexpected pool attempt projection %+v", poolAttempt)
+	}
+	if poolAttempt["fence"] != "1" || poolAttempt["lease_exp"] == "" || poolAttempt["capacity_reserved"] != "1" {
+		t.Fatalf("pool attempt missing initialized fence/lease/capacity %+v", poolAttempt)
+	}
+	if attempt.FenceToken != 1 || attempt.LeaseExpiresAtMs == 0 || poolAttempt["lease_exp"] != fmt.Sprint(attempt.LeaseExpiresAtMs) {
+		t.Fatalf("control attempt lease/fence diverges from pool projection: entity=%+v pool=%+v", attempt, poolAttempt)
+	}
+	ctrKey, err := redisstore.PoolCtrKey(pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservedSlots, err := client.HGet(ctx, ctrKey, "reserved:"+sys.ID).Result()
+	if err != nil || reservedSlots != "1" {
+		t.Fatalf("reserved slots=%q err=%v, want 1", reservedSlots, err)
 	}
 	reservationsKey, err := redisstore.BudgetReservationsKey(bud.ID)
 	if err != nil {

@@ -73,24 +73,98 @@ func int64Reply(reply any) (int64, error) {
 	}
 }
 
-// OfferAttempt atomically creates an offered attempt on an online system.
-func (s *Store) OfferAttempt(ctx context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin Pin) error {
-	if jobID == "" || isolation == "" || estimatedUnits < 1 {
-		return ErrBadInput
+// OfferAttemptInput is the validated admission boundary for one atomic dispatch offer.
+type OfferAttemptInput struct {
+	PoolID               string
+	SystemID             string
+	AttemptID            string
+	JobID                string
+	HandoffMode          domain.HandoffMode
+	Isolation            string
+	EstimatedUnits       int64
+	Resources            domain.Resources
+	RequiredCapabilities []string
+	AcceptTTL            time.Duration
+}
+
+// OfferedAttempt is the authoritative pool-slot placement returned by the atomic offer.
+type OfferedAttempt struct {
+	SystemID         string
+	FenceToken       int64
+	LeaseExpiresAtMs int64
+}
+
+func stringAt(reply any, i int) (string, error) {
+	items, ok := reply.([]interface{})
+	if !ok || i >= len(items) {
+		return "", fmt.Errorf("redisstore: malformed reply %T %v", reply, reply)
 	}
-	sys, err := PoolSystemKey(poolID, sysID)
+	v, ok := items[i].(string)
+	if !ok || v == "" {
+		return "", fmt.Errorf("redisstore: malformed string reply %T %v", items[i], items[i])
+	}
+	return v, nil
+}
+
+func validateOfferAttemptInput(in OfferAttemptInput) (int64, error) {
+	if in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 {
+		return 0, ErrBadInput
+	}
+	disk := int64(0)
+	if in.Resources.DiskBytes != nil {
+		if *in.Resources.DiskBytes < 0 {
+			return 0, ErrBadInput
+		}
+		disk = *in.Resources.DiskBytes
+	}
+	for _, capability := range in.RequiredCapabilities {
+		if capability == "" {
+			return 0, ErrBadInput
+		}
+	}
+	return disk, nil
+}
+
+func parseOfferedAttempt(reply any) (OfferedAttempt, error) {
+	var zero OfferedAttempt
+	systemID, err := stringAt(reply, 0)
 	if err != nil {
-		return err
+		return zero, err
 	}
-	att, err := PoolAttemptKey(poolID, attemptID)
+	fence, err := int64At(reply, 1)
 	if err != nil {
-		return err
+		return zero, err
 	}
-	_, err = s.pin.Run(ctx, OfferAttempt,
-		[]string{sys, att},
-		[]any{s.nowMs(), sysID, attemptID, jobID, string(handoffMode), isolation, estimatedUnits},
-		pin)
-	return translate(err)
+	expires, err := int64At(reply, 2)
+	if err != nil {
+		return zero, err
+	}
+	return OfferedAttempt{SystemID: systemID, FenceToken: fence, LeaseExpiresAtMs: expires}, nil
+}
+
+// OfferAttempt atomically validates current system admission, initializes the
+// accept lease/fence, reserves one capacity slot, and creates or replays the
+// offered attempt in one pool-slot compare-and-act mutation.
+func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin) (OfferedAttempt, error) {
+	var zero OfferedAttempt
+	disk, err := validateOfferAttemptInput(in)
+	if err != nil {
+		return zero, err
+	}
+	ctr, sys, att, leases, err := poolKeys(in.PoolID, in.SystemID, in.AttemptID)
+	if err != nil {
+		return zero, err
+	}
+	args := make([]any, 0, 12+len(in.RequiredCapabilities))
+	args = append(args, s.nowMs(), in.AcceptTTL.Milliseconds(), in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
+	for _, capability := range in.RequiredCapabilities {
+		args = append(args, capability)
+	}
+	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases}, args, pin)
+	if err != nil {
+		return zero, translate(err)
+	}
+	return parseOfferedAttempt(reply)
 }
 
 // ClaimAttempt leases an offered attempt to an online system and

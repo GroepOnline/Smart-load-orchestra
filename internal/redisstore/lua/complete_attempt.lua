@@ -68,6 +68,13 @@ redis.call('HSET', KEYS[2],
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
+if redis.call('HGET', KEYS[2], 'capacity_reserved') == '1' then
+  local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. sys_id)) or 0
+  if reserved_slots > 0 then
+    redis.call('HINCRBY', KEYS[1], 'reserved:' .. sys_id, -1)
+  end
+  redis.call('HDEL', KEYS[2], 'capacity_reserved')
+end
 
 local inflight = tonumber(redis.call('HGET', KEYS[1], 'inflight')) or 0
 if inflight > 0 then

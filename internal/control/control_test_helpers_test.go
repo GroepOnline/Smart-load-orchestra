@@ -126,6 +126,13 @@ type memLeaseEntry struct {
 	state     string
 }
 
+type memPoolOffer struct {
+	jobID            string
+	systemID         string
+	fenceToken       int64
+	leaseExpiresAtMs int64
+}
+
 type memBudgetReservation struct {
 	est         int64
 	expiresAtMs int64
@@ -155,6 +162,10 @@ type memStore struct {
 	configRevToken string
 	poolSys        map[string]string
 	poolSysRev     map[string]int64
+	poolSysEntity  map[string]domain.System
+	poolReserved   map[string]int64
+	poolSeq        map[string]int64
+	poolOffers     map[string]memPoolOffer
 	poolJobMeta    map[string]bool
 	budLimits      map[string]int64
 	budLimitRev    map[string]int64
@@ -181,6 +192,10 @@ func newMemStore(clock domain.Clock) *memStore {
 		}),
 		poolSys:       make(map[string]string),
 		poolSysRev:    make(map[string]int64),
+		poolSysEntity: make(map[string]domain.System),
+		poolReserved:  make(map[string]int64),
+		poolSeq:       make(map[string]int64),
+		poolOffers:    make(map[string]memPoolOffer),
 		poolJobMeta:   make(map[string]bool),
 		budLimits:     make(map[string]int64),
 		budLimitRev:   make(map[string]int64),
@@ -890,18 +905,19 @@ func (m *memStore) BumpConfigRevision(_ context.Context, ifMatch int64, importTo
 	return m.configRev, nil
 }
 
-func (m *memStore) SyncPoolSystemStatus(_ context.Context, poolID, sysID, status string, entityRev int64) error {
-	if status == "" || entityRev < 1 {
+func (m *memStore) SyncPoolSystem(_ context.Context, sys domain.System, entityRev int64) error {
+	if sys.Status == "" || entityRev < 1 || sys.MaxConcurrency < 1 || sys.Resources.CPUMillis < 1 || sys.Resources.MemoryBytes < 1 {
 		return redisstore.ErrBadInput
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := poolID + ":" + sysID
+	key := sys.PoolID + ":" + sys.ID
 	if m.poolSysRev[key] > entityRev {
 		return nil
 	}
-	m.poolSys[key] = status
+	m.poolSys[key] = string(sys.Status)
 	m.poolSysRev[key] = entityRev
+	m.poolSysEntity[key] = sys
 	m.writes++
 	return nil
 }
@@ -1002,11 +1018,54 @@ func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID strin
 	return true, account.spent, nil
 }
 
-func (m *memStore) OfferAttempt(_ context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin redisstore.Pin) error {
-	if poolID == "" || sysID == "" || attemptID == "" || jobID == "" || isolation == "" || estimatedUnits < 1 {
-		return redisstore.ErrBadInput
+func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
+	var zero redisstore.OfferedAttempt
+	if in.PoolID == "" || in.SystemID == "" || in.AttemptID == "" || in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 {
+		return zero, redisstore.ErrBadInput
 	}
-	return nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	offerKey := in.PoolID + ":" + in.AttemptID
+	if existing, ok := m.poolOffers[offerKey]; ok {
+		if existing.jobID != in.JobID {
+			return zero, redisstore.ErrAttemptConflict
+		}
+		return redisstore.OfferedAttempt{SystemID: existing.systemID, FenceToken: existing.fenceToken, LeaseExpiresAtMs: existing.leaseExpiresAtMs}, nil
+	}
+	key := in.PoolID + ":" + in.SystemID
+	if status, ok := m.poolSys[key]; ok && status != string(domain.SystemOnline) {
+		return zero, redisstore.ErrSystemNotOnline
+	}
+	sys, ok := m.poolSysEntity[key]
+	if ok {
+		if sys.MaxConcurrency < 1 || m.poolReserved[key] >= sys.MaxConcurrency {
+			return zero, redisstore.ErrSystemAtCapacity
+		}
+		foundIsolation := false
+		for _, iso := range sys.SupportedIsolation {
+			if iso == in.Isolation {
+				foundIsolation = true
+				break
+			}
+		}
+		foundMode := false
+		for _, mode := range sys.HandoffModes {
+			if mode == in.HandoffMode {
+				foundMode = true
+				break
+			}
+		}
+		if !foundIsolation || !foundMode || sys.Resources.CPUMillis < in.Resources.CPUMillis || sys.Resources.MemoryBytes < in.Resources.MemoryBytes {
+			return zero, redisstore.ErrSystemNotEligible
+		}
+	}
+	m.poolReserved[key]++
+	m.poolSeq[in.PoolID]++
+	fence := m.poolSeq[in.PoolID]
+	leaseExpiresAt := m.clock.Now().Add(in.AcceptTTL).UnixMilli()
+	m.poolOffers[offerKey] = memPoolOffer{jobID: in.JobID, systemID: in.SystemID, fenceToken: fence, leaseExpiresAtMs: leaseExpiresAt}
+	m.writes++
+	return redisstore.OfferedAttempt{SystemID: in.SystemID, FenceToken: fence, LeaseExpiresAtMs: leaseExpiresAt}, nil
 }
 
 func (m *memStore) MarkPoolJobMeta(_ context.Context, poolID, jobID string) error {

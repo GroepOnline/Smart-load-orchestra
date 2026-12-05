@@ -597,21 +597,56 @@ func poolShapeBase(key, suffix string) (string, bool) {
 }
 
 func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
-	now := atoi(args[0])
-	sysID, aid, jobID, kind, isolation := args[1], args[2], args[3], args[4], args[5]
-	estimated := atoi(args[6])
-	base, ok := poolShapeBase(keys[0], ":sys:"+sysID)
-	if !ok || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" ||
-		estimated < 1 || keys[1] != base+":att:"+aid {
+	if len(keys) != 4 || len(args) < 12 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	if !fakeOnline(f, keys[0]) {
+	now, ttl := atoi(args[0]), atoi(args[1])
+	sysID, aid, jobID, kind, isolation := args[2], args[3], args[4], args[5], args[6]
+	estimated, cpuNeed, memNeed, diskNeed := atoi(args[7]), atoi(args[8]), atoi(args[9]), atoi(args[10])
+	capCount := int(atoi(args[11]))
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || ttl < 1 || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 12+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	att := f.hash(keys[2])
+	if _, exists := att["state"]; exists {
+		if att["job"] != jobID {
+			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		}
+		return []any{att["sys"], atoi(att["fence"]), atoi(att["lease_exp"])}, nil
+	}
+	sys := f.db[keys[1]]
+	if sys["status"] != "online" {
 		return nil, errReply("ERR_SYSTEM_NOT_ONLINE")
 	}
-	att := f.hash(keys[1])
-	if _, exists := att["state"]; exists {
-		return nil, errReply("ERR_ATTEMPT_EXISTS")
+	if sys["hm:"+kind] != "1" || sys["iso:"+isolation] != "1" {
+		return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
 	}
+	for i := 0; i < capCount; i++ {
+		capability := args[12+i]
+		if capability == "" || sys["cap:"+capability] != "1" {
+			return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
+		}
+	}
+	maxConcurrency := atoi(sys["max_concurrency"])
+	ctr := f.hash(keys[0])
+	reservedField := "reserved:" + sysID
+	reservedSlots := atoi(ctr[reservedField])
+	if maxConcurrency < 1 || reservedSlots < 0 || reservedSlots >= maxConcurrency {
+		return nil, errReply("ERR_SYSTEM_AT_CAPACITY")
+	}
+	if slots, ok := sys["available_slots"]; ok && atoi(slots) < 1 {
+		return nil, errReply("ERR_SYSTEM_AT_CAPACITY")
+	}
+	if atoi(sys["capacity_cpu_millis"]) < cpuNeed || atoi(sys["capacity_memory_bytes"]) < memNeed || atoi(sys["capacity_disk_bytes"]) < diskNeed {
+		return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
+	}
+	if (sys["cpu_millis"] != "" && atoi(sys["cpu_millis"]) < cpuNeed) || (sys["memory_bytes"] != "" && atoi(sys["memory_bytes"]) < memNeed) || (sys["disk_bytes"] != "" && atoi(sys["disk_bytes"]) < diskNeed) {
+		return nil, errReply("ERR_SYSTEM_AT_CAPACITY")
+	}
+	fence := atoi(ctr["seq"]) + 1
+	ctr["seq"] = strconv.FormatInt(fence, 10)
+	leaseExp := now + ttl
 	att["state"] = "offered"
 	att["kind"] = kind
 	att["sys"] = sysID
@@ -621,7 +656,12 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["revision"] = "0"
 	att["created_ms"] = strconv.FormatInt(now, 10)
 	att["updated_ms"] = strconv.FormatInt(now, 10)
-	return now, nil
+	att["fence"] = strconv.FormatInt(fence, 10)
+	att["lease_exp"] = strconv.FormatInt(leaseExp, 10)
+	att["capacity_reserved"] = "1"
+	f.zset(keys[3])[aid] = leaseExp
+	ctr[reservedField] = strconv.FormatInt(reservedSlots+1, 10)
+	return []any{sysID, fence, leaseExp}, nil
 }
 
 func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -647,8 +687,11 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_NOT_HOLDER")
 	}
 	ctr := f.hash(keys[0])
-	fence := atoi(ctr["seq"]) + 1
-	ctr["seq"] = strconv.FormatInt(fence, 10)
+	fence := atoi(att["fence"])
+	if fence < 1 {
+		fence = atoi(ctr["seq"]) + 1
+		ctr["seq"] = strconv.FormatInt(fence, 10)
+	}
 	exp := now + ttl
 	att["state"] = "claimed"
 	att["sys"] = sysID
@@ -794,6 +837,13 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	delete(att, "lease_exp")
 	delete(f.zset(keys[2]), aid)
 	ctr := f.hash(keys[0])
+	if att["capacity_reserved"] == "1" {
+		reservedField := "reserved:" + sysID
+		if atoi(ctr[reservedField]) > 0 {
+			ctr[reservedField] = strconv.FormatInt(atoi(ctr[reservedField])-1, 10)
+		}
+		delete(att, "capacity_reserved")
+	}
 	if atoi(ctr["inflight"]) > 0 {
 		ctr["inflight"] = strconv.FormatInt(atoi(ctr["inflight"])-1, 10)
 	}
@@ -831,7 +881,22 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 			continue
 		}
 		att := f.hash(keys[i+2])
-		if state := att["state"]; state == "claimed" || state == "running" {
+		if att["state"] == "offered" {
+			att["state"] = "failed"
+			att["completed_ms"] = strconv.FormatInt(now, 10)
+			att["outcome_reason"] = "accept_lease_expired"
+			att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
+			delete(att, "lease_exp")
+			if att["capacity_reserved"] == "1" {
+				ctr := f.hash(keys[0])
+				reservedField := "reserved:" + att["sys"]
+				if atoi(ctr[reservedField]) > 0 {
+					ctr[reservedField] = strconv.FormatInt(atoi(ctr[reservedField])-1, 10)
+				}
+				delete(att, "capacity_reserved")
+			}
+			reaped = append(reaped, aid)
+		} else if state := att["state"]; state == "claimed" || state == "running" {
 			ctr := f.hash(keys[0])
 			fence := atoi(ctr["seq"]) + 1
 			ctr["seq"] = strconv.FormatInt(fence, 10)

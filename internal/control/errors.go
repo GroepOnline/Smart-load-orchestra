@@ -154,7 +154,21 @@ func translateBudgetStoreError(err error) error {
 	}
 }
 
+func translateDispatchStoreError(err error) error {
+	switch {
+	case errors.Is(err, redisstore.ErrSystemNotOnline), errors.Is(err, redisstore.ErrSystemNotEligible), errors.Is(err, redisstore.ErrSystemAtCapacity):
+		return conflict(ErrCodeStateConflict, err.Error(), err)
+	case errors.Is(err, redisstore.ErrAttemptConflict):
+		return conflict(ErrCodeStateConflict, "deterministic dispatch attempt conflicts with stored pool state", err)
+	default:
+		return nil
+	}
+}
+
 func translateStoreError(err error) error {
+	if mapped := translateDispatchStoreError(err); mapped != nil {
+		return mapped
+	}
 	switch {
 	case errors.Is(err, redisstore.ErrNotFound):
 		return notFound("resource not found", err)

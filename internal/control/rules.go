@@ -345,9 +345,16 @@ func (s *Service) recoverDecisionTrace(ctx context.Context, opts MutateOptions, 
 	return idemOutcome[domain.DecisionTrace]{Value: existing, Revision: rev, Status: 200}, true, nil
 }
 
-func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
+func (s *Service) createDecisionTrace(ctx context.Context, raw json.RawMessage) error {
 	if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
+	}
+	return nil
+}
+
+func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, raw json.RawMessage, jobID string) error {
+	if err := s.createDecisionTrace(ctx, raw); err != nil {
+		return err
 	}
 	return s.emitDecisionTraceEvent(ctx, opts, traceID, trace, jobID)
 }
