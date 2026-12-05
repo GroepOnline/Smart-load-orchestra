@@ -334,7 +334,7 @@ func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, pla
 	if job.BudgetID == nil || *job.BudgetID == "" {
 		return nil
 	}
-	expiresAt := plan.attempt.CreatedAt.Add(time.Duration(plan.policy.RunningLeaseTTLMs) * time.Millisecond).UnixMilli()
+	expiresAt := s.nowUTC().Add(time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond).UnixMilli()
 	_, _, err := s.deps.Aux.ReserveBudget(ctx, *job.BudgetID, plan.attempt.ID, job.EstimatedUnits, expiresAt)
 	if errors.Is(err, redisstore.ErrDupReservation) {
 		return nil

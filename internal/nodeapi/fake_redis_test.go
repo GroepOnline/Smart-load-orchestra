@@ -946,6 +946,25 @@ func mirrorReserve(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{reserved, limit - spent - reserved}, nil
 }
 
+func mirrorExtendReservation(f *fakeServer, keys, args []string) (any, *replyError) {
+	rid := args[0]
+	expiry := atoi(args[1])
+	if rid == "" || expiry < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := fakeGet(f, keys[3], rid); ok {
+		return nil, errReply("ERR_NO_RESERVATION")
+	}
+	if _, ok := fakeGet(f, keys[1], rid); !ok {
+		return nil, errReply("ERR_NO_RESERVATION")
+	}
+	if current, ok := f.zset(keys[2])[rid]; ok && current >= expiry {
+		return current, nil
+	}
+	f.zset(keys[2])[rid] = expiry
+	return expiry, nil
+}
+
 func mirrorRelease(f *fakeServer, keys, args []string) (any, *replyError) {
 	rid := args[0]
 	raw, ok := fakeGet(f, keys[1], rid)
@@ -1036,6 +1055,7 @@ var scriptImpls = map[string]scriptImpl{
 	"append_attempt_logs":       mirrorAppendAttemptLogs,
 	"reap_expired_leases":       mirrorReapLeases,
 	"budget_reserve":            mirrorReserve,
+	"budget_extend_reservation": mirrorExtendReservation,
 	"budget_release":            mirrorRelease,
 	"budget_settle":             mirrorSettle,
 	"reap_expired_reservations": mirrorReapResv,

@@ -308,6 +308,15 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int64, error) {
 			if err != nil {
 				return total, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err)
 			}
+			for _, attemptID := range reaped {
+				att, err := s.readAttempt(ctx, pool.ID, attemptID)
+				if err != nil {
+					return total, fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
+				}
+				if err := s.releaseAttemptBudget(ctx, att); err != nil {
+					return total, fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
+				}
+			}
 			total += int64(len(reaped))
 		}
 		if next == "" {
@@ -536,11 +545,70 @@ func translateLeaseErr(err error) error {
 	case errors.Is(err, redisstore.ErrSystemNotOnline),
 		errors.Is(err, redisstore.ErrAttemptNotClaimable),
 		errors.Is(err, redisstore.ErrAttemptState),
-		errors.Is(err, redisstore.ErrNoLease):
+		errors.Is(err, redisstore.ErrNoLease),
+		errors.Is(err, redisstore.ErrNoReservation):
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	default:
 		return err
 	}
+}
+
+func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
+	if att.JobID == "" {
+		return nil
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("nodeapi: load job for budget release: %w", err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return fmt.Errorf("nodeapi: decode job for budget release: %w", err)
+	}
+	if job.BudgetID == nil || *job.BudgetID == "" {
+		return nil
+	}
+	_, err = s.deps.Store.BudgetRelease(ctx, *job.BudgetID, att.ID, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: release attempt budget: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
+	if att.JobID == "" {
+		return nil
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("nodeapi: load job for budget extension: %w", err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return fmt.Errorf("nodeapi: decode job for budget extension: %w", err)
+	}
+	if job.BudgetID == nil || *job.BudgetID == "" {
+		return nil
+	}
+	_, err = s.deps.Store.ExtendBudgetReservation(ctx, *job.BudgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: extend attempt budget: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) extendAttemptBudgetForLease(ctx context.Context, poolID, attemptID string) error {
+	att, err := s.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		return err
+	}
+	return s.extendAttemptBudget(ctx, att, s.deps.Clock.Now().Add(s.cfg.RunningLeaseTTL).UnixMilli())
 }
 
 func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody []byte, attemptID string) (Attempt, int, []byte, error) {
@@ -562,6 +630,10 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 	if sys.Status != domain.SystemOnline {
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
+	}
+	if err := s.extendAttemptBudgetForLease(ctx, sys.PoolID, attemptID); err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	_, _, err = s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
@@ -593,6 +665,10 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 	if err != nil {
 		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
+	}
+	if err := s.extendAttemptBudgetForLease(ctx, sys.PoolID, attemptID); err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {

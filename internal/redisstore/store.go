@@ -363,6 +363,23 @@ func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est 
 	return reserved, remaining, nil
 }
 
+// ExtendBudgetReservation monotonically extends a live reservation expiry.
+// Settled or missing reservations fail closed; an already-later expiry is kept.
+func (s *Store) ExtendBudgetReservation(ctx context.Context, budgetID, resvID string, expiresAtMs int64, pin Pin) (int64, error) {
+	if resvID == "" || expiresAtMs < 1 {
+		return 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetExtendReservation, keys[:4], []any{resvID, expiresAtMs}, pin)
+	if err != nil {
+		return 0, err
+	}
+	return int64Reply(reply)
+}
+
 // BudgetRelease idempotently releases a reservation; reports whether one was
 // actually released.
 func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin Pin) (bool, error) {

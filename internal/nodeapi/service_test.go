@@ -553,13 +553,17 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, now.Add(time.Minute).UnixMilli()); err != nil {
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, now.Add(10*time.Second).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 	att, status, _, err := env.svc.ClaimLease(ctx, sysID, "settle-claim", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
 	if err != nil || status != 200 {
 		t.Fatalf("claim: %d %v", status, err)
+	}
+	reservationExpiry := env.fake.zsets["{bud:"+budgetID+"}:resv_exp"][attemptID]
+	if want := now.Add(env.svc.cfg.RunningLeaseTTL).UnixMilli(); reservationExpiry < want {
+		t.Fatalf("claim did not extend reservation expiry to running lease: got %d, want at least %d", reservationExpiry, want)
 	}
 	done, status, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "settle-complete", []byte(`{"exit_code":0}`))
 	if err != nil || status != 200 || done.State != domain.AttemptSucceeded {
