@@ -224,7 +224,12 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("stale renew=%v", err)
 	}
 
-	completeRaw := []byte(`{"exit_code":0}`)
+	completeRaw := []byte(`{"exit_code":0,"measured_usage":-1}`)
+	badMeasured := int64(-1)
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &badMeasured, "complete-negative", completeRaw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("negative measured usage err=%v", err)
+	}
+	completeRaw = []byte(`{"exit_code":0}`)
 	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-1", completeRaw)
 	if err != nil || status != 200 {
 		t.Fatalf("complete: %d %v", status, err)
