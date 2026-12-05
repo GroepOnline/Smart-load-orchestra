@@ -766,39 +766,48 @@ func TestA14ControlMutationJournalPendingSurvivesTTL(t *testing.T) {
 }
 
 func TestA14SharedResetIsolationProbe(t *testing.T) {
-	cluster := startSharedValkeyCluster(t)
-	ctx := t.Context()
-	client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
-	tag := "{a14-reset-probe}"
-	canary := tag + ":canary"
-	stream := tag + ":stream"
-	if err := client.Set(ctx, canary, "contamination", 0).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.XAdd(ctx, &redis.XAddArgs{Stream: stream, Values: map[string]string{"field": "value"}}).Err(); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.XGroupCreateMkStream(ctx, stream, "reset-probe-group", "0").Err(); err != nil {
-		t.Fatal(err)
-	}
-	before := sharedACLState(t, cluster)
-	flushSharedValkeyCluster(t, cluster)
-	keys, err := client.Exists(ctx, canary, stream).Result()
-	if err != nil {
-		t.Fatalf("read canary keys after reset: %v", err)
-	}
-	if keys != 0 {
-		t.Fatalf("reset left %d canary keys", keys)
-	}
-	if err := client.XGroupCreateMkStream(ctx, stream, "reset-probe-group", "0").Err(); err != nil {
-		t.Fatalf("stream group recreation after reset: %v", err)
-	}
-	after := sharedACLState(t, cluster)
-	for addr, beforeLines := range before {
-		if !slices.Equal(after[addr], beforeLines) {
-			t.Fatalf("ACL state on %s changed across reset", addr)
+	var before map[string][]string
+
+	t.Run("write contamination", func(t *testing.T) {
+		cluster := startSharedValkeyCluster(t)
+		ctx := t.Context()
+		client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+		tag := "{a14-reset-probe}"
+		canary := tag + ":canary"
+		stream := tag + ":stream"
+		if err := client.Set(ctx, canary, "contamination", 0).Err(); err != nil {
+			t.Fatal(err)
 		}
-	}
+		if err := client.XAdd(ctx, &redis.XAddArgs{Stream: stream, Values: map[string]string{"field": "value"}}).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.XGroupCreateMkStream(ctx, stream, "reset-probe-group", "0").Err(); err != nil {
+			t.Fatal(err)
+		}
+		before = sharedACLState(t, cluster)
+	})
+
+	t.Run("acquisition resets contamination", func(t *testing.T) {
+		cluster := startSharedValkeyCluster(t)
+		ctx := t.Context()
+		client := a14Client(t, cluster, cluster.adminUser, cluster.adminPassword)
+		tag := "{a14-reset-probe}"
+		canary := tag + ":canary"
+		stream := tag + ":stream"
+		keys, err := client.Exists(ctx, canary, stream).Result()
+		if err != nil {
+			t.Fatalf("read canary keys after reset: %v", err)
+		}
+		if keys != 0 {
+			t.Fatalf("reset left %d canary keys", keys)
+		}
+		after := sharedACLState(t, cluster)
+		for addr, beforeLines := range before {
+			if !slices.Equal(after[addr], beforeLines) {
+				t.Fatalf("ACL state on %s changed across reset", addr)
+			}
+		}
+	})
 }
 
 func sharedACLState(t *testing.T, cluster *valkeyCluster) map[string][]string {

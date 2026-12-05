@@ -145,7 +145,7 @@ valkey-cli -e --cluster create %s --cluster-yes
 for port in %d %d %d; do
   for attempt in $(seq 1 60); do
     info="$(valkey-cli -e -p "$port" CLUSTER INFO)"
-    if printf '%%s\n' "$info" | grep -q '^cluster_state:ok' && printf '%%s\n' "$info" | grep -q '^cluster_slots_assigned:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_fail:0'; then break; fi
+    if printf '%%s\n' "$info" | grep -q '^cluster_state:ok' && printf '%%s\n' "$info" | grep -q '^cluster_slots_assigned:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_ok:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_pfail:0' && printf '%%s\n' "$info" | grep -q '^cluster_slots_fail:0'; then break; fi
     if [ "$attempt" = 60 ]; then exit 1; fi
     sleep 1
   done
@@ -294,7 +294,7 @@ func resetSharedValkeyNode(t *testing.T, cluster *valkeyCluster, i int) error {
 		}
 		if info, err := node.Do(t.Context(), "CLUSTER", "INFO").Text(); err != nil {
 			errs = append(errs, fmt.Errorf("cluster info: %w", err))
-		} else if !strings.Contains(info, "cluster_state:ok") || !strings.Contains(info, "cluster_slots_assigned:16384") || !strings.Contains(info, "cluster_slots_fail:0") {
+		} else if !clusterInfoHealthy(info) {
 			errs = append(errs, errors.New("cluster is not fully healthy after reset"))
 		}
 	}
@@ -302,6 +302,24 @@ func resetSharedValkeyNode(t *testing.T, cluster *valkeyCluster, i int) error {
 		errs = append(errs, fmt.Errorf("close reset client: %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+func clusterInfoHealthy(info string) bool {
+	return clusterInfoValue(info, "cluster_state") == "ok" &&
+		clusterInfoValue(info, "cluster_slots_assigned") == "16384" &&
+		clusterInfoValue(info, "cluster_slots_ok") == "16384" &&
+		clusterInfoValue(info, "cluster_slots_pfail") == "0" &&
+		clusterInfoValue(info, "cluster_slots_fail") == "0"
+}
+
+func clusterInfoValue(info, key string) string {
+	for _, line := range strings.Split(info, "\n") {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && name == key {
+			return value
+		}
+	}
+	return ""
 }
 
 func (c *valkeyCluster) password(t *testing.T, name string) string {
