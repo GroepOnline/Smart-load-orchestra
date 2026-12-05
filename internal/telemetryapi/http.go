@@ -1,0 +1,275 @@
+package telemetryapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+)
+
+func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config) (http.Handler, error) {
+	if service == nil {
+		return nil, fmt.Errorf("telemetryapi: nil service")
+	}
+	if authenticator == nil {
+		return nil, fmt.Errorf("telemetryapi: nil authenticator")
+	}
+	formatter, err := telemetry.NewSSEFormatter(streamCfg)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	tr := &transport{svc: service, sse: formatter}
+	core := telemetryhttp.HandlerFromMux(tr, mux)
+	authed := auth.RequireAuthentication(authenticator, core)
+	root := http.NewServeMux()
+	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
+	root.Handle("/", authed)
+	return root, nil
+}
+
+type transport struct {
+	svc *Service
+	sse *telemetry.SSEFormatter
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeProblem(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	code := "ERR_INTERNAL"
+	title := "Internal Server Error"
+	detail := ""
+	switch {
+	case errors.Is(err, redisstore.ErrIdempotencyInflight):
+		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", "idempotency key request in progress"
+	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_IDEMPOTENCY_MISMATCH", "Unprocessable Entity", "idempotency key payload mismatch"
+	case errors.Is(err, ErrNotFound):
+		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
+	case errors.Is(err, ErrBadRequest):
+		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
+	case errors.Is(err, ErrNotImplemented):
+		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
+	}
+	problem := telemetryhttp.Problem{Type: "about:blank", Title: title, Status: status, Code: ptr(telemetryhttp.ProblemCode(code))}
+	if detail != "" {
+		problem.Detail = ptr(detail)
+	}
+	writeJSON(w, status, problem)
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func (t *transport) GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.GetAttemptLogsParams) {
+	page, err := t.svc.GetAttemptLogs(r.Context(), attId, params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.GetAttemptLogs200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) ListAudit(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListAuditParams) {
+	page, err := t.svc.ListAudit(r.Context(), params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.ListAudit200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) ListEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListEventsParams) {
+	page, err := t.svc.ListEvents(r.Context(), params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.ListEvents200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) ListILBInsights(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListILBInsightsParams) {
+	page, err := t.svc.ListILBInsights(r.Context(), params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.ListILBInsights200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) ListLedger(w http.ResponseWriter, r *http.Request, params telemetryhttp.ListLedgerParams) {
+	page, err := t.svc.ListLedger(r.Context(), params.Cursor)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, telemetryhttp.ListLedger200JSONResponse{Items: page.Items, NextCursor: page.Next})
+}
+
+func (t *transport) GetOverview(w http.ResponseWriter, r *http.Request) {
+	overview, err := t.svc.Overview(r.Context())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, overview)
+}
+
+func writeEventSSE(w http.ResponseWriter, sse *telemetry.SSEFormatter, ev telemetryhttp.Event) error {
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	return sse.WriteFrame(w, telemetry.Frame{ID: ev.Id, Event: ev.Type, Data: raw})
+}
+
+func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params telemetryhttp.StreamEventsParams) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_ = t.sse.WriteRetry(w)
+	flush := func() {
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}
+	flush()
+	cursor := ""
+	if params.Cursor != nil {
+		cursor = *params.Cursor
+	}
+	poll := time.NewTicker(t.svc.StreamPollInterval())
+	defer poll.Stop()
+	for {
+		page, err := t.svc.ListEvents(r.Context(), &cursor)
+		if err != nil {
+			_ = t.sse.WriteComment(w, "event read failed")
+			flush()
+			return
+		}
+		for _, ev := range page.Items {
+			if err := writeEventSSE(w, t.sse, ev); err != nil {
+				return
+			}
+		}
+		cursor = eventCursor(page.Items, &cursor)
+		flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-poll.C:
+		}
+	}
+}
+
+func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
+	defer func() { _ = r.Body.Close() }()
+	readCap := t.svc.MaxBodyBytes()
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, readCap))
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	if int64(len(raw)) > t.svc.MaxBodyBytes() {
+		writeProblem(w, ErrBadRequest)
+		return
+	}
+	var body telemetryhttp.ReplayDeadLetterJSONBody
+	if err := json.Unmarshal(raw, &body); err != nil || body.EventId == "" {
+		writeProblem(w, ErrBadRequest)
+		return
+	}
+	status, out, err := t.svc.ReplayDeadLetter(r.Context(), subId, body.EventId, params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSONStatus(w, status, out)
+}
+func websocketTicket(r *http.Request) (string, string, bool) {
+	return wsticket.FromSubprotocols(r)
+}
+
+func writeJSONStatus(w http.ResponseWriter, status int, raw []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request) {
+	protocol, token, ok := websocketTicket(r)
+	if !ok {
+		writeProblem(w, ErrBadRequest)
+		return
+	}
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
+	// Consume the one-time ticket only after the upgrade succeeded: a failed
+	// Accept must not burn the ticket. An invalid ticket closes the upgraded
+	// connection immediately with a policy violation.
+	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, "invalid or expired ticket")
+		return
+	}
+	poll := time.NewTicker(t.svc.StreamPollInterval())
+	defer poll.Stop()
+	cursor := ""
+	for {
+		page, err := t.svc.ListEvents(r.Context(), &cursor)
+		if err != nil {
+			_ = conn.Close(websocket.StatusInternalError, "event read failed")
+			return
+		}
+		for _, ev := range page.Items {
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				_ = conn.Close(websocket.StatusInternalError, "event encode failed")
+				return
+			}
+			if err := conn.Write(r.Context(), websocket.MessageText, raw); err != nil {
+				return
+			}
+		}
+		cursor = eventCursor(page.Items, &cursor)
+		select {
+		case <-r.Context().Done():
+			return
+		case <-poll.C:
+		}
+	}
+}
+
+func (t *transport) IssueTelemetryTicket(w http.ResponseWriter, r *http.Request, params telemetryhttp.IssueTelemetryTicketParams) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok || principal.Subject == "" {
+		writeProblem(w, ErrBadRequest)
+		return
+	}
+	_, status, body, err := t.svc.IssueTicket(r.Context(), principal.Subject, params.IdempotencyKey)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSONStatus(w, status, body)
+}

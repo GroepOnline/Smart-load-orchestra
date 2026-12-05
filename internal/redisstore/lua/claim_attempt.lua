@@ -49,6 +49,11 @@ if state ~= 'offered' then
   return redis.error_reply('ERR_ATTEMPT_NOT_CLAIMABLE')
 end
 
+local assigned = redis.call('HGET', KEYS[3], 'sys')
+if assigned and assigned ~= '' and assigned ~= sys_id then
+  return redis.error_reply('ERR_NOT_HOLDER')
+end
+
 redis.call('HINCRBY', KEYS[1], 'seq', 1)
 local fence = redis.call('HGET', KEYS[1], 'seq')
 local lease_exp = now_ms + ttl_ms
@@ -58,6 +63,7 @@ redis.call('HSET', KEYS[3],
   'fence', fence,
   'lease_exp', lease_exp,
   'claimed_ms', now_ms)
+redis.call('HINCRBY', KEYS[3], 'revision', 1)
 redis.call('ZADD', KEYS[4], lease_exp, aid)
 redis.call('HINCRBY', KEYS[1], 'inflight', 1)
 return { fence, lease_exp }

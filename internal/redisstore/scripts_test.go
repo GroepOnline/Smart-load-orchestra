@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func newClient(t *testing.T, addr string) *redis.Client {
@@ -144,6 +146,40 @@ func TestRenewLeaseFencing(t *testing.T) {
 			t.Fatalf("err=%v, want ErrSystemNotOnline", err)
 		}
 	})
+}
+
+func TestProjectHeartbeat(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	disk := int64(4096)
+
+	err := env.store.ProjectHeartbeat(ctx, "p1", "s1", domain.SystemOnline, 2, domain.Resources{
+		CPUMillis:   1000,
+		MemoryBytes: 2048,
+		DiskBytes:   &disk,
+	}, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sys, _ := PoolSystemKey("p1", "s1")
+	for field, want := range map[string]string{
+		"status":          "online",
+		"available_slots": "2",
+		"cpu_millis":      "1000",
+		"memory_bytes":    "2048",
+		"disk_bytes":      "4096",
+		"heartbeat_ms":    strconv.FormatInt(env.clock.Now().UnixMilli(), 10),
+	} {
+		if got := env.hashField(t, sys, field); got != want {
+			t.Fatalf("%s=%q, want %q", field, got, want)
+		}
+	}
+
+	if err := env.store.ProjectHeartbeat(ctx, "p1", "s1", domain.SystemOnline, -1, domain.Resources{CPUMillis: 1, MemoryBytes: 1}, Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("negative slots err=%v, want ErrBadInput", err)
+	}
 }
 
 func TestCompleteAttempt(t *testing.T) {

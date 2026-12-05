@@ -73,6 +73,26 @@ func int64Reply(reply any) (int64, error) {
 	}
 }
 
+// OfferAttempt atomically creates an offered attempt on an online system.
+func (s *Store) OfferAttempt(ctx context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin Pin) error {
+	if jobID == "" || isolation == "" || estimatedUnits < 1 {
+		return ErrBadInput
+	}
+	sys, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, OfferAttempt,
+		[]string{sys, att},
+		[]any{s.nowMs(), sysID, attemptID, jobID, string(handoffMode), isolation, estimatedUnits},
+		pin)
+	return translate(err)
+}
+
 // ClaimAttempt leases an offered attempt to an online system and
 // returns its fence token and lease expiry (ms).
 func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
@@ -119,6 +139,48 @@ func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string,
 		return 0, err
 	}
 	return int64At(reply, 0)
+}
+
+// ProjectHeartbeat writes live node capacity through the same pinned script
+// boundary as lease mutations, so WAITAOF covers the acknowledged heartbeat.
+func (s *Store) ProjectHeartbeat(ctx context.Context, poolID, sysID string, status domain.SystemStatus, availableSlots int64, resources domain.Resources, pin Pin) error {
+	if availableSlots < 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 || status == "" {
+		return ErrBadInput
+	}
+	sys, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return err
+	}
+	disk := ""
+	if resources.DiskBytes != nil {
+		if *resources.DiskBytes < 1 {
+			return ErrBadInput
+		}
+		disk = strconv.FormatInt(*resources.DiskBytes, 10)
+	}
+	_, err = s.pin.Run(ctx, HeartbeatSystem, []string{sys}, []any{
+		string(status), availableSlots, resources.CPUMillis, resources.MemoryBytes, s.nowMs(), disk,
+	}, pin)
+	return err
+}
+
+// AppendAttemptLogs atomically validates holder, fence, mutable state, and
+// lease expiry before writing monotonically keyed log fields in the same slot.
+func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID string, fence, offset int64, messages []string, maxTotal int64, retention time.Duration, pin Pin) error {
+	if fence < 1 || offset < 0 || len(messages) == 0 || maxTotal < 1 || retention < time.Millisecond {
+		return ErrBadInput
+	}
+	_, sys, att, _, err := poolKeys(poolID, sysID, attemptID)
+	if err != nil {
+		return err
+	}
+	args := make([]any, 0, len(messages)+6)
+	args = append(args, s.nowMs(), strconv.FormatInt(fence, 10), sysID, attemptID, offset, len(messages), maxTotal, retention.Milliseconds())
+	for _, msg := range messages {
+		args = append(args, msg)
+	}
+	_, err = s.pin.Run(ctx, AppendAttemptLogs, []string{sys, att, att + ":logs"}, args, pin)
+	return translate(err)
 }
 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked).

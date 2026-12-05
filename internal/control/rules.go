@@ -353,7 +353,7 @@ func (s *Service) persistDecisionTrace(ctx context.Context, opts MutateOptions, 
 }
 
 func (s *Service) emitDecisionTraceEvent(ctx context.Context, opts MutateOptions, traceID string, trace domain.DecisionTrace, jobID string) error {
-	return s.emitEventWithID(ctx, sagaEventID(opts, "rule:evaluate", ""), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": jobID})
+	return s.emitEventWithID(ctx, deterministicEventID("control-rule-evaluated-v1", traceID), "rule.evaluated", traceID, trace.FromSystemID, trace.ToSystemID, map[string]any{"trace_id": traceID, "job_id": jobID})
 }
 
 func (s *Service) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Job, error) {

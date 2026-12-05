@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .DELETE_ON_ERROR:
 
-VERIFY_PROFILE ?= m3
+VERIFY_PROFILE ?= m4
 GOLANGCI_VERSION := 2.15.0
 GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
 GOLANGCI_ARCH := $(shell go env GOARCH)
@@ -38,6 +38,7 @@ $(GOLANGCI_BIN):
 	  mv "$$tmp/$$asset/golangci-lint" "$@"
 
 verify-lint: $(GOLANGCI_BIN)
+	tools/check-agent-skills.sh
 	CGO_ENABLED=1 $(GOLANGCI_BIN) run ./...
 	CGO_ENABLED=1 $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...

@@ -186,6 +186,9 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}); err != nil {
 		return out, err
 	}
+	if err := s.dispatchAcceptedJob(ctx, job, dispatchMode); err != nil {
+		return out, err
+	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 }
 
@@ -212,6 +215,9 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 		"pool_id":       recovered.PoolID,
 		"dispatch_mode": string(dispatchMode),
 	}); err != nil {
+		return idemOutcome[domain.Job]{}, false, err
+	}
+	if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil

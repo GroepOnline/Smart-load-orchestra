@@ -20,6 +20,9 @@ func newScript(name, src string) *Script {
 	return &Script{Name: name, Src: src, SHA: hex.EncodeToString(sum[:])}
 }
 
+//go:embed lua/offer_attempt.lua
+var offerAttemptLua string
+
 //go:embed lua/claim_attempt.lua
 var claimAttemptLua string
 
@@ -28,6 +31,12 @@ var renewLeaseLua string
 
 //go:embed lua/complete_attempt.lua
 var completeAttemptLua string
+
+//go:embed lua/append_attempt_logs.lua
+var appendAttemptLogsLua string
+
+//go:embed lua/heartbeat_system.lua
+var heartbeatSystemLua string
 
 //go:embed lua/reap_expired_leases.lua
 var reapExpiredLeasesLua string
@@ -44,6 +53,9 @@ var budgetSettleLua string
 //go:embed lua/reap_expired_reservations.lua
 var reapExpiredReservationsLua string
 
+// OfferAttempt creates an offered attempt on an online system.
+var OfferAttempt = newScript("offer_attempt", offerAttemptLua)
+
 // ClaimAttempt leases an offered attempt to an online system.
 var ClaimAttempt = newScript("claim_attempt", claimAttemptLua)
 
@@ -52,6 +64,12 @@ var RenewLease = newScript("renew_lease", renewLeaseLua)
 
 // CompleteAttempt settles a held lease into a terminal state.
 var CompleteAttempt = newScript("complete_attempt", completeAttemptLua)
+
+// AppendAttemptLogs validates a held lease and appends monotonic log fields atomically.
+var AppendAttemptLogs = newScript("append_attempt_logs", appendAttemptLogsLua)
+
+// HeartbeatSystem projects live node capacity into the pool system hash.
+var HeartbeatSystem = newScript("heartbeat_system", heartbeatSystemLua)
 
 // ReapExpiredLeases fences off expired leases and marks them reconciling.
 var ReapExpiredLeases = newScript("reap_expired_leases", reapExpiredLeasesLua)
@@ -70,9 +88,12 @@ var ReapExpiredReservations = newScript("reap_expired_reservations", reapExpired
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
+	OfferAttempt,
 	ClaimAttempt,
 	RenewLease,
 	CompleteAttempt,
+	AppendAttemptLogs,
+	HeartbeatSystem,
 	ReapExpiredLeases,
 	BudgetReserve,
 	BudgetRelease,

@@ -47,6 +47,14 @@ var commands = map[string]commandFunc{
 	"migrate-config":    migrateConfigCmd,
 	"import-ci-runners": importCIRunnersCmd,
 	"insight":           insightCmd,
+	"health":            fixedGetCmd("/healthz"),
+	"ready":             fixedGetCmd("/readyz"),
+	"job":               idGetCmd("job", "/v1/control/jobs/{id}"),
+	"system":            idGetCmd("system", "/v1/control/systems/{id}"),
+	"enrollment":        idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
+	"logs":              idGetCmd("logs", "/v1/telemetry/attempts/{id}/logs"),
+	"export-config":     fixedGetCmd("/v1/control/config/export"),
+	"import-config":     importConfigCmd,
 }
 
 func main() {
@@ -90,6 +98,14 @@ Commands:
   migrate-config   Upgrade a config document to the current schema version (dry-run only)
   import-ci-runners  Map source inventory documents into entities (dry-run only)
   insight      Aggregate error signals into deduplicated GitHub issue plans
+  health       Read GET /healthz
+  ready        Read GET /readyz
+  job          Inspect one control-plane job
+  system       Inspect one enrolled system
+  enrollment   Inspect one node enrollment registration
+  logs         Inspect one attempt log page
+  export-config  Export the control config bundle
+  import-config  Import a config bundle with an ETag precondition
   help       Show this help
 
 Environment:

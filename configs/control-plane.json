@@ -6,6 +6,12 @@
   "mutation_journal_maintenance_interval_ms": 5000,
   "mutation_journal_maintenance_batch_size": 100,
   "default_page_limit": 20,
+  "telemetry_ws_ticket_ttl_ms": 60000,
+  "telemetry_ws_ticket_tenant": "telemetry-ws",
+  "node_ws_ticket_ttl_ms": 60000,
+  "node_ws_ticket_tenant": "node-ws",
+  "telemetry_stream_poll_ms": 1000,
+  "webhook_delivery_timeout_ms": 2000,
   "max_page_limit": 100,
   "event_shard_count": 16,
   "default_dispatch_mode": "shadow",
@@ -18,6 +24,12 @@
     "read": ["control:read"],
     "write": ["control:write"],
     "approve": ["control:approve"]
+  },
+  "node": {
+    "log_batch_max_messages": 1000,
+    "log_message_max_bytes": 16384,
+    "log_max_stored_lines": 100000,
+    "log_retention_ttl_ms": 604800000
   },
   "waf": {
     "max_body_bytes": 104857600,
@@ -56,5 +68,6 @@
     "max_burst_starts_per_minute": 60,
     "source_class_caps": {"cron": 4},
     "min_estimated_units": 1
-  }
+  },
+  "node_reaper_batch_size": 32
 }

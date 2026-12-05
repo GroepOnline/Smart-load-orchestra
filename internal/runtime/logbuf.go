@@ -104,6 +104,34 @@ func (b *LogBuffer) Drain() [][]byte {
 	return out
 }
 
+// restore puts a drained batch back ahead of chunks appended while that batch
+// was in flight. If the batch no longer fits, eviction follows the same
+// oldest-first rule as Append and is counted in the drop accounting.
+func (b *LogBuffer) restore(chunks [][]byte) {
+	if len(chunks) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	combined := make([][]byte, 0, len(chunks)+len(b.chunks))
+	combined = append(combined, chunks...)
+	combined = append(combined, b.chunks...)
+	var used int64
+	for _, chunk := range combined {
+		used += int64(len(chunk))
+	}
+	for used > b.capacity && len(combined) > 0 {
+		old := combined[0]
+		combined[0] = nil
+		combined = combined[1:]
+		used -= int64(len(old))
+		b.droppedBytes += uint64(len(old))
+		b.droppedN++
+	}
+	b.chunks = combined
+	b.used = used
+}
+
 // Stats returns the current accounting snapshot.
 func (b *LogBuffer) Stats() LogStats {
 	b.mu.Lock()

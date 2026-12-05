@@ -3,10 +3,15 @@ package webhook
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/redis/go-redis/v9"
 )
 
 // ErrNotFound is returned by DeadLetterQueue.Get for an unknown delivery ID.
@@ -96,4 +101,82 @@ func (q *memoryDeadLetterQueue) Delete(_ context.Context, id string) error {
 	defer q.mu.Unlock()
 	delete(q.items, id)
 	return nil
+}
+
+type redisDeadLetterQueue struct {
+	slots redisstore.SlotClientProvider
+	key   string
+}
+
+// NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
+// hash. The hash lives in a tenant slot, so restarts do not erase retry state.
+func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, tenant string) (DeadLetterQueue, error) {
+	if slots == nil {
+		return nil, fmt.Errorf("webhook: nil slot client provider")
+	}
+	base, err := redisstore.TenantKey(tenant)
+	if err != nil {
+		return nil, err
+	}
+	return &redisDeadLetterQueue{slots: slots, key: base + ":deadletters"}, nil
+}
+
+func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error) {
+	return q.slots.Cmdable(ctx, q.key)
+}
+
+func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
+	c, err := q.client(ctx)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return c.HSet(ctx, q.key, d.ID, raw).Err()
+}
+func (q *redisDeadLetterQueue) Get(ctx context.Context, id string) (DeadLetter, error) {
+	c, err := q.client(ctx)
+	if err != nil {
+		return DeadLetter{}, err
+	}
+	raw, err := c.HGet(ctx, q.key, id).Bytes()
+	if err != nil {
+		if errors.Is(err, redis.Nil) {
+			return DeadLetter{}, ErrNotFound
+		}
+		return DeadLetter{}, err
+	}
+	var out DeadLetter
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return DeadLetter{}, err
+	}
+	return out, nil
+}
+func (q *redisDeadLetterQueue) List(ctx context.Context) ([]DeadLetter, error) {
+	c, err := q.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	vals, err := c.HVals(ctx, q.key).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DeadLetter, 0, len(vals))
+	for _, raw := range vals {
+		var d DeadLetter
+		if err := json.Unmarshal([]byte(raw), &d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+func (q *redisDeadLetterQueue) Delete(ctx context.Context, id string) error {
+	c, err := q.client(ctx)
+	if err != nil {
+		return err
+	}
+	return c.HDel(ctx, q.key, id).Err()
 }

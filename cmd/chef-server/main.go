@@ -74,7 +74,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listeners.Close()
 
-	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient)
+	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient, contract)
 	if err != nil {
 		return err
 	}
@@ -311,6 +311,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 		return err
 	}
 	startMutationJournalMaintenance(ctx, logger, cfg.handlers)
+	startNodeReaperMaintenance(ctx, logger, cfg.handlers)
 
 	handler := metrics.Instrument(mux)
 	handler = observability.LogRequests(logger)(handler)

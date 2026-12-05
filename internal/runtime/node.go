@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
+	"github.com/coder/websocket"
 )
 
 // doer is satisfied by the *http.Client returned by httpclient.New; keeping it
@@ -66,6 +67,7 @@ type NodeClient struct {
 	token       string
 	maxResponse int64
 	timeout     time.Duration
+	version     string
 	client      doer
 	idem        func() (string, error)
 }
@@ -105,6 +107,7 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 		token:       cfg.Token,
 		maxResponse: cfg.MaxResponseBytes,
 		timeout:     cfg.RequestTimeout,
+		version:     cfg.Version,
 		client:      hc,
 		idem:        randomIdemKey,
 	}, nil
@@ -273,6 +276,95 @@ func (c *NodeClient) Heartbeat(ctx context.Context, hb Heartbeat) error {
 		return err
 	}
 	return c.do(ctx, http.MethodPost, "/v1/node/"+c.sysID+"/heartbeat", hb, nil, http.StatusAccepted, nil)
+}
+
+type Ticket struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Ticket    string    `json:"ticket"`
+}
+
+// IssueTicket mints the short-lived one-time ticket used to upgrade the node
+// channel. The bearer JWT authorizes issuance; the ticket itself authorizes
+// exactly one websocket upgrade.
+func (c *NodeClient) IssueTicket(ctx context.Context) (Ticket, error) {
+	var ticket Ticket
+	err := c.do(ctx, http.MethodPost, "/v1/node/"+c.sysID+"/ws-ticket", nil, &ticket, http.StatusOK, nil)
+	return ticket, err
+}
+
+// OpenOfferChannel mints a ticket and opens the node channel with endpoint
+// fallback. The ticket is carried as a WebSocket subprotocol, never in a URL.
+func (c *NodeClient) OpenOfferChannel(ctx context.Context) (*websocket.Conn, error) {
+	ticket, err := c.IssueTicket(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: issue node channel ticket: %w", err)
+	}
+	failures := make([]error, 0, len(c.endpoints))
+	for _, endpoint := range c.endpoints {
+		wsURL, err := websocketEndpoint(endpoint, "/v1/node/"+c.sysID+"/channel")
+		if err != nil {
+			return nil, err
+		}
+		conn, res, err := httpclient.Dial(ctx, wsURL, "runner", c.version, "ticket."+ticket.Ticket)
+		if err == nil {
+			return conn, nil
+		}
+		if res != nil {
+			return nil, fmt.Errorf("runtime: node channel rejected with HTTP %d", res.StatusCode)
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", endpoint, err))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, fmt.Errorf("runtime: node channel unavailable: %w", errors.Join(failures...))
+}
+
+func websocketEndpoint(endpoint, path string) (string, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "", err
+	}
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	default:
+		return "", fmt.Errorf("runtime: unsupported websocket endpoint scheme %q", u.Scheme)
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/") + path
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+// WaitOffer reads one offer frame and returns the offered attempt ID. The
+// channel schema carries a typed payload object; unknown or malformed frames
+// are errors rather than silent scheduler guesses.
+func WaitOffer(ctx context.Context, conn *websocket.Conn) (string, error) {
+	typ, raw, err := conn.Read(ctx)
+	if err != nil {
+		return "", err
+	}
+	if typ != websocket.MessageText {
+		return "", errors.New("runtime: node channel frame is not text")
+	}
+	var frame struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Attempt struct {
+				ID string `json:"id"`
+			} `json:"attempt"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		return "", fmt.Errorf("runtime: decode node channel frame: %w", err)
+	}
+	if frame.Type != "offer" || frame.Payload.Attempt.ID == "" {
+		return "", errors.New("runtime: node channel frame is not an offer")
+	}
+	return frame.Payload.Attempt.ID, nil
 }
 
 // ClaimLease claims an offered attempt; expected status 200 with the Attempt.

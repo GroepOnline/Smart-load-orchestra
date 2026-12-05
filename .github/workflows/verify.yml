@@ -10,7 +10,7 @@ on:
       verify_profile:
         description: Cumulative milestone verification profile
         required: true
-        default: m3
+        default: m4
         type: choice
         options: [m0, m1, m2, m3, m4]
 
@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  VERIFY_PROFILE: ${{ github.event.inputs.verify_profile || 'm3' }}
+  VERIFY_PROFILE: ${{ github.event.inputs.verify_profile || 'm4' }}
 
 jobs:
   native-amd64:

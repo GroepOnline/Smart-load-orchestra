@@ -4,14 +4,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/coder/websocket"
 )
 
 // version is stamped at build time via -ldflags "-X main.version=...".
@@ -34,6 +38,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	showVersion := fs.Bool("version", false, "print version and exit")
 	checkPSI := fs.Bool("check-psi", false, "read Linux PSI pressure stats and exit")
 	validateTimers := fs.Bool("validate-timers", false, "validate Class-C timer policy and exit")
+	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
+	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
 
 	psiRoot := fs.String("psi-root", "", "pressure file root (default /proc/pressure)")
 
@@ -47,6 +53,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	failoverMS := fs.Int64("failover-budget-ms", 0, "failover_budget_ms")
 	marginMS := fs.Int64("self-fence-margin-ms", 0, "self_fence_margin_ms")
 	bufferBytes := fs.Int64("offline-log-buffer-bytes", 0, "offline_log_buffer_bytes")
+	nodeResponseBytes := fs.Int64("node-max-response-bytes", 0, "node_max_response_bytes")
+	nodeEndpoints := fs.String("node-endpoints", "", "ordered comma-separated control endpoints")
+	systemID := fs.String("system-id", "", "bound System identifier")
+	tokenFile := fs.String("token-file", "", "file containing the node bearer JWT")
+	cpuMillis := fs.Int64("cpu-millis", 0, "runner CPU capacity in millicores")
+	memoryBytes := fs.Int64("memory-bytes", 0, "runner memory capacity in bytes")
+	diskBytes := fs.Int64("disk-bytes", 0, "runner disk capacity in bytes")
+	availableSlots := fs.Int64("available-slots", 0, "currently available execution slots")
 
 	if err := fs.Parse(args); err != nil {
 		// -h/--help is a successful request for usage, not a flag error.
@@ -55,26 +69,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if fs.NArg() > 0 {
-		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
-		fs.Usage()
-		return 2
-	}
-
-	actions := 0
-	for _, set := range []bool{*showVersion, *checkPSI, *validateTimers} {
-		if set {
-			actions++
-		}
-	}
-	if actions == 0 {
-		report(stderr, "chef-runner: an action flag is required: --version, --check-psi or --validate-timers\n")
-		fs.Usage()
-		return 2
-	}
-	if actions > 1 {
-		report(stderr, "chef-runner: action flags are mutually exclusive\n")
-		return 2
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *showVersion, *checkPSI, *validateTimers, stderr); done {
+		return code
 	}
 
 	switch {
@@ -83,11 +79,45 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case *checkPSI:
 		return checkPSIAction(*psiRoot, stdout, stderr)
+	case *runAttempt != "" || *runNext:
+		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
+			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
+			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes, *runNext, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
-			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes,
+			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes,
 			stdout, stderr)
 	}
+}
+
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
+	if fs.NArg() > 0 && runAttempt == "" && !runNext {
+		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
+		fs.Usage()
+		return 2, true
+	}
+	if (runAttempt != "" || runNext) && fs.NArg() == 0 {
+		report(stderr, "chef-runner: execution command is required after flags\n")
+		fs.Usage()
+		return 2, true
+	}
+	actions := 0
+	for _, set := range []bool{showVersion, checkPSI, validateTimers, runAttempt != "", runNext} {
+		if set {
+			actions++
+		}
+	}
+	if actions == 0 {
+		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers or --run-attempt/--run-next\n")
+		fs.Usage()
+		return 2, true
+	}
+	if actions > 1 {
+		report(stderr, "chef-runner: action flags are mutually exclusive\n")
+		fs.Usage()
+		return 2, true
+	}
+	return 0, false
 }
 
 func checkPSIAction(root string, stdout, stderr io.Writer) int {
@@ -119,11 +149,11 @@ func checkPSIAction(root string, stdout, stderr io.Writer) int {
 }
 
 func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes int64,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64,
 	stdout, stderr io.Writer) int {
 
 	policy, source, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
@@ -154,14 +184,33 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 	return 0
 }
 
+func nodeResponseLimitBytes(data []byte) int64 {
+	var doc struct {
+		Limits []struct {
+			Name  string `json:"name"`
+			Value int64  `json:"value"`
+			Unit  string `json:"unit"`
+		} `json:"limits"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return 0
+	}
+	for _, limit := range doc.Limits {
+		if limit.Name == "node_response_body" && limit.Unit == "bytes" {
+			return limit.Value
+		}
+	}
+	return 0
+}
+
 func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes int64) (runtime.RuntimePolicy, string, error) {
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, string, error) {
 
 	var flagGiven bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "heartbeat-interval-ms", "accept-ttl-ms", "running-lease-ttl-ms",
-			"reaper-interval-ms", "failover-budget-ms", "self-fence-margin-ms", "offline-log-buffer-bytes":
+			"reaper-interval-ms", "failover-budget-ms", "self-fence-margin-ms", "offline-log-buffer-bytes", "node-max-response-bytes":
 			flagGiven = true
 		}
 	})
@@ -197,6 +246,9 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 		if err := json.Unmarshal(data, &policy); err != nil {
 			return policy, "", fmt.Errorf("parse timers JSON: %w", err)
 		}
+		if policy.NodeMaxResponseBytes == 0 {
+			policy.NodeMaxResponseBytes = nodeResponseLimitBytes(data)
+		}
 		source = "json"
 	case flagGiven:
 		policy = runtime.RuntimePolicy{
@@ -207,10 +259,146 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 			FailoverBudgetMs:      failoverMS,
 			SelfFenceMarginMs:     marginMS,
 			OfflineLogBufferBytes: bufferBytes,
+			NodeMaxResponseBytes:  nodeResponseBytes,
 		}
 		source = "flags"
 	default:
 		return policy, "", fmt.Errorf("timers source required: --timers-json, --timers-file or the individual --*-ms flags")
 	}
 	return policy, source, nil
+}
+
+type runnerClock struct{}
+
+func (runnerClock) Now() time.Time { return time.Now().UTC() }
+
+type attemptCLIInput struct {
+	policy                                            runtime.RuntimePolicy
+	attemptID, endpointsRaw, systemID, tokenFile      string
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64
+	command                                           []string
+}
+
+func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
+	attemptID, endpointsRaw, systemID, tokenFile string,
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
+	timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64,
+	command []string) (attemptCLIInput, error) {
+	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile,
+		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command}
+	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes)
+	if err != nil {
+		return in, err
+	}
+	in.policy = policy
+	if err := policy.Validate(); err != nil {
+		return in, err
+	}
+	if endpointsRaw == "" || systemID == "" || tokenFile == "" {
+		return in, fmt.Errorf("--node-endpoints, --system-id and --token-file are required")
+	}
+	return in, nil
+}
+
+func endpointsFromCSV(raw string) []string {
+	endpoints := make([]string, 0)
+	for _, endpoint := range strings.Split(raw, ",") {
+		endpoint = strings.TrimSpace(endpoint)
+		if endpoint != "" {
+			endpoints = append(endpoints, endpoint)
+		}
+	}
+	return endpoints
+}
+
+func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
+	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
+	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
+		Endpoints:        endpointsFromCSV(in.endpointsRaw),
+		SystemID:         in.systemID,
+		Token:            token,
+		Version:          version,
+		MaxResponseBytes: in.policy.NodeMaxResponseBytes,
+		RequestTimeout:   timeout, // lifecycle operations must finish inside the Class-C running lease window
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("node client: %w", err)
+	}
+	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
+	if err != nil {
+		return nil, nil, fmt.Errorf("self fence: %w", err)
+	}
+	logbuf, err := runtime.NewLogBuffer(in.policy.OfflineLogBufferBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("log buffer: %w", err)
+	}
+	runner, err := runtime.NewAttemptRunner(client, runtime.RunnerConfig{
+		Policy:         in.policy,
+		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
+		AvailableSlots: in.availableSlots,
+		Command:        in.command,
+	}, fence, logbuf)
+	if err != nil {
+		return nil, nil, fmt.Errorf("runner config: %w", err)
+	}
+	return runner, client, nil
+}
+
+func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
+	attemptID, endpointsRaw, systemID, tokenFile string,
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
+	timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64, discover bool,
+	command []string) int {
+
+	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile,
+		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes, command)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	tokenRaw, err := os.ReadFile(tokenFile)
+	if err != nil {
+		report(stderr, "chef-runner: read token file: %v\n", err)
+		return 2
+	}
+	runner, client, err := buildAttemptRunner(in, strings.TrimSpace(string(tokenRaw)))
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	if discover {
+		conn, err := client.OpenOfferChannel(context.Background())
+		if err != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", err)
+			return 1
+		}
+		discovered, err := runtime.WaitOffer(context.Background(), conn)
+		_ = conn.Close(websocket.StatusNormalClosure, "attempt discovered")
+		if err != nil {
+			report(stderr, "chef-runner: discover attempt: %v\n", err)
+			return 1
+		}
+		attemptID = discovered
+	}
+	code, err := runner.Run(context.Background(), attemptID)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+	}
+	result := struct {
+		AttemptID string `json:"attempt_id"`
+		ExitCode  int    `json:"exit_code"`
+		OK        bool   `json:"ok"`
+	}{AttemptID: attemptID, ExitCode: code, OK: err == nil && code == 0}
+	if encErr := json.NewEncoder(stdout).Encode(result); encErr != nil {
+		report(stderr, "chef-runner: encode result: %v\n", encErr)
+		return 1
+	}
+	if err != nil {
+		return 1
+	}
+	return code
 }

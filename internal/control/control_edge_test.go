@@ -1063,3 +1063,66 @@ func TestExecuteIdempotentInitialApprovalStillAborts(t *testing.T) {
 		t.Fatalf("initial approval did not abort cleanly: outcome=%v err=%v", rec.Outcome, err)
 	}
 }
+
+func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	jobID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	job := domain.Job{
+		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID:       "t-recovery",
+		PoolID:         pool.ID,
+		SourceID:       src.ID,
+		ProfileID:      prf.ID,
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "logical-recovery",
+		State:          domain.JobQueued,
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	eventID := sagaEventID(MutateOptions{IdempotencyKey: "http-recovery", TenantID: job.TenantID}, "create:job", "")
+	for i := 0; i < 2; i++ {
+		out, ok, err := h.svc.recoverCreatedJobOutcome(ctx, eventID, pool.ID, jobID, true, domain.DispatchLive)
+		if err != nil || !ok || out.Value.ID != jobID {
+			t.Fatalf("recovery pass %d: out=%+v ok=%v err=%v", i+1, out, ok, err)
+		}
+	}
+
+	attemptID := dispatchAttemptID(jobID)
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		t.Fatalf("recovered deterministic attempt missing: %v", err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt.JobID != jobID || attempt.State != domain.AttemptOffered {
+		t.Fatalf("recovered attempt=%+v", attempt)
+	}
+	h.store.mu.Lock()
+	attemptCount := len(h.store.entities[domain.KindAttempt])
+	traceCount := len(h.store.entities[domain.KindDecisionTrace])
+	h.store.mu.Unlock()
+	if attemptCount != 1 || traceCount != 1 {
+		t.Fatalf("recovery duplicated dispatch entities: attempts=%d traces=%d", attemptCount, traceCount)
+	}
+	if got := len(h.store.outboxEvents("attempt.offered")); got != 1 {
+		t.Fatalf("attempt.offered events=%d, want exactly 1", got)
+	}
+}

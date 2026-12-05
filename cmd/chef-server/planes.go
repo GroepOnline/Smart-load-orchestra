@@ -7,6 +7,7 @@ import (
 	"time"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -18,6 +19,9 @@ type planeHandlers struct {
 	controlService              *controlsvc.Service
 	controlMaintenanceInterval  time.Duration
 	controlMaintenanceBatchSize int
+	nodeService                 *nodeapi.Service
+	nodeReaperInterval          time.Duration
+	nodeReaperBatchSize         int
 }
 
 // mountPlanes wires only the selected plane subtrees into mux. Unselected

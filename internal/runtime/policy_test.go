@@ -15,6 +15,7 @@ func validPolicy() RuntimePolicy {
 		FailoverBudgetMs:      15000,
 		SelfFenceMarginMs:     5000,
 		OfflineLogBufferBytes: 1048576,
+		NodeMaxResponseBytes:  65536,
 	}
 }
 
@@ -36,6 +37,7 @@ func TestRuntimePolicyValidateViolations(t *testing.T) {
 		{"reaper zero", func(p *RuntimePolicy) { p.ReaperIntervalMs = 0 }, "reaper_interval_ms"},
 		{"margin zero", func(p *RuntimePolicy) { p.SelfFenceMarginMs = 0 }, "self_fence_margin_ms"},
 		{"buffer zero", func(p *RuntimePolicy) { p.OfflineLogBufferBytes = 0 }, "offline_log_buffer_bytes"},
+		{"node response zero", func(p *RuntimePolicy) { p.NodeMaxResponseBytes = 0 }, "node_max_response_bytes"},
 		{"failover negative", func(p *RuntimePolicy) { p.FailoverBudgetMs = -1 }, "failover_budget_ms"},
 		{"running lease invariant", func(p *RuntimePolicy) { p.RunningLeaseTTLMs = 29999 }, "running_lease_ttl_ms"},
 		{"accept invariant", func(p *RuntimePolicy) { p.AcceptTTLMs = 19999 }, "accept_ttl_ms"},
@@ -76,6 +78,7 @@ func TestRuntimePolicyValidateBoundaries(t *testing.T) {
 		FailoverBudgetMs:      100,
 		SelfFenceMarginMs:     1,
 		OfflineLogBufferBytes: 1,
+		NodeMaxResponseBytes:  4096,
 	}
 	p.AcceptTTLMs = p.FailoverBudgetMs + p.HeartbeatIntervalMs // exact boundary
 	if err := p.Validate(); err != nil {

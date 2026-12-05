@@ -1,0 +1,913 @@
+//go:build integration
+
+package node
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	runtimeclient "github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
+)
+
+type runtimeClock struct{}
+
+func (runtimeClock) Now() time.Time { return time.Now().UTC() }
+
+func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := runtimeClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := func(kind domain.EntityKind) string {
+		id, err := ids.NewEntityID(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	poolID, systemID, profileID, sourceID = newID(domain.KindPool), newID(domain.KindSystem), newID(domain.KindExecutionProfile), newID(domain.KindSource)
+	adapterID, rateCardID, secretID := newID(domain.KindAdapterType), newID(domain.KindRateCard), newID(domain.KindSecretRef)
+	now := clock.Now()
+	env := func(id string) domain.Envelope {
+		return domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	}
+	disk := int64(1 << 30)
+	docs := []struct {
+		kind domain.EntityKind
+		v    any
+	}{
+		{domain.KindPlatformPolicy, domain.PlatformPolicy{
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 1000,
+			RunningLeaseTTLMs: 1000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
+			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
+			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
+			DispatchMode: domain.DispatchLive, DedupePolicy: domain.DedupeNone,
+		}},
+		{domain.KindAdapterType, domain.AdapterType{Envelope: env(adapterID), Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}}},
+		{domain.KindRateCard, domain.RateCard{Envelope: env(rateCardID), Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now}},
+		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"}}},
+		{domain.KindPool, domain.Pool{Envelope: env(poolID), Name: "m4-integration", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}},
+		{domain.KindExecutionProfile, domain.ExecutionProfile{
+			Envelope: env(profileID), PreferredIsolationOrder: []string{"moby-rootless"},
+			SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
+			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{},
+		}},
+		{domain.KindSystem, domain.System{
+			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,
+			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
+			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 1, Status: domain.SystemOnline,
+		}},
+		{domain.KindRule, domain.Rule{
+			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
+			AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{"fit": 1, "load": 1, "pressure": 1, "latency": 1, "health": 1, "cost": 1},
+			PsiThresholds: map[string]float64{"cpu_avg10_micro_pct": 0, "memory_avg10_micro_pct": 0, "io_avg10_micro_pct": 0, "max_age_ms": 0}, TierHysteresis: 0, Preemption: false,
+		}},
+		{domain.KindSource, domain.Source{Envelope: env(sourceID), TrustTier: "trusted", SecretRef: secretID, CronPriorityCap: 100, LabelMapping: map[string]string{}}},
+		{domain.KindTenantQuota, domain.TenantQuota{Envelope: env(newID(domain.KindTenantQuota)), TenantID: "m4-integration", MaxConcurrentJobs: 4, MaxQueuedJobs: 4, MaxBurstSpendUSD24h: 0, MaxAPIRPS: 100, MaxActiveWSStreams: 4}},
+	}
+	for _, doc := range docs {
+		raw, err := json.Marshal(doc.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := entities.Create(context.Background(), doc.kind, raw); err != nil {
+			t.Fatalf("seed %s: %v", doc.kind, err)
+		}
+	}
+	if err := entities.SyncPoolSystemStatus(context.Background(), poolID, systemID, string(domain.SystemOnline), 1); err != nil {
+		t.Fatalf("project runtime system: %v", err)
+	}
+	return poolID, systemID, profileID, sourceID
+}
+
+func seedAdditionalSystem(t *testing.T, valkeyAddr, poolID, templateSystemID string) string {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), runtimeClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err := entities.Load(context.Background(), domain.KindSystem, templateSystemID)
+	if err != nil {
+		t.Fatalf("load template system: %v", err)
+	}
+	var sys domain.System
+	if err := json.Unmarshal(raw, &sys); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(runtimeClock{}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := ids.NewEntityID(domain.KindSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.ID = id
+	raw, err = json.Marshal(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(context.Background(), domain.KindSystem, raw); err != nil {
+		t.Fatalf("seed additional system: %v", err)
+	}
+	if err := entities.SyncPoolSystemStatus(context.Background(), poolID, id, string(domain.SystemOnline), 1); err != nil {
+		t.Fatalf("project additional system: %v", err)
+	}
+	return id
+}
+
+// TestM4RuntimeProcessEvidence is the first real-Valkey live-dispatch slice:
+// control admission creates an offered attempt, a real chef-runner discovers it
+// through the authenticated node channel, claims/renews/logs/completes it, and
+// telemetry reads back the attempt log. Failover and restart chaos are separate
+// M7 evidence and are not claimed here.
+func TestM4RuntimeProcessEvidence(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "2000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-1","state":"queued"}`, poolID, sourceID, profileID)
+	headers := http.Header{"Idempotency-Key": {"create-m4-job"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "2000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"/bin/sh", "-c", "sleep 2.2; printf 'm4-integration-log\\n'",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("chef-runner err=%v out=%s", err, out)
+	}
+	if !strings.Contains(string(out), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(string(out), `"ok":true`) {
+		t.Fatalf("runner output does not prove discovered attempt %q: %s", attemptID, out)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), "m4-integration-log") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("logs status=%d body=%s", status, body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func waitForAttemptLog(t *testing.T, base, operator, attemptID, line string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var combined string
+	for {
+		combined = ""
+		cursor := ""
+		status := 0
+		for page := 0; page < 10; page++ {
+			url := base + "/v1/telemetry/attempts/" + attemptID + "/logs"
+			if cursor != "" {
+				url += "?cursor=" + cursor
+			}
+			var body []byte
+			status, body, _ = harness.Request(t, http.MethodGet, url, operator, "", nil)
+			if status != http.StatusOK {
+				combined = string(body)
+				break
+			}
+			combined += string(body)
+			if strings.Contains(combined, line) {
+				return combined
+			}
+			var pageBody struct {
+				NextCursor *string `json:"next_cursor"`
+			}
+			if err := json.Unmarshal(body, &pageBody); err != nil || pageBody.NextCursor == nil || *pageBody.NextCursor == "" {
+				break
+			}
+			cursor = *pageBody.NextCursor
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("logs status=%d body=%s missing %q", status, combined, line)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func isFenceMismatch(err error) bool {
+	var apiErr *runtimeclient.APIError
+	return errors.As(err, &apiErr) && apiErr.Problem.Code == "ERR_FENCE_MISMATCH"
+}
+
+// TestM4LeaseReaperFenceMismatch is the real-Valkey failover boundary: an
+// authenticated node heartbeats, enrolls idempotently, claims a live attempt,
+// then disappears. The server-side reaper must move the expired lease to
+// reconciling with a new fence generation, after which the stale holder can
+// neither renew nor complete it. It must never blindly requeue the attempt.
+func TestM4LeaseReaperFenceMismatch(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "1000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+
+	// Authentication and enrollment evidence: the enrollment mutation is
+	// idempotent under the same key and body, while the authenticated heartbeat
+	// is accepted for the JWT-bound system.
+	enrollBody := `{"capabilities":["linux"],"resources":{"cpu_millis":100,"memory_bytes":67108864,"disk_bytes":1073741824}}`
+	headers := http.Header{"Idempotency-Key": {"m4-enroll-1"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/node/enroll", nodeToken, enrollBody, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("enroll status=%d body=%s", status, body)
+	}
+	var enrollment struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &enrollment); err != nil || enrollment.ID == "" {
+		t.Fatalf("decode enrollment id=%q err=%v body=%s", enrollment.ID, err, body)
+	}
+	status, replay, _ := harness.Request(t, http.MethodPost, base+"/v1/node/enroll", nodeToken, enrollBody, headers)
+	if status != http.StatusCreated || string(replay) != string(body) {
+		t.Fatalf("idempotent enrollment replay status=%d body=%s want=%s", status, replay, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/node/enroll/"+enrollment.ID+"/status", nodeToken, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("read enrollment status=%d body=%s", status, body)
+	}
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-reaper-job","state":"queued"}`, poolID, sourceID, profileID)
+	headers = http.Header{"Idempotency-Key": {"create-m4-reaper-job"}}
+	status, body, _ = harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	client, err := runtimeclient.NewNodeClient(runtimeclient.NodeClientConfig{
+		Endpoints: []string{base}, SystemID: systemID, Token: nodeToken, Version: "integration",
+		MaxResponseBytes: 65536, RequestTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Heartbeat(t.Context(), runtimeclient.Heartbeat{
+		Capacity:       runtimeclient.Capacity{CPUMillis: 100, MemoryBytes: 67108864, DiskBytes: 1073741824},
+		AvailableSlots: 1,
+	}); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	att, err := client.ClaimLease(t.Context(), attemptID)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if att.FenceToken < 1 || att.State != "claimed" {
+		t.Fatalf("claim did not return a live fenced lease: %+v", att)
+	}
+	if _, err := client.RenewLease(t.Context(), attemptID, att.FenceToken+100); err == nil || !isFenceMismatch(err) {
+		t.Fatalf("wrong-fence renew err=%v, want ERR_FENCE_MISMATCH", err)
+	}
+
+	// Let the accept lease expire while this holder stays silent. First prove
+	// the server-side reaper actually changed the pool projection; only then
+	// exercise the stale holder once, so an early completion cannot consume the
+	// lease before the failover boundary is observed.
+	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
+	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = redisClient.Close() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		fields, err := redisClient.HGetAll(t.Context(), attemptKey).Result()
+		if err != nil {
+			t.Fatalf("read reaped attempt projection: %v", err)
+		}
+		if fields["state"] == "reconciling" {
+			if fields["fence"] == fmt.Sprint(att.FenceToken) {
+				t.Fatalf("reaper did not advance fence generation: %+v", fields)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attempt was not reconciled by server reaper: %+v", fields)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := client.CompleteAttempt(t.Context(), attemptID, att.FenceToken, runtimeclient.Completion{ExitCode: 0, CompletionID: "stale-holder"}); !isFenceMismatch(err) {
+		t.Fatalf("stale holder completion err=%v, want ERR_FENCE_MISMATCH", err)
+	}
+}
+
+// TestM4OfflineRecoveryDrainsBufferedLogs proves the partition path that a
+// simple endpoint-fallback test cannot: the runner is already leased through
+// the proxy, the control plane becomes unreachable mid-command, the workload
+// keeps running within its fenced lease, log lines remain bounded offline, and
+// the first successful post-recovery flush drains them before completion.
+func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-offline-job","state":"queued"}`, poolID, sourceID, profileID)
+	headers := http.Header{"Idempotency-Key": {"create-m4-offline-job"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	proxy := harness.StartTCPProxy(t, strings.TrimPrefix(base, "http://"))
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "15000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"/bin/sh", "-c", "printf 'before-partition\\n'; sleep 0.8; printf 'offline-line\\n'; sleep 0.5; printf 'post-resume\\n'; sleep 0.4",
+	)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+
+	waitForAttemptLog(t, base, operator, attemptID, "before-partition")
+	proxy.Pause()
+	time.Sleep(1000 * time.Millisecond)
+	proxy.Resume()
+	if err := <-waited; err != nil {
+		t.Fatalf("chef-runner offline recovery err=%v out=%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(output.String(), `"ok":true`) {
+		t.Fatalf("runner output does not prove recovered attempt %q: %s", attemptID, output.String())
+	}
+	logs := waitForAttemptLog(t, base, operator, attemptID, "offline-line")
+	if !strings.Contains(logs, "post-resume") {
+		t.Fatalf("post-resume line missing after offline drain: %s", logs)
+	}
+}
+
+// TestM7ValkeyRestartRecovery proves persistence and execution recovery when
+// the authoritative Valkey process itself restarts mid-attempt: pre-restart
+// logs survive, renewal/log failure does not kill the workload, and post-restart
+// drain plus completion use the same attempt and fence.
+func TestM7ValkeyRestartRecovery(t *testing.T) {
+	valkey := harness.StartValkeyInstance(t)
+	valkeyAddr := valkey.Endpoint
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m7-valkey-restart-job","state":"queued"}`, poolID, sourceID, profileID)
+	headers := http.Header{"Idempotency-Key": {"create-m7-valkey-restart-job"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			attemptID, _ = ev.Data["attempt_id"].(string)
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "15000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"/bin/sh", "-c", "printf 'before-restart\\n'; sleep 2.0; printf 'after-restart\\n'; sleep 0.4",
+	)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+
+	waitForAttemptLog(t, base, operator, attemptID, "before-restart")
+	valkey.Restart(t)
+	if err := <-waited; err != nil {
+		t.Fatalf("chef-runner valkey restart recovery err=%v out=%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(output.String(), `"ok":true`) {
+		t.Fatalf("runner output does not prove restart-recovered attempt %q: %s", attemptID, output.String())
+	}
+	logs := waitForAttemptLog(t, base, operator, attemptID, "before-restart")
+	if !strings.Contains(logs, "after-restart") {
+		t.Fatalf("post-restart line missing after recovery drain: %s", logs)
+	}
+}
+
+func createRuntimeJob(t *testing.T, base, operator, poolID, sourceID, profileID, logicalKey, httpKey string) {
+	t.Helper()
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":%q,"state":"queued"}`, poolID, sourceID, profileID, logicalKey)
+	headers := http.Header{"Idempotency-Key": {httpKey}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+}
+
+func offeredAttemptID(t *testing.T, base, operator string) string {
+	t.Helper()
+	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("events status=%d body=%s", status, body)
+	}
+	var events struct {
+		Items []struct {
+			Type string         `json:"type"`
+			Data map[string]any `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &events); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := ""
+	for _, ev := range events.Items {
+		if ev.Type == "attempt.offered" {
+			if id, _ := ev.Data["attempt_id"].(string); id != "" {
+				attemptID = id
+			}
+		}
+	}
+	if attemptID == "" {
+		t.Fatalf("attempt.offered missing in events: %s", body)
+	}
+	return attemptID
+}
+
+func waitRedisAttemptState(t *testing.T, client *redis.Client, key string, states ...string) map[string]string {
+	t.Helper()
+	want := make(map[string]bool, len(states))
+	for _, state := range states {
+		want[state] = true
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		fields, err := client.HGetAll(t.Context(), key).Result()
+		if err != nil {
+			t.Fatalf("read attempt projection: %v", err)
+		}
+		if want[fields["state"]] {
+			return fields
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attempt state=%q, want one of %v: %+v", fields["state"], states, fields)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestM7DeterministicPlacementTieBreak proves the end-to-end control-plane
+// placement contract with two indistinguishable online systems: repeated live
+// dispatches choose the same lexicographically first system and store the same
+// ranked candidate order in their durable decision traces.
+func TestM7DeterministicPlacementTieBreak(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	secondSystemID := seedAdditionalSystem(t, valkeyAddr, poolID, systemID)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,telemetry", nil)
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	for i := 0; i < 3; i++ {
+		createRuntimeJob(t, base, operator, poolID, sourceID, profileID, fmt.Sprintf("m7-deterministic-job-%d", i), fmt.Sprintf("create-m7-deterministic-job-%d", i))
+	}
+	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/ilb/insights", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("ilb insights status=%d body=%s", status, body)
+	}
+	var traces struct {
+		Items []struct {
+			ToSystemID *string `json:"to_system_id"`
+			Candidates []struct {
+				SystemID   string `json:"system_id"`
+				ScoreMicro int    `json:"score_micro"`
+			} `json:"candidates"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &traces); err != nil {
+		t.Fatal(err)
+	}
+	if len(traces.Items) != 3 {
+		t.Fatalf("trace count=%d body=%s", len(traces.Items), body)
+	}
+	expected := systemID
+	if secondSystemID < expected {
+		expected = secondSystemID
+	}
+	for _, trace := range traces.Items {
+		if trace.ToSystemID == nil || *trace.ToSystemID != expected {
+			t.Fatalf("trace target=%v, want deterministic tie-break winner %q: %s", trace.ToSystemID, expected, body)
+		}
+		if len(trace.Candidates) != 2 || trace.Candidates[0].SystemID != expected || trace.Candidates[0].ScoreMicro != trace.Candidates[1].ScoreMicro {
+			t.Fatalf("trace candidates do not prove equal-score deterministic ordering: %+v", trace.Candidates)
+		}
+	}
+}
+
+// TestM7RunnerCrashReconcilesLease proves the real process-failure boundary:
+// a runner that disappears after claiming cannot complete, the server-side
+// reaper advances the fence and the attempt is reconciled rather than blindly
+// requeued or completed.
+func TestM7RunnerCrashReconcilesLease(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "1000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	createRuntimeJob(t, base, operator, poolID, sourceID, profileID, "m7-runner-crash-job", "create-m7-runner-crash-job")
+	attemptID := offeredAttemptID(t, base, operator)
+
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "1000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"/bin/sh", "-c", "sleep 30",
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+
+	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = redisClient.Close() }()
+	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
+	claimed := waitRedisAttemptState(t, redisClient, attemptKey, "claimed", "running")
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill runner process group: %v", err)
+	}
+	if err := <-waited; err == nil {
+		t.Fatalf("killed runner exited successfully: %s", output.String())
+	}
+
+	reconciled := waitRedisAttemptState(t, redisClient, attemptKey, "reconciling")
+	if reconciled["fence"] == claimed["fence"] {
+		t.Fatalf("runner crash did not advance fence: before=%+v after=%+v", claimed, reconciled)
+	}
+	if reconciled["state"] == "succeeded" || reconciled["state"] == "failed" {
+		t.Fatalf("crashed runner reached terminal completion state: %+v", reconciled)
+	}
+}
+
+// TestM7OfflineLogLossIsBounded proves the overflow side of the offline
+// contract: when the buffer is smaller than the partition-time output, the
+// runner drops oldest lines instead of growing unbounded, while the newest
+// lines still drain after recovery.
+func TestM7OfflineLogLossIsBounded(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "15000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	createRuntimeJob(t, base, operator, poolID, sourceID, profileID, "m7-log-loss-job", "create-m7-log-loss-job")
+	attemptID := offeredAttemptID(t, base, operator)
+
+	proxy := harness.StartTCPProxy(t, strings.TrimPrefix(base, "http://"))
+	tokenFile := filepath.Join(t.TempDir(), "node-token")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "1000", "--running-lease-ttl-ms", "15000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
+		"/bin/sh", "-c", "printf 'before-loss\\n'; while [ ! -e \"$LOSS_GATE\" ]; do sleep 0.02; done; i=0; while [ \"$i\" -lt 60 ]; do printf 'offline-%02d-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n' \"$i\"; i=$((i+1)); sleep 0.01; done; printf 'after-loss\\n'; sleep 0.2",
+	)
+	gateFile := filepath.Join(t.TempDir(), "loss-gate")
+	cmd.Env = append(os.Environ(), "LOSS_GATE="+gateFile)
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case err := <-waited:
+			t.Fatalf("chef-runner exited before first log err=%v out=%s", err, output.String())
+		default:
+		}
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), "before-loss") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first bounded-loss log missing status=%d body=%s runner-output=%s", status, body, output.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	proxy.Pause()
+	if err := os.WriteFile(gateFile, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1800 * time.Millisecond)
+	proxy.Resume()
+	if err := <-waited; err != nil {
+		t.Fatalf("chef-runner bounded log-loss err=%v out=%s", err, output.String())
+	}
+	logs := waitForAttemptLog(t, base, operator, attemptID, "after-loss")
+	if !strings.Contains(logs, "offline-59") {
+		t.Fatalf("newest offline line missing after bounded drain: %s", logs)
+	}
+	if strings.Contains(logs, "offline-00-") {
+		t.Fatalf("oldest offline line was retained despite 4096-byte buffer: %s", logs)
+	}
+}
+
+// TestM7DuplicateRetriesConverge proves exact idempotent replays and duplicate
+// completion retries at the node API boundary: replaying the same mutation key
+// returns the same outcome without duplicating offsets, while a retried
+// completion under a new key cannot mutate a terminal attempt again.
+func TestM7DuplicateRetriesConverge(t *testing.T) {
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "5000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	createRuntimeJob(t, base, operator, poolID, sourceID, profileID, "m7-duplicate-job", "create-m7-duplicate-job")
+	attemptID := offeredAttemptID(t, base, operator)
+
+	hbHeaders := http.Header{"Idempotency-Key": {"m7-dup-heartbeat"}}
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/node/"+systemID+"/heartbeat", nodeToken, `{"available_slots":1,"capacity":{"cpu_millis":100,"memory_bytes":67108864,"disk_bytes":1073741824}}`, hbHeaders)
+	if status != http.StatusAccepted {
+		t.Fatalf("heartbeat status=%d body=%s", status, body)
+	}
+
+	claimPayload := fmt.Sprintf(`{"attempt_id":%q}`, attemptID)
+	claimHeaders := http.Header{"Idempotency-Key": {"m7-dup-claim"}}
+	status, claimBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/"+systemID+"/leases/claim", nodeToken, claimPayload, claimHeaders)
+	if status != http.StatusOK {
+		t.Fatalf("claim status=%d body=%s", status, claimBody)
+	}
+	status, replayBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/"+systemID+"/leases/claim", nodeToken, claimPayload, claimHeaders)
+	if status != http.StatusOK || !bytes.Equal(replayBody, claimBody) {
+		t.Fatalf("claim replay status=%d body=%s want=%s", status, replayBody, claimBody)
+	}
+	var claimed struct {
+		FenceToken int64 `json:"fence_token"`
+	}
+	if err := json.Unmarshal(claimBody, &claimed); err != nil || claimed.FenceToken < 1 {
+		t.Fatalf("decode claim body=%s err=%v", claimBody, err)
+	}
+
+	logHeaders := http.Header{"Idempotency-Key": {"m7-dup-log"}, "X-Fence-Token": {fmt.Sprint(claimed.FenceToken)}}
+	logPayload := `{"offset":0,"messages":["duplicate-line"]}`
+	status, logBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/logs", nodeToken, logPayload, logHeaders)
+	if status != http.StatusAccepted {
+		t.Fatalf("log append status=%d body=%s", status, logBody)
+	}
+	status, logReplay, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/logs", nodeToken, logPayload, logHeaders)
+	if status != http.StatusAccepted || !bytes.Equal(logReplay, logBody) {
+		t.Fatalf("log replay status=%d body=%s want=%s", status, logReplay, logBody)
+	}
+
+	completeHeaders := http.Header{"Idempotency-Key": {"m7-dup-complete"}, "X-Fence-Token": {fmt.Sprint(claimed.FenceToken)}}
+	completePayload := `{"exit_code":0,"completion_id":"m7-duplicate-completion"}`
+	status, completeBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/complete", nodeToken, completePayload, completeHeaders)
+	if status != http.StatusOK {
+		t.Fatalf("complete status=%d body=%s", status, completeBody)
+	}
+	status, completeReplay, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/complete", nodeToken, completePayload, completeHeaders)
+	if status != http.StatusOK || !bytes.Equal(completeReplay, completeBody) {
+		t.Fatalf("complete replay status=%d body=%s want=%s", status, completeReplay, completeBody)
+	}
+
+	secondHeaders := http.Header{"Idempotency-Key": {"m7-dup-complete-second"}, "X-Fence-Token": {fmt.Sprint(claimed.FenceToken)}}
+	status, secondBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/complete", nodeToken, completePayload, secondHeaders)
+	if status != http.StatusConflict {
+		t.Fatalf("second completion status=%d body=%s, want 409", status, secondBody)
+	}
+
+	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = redisClient.Close() }()
+	logKey := fmt.Sprintf("{pool:%s}:att:%s:logs", poolID, attemptID)
+	fields, err := redisClient.HGetAll(t.Context(), logKey).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 1 || fields["0"] != "duplicate-line" {
+		t.Fatalf("duplicate log retry produced fields=%+v", fields)
+	}
+	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
+	attempt := waitRedisAttemptState(t, redisClient, attemptKey, "succeeded")
+	if attempt["state"] != "succeeded" {
+		t.Fatalf("attempt after duplicate retries=%+v", attempt)
+	}
+}

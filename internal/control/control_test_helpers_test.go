@@ -1002,6 +1002,13 @@ func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID strin
 	return true, account.spent, nil
 }
 
+func (m *memStore) OfferAttempt(_ context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin redisstore.Pin) error {
+	if poolID == "" || sysID == "" || attemptID == "" || jobID == "" || isolation == "" || estimatedUnits < 1 {
+		return redisstore.ErrBadInput
+	}
+	return nil
+}
+
 func (m *memStore) MarkPoolJobMeta(_ context.Context, poolID, jobID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1306,6 +1313,7 @@ func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *
 		Validator:   newTestSchemaValidator(t),
 		Clock:       clock,
 		IDs:         ids,
+		Attempts:    st,
 	}
 	for _, fn := range opts {
 		fn(&cfg, &deps)

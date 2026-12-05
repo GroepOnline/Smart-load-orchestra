@@ -1,0 +1,516 @@
+package telemetryapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
+)
+
+// Config carries Class-C telemetry read limits; chef-server injects control-plane values.
+type Config struct {
+	PageLimit              int
+	TicketTTL              time.Duration
+	TicketTenant           string
+	StreamPollInterval     time.Duration
+	MutationIdempotencyTTL time.Duration
+	MaxBodyBytes           int64
+}
+
+func (c Config) validate() error {
+	if c.PageLimit < 1 {
+		return errors.New("telemetryapi: page limit must be positive")
+	}
+	if c.TicketTTL < time.Millisecond {
+		return errors.New("telemetryapi: ticket ttl must be at least one millisecond")
+	}
+	if c.TicketTenant == "" {
+		return errors.New("telemetryapi: ticket tenant is required")
+	}
+	if c.StreamPollInterval < time.Millisecond {
+		return errors.New("telemetryapi: stream poll interval must be positive")
+	}
+	if c.MutationIdempotencyTTL < time.Millisecond {
+		return errors.New("telemetryapi: mutation idempotency ttl must be positive")
+	}
+	if c.MaxBodyBytes < 1 {
+		return errors.New("telemetryapi: max body bytes must be positive")
+	}
+	return nil
+}
+
+type TicketStore = wsticket.Store
+type TicketRecord = wsticket.Record
+
+// LogReader reads the pool-slot attempt log projection without exposing Redis to the service.
+type LogReader interface {
+	AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error)
+}
+
+// LedgerReader reads immutable settled reservation records for one budget.
+type LedgerReader interface {
+	Settled(ctx context.Context, budgetID string) (map[string]string, error)
+}
+
+func NewRedisTicketStore(slots redisstore.SlotClientProvider, tenant string, clock domain.Clock) (TicketStore, error) {
+	return wsticket.NewRedisStore(slots, tenant, clock)
+}
+
+type redisReadModel struct{ slots redisstore.SlotClientProvider }
+
+func NewRedisReadModel(slots redisstore.SlotClientProvider) (LogReader, LedgerReader, error) {
+	if slots == nil {
+		return nil, nil, errors.New("telemetryapi: nil slot client provider")
+	}
+	r := redisReadModel{slots: slots}
+	return r, r, nil
+}
+
+func (r redisReadModel) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := r.slots.Cmdable(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return c.HGetAll(ctx, key+":logs").Result()
+}
+
+func (r redisReadModel) Settled(ctx context.Context, budgetID string) (map[string]string, error) {
+	key, err := redisstore.BudgetSettledKey(budgetID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := r.slots.Cmdable(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	return c.HGetAll(ctx, key).Result()
+}
+
+// IdempotencyStore is the two-phase mutation journal telemetry tickets need.
+type IdempotencyStore interface {
+	Begin(ctx context.Context, tenantID, scopedKey, reqHash, resourceID, poolID string, ttl time.Duration) (redisstore.IdempotencyRecord, error)
+	Commit(ctx context.Context, tenantID, scopedKey, reqHash string, status int, etag string, body []byte, ttl time.Duration) error
+	Abort(ctx context.Context, tenantID, scopedKey, reqHash string) error
+}
+
+type Dependencies struct {
+	Entities    domain.EntityStore
+	Logs        LogReader
+	Ledger      LedgerReader
+	Tickets     TicketStore
+	Idempotency IdempotencyStore
+	Replayer    DeadLetterReplayer
+	Clock       domain.Clock
+}
+
+func (d Dependencies) validate() error {
+	switch {
+	case d.Entities == nil:
+		return errors.New("telemetryapi: nil entity store")
+	case d.Logs == nil:
+		return errors.New("telemetryapi: nil log reader")
+	case d.Ledger == nil:
+		return errors.New("telemetryapi: nil ledger reader")
+	case d.Tickets == nil:
+		return errors.New("telemetryapi: nil ticket store")
+	case d.Idempotency == nil:
+		return errors.New("telemetryapi: nil idempotency store")
+	case d.Clock == nil:
+		return errors.New("telemetryapi: nil clock")
+	}
+	return nil
+}
+
+type Service struct {
+	cfg  Config
+	deps Dependencies
+}
+
+func NewService(cfg Config, deps Dependencies) (*Service, error) {
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	if err := deps.validate(); err != nil {
+		return nil, err
+	}
+	return &Service{cfg: cfg, deps: deps}, nil
+}
+
+var (
+	ErrNotFound       = errors.New("telemetryapi: not found")
+	ErrBadRequest     = errors.New("telemetryapi: bad request")
+	ErrNotImplemented = errors.New("telemetryapi: backing service unavailable")
+)
+
+type page[T any] struct {
+	Items []T
+	Next  *string
+}
+
+func convert[T any](raw json.RawMessage, out *T) error {
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("telemetryapi: decode entity: %w", err)
+	}
+	return nil
+}
+
+func listConverted[T any](ctx context.Context, s *Service, kind domain.EntityKind, cursor *string) (page[T], error) {
+	start := ""
+	if cursor != nil {
+		start = *cursor
+	}
+	raws, next, err := s.deps.Entities.Scan(ctx, kind, start, s.cfg.PageLimit)
+	if err != nil {
+		return page[T]{}, err
+	}
+	items := make([]T, 0, len(raws))
+	for _, raw := range raws {
+		var item T
+		if err := convert(raw, &item); err != nil {
+			return page[T]{}, err
+		}
+		items = append(items, item)
+	}
+	var nextp *string
+	if next != "" {
+		nextp = &next
+	}
+	return page[T]{Items: items, Next: nextp}, nil
+}
+
+func (s *Service) StreamPollInterval() time.Duration { return s.cfg.StreamPollInterval }
+
+func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
+
+func eventCursor(items []telemetryhttp.Event, fallback *string) string {
+	if len(items) != 0 {
+		return items[len(items)-1].Id
+	}
+	if fallback != nil {
+		return *fallback
+	}
+	return ""
+}
+
+// DeadLetterReplayer is the owning webhook dispatcher replay port.
+type DeadLetterReplayer interface {
+	Replay(ctx context.Context, id string) webhook.Result
+}
+
+func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
+	if s.deps.Replayer == nil {
+		return 0, nil, ErrNotImplemented
+	}
+	if eventID == "" {
+		return 0, nil, ErrBadRequest
+	}
+	if idemKey == "" {
+		return 0, nil, ErrBadRequest
+	}
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
+	if err != nil {
+		return 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return rec.StatusCode, rec.Body, nil
+	}
+	result := s.deps.Replayer.Replay(ctx, eventID)
+	if result.Err != nil {
+		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
+		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
+	}
+	now := s.deps.Clock.Now().UTC()
+	audit := domain.Event{Envelope: domain.Envelope{ID: eventID + "_replay", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Type: "webhook.deadletter.replayed", Data: map[string]any{"event_id": eventID, "subscription_id": subID, "actor": "telemetry"}}
+	raw, err := json.Marshal(audit)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+		return 0, nil, err
+	}
+	body, _ := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
+	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
+		return 0, nil, err
+	}
+	return 202, body, nil
+}
+
+func (s *Service) ListEvents(ctx context.Context, cursor *string) (page[telemetryhttp.Event], error) {
+	return listConverted[telemetryhttp.Event](ctx, s, domain.KindEvent, cursor)
+}
+
+func (s *Service) ListILBInsights(ctx context.Context, cursor *string) (page[telemetryhttp.DecisionTrace], error) {
+	return listConverted[telemetryhttp.DecisionTrace](ctx, s, domain.KindDecisionTrace, cursor)
+}
+
+func resourceFromData(data map[string]any, fallback string) string {
+	for _, key := range []string{"id", "attempt_id", "job_id", "trace_id", "proposal_id"} {
+		if v, ok := data[key].(string); ok && v != "" {
+			return v
+		}
+	}
+	return fallback
+}
+
+func (s *Service) ListAudit(ctx context.Context, cursor *string) (page[telemetryhttp.AuditRecord], error) {
+	events, err := s.ListEvents(ctx, cursor)
+	if err != nil {
+		return page[telemetryhttp.AuditRecord]{}, err
+	}
+	items := make([]telemetryhttp.AuditRecord, 0, len(events.Items))
+	for _, ev := range events.Items {
+		actor := "system"
+		if v, ok := ev.Data["actor"].(string); ok && v != "" {
+			actor = v
+		}
+		items = append(items, telemetryhttp.AuditRecord{
+			Action: ev.Type, Actor: actor, OccurredAt: ev.CreatedAt, ResourceId: resourceFromData(ev.Data, ev.Id),
+		})
+	}
+	return page[telemetryhttp.AuditRecord]{Items: items, Next: events.Next}, nil
+}
+
+func (s *Service) loadAttempt(ctx context.Context, attemptID string) (domain.Attempt, error) {
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		return domain.Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
+	}
+	var att domain.Attempt
+	if err := json.Unmarshal(raw, &att); err != nil {
+		return domain.Attempt{}, fmt.Errorf("telemetryapi: decode attempt: %w", err)
+	}
+	return att, nil
+}
+
+func (s *Service) loadSystemPool(ctx context.Context, systemID string) (string, error) {
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindSystem, systemID)
+	if err != nil {
+		return "", fmt.Errorf("%w: system %q", ErrNotFound, systemID)
+	}
+	var sys domain.System
+	if err := json.Unmarshal(raw, &sys); err != nil {
+		return "", fmt.Errorf("telemetryapi: decode system: %w", err)
+	}
+	if sys.PoolID == "" {
+		return "", fmt.Errorf("%w: system has no pool", ErrBadRequest)
+	}
+	return sys.PoolID, nil
+}
+
+func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (page[telemetryhttp.LogRecord], error) {
+	att, err := s.loadAttempt(ctx, attemptID)
+	if err != nil {
+		return page[telemetryhttp.LogRecord]{}, err
+	}
+	poolID, err := s.loadSystemPool(ctx, att.SystemID)
+	if err != nil {
+		return page[telemetryhttp.LogRecord]{}, err
+	}
+	fields, err := s.deps.Logs.AttemptLogs(ctx, poolID, attemptID)
+	if err != nil {
+		return page[telemetryhttp.LogRecord]{}, fmt.Errorf("telemetryapi: read logs: %w", err)
+	}
+	after := int64(-1)
+	if cursor != nil && *cursor != "" {
+		after, err = strconv.ParseInt(*cursor, 10, 64)
+		if err != nil || after < 0 {
+			return page[telemetryhttp.LogRecord]{}, fmt.Errorf("%w: invalid log cursor", ErrBadRequest)
+		}
+	}
+	offsets := make([]int64, 0, len(fields))
+	byOffset := map[int64]string{}
+	for raw, msg := range fields {
+		off, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || off < 0 {
+			continue
+		}
+		offsets = append(offsets, off)
+		byOffset[off] = msg
+	}
+	sort.Slice(offsets, func(i, j int) bool { return offsets[i] < offsets[j] })
+	items := make([]telemetryhttp.LogRecord, 0, s.cfg.PageLimit)
+	last := after
+	for _, off := range offsets {
+		if off <= after {
+			continue
+		}
+		if len(items) == s.cfg.PageLimit {
+			next := strconv.FormatInt(last, 10)
+			return page[telemetryhttp.LogRecord]{Items: items, Next: &next}, nil
+		}
+		items = append(items, telemetryhttp.LogRecord{Offset: int(off), Message: byOffset[off]})
+		last = off
+	}
+	return page[telemetryhttp.LogRecord]{Items: items}, nil
+}
+
+func (s *Service) scanCount(ctx context.Context, kind domain.EntityKind, match func(json.RawMessage) bool) (int, error) {
+	count := 0
+	cursor := ""
+	for {
+		raws, next, err := s.deps.Entities.Scan(ctx, kind, cursor, s.cfg.PageLimit)
+		if err != nil {
+			return 0, err
+		}
+		for _, raw := range raws {
+			if match == nil || match(raw) {
+				count++
+			}
+		}
+		if next == "" {
+			return count, nil
+		}
+		cursor = next
+	}
+}
+
+func (s *Service) Overview(ctx context.Context) (telemetryhttp.Overview, error) {
+	systems, err := s.scanCount(ctx, domain.KindSystem, func(raw json.RawMessage) bool {
+		var sys domain.System
+		return json.Unmarshal(raw, &sys) == nil && sys.Status == domain.SystemOnline
+	})
+	if err != nil {
+		return telemetryhttp.Overview{}, err
+	}
+	queued, err := s.scanCount(ctx, domain.KindJob, func(raw json.RawMessage) bool {
+		var job domain.Job
+		return json.Unmarshal(raw, &job) == nil && job.State == domain.JobQueued
+	})
+	if err != nil {
+		return telemetryhttp.Overview{}, err
+	}
+	return telemetryhttp.Overview{
+		QueuedJobs:     queued,
+		Systems:        systems,
+		SnapshotCursor: strconv.FormatInt(s.deps.Clock.Now().UnixMilli(), 10),
+	}, nil
+}
+
+func (s *Service) ListLedger(ctx context.Context, cursor *string) (page[telemetryhttp.LedgerRecord], error) {
+	start := ""
+	if cursor != nil {
+		start = *cursor
+	}
+	raws, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, start, s.cfg.PageLimit)
+	if err != nil {
+		return page[telemetryhttp.LedgerRecord]{}, err
+	}
+	items := make([]telemetryhttp.LedgerRecord, 0)
+	for _, raw := range raws {
+		var budget domain.Budget
+		if err := json.Unmarshal(raw, &budget); err != nil {
+			return page[telemetryhttp.LedgerRecord]{}, fmt.Errorf("telemetryapi: decode budget: %w", err)
+		}
+		settled, err := s.deps.Ledger.Settled(ctx, budget.ID)
+		if err != nil {
+			return page[telemetryhttp.LedgerRecord]{}, fmt.Errorf("telemetryapi: read ledger: %w", err)
+		}
+		ids := make([]string, 0, len(settled))
+		for id := range settled {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			units, err := strconv.Atoi(settled[id])
+			if err != nil {
+				continue
+			}
+			items = append(items, telemetryhttp.LedgerRecord{BudgetId: budget.ID, ItemId: id, Units: units, OccurredAt: budget.UpdatedAt})
+		}
+	}
+	var nextp *string
+	if next != "" {
+		nextp = &next
+	}
+	return page[telemetryhttp.LedgerRecord]{Items: items, Next: nextp}, nil
+}
+
+func translateError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, redisstore.ErrBadInput) || errors.Is(err, redisstore.ErrKey) {
+		return fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	return err
+}
+
+func requestHash(parts ...string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		h.Write([]byte{0})
+		h.Write([]byte(part))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (s *Service) beginIdem(ctx context.Context, scope, key, reqHash string) (redisstore.IdempotencyRecord, error) {
+	return s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, scope, "", s.cfg.TicketTTL)
+}
+
+func (s *Service) commitIdem(ctx context.Context, scope, key, reqHash string, status int, body []byte) error {
+	return s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, scope+"/"+key, reqHash, status, "", body, s.cfg.TicketTTL)
+}
+
+// IssueTicket mints a one-time ticket under the Idempotency-Key saga. Ticket
+// secrets are never accepted in a query string; clients present them as a
+// WebSocket subprotocol.
+func (s *Service) IssueTicket(ctx context.Context, subject, idemKey string) (telemetryhttp.Ticket, int, []byte, error) {
+	if subject == "" || idemKey == "" {
+		return telemetryhttp.Ticket{}, 0, nil, ErrBadRequest
+	}
+	reqHash := requestHash("ws-ticket", subject)
+	rec, err := s.beginIdem(ctx, "ws-ticket", idemKey, reqHash)
+	if err != nil {
+		return telemetryhttp.Ticket{}, 0, nil, translateError(err)
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		return telemetryhttp.Ticket{}, rec.StatusCode, rec.Body, nil
+	}
+	stored, err := s.deps.Tickets.Issue(ctx, subject, s.cfg.TicketTTL)
+	if err != nil {
+		return telemetryhttp.Ticket{}, 0, nil, translateError(err)
+	}
+	out := telemetryhttp.Ticket{Ticket: stored.Token, ExpiresAt: stored.ExpiresAt}
+	body, err := json.Marshal(out)
+	if err != nil {
+		return telemetryhttp.Ticket{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, "ws-ticket", idemKey, reqHash, 200, body); err != nil {
+		return telemetryhttp.Ticket{}, 0, nil, translateError(err)
+	}
+	return out, 200, body, nil
+}
+
+// ConsumeTicket atomically validates and consumes a one-time ticket.
+func (s *Service) ConsumeTicket(ctx context.Context, token string) error {
+	if token == "" {
+		return ErrBadRequest
+	}
+	rec, err := s.deps.Tickets.Consume(ctx, token)
+	if err != nil {
+		if errors.Is(err, wsticket.ErrNotFound) {
+			return ErrNotFound
+		}
+		return translateError(err)
+	}
+	if !rec.ExpiresAt.After(s.deps.Clock.Now()) {
+		return ErrBadRequest
+	}
+	return nil
+}

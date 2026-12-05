@@ -1,0 +1,381 @@
+package nodeapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+func testHandler(t *testing.T, env *nodeTestEnv, subject string) http.Handler {
+	t.Helper()
+	authenticator := auth.AuthenticatorFunc(func(ctx context.Context, r *http.Request, token string) (*auth.Principal, error) {
+		if token != "ok" {
+			return nil, errors.New("invalid token")
+		}
+		return &auth.Principal{Subject: subject, Method: auth.MethodNodeJWT}, nil
+	})
+	h, err := NewHandler(env.svc, authenticator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func doJSON(t *testing.T, h http.Handler, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	var raw []byte
+	if body != nil {
+		var err error
+		raw, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer ok")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestHTTPNodeLifecycle(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+	ctx := context.Background()
+
+	enrollBody := map[string]any{"capabilities": []string{"linux"}, "resources": map[string]any{"cpu_millis": 1000, "memory_bytes": 1024}}
+	rec := doJSON(t, h, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "http-enroll"})
+	if rec.Code != 201 {
+		t.Fatalf("enroll status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var reg domain.Registration
+	if err := json.Unmarshal(rec.Body.Bytes(), &reg); err != nil {
+		t.Fatal(err)
+	}
+	rec = doJSON(t, h, "GET", "/v1/node/enroll/"+reg.ID+"/status", nil, nil)
+	if rec.Code != 200 {
+		t.Fatalf("enrollment status=%d", rec.Code)
+	}
+
+	hb := map[string]any{"available_slots": 1, "capacity": map[string]any{"cpu_millis": 4000, "memory_bytes": 4096}}
+	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/heartbeat", hb, map[string]string{"Idempotency-Key": "http-hb"})
+	if rec.Code != 202 {
+		t.Fatalf("heartbeat status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	attemptID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": attemptID}, map[string]string{"Idempotency-Key": "http-claim"})
+	if rec.Code != 200 {
+		t.Fatalf("claim status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var att Attempt
+	if err := json.Unmarshal(rec.Body.Bytes(), &att); err != nil {
+		t.Fatal(err)
+	}
+	fence := strconv.FormatInt(att.FenceToken, 10)
+
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/lease/renew", map[string]any{}, map[string]string{"Idempotency-Key": "http-renew", "X-Fence-Token": fence})
+	if rec.Code != 200 {
+		t.Fatalf("renew status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/logs", map[string]any{"offset": 0, "messages": []string{"hello"}}, map[string]string{"Idempotency-Key": "http-log", "X-Fence-Token": fence})
+	if rec.Code != 202 {
+		t.Fatalf("logs status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/complete", map[string]any{"exit_code": 0}, map[string]string{"Idempotency-Key": "http-complete", "X-Fence-Token": fence})
+	if rec.Code != 200 {
+		t.Fatalf("complete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHTTPAuthzValidationAndUnavailable(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+	rec := doJSON(t, h, "POST", "/v1/node/enroll", map[string]any{}, map[string]string{"Idempotency-Key": "bad"})
+	if rec.Code != 422 {
+		t.Fatalf("bad enroll status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/other/heartbeat", map[string]any{"available_slots": 1, "capacity": map[string]any{"cpu_millis": 1, "memory_bytes": 1}}, map[string]string{"Idempotency-Key": "hb-mismatch"})
+	if rec.Code != 403 {
+		t.Fatalf("subject mismatch status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/heartbeat", map[string]any{"available_slots": 1, "capacity": map[string]any{"cpu_millis": 1, "memory_bytes": 1}}, nil)
+	if rec.Code != 400 {
+		t.Fatalf("missing idempotency status=%d", rec.Code)
+	}
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/v1/node/attempts/att_x/credentials"},
+		{"POST", "/v1/node/attempts/att_x/artifacts/presign"},
+	} {
+		rec = doJSON(t, h, tc.method, tc.path, map[string]any{}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
+		if rec.Code != 501 {
+			t.Fatalf("%s %s status=%d", tc.method, tc.path, rec.Code)
+		}
+	}
+}
+
+func TestHTTPDecodeAndAuthFailures(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+	req := httptest.NewRequest("POST", "/v1/node/enroll", bytes.NewBufferString("{"))
+	req.Header.Set("Authorization", "Bearer bad")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatalf("bad token status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/leases/claim", map[string]any{"attempt_id": "att_x"}, nil)
+	if rec.Code != 400 {
+		t.Fatalf("missing claim idempotency status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/lease/renew", map[string]any{}, map[string]string{"Idempotency-Key": "r", "X-Fence-Token": "abc"})
+	if rec.Code != 400 {
+		t.Fatalf("bad fence status=%d", rec.Code)
+	}
+	req = httptest.NewRequest("POST", "/v1/node/enroll", bytes.NewBufferString("{"))
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", "malformed")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 422 {
+		t.Fatalf("malformed body status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "GET", "/v1/node/enroll/reg_missing/status", nil, nil)
+	if rec.Code != 404 {
+		t.Fatalf("missing registration status=%d", rec.Code)
+	}
+}
+
+func TestHTTPMoreValidationBranches(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+	rec := doJSON(t, h, "POST", "/v1/node/enroll", map[string]any{"capabilities": []string{"linux"}, "resources": map[string]any{"cpu_millis": -1, "memory_bytes": 1}}, map[string]string{"Idempotency-Key": "neg"})
+	if rec.Code != 422 {
+		t.Fatalf("negative resources status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/heartbeat", map[string]any{"available_slots": -1, "capacity": map[string]any{"cpu_millis": 1, "memory_bytes": 1}}, map[string]string{"Idempotency-Key": "hbneg"})
+	if rec.Code != 422 {
+		t.Fatalf("negative heartbeat status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/"+sysID+"/leases/claim", map[string]any{}, map[string]string{"Idempotency-Key": "claim-missing"})
+	if rec.Code != 422 {
+		t.Fatalf("missing attempt claim status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/logs", map[string]any{"offset": -1, "messages": []string{"x"}}, map[string]string{"Idempotency-Key": "logneg", "X-Fence-Token": "1"})
+	if rec.Code != 422 {
+		t.Fatalf("negative log status=%d", rec.Code)
+	}
+}
+
+func TestHTTPMalformedMutationBodies(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	h := testHandler(t, env, sysID)
+	for _, path := range []string{
+		"/v1/node/" + sysID + "/leases/claim",
+		"/v1/node/attempts/att_x/lease/renew",
+		"/v1/node/attempts/att_x/logs",
+		"/v1/node/attempts/att_x/complete",
+	} {
+		req := httptest.NewRequest("POST", path, bytes.NewBufferString("{"))
+		req.Header.Set("Authorization", "Bearer ok")
+		req.Header.Set("Idempotency-Key", "bad-json")
+		req.Header.Set("X-Fence-Token", "1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code >= 500 {
+			t.Fatalf("%s status=%d", path, rec.Code)
+		}
+	}
+}
+
+func TestHTTPHelpersAndDiskResource(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeJSON(rec, 200, map[string]string{"ok": "true"})
+	if rec.Code != 200 || rec.Body.Len() == 0 {
+		t.Fatalf("writeJSON %d", rec.Code)
+	}
+	disk := 1024
+	res := intResources(1, 2, &disk)
+	if res.DiskBytes == nil || *res.DiskBytes != 1024 {
+		t.Fatalf("resources %#v", res)
+	}
+	env := newNodeTestEnv(t)
+	h := testHandler(t, env, "sys")
+	rec = doJSON(t, h, "POST", "/v1/node/enroll", map[string]any{"capabilities": []string{"linux"}, "resources": map[string]any{"cpu_millis": 1, "memory_bytes": 1, "disk_bytes": 1024}}, map[string]string{"Idempotency-Key": "disk"})
+	if rec.Code != 201 {
+		t.Fatalf("disk enroll status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNodeTicketAndChannelDiscoversOfferedAttempt(t *testing.T) {
+	env := newNodeTestEnv(t)
+	_, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	attID := env.id(t, domain.KindAttempt)
+	att := domain.Attempt{
+		Envelope: domain.Envelope{ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		JobID:    env.id(t, domain.KindJob), SystemID: sysID,
+		State: domain.AttemptOffered, HandoffMode: domain.HandoffJITEphemeral, IsolationClass: "moby-rootless", EstimatedUnits: 1,
+	}
+	raw, err := json.Marshal(att)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(context.Background(), domain.KindAttempt, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	h := testHandler(t, env, sysID)
+	rec := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ticket-1"})
+	if rec.Code != 200 {
+		t.Fatalf("ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ticket); err != nil {
+		t.Fatal(err)
+	}
+	if ticket.Ticket == "" {
+		t.Fatal("empty ticket")
+	}
+	replay := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ticket-1"})
+	if replay.Code != 200 || replay.Body.String() != rec.Body.String() {
+		t.Fatalf("replay status=%d body=%s", replay.Code, replay.Body.String())
+	}
+
+	server := httptest.NewServer(h)
+	defer server.Close()
+	wsURL := "ws" + server.URL[len("http"):] + "/v1/node/" + sysID + "/channel"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test complete") }()
+	typ, frameRaw, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read frame: %v", err)
+	}
+	if typ != websocket.MessageText || !bytes.Contains(frameRaw, []byte(attID)) || !bytes.Contains(frameRaw, []byte(`"type":"offer"`)) {
+		t.Fatalf("frame type=%v body=%s", typ, frameRaw)
+	}
+
+	// Tickets are one-time: a second channel opening with the same ticket is forbidden.
+	conn2, res, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket." + ticket.Ticket}})
+	if err == nil {
+		_ = conn2.Close(websocket.StatusNormalClosure, "unexpected")
+		t.Fatal("second ticket use succeeded")
+	}
+	if res != nil && res.StatusCode != 403 {
+		t.Fatalf("second ticket status=%d", res.StatusCode)
+	}
+}
+
+func TestHandlerConstructorValidation(t *testing.T) {
+	if _, err := NewHandler(nil, nil); err == nil {
+		t.Fatal("nil service accepted")
+	}
+	env := newNodeTestEnv(t)
+	if _, err := NewHandler(env.svc, nil); err == nil {
+		t.Fatal("nil authenticator accepted")
+	}
+}
+
+func TestTransportHelperBranches(t *testing.T) {
+	req := httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 1<<20+1)))
+	if _, err := readBody(req, 1<<20); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("oversize %v", err)
+	}
+	var v map[string]any
+	for _, raw := range []string{"", "{", `{} {}`} {
+		if err := decodeRaw([]byte(raw), &v); !errors.Is(err, ErrUnprocessable) {
+			t.Fatalf("decode %q %v", raw, err)
+		}
+	}
+	if _, err := principalSubject(httptest.NewRequest("GET", "/", nil)); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("principal %v", err)
+	}
+	for input, want := range map[error]error{redisstore.ErrNoAttempt: ErrNotFound, redisstore.ErrFenceMismatch: ErrConflict, redisstore.ErrNotHolder: ErrForbidden, redisstore.ErrNoLease: ErrConflict} {
+		if got := translateLeaseErr(input); !errors.Is(got, want) {
+			t.Fatalf("%v -> %v", input, got)
+		}
+	}
+}
+
+func TestDecodeAndProblemBranches(t *testing.T) {
+	if _, err := NewHandler(nil, nil); err == nil {
+		t.Fatal("nil service accepted")
+	}
+	env := newNodeTestEnv(t)
+	if _, err := NewHandler(env.svc, nil); err == nil {
+		t.Fatal("nil authenticator accepted")
+	}
+	var out map[string]string
+	if err := decodeRaw(nil, &out); err == nil {
+		t.Fatal("empty body accepted")
+	}
+	if err := decodeRaw([]byte(`{"x":1} trailing`), &out); err == nil {
+		t.Fatal("trailing body accepted")
+	}
+	if err := requireSubject(httptest.NewRequest("POST", "/", nil), "sys_x"); err == nil {
+		t.Fatal("missing principal accepted")
+	}
+	if err := translateLeaseErr(redisstore.ErrNoAttempt); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("translate no attempt %v", err)
+	}
+	if err := translateLeaseErr(redisstore.ErrNotHolder); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("translate not holder %v", err)
+	}
+}
+
+func TestWriteProblemMappings(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{ErrBadRequest, 400, "ERR_BAD_REQUEST"}, {ErrUnprocessable, 422, "ERR_UNPROCESSABLE"}, {ErrForbidden, 403, "ERR_SUBJECT_MISMATCH"}, {ErrNotFound, 404, "ERR_NOT_FOUND"}, {ErrConflict, 409, "ERR_STATE_CONFLICT"}, {errors.Join(ErrConflict, errors.New("ERR_FENCE_MISMATCH")), 409, "ERR_FENCE_MISMATCH"}, {ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"}, {redisstore.ErrIdempotencyInflight, 409, "ERR_IDEMPOTENCY_CONFLICT"}, {redisstore.ErrIdempotencyMismatch, 422, "ERR_IDEMPOTENCY_MISMATCH"}, {errors.New("x"), 500, "ERR_INTERNAL"},
+	}
+	for _, tc := range cases {
+		rec := httptest.NewRecorder()
+		writeProblem(rec, tc.err)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("%v status=%d body=%s", tc.err, rec.Code, rec.Body.String())
+		}
+	}
+	rec := httptest.NewRecorder()
+	writeProblem(rec, errors.New("redis internal detail"))
+	if strings.Contains(rec.Body.String(), "redis internal detail") {
+		t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+	}
+}
