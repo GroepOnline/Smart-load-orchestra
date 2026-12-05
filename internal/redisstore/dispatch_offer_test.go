@@ -127,3 +127,53 @@ func TestOfferAttemptLeaseExpiryAndCompletionReleaseCapacity(t *testing.T) {
 		t.Fatalf("capacity was not released after completion: %v", err)
 	}
 }
+
+func TestOfferAttemptInputValidationAndReplyParsing(t *testing.T) {
+	valid := dispatchOfferInput("p1", "s1", "a1", "j1")
+	negativeDisk := int64(-1)
+	valid.Resources.DiskBytes = &negativeDisk
+	if _, err := validateOfferAttemptInput(valid); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("negative disk err=%v", err)
+	}
+	valid = dispatchOfferInput("p1", "s1", "a1", "j1")
+	valid.RequiredCapabilities = []string{""}
+	if _, err := validateOfferAttemptInput(valid); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty capability err=%v", err)
+	}
+	valid = dispatchOfferInput("p1", "s1", "a1", "j1")
+	positiveDisk := int64(128)
+	valid.Resources.DiskBytes = &positiveDisk
+	disk, err := validateOfferAttemptInput(valid)
+	if err != nil || disk != positiveDisk {
+		t.Fatalf("positive disk=%d err=%v", disk, err)
+	}
+	if _, err := parseOfferedAttempt(nil); err == nil {
+		t.Fatal("malformed offer reply unexpectedly parsed")
+	}
+	if _, err := parseOfferedAttempt([]interface{}{"", "1", "2"}); err == nil {
+		t.Fatal("empty system reply unexpectedly parsed")
+	}
+	if _, err := parseOfferedAttempt([]interface{}{"s1", "bad", "2"}); err == nil {
+		t.Fatal("non-numeric fence unexpectedly parsed")
+	}
+	offer, err := parseOfferedAttempt([]interface{}{"s1", "2", "3"})
+	if err != nil || offer != (OfferedAttempt{SystemID: "s1", FenceToken: 2, LeaseExpiresAtMs: 3}) {
+		t.Fatalf("offer=%#v err=%v", offer, err)
+	}
+}
+
+func TestOfferAttemptRejectsMalformedKeyIDs(t *testing.T) {
+	env := newEnv(t, nil)
+	in := dispatchOfferInput("bad{pool", "s1", "a1", "j1")
+	if _, err := env.store.OfferAttempt(context.Background(), in, Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad pool err=%v", err)
+	}
+	in = dispatchOfferInput("p1", "bad{sys", "a1", "j1")
+	if _, err := env.store.OfferAttempt(context.Background(), in, Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad system err=%v", err)
+	}
+	in = dispatchOfferInput("p1", "s1", "bad{attempt", "j1")
+	if _, err := env.store.OfferAttempt(context.Background(), in, Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad attempt err=%v", err)
+	}
+}
