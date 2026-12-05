@@ -41,6 +41,9 @@ var heartbeatSystemLua string
 //go:embed lua/reap_expired_leases.lua
 var reapExpiredLeasesLua string
 
+//go:embed lua/ack_attempt_settlement.lua
+var ackAttemptSettlementLua string
+
 //go:embed lua/budget_reserve.lua
 var budgetReserveLua string
 
@@ -74,6 +77,9 @@ var HeartbeatSystem = newScript("heartbeat_system", heartbeatSystemLua)
 // ReapExpiredLeases fences off expired leases and marks them reconciling.
 var ReapExpiredLeases = newScript("reap_expired_leases", reapExpiredLeasesLua)
 
+// AckAttemptSettlement removes one completion-settlement intent.
+var AckAttemptSettlement = newScript("ack_attempt_settlement", ackAttemptSettlementLua)
+
 // BudgetReserve atomically reserves budget units.
 var BudgetReserve = newScript("budget_reserve", budgetReserveLua)
 
@@ -95,6 +101,7 @@ var Scripts = []*Script{
 	AppendAttemptLogs,
 	HeartbeatSystem,
 	ReapExpiredLeases,
+	AckAttemptSettlement,
 	BudgetReserve,
 	BudgetRelease,
 	BudgetSettle,

@@ -257,16 +257,52 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 	return translate(err)
 }
 
-// CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
+// CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
+// and atomically records measured usage plus the same-slot settlement intent.
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, pin Pin) error {
+	if measuredUsage < 0 || measuredUsage > 1<<53-1 {
+		return ErrBadInput
+	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return err
 	}
+	settle, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason},
+		[]string{ctr, att, leases, sys, settle},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage},
 		pin)
+	return err
+}
+
+// PendingAttemptSettlements reads up to batch completion-settlement intents in
+// completion order. Settlement itself stays idempotent in the budget slot.
+func (s *Store) PendingAttemptSettlements(ctx context.Context, poolID string, batch int) ([]string, error) {
+	if batch < 1 {
+		return nil, ErrBadInput
+	}
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	return s.pin.RangeByScore(ctx, key, int64(1<<63-1), batch)
+}
+
+// AckAttemptSettlement removes a settlement intent after the budget mutation
+// either succeeded idempotently or is proven unnecessary. A lost ack only
+// causes a harmless idempotent retry on the next pass.
+func (s *Store) AckAttemptSettlement(ctx context.Context, poolID, attemptID string) error {
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, AckAttemptSettlement, []string{key}, []any{attemptID}, Pin{})
 	return err
 }
 

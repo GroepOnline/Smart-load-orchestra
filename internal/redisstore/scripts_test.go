@@ -203,7 +203,7 @@ func TestCompleteAttempt(t *testing.T) {
 	}
 
 	t.Run("succeeded clears lease and streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestCompleteAttempt(t *testing.T) {
 	})
 
 	t.Run("failed bumps streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, "oom", Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, "oom", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, "", Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -247,7 +247,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("nil fence", func(t *testing.T) {
 		env.seedAttempt(t, "p1", "a4", "offered", "cd")
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, "", Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -259,14 +259,14 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), "", Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), "", 1, Pin{})
 		if !errors.Is(err, ErrBadOutcome) {
 			t.Fatalf("err=%v, want ErrBadOutcome", err)
 		}
 	})
 
 	t.Run("second complete rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}
@@ -489,6 +489,10 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settle, err := PoolSettlementKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := env.clock.Now().UnixMilli()
 	for _, tc := range []struct {
 		name   string
@@ -501,8 +505,8 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
 		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys}, []any{now, 1, "s1", "a2", "succeeded", ""}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys}, []any{now, 1, "s2", "a1", "succeeded", ""}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, settle}, []any{now, 1, "s1", "a2", "succeeded", "", 1}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, settle}, []any{now, 1, "s2", "a1", "succeeded", "", 1}},
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a2"}},
 		{"reap arity", ReapExpiredLeases, []string{ctr, leases, att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},

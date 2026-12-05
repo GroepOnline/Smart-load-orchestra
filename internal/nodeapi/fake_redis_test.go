@@ -803,10 +803,10 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
+	now, fence, sysID, aid, outcome, reason, measured := atoi(args[0]), args[1], args[2], args[3], args[4], args[5], atoi(args[6])
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
-		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID {
+		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":settle" || measured < 0 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
@@ -833,9 +833,11 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["state"] = outcome
 	att["completed_ms"] = strconv.FormatInt(now, 10)
 	att["outcome_reason"] = reason
+	att["measured_usage"] = strconv.FormatInt(measured, 10)
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
 	delete(f.zset(keys[2]), aid)
+	f.zset(keys[4])[aid] = now
 	ctr := f.hash(keys[0])
 	if att["capacity_reserved"] == "1" {
 		reservedField := "reserved:" + sysID
@@ -855,6 +857,18 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		sys["err_streak"] = strconv.FormatInt(atoi(sys["err_streak"])+1, 10)
 	}
 	return outcome, nil
+}
+
+func mirrorAckSettlement(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 1 || !strings.HasSuffix(keys[0], ":settle") || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	removed := int64(0)
+	if _, ok := f.zset(keys[0])[args[0]]; ok {
+		removed = 1
+	}
+	delete(f.zset(keys[0]), args[0])
+	return removed, nil
 }
 
 func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -1035,6 +1049,7 @@ var scriptImpls = map[string]scriptImpl{
 	"heartbeat_system":          mirrorHeartbeatSystem,
 	"append_attempt_logs":       mirrorAppendAttemptLogs,
 	"reap_expired_leases":       mirrorReapLeases,
+	"ack_attempt_settlement":    mirrorAckSettlement,
 	"budget_reserve":            mirrorReserve,
 	"budget_release":            mirrorRelease,
 	"budget_settle":             mirrorSettle,

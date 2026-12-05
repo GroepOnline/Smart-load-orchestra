@@ -592,7 +592,7 @@ func outcomeForExit(exitCode int64) redisstore.Outcome {
 	return redisstore.OutcomeFailed
 }
 
-func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	rec, err := s.beginIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 	if err != nil {
 		return Attempt{}, 0, nil, err
@@ -605,9 +605,23 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), s.cfg.WritePin); err != nil {
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	measured := before.EstimatedUnits
+	if measuredUsage != nil {
+		if *measuredUsage < 0 {
+			s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be >= 0", ErrUnprocessable)
+		}
+		measured = *measuredUsage
+	}
+	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
 	}
+	_ = s.settleAttemptBudget(ctx, attemptID, before.JobID, measured)
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
 		return Attempt{}, 0, nil, err
@@ -620,6 +634,84 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
+}
+
+type attemptBudgetSettler interface {
+	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error)
+}
+
+func (s *Service) settleAttemptBudget(ctx context.Context, attemptID, jobID string, actualUnits int64) error {
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		return err
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return fmt.Errorf("nodeapi: decode job for settlement: %w", err)
+	}
+	if job.BudgetID == nil || *job.BudgetID == "" {
+		return nil
+	}
+	settler, ok := s.deps.Entities.(attemptBudgetSettler)
+	if !ok {
+		return ErrNotImplemented
+	}
+	_, _, err = settler.SettleBudget(ctx, *job.BudgetID, attemptID, actualUnits)
+	return err
+}
+
+// SettleCompletedAttemptBudgets replays durable completion-settlement intents.
+// Completion writes the intent atomically in the pool slot; settlement itself
+// remains idempotent in the budget slot, so a crash or lost ack never charges twice.
+func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error) {
+	total := 0
+	cursor := ""
+	for {
+		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			return total, fmt.Errorf("nodeapi: scan pools for settlement: %w", err)
+		}
+		for _, rawPool := range items {
+			var pool domain.Pool
+			if err := json.Unmarshal(rawPool, &pool); err != nil {
+				return total, fmt.Errorf("nodeapi: decode pool for settlement: %w", err)
+			}
+			ids, err := s.deps.Store.PendingAttemptSettlements(ctx, pool.ID, s.cfg.ReaperBatchSize)
+			if err != nil {
+				return total, fmt.Errorf("nodeapi: read settlement intents for pool %q: %w", pool.ID, err)
+			}
+			for _, attemptID := range ids {
+				done, err := s.settleQueuedAttempt(ctx, pool.ID, attemptID)
+				if err != nil {
+					return total, err
+				}
+				if done {
+					total++
+				}
+			}
+		}
+		if next == "" {
+			return total, nil
+		}
+		cursor = next
+	}
+}
+
+func (s *Service) settleQueuedAttempt(ctx context.Context, poolID, attemptID string) (bool, error) {
+	att, err := s.readAttempt(ctx, poolID, attemptID)
+	if errors.Is(err, ErrNotFound) {
+		return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
+	}
+	if err != nil {
+		return false, err
+	}
+	if att.MeasuredUsage == nil || (att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed && att.State != domain.AttemptCancelled) {
+		return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
+	}
+	if err := s.settleAttemptBudget(ctx, attemptID, att.JobID, *att.MeasuredUsage); err != nil {
+		return false, fmt.Errorf("nodeapi: settle attempt %q: %w", attemptID, err)
+	}
+	return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
 }
 
 // AppendAttemptLogs validates the live lease and appends the bounded log

@@ -289,6 +289,11 @@ func retryableNodeErr(err error) bool {
 	return !errors.As(err, &apiErr)
 }
 
+func ptrZeroInt64() *int64 {
+	zero := int64(0)
+	return &zero
+}
+
 // flushAndComplete drains the buffered logs and completes the attempt once,
 // retrying transient failures once per heartbeat interval until the fence
 // epoch or the context ends. Completion is only attempted when the flush
@@ -296,10 +301,10 @@ func retryableNodeErr(err error) bool {
 // buffered log lines that a retry would still deliver. The retry budget is
 // the lease itself: once the fence epoch fires the runner is no longer the
 // lease holder and completion is intentionally abandoned.
-func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int) (errFlush, errComplete error) {
+func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int, measuredUsage int64) (errFlush, errComplete error) {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
-	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"}
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", MeasuredUsage: &measuredUsage}
 	for {
 		if fenceFired(result.fenceEpoch) {
 			return errFlush, errComplete
@@ -387,7 +392,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	if err := cmd.Start(); err != nil {
 		err = fmt.Errorf("runtime: start command: %w", err)
 		if !fenceFired(fenceEpoch) {
-			if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); errComplete != nil {
+			if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start", MeasuredUsage: ptrZeroInt64()}); errComplete != nil {
 				err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 			}
 		}
@@ -406,7 +411,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, att.FenceToken, result, exitCode)
+	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, att.FenceToken, result, exitCode, att.EstimatedUnits)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}

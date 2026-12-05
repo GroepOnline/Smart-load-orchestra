@@ -104,9 +104,10 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 		"offer_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_SYSTEM_NOT_ELIGIBLE", "ERR_SYSTEM_AT_CAPACITY", "ERR_ATTEMPT_CONFLICT"},
 		"claim_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_ATTEMPT", "ERR_ATTEMPT_NOT_CLAIMABLE"},
 		"renew_lease":               {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE"},
-		"complete_attempt":          {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_BAD_OUTCOME"},
+		"complete_attempt":          {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_BAD_OUTCOME", "ERR_BAD_MEASURED_USAGE"},
 		"append_attempt_logs":       {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_LOG_LIMIT"},
 		"reap_expired_leases":       {"reconciling"},
+		"ack_attempt_settlement":    {"ERR_BAD_INPUT"},
 		"budget_reserve":            {"ERR_BAD_EST", "ERR_DUP_RESERVATION", "ERR_BUDGET_EXCEEDED"},
 		"budget_release":            {},
 		"budget_settle":             {"ERR_NO_RESERVATION", "ERR_BAD_ACTUAL", "ERR_BUDGET_EXCEEDED", "settled"},
@@ -123,8 +124,8 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 }
 
 func TestScriptRegistry(t *testing.T) {
-	if len(Scripts) != 11 {
-		t.Fatalf("len(Scripts)=%d, want 11", len(Scripts))
+	if len(Scripts) != 12 {
+		t.Fatalf("len(Scripts)=%d, want 12", len(Scripts))
 	}
 	for _, s := range Scripts {
 		if ScriptBySHA(s.SHA) != s {

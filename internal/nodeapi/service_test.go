@@ -225,15 +225,71 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	}
 
 	completeRaw := []byte(`{"exit_code":0}`)
-	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-1", completeRaw)
+	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-1", completeRaw)
 	if err != nil || status != 200 {
 		t.Fatalf("complete: %d %v", status, err)
 	}
-	if done.State != domain.AttemptSucceeded {
+	if done.State != domain.AttemptSucceeded || done.MeasuredUsage == nil || *done.MeasuredUsage != done.EstimatedUnits {
 		t.Fatalf("bad completion %#v", done)
 	}
-	if _, st, replay, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-1", completeRaw); err != nil || st != 200 || string(replay) != string(completeBody) {
+	if _, st, replay, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-1", completeRaw); err != nil || st != 200 || string(replay) != string(completeBody) {
 		t.Fatalf("complete replay")
+	}
+}
+
+func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "settlement", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	poolRaw, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, poolRaw); err != nil {
+		t.Fatal(err)
+	}
+	attemptID, jobID, budgetID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
+	if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-settlement", claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeRaw := []byte(`{"exit_code":0}`)
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-settlement", completeRaw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.SettleCompletedAttemptBudgets(ctx); err == nil {
+		t.Fatal("settlement without job entity unexpectedly succeeded")
+	}
+
+	job := domain.Job{Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: "tenant", PoolID: poolID, SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job", BudgetID: &budgetID, State: domain.JobRunning}
+	jobRaw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, jobRaw); err != nil {
+		t.Fatal(err)
+	}
+	processed, err := env.svc.SettleCompletedAttemptBudgets(ctx)
+	if err != nil || processed != 1 {
+		t.Fatalf("settlement recovery processed=%d err=%v", processed, err)
+	}
+	applied, spent, err := env.entities.SettleBudget(ctx, budgetID, attemptID, 1)
+	if err != nil || applied || spent != 1 {
+		t.Fatalf("settlement replay applied=%v spent=%d err=%v", applied, spent, err)
+	}
+	pending, err := env.store.PendingAttemptSettlements(ctx, poolID, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending=%v err=%v", pending, err)
 	}
 }
 
@@ -273,7 +329,7 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 	if after.State != domain.AttemptReconciling || after.FenceToken == att.FenceToken {
 		t.Fatalf("bad reaped attempt %#v", after)
 	}
-	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-stale", []byte(`{"exit_code":0}`)); !errors.Is(err, ErrConflict) {
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-stale", []byte(`{"exit_code":0}`)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale completion=%v", err)
 	}
 }
@@ -354,7 +410,7 @@ func TestValidationAndErrorBranches(t *testing.T) {
 	if _, _, _, err := env.svc.RenewLease(ctx, "missing", "att_x", 1, "r", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("renew missing=%v", err)
 	}
-	if _, _, _, err := env.svc.CompleteAttempt(ctx, "missing", "att_x", 1, 1, "c", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, "missing", "att_x", 1, 1, nil, "c", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("complete missing=%v", err)
 	}
 	if got := outcomeForExit(2); got != redisstore.OutcomeFailed {

@@ -111,7 +111,7 @@ func newTestAttemptRunner(t *testing.T, node NodePlane, command []string) *Attem
 }
 
 func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
-	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), EstimatedUnits: 3}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'out-one\\n'; printf 'err-one\\n' >&2; sleep 0.05"})
 	code, err := runner.Run(context.Background(), "att-test")
 	if err != nil {
@@ -122,7 +122,7 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 {
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 3 {
 		t.Fatalf("completion %+v", node.completed)
 	}
 	joined := strings.Join(node.logs, "\n")

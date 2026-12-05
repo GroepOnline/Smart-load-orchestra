@@ -16,6 +16,15 @@ import (
 // TestRealValkey runs the embedded Lua against a real server when a binary is
 // available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
 // lives in the fake tests; this run proves the Lua text itself is correct.
+func mustPoolSettlementKey(t *testing.T, poolID string) string {
+	t.Helper()
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 func TestRealValkey(t *testing.T) {
 	bin := os.Getenv("CHEF_TEST_VALKEY_BIN")
 	if bin == "" {
@@ -107,7 +116,7 @@ func TestRealValkey(t *testing.T) {
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", Pin{}); err != nil {
+	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", 1, Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
@@ -186,7 +195,7 @@ func TestRealValkey(t *testing.T) {
 		"strays":   {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys}, []any{now, 1, "s1", "a9", "failed", ""}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolSettlementKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)

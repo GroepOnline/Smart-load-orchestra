@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
@@ -192,45 +194,43 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read completed attempt: %v", err)
 	}
-	if attemptHash["state"] != string(domain.AttemptSucceeded) || attemptHash["renewed_ms"] == "" {
-		t.Fatalf("attempt state=%q renewed_ms=%q hash=%v", attemptHash["state"], attemptHash["renewed_ms"], attemptHash)
+	if attemptHash["state"] != string(domain.AttemptSucceeded) || attemptHash["renewed_ms"] == "" || attemptHash["measured_usage"] != "1" {
+		t.Fatalf("attempt state=%q renewed_ms=%q measured_usage=%q hash=%v", attemptHash["state"], attemptHash["renewed_ms"], attemptHash["measured_usage"], attemptHash)
 	}
 	budgetKey := mk(redisstore.BudgetKey(budgetID))
 	reservationsKey := mk(redisstore.BudgetReservationsKey(budgetID))
-	before, err := client.HGetAll(t.Context(), budgetKey).Result()
-	if err != nil {
-		t.Fatalf("read budget before settle: %v", err)
-	}
-	reserved, err := client.HGet(t.Context(), reservationsKey, attemptID).Result()
-	if err != nil {
-		t.Fatalf("read reservation before settle: %v", err)
-	}
-	if before["reserved"] != "1" || reserved != "1" || (before["spent"] != "" && before["spent"] != "0") {
-		t.Fatalf("budget before settle hash=%v reservation=%q", before, reserved)
-	}
+	settledKey := mk(redisstore.BudgetSettledKey(budgetID))
+	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, attemptID)
 	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), &integrationClock{now: time.Now().UTC()}, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	applied, spent, err := entities.SettleBudget(t.Context(), budgetID, attemptID, 1)
-	if err != nil || !applied || spent != 1 {
-		t.Fatalf("first settle applied=%v spent=%d err=%v", applied, spent, err)
-	}
-	applied, spent, err = entities.SettleBudget(t.Context(), budgetID, attemptID, 1)
 	if err != nil || applied || spent != 1 {
 		t.Fatalf("settle retry double-charged applied=%v spent=%d err=%v", applied, spent, err)
 	}
-	after, err := client.HGetAll(t.Context(), budgetKey).Result()
-	if err != nil {
-		t.Fatalf("read budget after settle: %v", err)
-	}
-	settledKey := mk(redisstore.BudgetSettledKey(budgetID))
-	settled, err := client.HGet(t.Context(), settledKey, attemptID).Result()
-	if err != nil {
-		t.Fatalf("read settled reservation: %v", err)
-	}
-	if after["spent"] != "1" || after["reserved"] != "0" || settled != "1" {
-		t.Fatalf("budget after settle hash=%v settled=%q", after, settled)
+}
+
+type clusterHashReader interface {
+	HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd
+	HGet(ctx context.Context, key, field string) *redis.StringCmd
+}
+
+func waitForAutomaticBudgetSettlement(t *testing.T, client clusterHashReader, budgetKey, reservationsKey, settledKey, attemptID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		budget, budgetErr := client.HGetAll(t.Context(), budgetKey).Result()
+		reservations, reservationErr := client.HGetAll(t.Context(), reservationsKey).Result()
+		settled, settledErr := client.HGet(t.Context(), settledKey, attemptID).Result()
+		if budgetErr == nil && reservationErr == nil && settledErr == nil &&
+			budget["spent"] == "1" && budget["reserved"] == "0" && reservations[attemptID] == "" && settled == "1" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("automatic settlement missing budget=%v budget_err=%v reservations=%v reservation_err=%v settled=%q settled_err=%v", budget, budgetErr, reservations, reservationErr, settled, settledErr)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
