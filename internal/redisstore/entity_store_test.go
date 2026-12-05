@@ -728,3 +728,14 @@ func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
 		t.Fatalf("job remove journal=%s err=%v", got, err)
 	}
 }
+
+func TestLoadLifecycleMissingReturnsNotFound(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	if _, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing lifecycle err=%v, want ErrNotFound", err)
+	}
+	if _, err := env.entities.LoadLifecycle(ctx, "unknown", "polp_1"); !errors.Is(err, ErrKey) {
+		t.Fatalf("invalid kind err=%v, want ErrKey", err)
+	}
+}
