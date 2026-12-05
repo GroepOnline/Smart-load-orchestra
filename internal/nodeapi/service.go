@@ -308,14 +308,8 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int64, error) {
 			if err != nil {
 				return total, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err)
 			}
-			for _, attemptID := range reaped {
-				att, err := s.readAttempt(ctx, pool.ID, attemptID)
-				if err != nil {
-					return total, fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
-				}
-				if err := s.releaseAttemptBudget(ctx, att); err != nil {
-					return total, fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
-				}
+			if err := s.releaseReapedAttemptBudgets(ctx, pool.ID, reaped); err != nil {
+				return total, err
 			}
 			total += int64(len(reaped))
 		}
@@ -551,6 +545,19 @@ func translateLeaseErr(err error) error {
 	default:
 		return err
 	}
+}
+
+func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string, reaped []string) error {
+	for _, attemptID := range reaped {
+		att, err := s.readAttempt(ctx, poolID, attemptID)
+		if err != nil {
+			return fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
+		}
+		if err := s.releaseAttemptBudget(ctx, att); err != nil {
+			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
+		}
+	}
+	return nil
 }
 
 func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
