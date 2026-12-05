@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 )
 
 func resourceID(value, name string) (string, error) {
@@ -142,4 +144,52 @@ func importConfigCmd(ctx context.Context, args []string, stdin io.Reader, stdout
 		return responseError(http.MethodPut, "/v1/control/config/import", res, body)
 	}
 	return writeBody(stdout, body)
+}
+
+func validateBootstrapCmd(_ context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
+	fs := pflag.NewFlagSet("validate-bootstrap", pflag.ContinueOnError)
+	fs.SetOutput(stderr)
+	schemas := fs.String("schemas", "", "directory containing the 20 domain *.schema.json files (required)")
+	asJSON := fs.Bool("json", false, "emit a machine-readable validation report")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("validate-bootstrap requires exactly one bootstrap directory, got %d", fs.NArg())
+	}
+	if *schemas == "" {
+		return fmt.Errorf("--schemas is required")
+	}
+	dir := fs.Arg(0)
+	validator, err := bootstrap.CompileSchemas(*schemas)
+	if err != nil {
+		return err
+	}
+	records, err := validator.LoadBootstrapDir(dir)
+	report := map[string]any{
+		"valid":         err == nil,
+		"bootstrap_dir": dir,
+		"schema_dir":    *schemas,
+		"documents":     len(records),
+	}
+	if err != nil {
+		report["error"] = err.Error()
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if encErr := enc.Encode(report); encErr != nil {
+			return encErr
+		}
+	} else if err == nil {
+		if _, werr := fmt.Fprintf(stdout, "valid: %d bootstrap documents in %s conform to %s\n", len(records), dir, *schemas); werr != nil {
+			return werr
+		}
+	} else {
+		_, _ = fmt.Fprintf(stdout, "invalid: %s\n", err)
+	}
+	return err
 }

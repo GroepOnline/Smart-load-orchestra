@@ -56,6 +56,7 @@ type TicketRecord = wsticket.Record
 // LogReader reads the pool-slot attempt log projection without exposing Redis to the service.
 type LogReader interface {
 	AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error)
+	AttemptRuntime(ctx context.Context, poolID, attemptID string) (map[string]string, error)
 }
 
 // LedgerReader reads immutable settled reservation records for one budget.
@@ -77,7 +78,7 @@ func NewRedisReadModel(slots redisstore.SlotClientProvider) (LogReader, LedgerRe
 	return r, r, nil
 }
 
-func (r redisReadModel) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
+func (r redisReadModel) attemptHash(ctx context.Context, poolID, attemptID, suffix string) (map[string]string, error) {
 	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
 	if err != nil {
 		return nil, err
@@ -86,7 +87,15 @@ func (r redisReadModel) AttemptLogs(ctx context.Context, poolID, attemptID strin
 	if err != nil {
 		return nil, err
 	}
-	return c.HGetAll(ctx, key+":logs").Result()
+	return c.HGetAll(ctx, key+suffix).Result()
+}
+
+func (r redisReadModel) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
+	return r.attemptHash(ctx, poolID, attemptID, ":logs")
+}
+
+func (r redisReadModel) AttemptRuntime(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
+	return r.attemptHash(ctx, poolID, attemptID, "")
 }
 
 func (r redisReadModel) Settled(ctx context.Context, budgetID string) (map[string]string, error) {
@@ -310,6 +319,100 @@ func (s *Service) loadSystemPool(ctx context.Context, systemID string) (string, 
 		return "", fmt.Errorf("%w: system has no pool", ErrBadRequest)
 	}
 	return sys.PoolID, nil
+}
+
+func runtimeInt(fields map[string]string, name string) (int64, error) {
+	raw := fields[name]
+	if raw == "" {
+		return 0, fmt.Errorf("telemetryapi: runtime attempt missing %s", name)
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
+	}
+	return v, nil
+}
+
+func runtimeTime(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryhttp.Attempt, error) {
+	att, err := s.loadAttempt(ctx, attemptID)
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	poolID, err := s.loadSystemPool(ctx, att.SystemID)
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	fields, err := s.deps.Logs.AttemptRuntime(ctx, poolID, attemptID)
+	if err != nil {
+		return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: read attempt runtime: %w", err)
+	}
+	if len(fields) == 0 {
+		return telemetryhttp.Attempt{}, fmt.Errorf("%w: attempt runtime %q", ErrNotFound, attemptID)
+	}
+	fence, err := runtimeInt(fields, "fence")
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	estimated, err := runtimeInt(fields, "estimated_units")
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	revision, err := runtimeInt(fields, "revision")
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	createdMS, err := runtimeInt(fields, "created_ms")
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	updatedMS, err := runtimeInt(fields, "updated_ms")
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
+	}
+	if fields["job"] != att.JobID || fields["sys"] != att.SystemID {
+		return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt identity mismatch")
+	}
+	out := telemetryhttp.Attempt{
+		Id:             attemptID,
+		SchemaVersion:  telemetryhttp.AttemptSchemaVersionN10,
+		Revision:       int(revision),
+		CreatedAt:      runtimeTime(createdMS),
+		UpdatedAt:      runtimeTime(updatedMS),
+		JobId:          fields["job"],
+		SystemId:       fields["sys"],
+		FenceToken:     int(fence),
+		HandoffMode:    telemetryhttp.AttemptHandoffMode(fields["kind"]),
+		IsolationClass: fields["isolation"],
+		EstimatedUnits: int(estimated),
+		State:          telemetryhttp.AttemptState(fields["state"]),
+	}
+	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {
+		return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid state or mode")
+	}
+	if raw := fields["lease_exp"]; raw != "" {
+		lease, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || lease < 1 {
+			return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid lease_exp")
+		}
+		v := int(lease)
+		out.LeaseExpiresAtMs = &v
+	}
+	if raw := fields["measured_usage"]; raw != "" {
+		measured, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || measured < 0 {
+			return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid measured_usage")
+		}
+		v := int(measured)
+		out.MeasuredUsage = &v
+	}
+	return out, nil
 }
 
 func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (page[telemetryhttp.LogRecord], error) {

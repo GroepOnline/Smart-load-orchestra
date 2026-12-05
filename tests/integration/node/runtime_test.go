@@ -215,6 +215,12 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
+	var createdJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
+		t.Fatalf("job decode err=%v body=%s", err, body)
+	}
 
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
@@ -261,6 +267,18 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("runner output does not prove discovered attempt %q: %s", attemptID, out)
 	}
 
+	attemptDeadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID, operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), `"state":"succeeded"`) && strings.Contains(string(body), `"measured_usage":1`) {
+			break
+		}
+		if time.Now().After(attemptDeadline) {
+			t.Fatalf("attempt status=%d body=%s", status, body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
@@ -292,6 +310,32 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 			t.Fatalf("ledger status=%d body=%s", status, body)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+
+	cli := harness.BuildCLI(t)
+	cliEnv := append(os.Environ(), "CHEF_CONTROL_ENDPOINT="+base, "CHEF_AUTH_TOKEN="+operator)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"health"}, `"status":"ok"`},
+		{[]string{"ready"}, `"valkey":"ok"`},
+		{[]string{"job", createdJob.ID}, `"id":"` + createdJob.ID + `"`},
+		{[]string{"system", systemID}, `"id":"` + systemID + `"`},
+		{[]string{"attempt", attemptID}, `"state":"succeeded"`},
+		{[]string{"logs", attemptID}, "m4-integration-log"},
+	} {
+		cmd := exec.CommandContext(t.Context(), cli, tc.args...)
+		cmd.Env = cliEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("chef-cli %v err=%v out=%s; want %q", tc.args, err, out, tc.want)
+		}
+	}
+	badCLI := exec.CommandContext(t.Context(), cli, "job", createdJob.ID)
+	badCLI.Env = append(os.Environ(), "CHEF_CONTROL_ENDPOINT="+base, "CHEF_AUTH_TOKEN="+"invalid-token")
+	if out, err := badCLI.CombinedOutput(); err == nil || !strings.Contains(string(out), "401") && !strings.Contains(string(out), "403") {
+		t.Fatalf("chef-cli unauthorized err=%v out=%s; want auth failure", err, out)
 	}
 
 	readOnly := harness.ControlToken(t, key, jwks.URL, "control:read")
@@ -428,6 +472,12 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
+	var createdJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
+		t.Fatalf("job decode err=%v body=%s", err, body)
+	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status=%d body=%s", status, body)
@@ -532,6 +582,12 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
+	var createdJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
+		t.Fatalf("job decode err=%v body=%s", err, body)
+	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status=%d body=%s", status, body)
@@ -620,6 +676,12 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
+	var createdJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
+		t.Fatalf("job decode err=%v body=%s", err, body)
+	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status=%d body=%s", status, body)
@@ -687,6 +749,12 @@ func createRuntimeJob(t *testing.T, base, operator, poolID, sourceID, profileID,
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	var createdJob struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
+		t.Fatalf("job decode err=%v body=%s", err, body)
 	}
 }
 

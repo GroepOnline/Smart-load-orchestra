@@ -12,7 +12,7 @@ Binaries:
 | `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry`, serves the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) and wired Plane 1 (`/v1/control/*`) handlers; Plane 2 (`node`) and Plane 3 (`telemetry`) remain fail-closed `503` until M4/M5 runtime integration lands |
 | `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the live dispatch loop lands in M4 / `1GR-1249`) |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary commands; not an authoritative live dispatcher yet |
-| `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `migrate-config`, `import-ci-runners` and `insight` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
+| `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `health`, `ready`, `job`, `system`, `attempt`, `logs`, `enrollment`, `export-config`, `import-config`, `migrate-config`, `import-ci-runners` and `insight` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
 EOL 1 Dec 2026). All policy, thresholds, timers and limits live as data (Class C);

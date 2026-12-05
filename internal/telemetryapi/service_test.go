@@ -98,6 +98,10 @@ func (m *memEntities) Scan(ctx context.Context, kind domain.EntityKind, cursor s
 
 type memLogs map[string]map[string]string
 
+func (m memLogs) AttemptRuntime(_ context.Context, poolID, attemptID string) (map[string]string, error) {
+	return m[poolID+"/runtime/"+attemptID], nil
+}
+
 func (l memLogs) AttemptLogs(ctx context.Context, poolID, attemptID string) (map[string]string, error) {
 	return l[poolID+"/"+attemptID], nil
 }
@@ -237,6 +241,30 @@ func TestAttemptLogsPaginationAndErrors(t *testing.T) {
 		t.Fatalf("bad cursor=%v", err)
 	}
 	if _, err := svc.GetAttemptLogs(ctx, "att_missing", nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing=%v", err)
+	}
+}
+
+func TestGetAttemptRuntimeState(t *testing.T) {
+	entities := newMemEntities()
+	logs := memLogs{"pool_1/runtime/att_1": {
+		"state": "succeeded", "kind": "jit_ephemeral", "sys": "sys_1", "job": "job_1",
+		"isolation": "container", "estimated_units": "2", "revision": "3",
+		"created_ms": "1700000000000", "updated_ms": "1700000001000", "fence": "7", "measured_usage": "4",
+	}}
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, entities)
+	att, err := svc.GetAttempt(context.Background(), "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.State != "succeeded" || att.MeasuredUsage == nil || *att.MeasuredUsage != 4 || att.LeaseExpiresAtMs != nil {
+		t.Fatalf("attempt %#v", att)
+	}
+	if _, err := svc.GetAttempt(context.Background(), "att_missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing=%v", err)
 	}
 }

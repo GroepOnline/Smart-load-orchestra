@@ -4,6 +4,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -24,6 +26,7 @@ func TestOperabilityReadCommands(t *testing.T) {
 		{[]string{"health"}, "/healthz"},
 		{[]string{"ready"}, "/readyz"},
 		{[]string{"job", "job_01"}, "/v1/control/jobs/job_01"},
+		{[]string{"attempt", "att_01"}, "/v1/telemetry/attempts/att_01"},
 		{[]string{"system", "sys_01"}, "/v1/control/systems/sys_01"},
 		{[]string{"enrollment", "reg_01"}, "/v1/node/enroll/reg_01/status"},
 		{[]string{"logs", "att_01"}, "/v1/telemetry/attempts/att_01/logs"},
@@ -93,6 +96,74 @@ func TestImportConfigValidation(t *testing.T) {
 	} {
 		if _, _, err := runCLI(t, tc.args, tc.stdin); err == nil {
 			t.Errorf("%v succeeded; want validation error", tc.args)
+		}
+	}
+}
+
+func copyBootstrapDir(t *testing.T) string {
+	t.Helper()
+	src := "../../configs/bootstrap"
+	dst := t.TempDir()
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(src, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, entry.Name()), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dst
+}
+
+func TestValidateBootstrapCommand(t *testing.T) {
+	isolateEnv(t)
+	out, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", "../../configs/bootstrap"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "valid: ") || !strings.Contains(out, "../../configs/bootstrap") {
+		t.Fatalf("validate-bootstrap output = %q", out)
+	}
+}
+
+func TestValidateBootstrapRejectsLeaseInvariantViolation(t *testing.T) {
+	isolateEnv(t)
+	dir := copyBootstrapDir(t)
+	path := filepath.Join(dir, "platform-policy.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := strings.Replace(string(raw), `"running_lease_ttl_ms": 45000`, `"running_lease_ttl_ms": 1`, 1)
+	if broken == string(raw) {
+		t.Fatal("platform-policy fixture running lease TTL not found")
+	}
+	if err := os.WriteFile(path, []byte(broken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", dir}, "")
+	if err == nil || !strings.Contains(err.Error(), "running_lease_ttl_ms") {
+		t.Fatalf("validate-bootstrap err = %v; want running_lease_ttl_ms rejection", err)
+	}
+}
+
+func TestValidateBootstrapValidation(t *testing.T) {
+	isolateEnv(t)
+	for _, args := range [][]string{
+		{"validate-bootstrap", "../../configs/bootstrap"},
+		{"validate-bootstrap", "--schemas", "../../schemas"},
+		{"validate-bootstrap", "--schemas", "../../schemas", "../../configs/bootstrap", "extra"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err == nil {
+			t.Errorf("%v succeeded; want validation error", args)
 		}
 	}
 }

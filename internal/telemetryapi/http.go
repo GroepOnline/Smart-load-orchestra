@@ -86,6 +86,15 @@ func writeProblem(w http.ResponseWriter, err error) {
 
 func ptr[T any](v T) *T { return &v }
 
+func (t *transport) GetAttempt(w http.ResponseWriter, r *http.Request, attId string) {
+	attempt, err := t.svc.GetAttempt(r.Context(), attId)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, attempt)
+}
+
 func (t *transport) GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.GetAttemptLogsParams) {
 	page, err := t.svc.GetAttemptLogs(r.Context(), attId, params.Cursor)
 	if err != nil {

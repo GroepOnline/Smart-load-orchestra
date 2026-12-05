@@ -412,6 +412,20 @@ func BuildRunner(t *testing.T) string {
 	return bin
 }
 
+func BuildCLI(t *testing.T) string {
+	t.Helper()
+	root := repoRoot(t)
+	bin := filepath.Join(t.TempDir(), "chef-cli")
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/chef-cli")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build chef-cli: %v\n%s", err, out)
+	}
+	return bin
+}
+
 // TCPProxy is a deliberately small controllable loopback proxy for failover
 // and offline-recovery evidence. Pause closes live connections and refuses new
 // ones at the proxy boundary; Resume accepts and forwards again on the same
