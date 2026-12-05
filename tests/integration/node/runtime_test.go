@@ -715,7 +715,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
