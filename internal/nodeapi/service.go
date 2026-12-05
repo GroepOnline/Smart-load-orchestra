@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -29,6 +30,10 @@ type Config struct {
 	ChannelPageLimit    int
 	ReaperBatchSize     int
 	MaxBodyBytes        int64
+	MaxLogMessages      int
+	MaxLogMessageBytes  int64
+	MaxStoredLogLines   int64
+	LogRetentionTTL     time.Duration
 	WritePin            redisstore.Pin
 }
 
@@ -54,6 +59,14 @@ func (c Config) validate() error {
 		return errors.New("nodeapi: reaper batch size must be positive")
 	case c.MaxBodyBytes < 1:
 		return errors.New("nodeapi: max body bytes must be positive")
+	case c.MaxLogMessages < 1:
+		return errors.New("nodeapi: max log messages must be positive")
+	case c.MaxLogMessageBytes < 1:
+		return errors.New("nodeapi: max log message bytes must be positive")
+	case c.MaxStoredLogLines < 1:
+		return errors.New("nodeapi: max stored log lines must be positive")
+	case c.LogRetentionTTL < time.Millisecond:
+		return errors.New("nodeapi: log retention TTL must be positive")
 	default:
 		return nil
 	}
@@ -454,26 +467,7 @@ func (s *Service) Heartbeat(ctx context.Context, sysID, idemKey string, rawBody 
 		s.abortIdem(ctx, "heartbeat/"+sysID, idemKey, rawBody)
 		return 0, nil, err
 	}
-	key, err := redisstore.PoolSystemKey(sys.PoolID, sysID)
-	if err != nil {
-		return 0, nil, err
-	}
-	c, err := s.cmd(ctx, key)
-	if err != nil {
-		return 0, nil, err
-	}
-	now := s.deps.Clock.Now().UnixMilli()
-	fields := map[string]any{
-		"status":          string(sys.Status),
-		"available_slots": availableSlots,
-		"cpu_millis":      resources.CPUMillis,
-		"memory_bytes":    resources.MemoryBytes,
-		"heartbeat_ms":    now,
-	}
-	if resources.DiskBytes != nil {
-		fields["disk_bytes"] = *resources.DiskBytes
-	}
-	if err := c.HSet(ctx, key, fields).Err(); err != nil {
+	if err := s.deps.Store.ProjectHeartbeat(ctx, sys.PoolID, sysID, sys.Status, availableSlots, resources, s.cfg.WritePin); err != nil {
 		return 0, nil, fmt.Errorf("nodeapi: heartbeat projection: %w", err)
 	}
 	body, _ := json.Marshal(map[string]string{"id": sysID, "state": "accepted"})
@@ -638,9 +632,27 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 // AppendAttemptLogs validates the live lease and appends the bounded log
 // batch atomically in the pool slot. The append is keyed monotonically by the
 // runner-supplied offset, making exact replays converge on the same fields.
-func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
+func (s *Service) validateLogBatch(offset int64, messages []string) error {
 	if offset < 0 || len(messages) == 0 {
 		return fmt.Errorf("%w: offset must be >= 0 and messages non-empty", ErrUnprocessable)
+	}
+	if len(messages) > s.cfg.MaxLogMessages {
+		return fmt.Errorf("%w: too many log messages", ErrUnprocessable)
+	}
+	for _, msg := range messages {
+		if int64(len(msg)) > s.cfg.MaxLogMessageBytes {
+			return fmt.Errorf("%w: log message exceeds max bytes", ErrUnprocessable)
+		}
+	}
+	if offset > math.MaxInt64-int64(len(messages)) {
+		return fmt.Errorf("%w: log offset overflow", ErrUnprocessable)
+	}
+	return nil
+}
+
+func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
+	if err := s.validateLogBatch(offset, messages); err != nil {
+		return err
 	}
 	rec, err := s.beginIdem(ctx, "logs/"+attemptID, idemKey, rawBody)
 	if err != nil {
@@ -654,7 +666,7 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 		s.abortIdem(ctx, "logs/"+attemptID, idemKey, rawBody)
 		return err
 	}
-	if err := s.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, messages, s.cfg.WritePin); err != nil {
+	if err := s.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, messages, s.cfg.MaxStoredLogLines, s.cfg.LogRetentionTTL, s.cfg.WritePin); err != nil {
 		return s.translateLeaseFailure(ctx, "logs/"+attemptID, idemKey, rawBody, err)
 	}
 	body, _ := json.Marshal(map[string]string{"id": attemptID, "state": "accepted"})

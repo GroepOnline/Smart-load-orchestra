@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 // NodePlane is the node-plane surface the execution loop needs. It is narrow
@@ -77,39 +76,65 @@ func NewAttemptRunner(node NodePlane, cfg RunnerConfig, fence *SelfFence, logbuf
 }
 
 type lineWriter struct {
-	append  func(string)
-	mu      sync.Mutex
-	pending []byte
+	append     func(string)
+	maxPending int
+	mu         sync.Mutex
+	pending    []byte
+}
+
+func (w *lineWriter) limit() int {
+	if w.maxPending > 0 {
+		return w.maxPending
+	}
+	return 1
+}
+
+func (w *lineWriter) emitLocked() {
+	if len(w.pending) == 0 {
+		return
+	}
+	line := string(w.pending)
+	w.pending = w.pending[:0]
+	if line != "" {
+		w.append(line)
+	}
 }
 
 func (w *lineWriter) Write(p []byte) (int, error) {
+	written := len(p)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.pending = append(w.pending, p...)
-	for {
-		i := indexByte(w.pending, '\n')
-		if i < 0 {
-			break
+	limit := w.limit()
+	for len(p) > 0 {
+		room := limit - len(w.pending)
+		newline := indexByte(p, '\n')
+		if newline >= 0 && newline <= room {
+			w.pending = append(w.pending, p[:newline]...)
+			w.emitLocked()
+			p = p[newline+1:]
+			continue
 		}
-		line := string(w.pending[:i])
-		w.pending = append([]byte(nil), w.pending[i+1:]...)
-		if line != "" {
-			w.append(line)
+		if room == 0 {
+			w.emitLocked()
+			continue
+		}
+		take := len(p)
+		if take > room {
+			take = room
+		}
+		w.pending = append(w.pending, p[:take]...)
+		p = p[take:]
+		if len(w.pending) == limit {
+			w.emitLocked()
 		}
 	}
-	return len(p), nil
+	return written, nil
 }
 
 func (w *lineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if len(w.pending) > 0 {
-		line := string(w.pending)
-		w.pending = nil
-		if line != "" {
-			w.append(line)
-		}
-	}
+	w.emitLocked()
 }
 
 func indexByte(b []byte, c byte) int {
@@ -121,8 +146,19 @@ func indexByte(b []byte, c byte) int {
 	return -1
 }
 
+func byteCountForInt64(v int64) int {
+	maxInt := int(^uint(0) >> 1)
+	if v > int64(maxInt) {
+		return maxInt
+	}
+	if v < 1 {
+		return 1
+	}
+	return int(v)
+}
+
 func (r *AttemptRunner) flushLogs(ctx context.Context, attemptID string, fenceToken int64, offset int64) (int64, error) {
-	chunks := r.logbuf.Snapshot()
+	chunks := r.logbuf.Drain()
 	if len(chunks) == 0 {
 		return offset, nil
 	}
@@ -131,9 +167,9 @@ func (r *AttemptRunner) flushLogs(ctx context.Context, attemptID string, fenceTo
 		messages[i] = string(chunk)
 	}
 	if err := r.node.AppendLogs(ctx, attemptID, fenceToken, offset, messages); err != nil {
+		r.logbuf.restore(chunks)
 		return offset, err
 	}
-	r.logbuf.Drain()
 	return offset + int64(len(messages)), nil
 }
 
@@ -141,46 +177,102 @@ type attemptWaitResult struct {
 	waitErr          error
 	cancelledByFence bool
 	logOffset        int64
-	flushErr         error
-	leaseExpiresAtMs int64
+	fenceEpoch       <-chan struct{}
 }
 
-func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan error, fenceEpoch <-chan struct{}, leaseExpiresAtMs int64) attemptWaitResult {
-	interval := time.Duration(r.cfg.Policy.HeartbeatIntervalMs) * time.Millisecond
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	out := attemptWaitResult{leaseExpiresAtMs: leaseExpiresAtMs}
-	fenced := false
-	running := true
-	for running {
+func fenceFired(fenceEpoch <-chan struct{}) bool {
+	select {
+	case <-fenceEpoch:
+		return true
+	default:
+		return false
+	}
+}
+
+func leaseConflict(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
+}
+
+func contextUntilFence(ctx context.Context, fenceEpoch <-chan struct{}) (context.Context, context.CancelFunc) {
+	fenceCtx, cancel := context.WithCancel(ctx)
+	go func() {
 		select {
-		case out.waitErr = <-done:
-			running = false
-		case <-ticker.C:
-			if fenced {
-				continue
-			}
-			// A transient control-plane or network failure must not kill the
-			// workload immediately. The lease holder remains authoritative until
-			// the armed self-fence deadline; if a later renewal succeeds first,
-			// that deadline moves forward and buffered logs drain again.
-			_ = r.node.Heartbeat(ctx, hb)
-			if renewed, err := r.node.RenewLease(ctx, attemptID, fenceToken); err == nil {
-				fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
-				out.leaseExpiresAtMs = renewed.LeaseExpiresAtMs
-			}
-			out.logOffset, out.flushErr = r.flushLogs(ctx, attemptID, fenceToken, out.logOffset)
 		case <-fenceEpoch:
-			out.cancelledByFence = true
-			fenced = true
-			fenceEpoch = nil
-			ticker.Stop()
 			cancel()
-		case <-ctx.Done():
-			cancel()
+		case <-fenceCtx.Done():
+		}
+	}()
+	return fenceCtx, cancel
+}
+
+func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceToken int64, hb Heartbeat, fenceEpoch <-chan struct{}, logOffset int64) (<-chan struct{}, int64, bool) {
+	if fenceFired(fenceEpoch) {
+		return fenceEpoch, logOffset, true
+	}
+	fenceCtx, cancel := contextUntilFence(ctx, fenceEpoch)
+	defer cancel()
+	if err := r.node.Heartbeat(fenceCtx, hb); err == nil {
+		if fenceFired(fenceEpoch) {
+			return fenceEpoch, logOffset, true
+		}
+		renewed, err := r.node.RenewLease(fenceCtx, attemptID, fenceToken)
+		switch {
+		case err == nil:
+			if fenceFired(fenceEpoch) {
+				return fenceEpoch, logOffset, true
+			}
+			fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
+		case leaseConflict(err) || fenceFired(fenceEpoch):
+			return fenceEpoch, logOffset, true
 		}
 	}
-	return out
+	if fenceFired(fenceEpoch) {
+		return fenceEpoch, logOffset, true
+	}
+	cancel()
+	fenceCtx, cancel = contextUntilFence(ctx, fenceEpoch)
+	defer cancel()
+	nextOffset, err := r.flushLogs(fenceCtx, attemptID, fenceToken, logOffset)
+	if leaseConflict(err) || fenceFired(fenceEpoch) {
+		return fenceEpoch, logOffset, true
+	}
+	return fenceEpoch, nextOffset, false
+}
+
+func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan error, fenceEpoch <-chan struct{}) attemptWaitResult {
+	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var out attemptWaitResult
+	for {
+		select {
+		case out.waitErr = <-done:
+			out.fenceEpoch = fenceEpoch
+			return out
+		case <-fenceEpoch:
+			out.cancelledByFence = true
+			cancel()
+			out.waitErr = <-done
+			out.fenceEpoch = fenceEpoch
+			return out
+		case <-ctx.Done():
+			cancel()
+			out.waitErr = <-done
+			out.fenceEpoch = fenceEpoch
+			return out
+		case <-ticker.C:
+			var fenced bool
+			fenceEpoch, out.logOffset, fenced = r.tickLease(ctx, attemptID, fenceToken, hb, fenceEpoch, out.logOffset)
+			if fenced {
+				out.cancelledByFence = true
+				cancel()
+				out.waitErr = <-done
+				out.fenceEpoch = fenceEpoch
+				return out
+			}
+		}
+	}
 }
 
 func commandExitCode(waitErr error, cancelled bool) int {
@@ -191,42 +283,9 @@ func commandExitCode(waitErr error, cancelled bool) int {
 	return code
 }
 
-// withBreakerRetry honors the breaker contract: ErrCircuitOpen is a local
-// transient rejection, not proof that the mutation reached or missed the
-// control plane. Retry it inside the remaining lease fence; all API errors
-// stay authoritative and are returned immediately.
-func withBreakerRetry[T any](ctx context.Context, leaseExpiresAtMs int64, call func() (T, error)) (T, error) {
-	deadline := time.UnixMilli(leaseExpiresAtMs)
-	for {
-		out, err := call()
-		if !errors.Is(err, httpclient.ErrCircuitOpen) {
-			return out, err
-		}
-		wait := 100 * time.Millisecond
-		var openErr *httpclient.CircuitOpenError
-		if errors.As(err, &openErr) && openErr.RetryIn > 0 {
-			wait = openErr.RetryIn + 25*time.Millisecond
-		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return out, err
-		}
-		if wait > remaining {
-			wait = remaining
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return out, err
-		case <-timer.C:
-		}
-	}
-}
-
 // Run executes cfg.Command under the attempt lease. It returns the process
 // exit code when completion reached the control plane; cancellation by the
-// self-fence is reported as 125.
+// self-fence is reported as 125 and is intentionally not completed back.
 func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) {
 	hb := Heartbeat{Capacity: r.cfg.Capacity, AvailableSlots: r.cfg.AvailableSlots}
 	if err := r.node.Heartbeat(ctx, hb); err != nil {
@@ -242,43 +301,51 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, r.cfg.Command[0], r.cfg.Command[1:]...)
+	configureProcessGroup(cmd)
+	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	cmd.WaitDelay = msDuration(r.cfg.Policy.SelfFenceMarginMs)
 	appendLine := func(line string) { r.logbuf.Append([]byte(line)) }
-	stdout := &lineWriter{append: appendLine}
-	stderr := &lineWriter{append: appendLine}
+	pendingLimit := byteCountForInt64(r.cfg.Policy.OfflineLogBufferBytes)
+	stdout := &lineWriter{append: appendLine, maxPending: pendingLimit}
+	stderr := &lineWriter{append: appendLine, maxPending: pendingLimit}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
-		_, _ = r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"})
-		return 126, fmt.Errorf("runtime: start command: %w", err)
+		runErr := fmt.Errorf("runtime: start command: %w", err)
+		if !fenceFired(fenceEpoch) {
+			if _, completeErr := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); completeErr != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("runtime: complete attempt: %w", completeErr))
+			}
+		}
+		return 126, runErr
 	}
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, fenceEpoch, att.LeaseExpiresAtMs)
+	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, fenceEpoch)
 	stdout.Flush()
 	stderr.Flush()
-	_, flushErr := withBreakerRetry(ctx, result.leaseExpiresAtMs, func() (struct{}, error) {
-		offset, err := r.flushLogs(ctx, attemptID, att.FenceToken, result.logOffset)
-		if err == nil {
-			result.logOffset = offset
-		}
-		return struct{}{}, err
-	})
-	if flushErr == nil {
-		result.flushErr = nil
+	if result.cancelledByFence || fenceFired(result.fenceEpoch) {
+		return 125, nil
 	}
-	if flushErr != nil {
-		result.flushErr = flushErr
+
+	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
+	defer finalCancel()
+	_, flushErr := r.flushLogs(finalCtx, attemptID, att.FenceToken, result.logOffset)
+	if leaseConflict(flushErr) || fenceFired(result.fenceEpoch) {
+		return 125, nil
 	}
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	_, completeErr := withBreakerRetry(ctx, result.leaseExpiresAtMs, func() (Attempt, error) {
-		return r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
-	})
+	_, completeErr := r.node.CompleteAttempt(finalCtx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
 	if completeErr != nil {
-		return exitCode, fmt.Errorf("runtime: complete attempt: %w", completeErr)
+		completeFailure := fmt.Errorf("runtime: complete attempt: %w", completeErr)
+		if flushErr != nil {
+			completeFailure = errors.Join(completeFailure, fmt.Errorf("runtime: flush logs: %w", flushErr))
+		}
+		return exitCode, completeFailure
 	}
-	if result.flushErr != nil {
-		return exitCode, fmt.Errorf("runtime: flush logs: %w", result.flushErr)
+	if flushErr != nil {
+		return exitCode, fmt.Errorf("runtime: flush logs: %w", flushErr)
 	}
 	if result.waitErr != nil && exitCode == 0 {
 		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)
@@ -287,7 +354,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 }
 
 func exitCodeFor(err error) int {
-	if err == nil {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return 0
 	}
 	var exitErr *exec.ExitError

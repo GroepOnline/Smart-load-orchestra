@@ -684,8 +684,9 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, fence, sysID, aid := atoi(args[0]), args[1], args[2], args[3]
 	offset, count := atoi(args[4]), int(atoi(args[5]))
+	maxTotal, ttl := atoi(args[6]), atoi(args[7])
 	base, ok := poolShapeBase(keys[1], ":att:"+aid)
-	if !ok || sysID == "" || aid == "" || offset < 0 || count < 1 || len(args) < 6+count ||
+	if !ok || sysID == "" || aid == "" || offset < 0 || count < 1 || maxTotal < 1 || ttl < 1 || len(args) < 8+count ||
 		keys[0] != base+":sys:"+sysID || keys[2] != keys[1]+":logs" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -707,10 +708,38 @@ func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyErr
 		return nil, errReply("ERR_NO_LEASE")
 	}
 	logs := f.hash(keys[2])
+	newFields := int64(0)
 	for i := 0; i < count; i++ {
-		logs[strconv.FormatInt(offset+int64(i), 10)] = args[6+i]
+		if _, exists := logs[strconv.FormatInt(offset+int64(i), 10)]; !exists {
+			newFields++
+		}
+	}
+	if int64(len(logs))+newFields > maxTotal {
+		return nil, errReply("ERR_LOG_LIMIT")
+	}
+	for i := 0; i < count; i++ {
+		logs[strconv.FormatInt(offset+int64(i), 10)] = args[8+i]
 	}
 	return int64(count), nil
+}
+
+func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) < 6 || args[0] == "" || atoi(args[1]) < 0 || atoi(args[2]) < 1 || atoi(args[3]) < 1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.hash(keys[0])
+	h["status"] = args[0]
+	h["available_slots"] = args[1]
+	h["cpu_millis"] = args[2]
+	h["memory_bytes"] = args[3]
+	h["heartbeat_ms"] = args[4]
+	if args[5] != "" {
+		if atoi(args[5]) < 1 {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		h["disk_bytes"] = args[5]
+	}
+	return int64(1), nil
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -921,6 +950,7 @@ var scriptImpls = map[string]scriptImpl{
 	"claim_attempt":             mirrorClaim,
 	"renew_lease":               mirrorRenew,
 	"complete_attempt":          mirrorComplete,
+	"heartbeat_system":          mirrorHeartbeatSystem,
 	"append_attempt_logs":       mirrorAppendAttemptLogs,
 	"reap_expired_leases":       mirrorReapLeases,
 	"budget_reserve":            mirrorReserve,

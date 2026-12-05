@@ -12,7 +12,9 @@
 -- ARGV[4] = attempt_id
 -- ARGV[5] = offset
 -- ARGV[6] = message_count
--- ARGV[7..] = messages
+-- ARGV[7] = max_total_lines
+-- ARGV[8] = log_ttl_ms
+-- ARGV[9..] = messages
 -- Returns message_count or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
@@ -24,7 +26,12 @@ local sys_id = ARGV[3]
 local aid = ARGV[4]
 local offset = tonumber(ARGV[5])
 local count = tonumber(ARGV[6])
-if not offset or offset < 0 or offset % 1 ~= 0 or not count or count < 1 or count % 1 ~= 0 or #ARGV < 6 + count then
+local max_total = tonumber(ARGV[7])
+local ttl_ms = tonumber(ARGV[8])
+if not max_total or max_total < 1 or max_total % 1 ~= 0 or not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+if not offset or offset < 0 or offset % 1 ~= 0 or not count or count < 1 or count % 1 ~= 0 or #ARGV < 8 + count then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -59,7 +66,19 @@ if not lease_exp or now_ms >= lease_exp then
   return redis.error_reply('ERR_NO_LEASE')
 end
 
+local new_fields = 0
 for i = 1, count do
-  redis.call('HSET', KEYS[3], tostring(offset + i - 1), ARGV[6 + i])
+  if redis.call('HEXISTS', KEYS[3], tostring(offset + i - 1)) == 0 then
+    new_fields = new_fields + 1
+  end
 end
+local existing = redis.call('HLEN', KEYS[3])
+if existing + new_fields > max_total then
+  return redis.error_reply('ERR_LOG_LIMIT')
+end
+
+for i = 1, count do
+  redis.call('HSET', KEYS[3], tostring(offset + i - 1), ARGV[8 + i])
+end
+redis.call('PEXPIRE', KEYS[3], ttl_ms)
 return count

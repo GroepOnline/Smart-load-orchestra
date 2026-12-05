@@ -2,25 +2,30 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 type fakeNodePlane struct {
-	mu             sync.Mutex
-	attempt        Attempt
-	heartbeats     int
-	renews         int
-	logs           []string
-	completed      *Completion
-	claimErr       error
-	appendErr      error
-	disableRenew   bool
-	failFirstRenew bool
+	mu           sync.Mutex
+	attempt      Attempt
+	heartbeats   int
+	renews       int
+	logs         []string
+	completed    *Completion
+	claimErr     error
+	appendErr    error
+	renewErr     error
+	disableRenew bool
 }
 
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
@@ -39,9 +44,11 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.renews++
-	if f.disableRenew || f.failFirstRenew {
-		f.failFirstRenew = false
+	if f.disableRenew {
 		return f.attempt, errors.New("renew failed")
+	}
+	if f.renewErr != nil {
+		return f.attempt, f.renewErr
 	}
 	f.attempt.FenceToken = fence
 	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
@@ -127,23 +134,6 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 }
 
-func TestAttemptRunnerTransientRenewalFailureRecovers(t *testing.T) {
-	node := &fakeNodePlane{failFirstRenew: true, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(80 * time.Millisecond).UnixMilli()}}
-	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 0.07; printf 'recovered\n'"})
-	code, err := runner.Run(context.Background(), "att-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	node.mu.Lock()
-	defer node.mu.Unlock()
-	if node.renews < 2 || node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("renews=%d completion=%+v", node.renews, node.completed)
-	}
-}
-
 func TestAttemptRunnerPropagatesNonzeroExit(t *testing.T) {
 	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "exit 3"})
@@ -176,48 +166,8 @@ func TestAttemptRunnerSelfFenceCancelsLongCommand(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 125 {
-		t.Fatalf("completion %+v", node.completed)
-	}
-}
-
-func TestAttemptRunnerFlushFailurePreservesCommandExitCode(t *testing.T) {
-	node := &fakeNodePlane{appendErr: errors.New("log plane unavailable"), attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
-	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'lost-in-transit\n'; exit 0"})
-	code, err := runner.Run(context.Background(), "att-test")
-	if err == nil || !strings.Contains(err.Error(), "flush logs") {
-		t.Fatalf("flush error=%v", err)
-	}
-	if code != 0 {
-		t.Fatalf("exit code %d, want command exit 0", code)
-	}
-	node.mu.Lock()
-	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("completion %+v, want exit code 0", node.completed)
-	}
-}
-
-func TestWaitForCommandStopsLeaseMutationsAfterFence(t *testing.T) {
-	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
-	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
-	done := make(chan error, 1)
-	fenceEpoch := make(chan struct{})
-	resultCh := make(chan attemptWaitResult, 1)
-	go func() {
-		resultCh <- runner.waitForCommand(context.Background(), func() {}, "att-test", 7, Heartbeat{Capacity: Capacity{CPUMillis: 1, MemoryBytes: 1}, AvailableSlots: 1}, done, fenceEpoch, time.Now().Add(time.Hour).UnixMilli())
-	}()
-	close(fenceEpoch)
-	time.Sleep(3 * time.Duration(runner.cfg.Policy.HeartbeatIntervalMs) * time.Millisecond)
-	done <- nil
-	result := <-resultCh
-	if !result.cancelledByFence {
-		t.Fatal("fence cancellation not recorded")
-	}
-	node.mu.Lock()
-	defer node.mu.Unlock()
-	if node.heartbeats != 0 || node.renews != 0 || len(node.logs) != 0 {
-		t.Fatalf("post-fence mutations heartbeats=%d renews=%d logs=%d", node.heartbeats, node.renews, len(node.logs))
+	if node.completed != nil {
+		t.Fatalf("self-fenced completion must not be reported, got %+v", node.completed)
 	}
 }
 
@@ -257,5 +207,373 @@ func TestLineWriterPartialAndEmptyLines(t *testing.T) {
 	w.Flush()
 	if strings.Join(lines, ",") != "a,b" {
 		t.Fatalf("lines %#v", lines)
+	}
+}
+
+func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
+	var heartbeats atomic.Int64
+	var renews atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			heartbeats.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+		case strings.HasSuffix(r.URL.Path, "/lease/renew"):
+			renews.Add(1)
+			_ = json.NewEncoder(w).Encode(Attempt{
+				ID:               "att-fence",
+				SchemaVersion:    "v1",
+				Revision:         2,
+				CreatedAt:        "2026-01-01T00:00:00Z",
+				UpdatedAt:        "2026-01-01T00:00:00Z",
+				JobID:            "job-1",
+				SystemID:         "sys-1",
+				FenceToken:       7,
+				LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+				HandoffMode:      "process",
+				IsolationClass:   "process",
+				EstimatedUnits:   1,
+				State:            "RUNNING",
+			})
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	policy := runnerTestPolicy()
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{srv.URL},
+		SystemID:         "sys-1",
+		Token:            "test-token",
+		Version:          "1.0.0",
+		MaxResponseBytes: policy.OfflineLogBufferBytes,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fence.Disarm()
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20}
+	runner, err := NewAttemptRunner(client, RunnerConfig{
+		Policy:         policy,
+		Capacity:       cap,
+		AvailableSlots: 1,
+		Command:        []string{"/bin/sh", "-c", "sleep 2"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fenceEpoch := fence.Arm(time.Now().Add(10 * time.Millisecond).UnixMilli())
+	done := make(chan error, 1)
+	var cancelOnce sync.Once
+	cancel := func() {
+		cancelOnce.Do(func() {
+			go func() {
+				time.Sleep(90 * time.Millisecond)
+				done <- errors.New("killed after fence")
+			}()
+		})
+	}
+	hb := Heartbeat{Capacity: cap, AvailableSlots: 1}
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, fenceEpoch)
+	if !res.cancelledByFence {
+		t.Fatalf("expected cancelledByFence=true, got %+v", res)
+	}
+	if got := heartbeats.Load(); got != 0 {
+		t.Fatalf("expected 0 heartbeats after self-fence, got %d", got)
+	}
+	if got := renews.Load(); got != 0 {
+		t.Fatalf("expected 0 lease renewals after self-fence, got %d", got)
+	}
+	if _, _, armed := fence.Deadlines(); armed {
+		t.Fatal("self-fence must not be re-armed after firing")
+	}
+}
+
+func TestAttemptRunnerLogFlushFailureIsReportedAndStillCompletes(t *testing.T) {
+	var logAttempts atomic.Int64
+	var mu sync.Mutex
+	var completed *Completion
+
+	attemptBody := func() Attempt {
+		return Attempt{
+			ID:               "att-logfail",
+			SchemaVersion:    "v1",
+			Revision:         1,
+			CreatedAt:        "2026-01-01T00:00:00Z",
+			UpdatedAt:        "2026-01-01T00:00:00Z",
+			JobID:            "job-1",
+			SystemID:         "sys-1",
+			FenceToken:       7,
+			LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(),
+			HandoffMode:      "process",
+			IsolationClass:   "process",
+			EstimatedUnits:   1,
+			State:            "CLAIMED",
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(http.StatusAccepted)
+		case strings.HasSuffix(r.URL.Path, "/leases/claim"), strings.HasSuffix(r.URL.Path, "/lease/renew"):
+			_ = json.NewEncoder(w).Encode(attemptBody())
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			logAttempts.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(Problem{
+				Type:   "about:blank",
+				Title:  "log sink unavailable",
+				Status: http.StatusServiceUnavailable,
+			})
+		case strings.HasSuffix(r.URL.Path, "/complete"):
+			var c Completion
+			if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			completed = &c
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(attemptBody())
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	policy := runnerTestPolicy()
+	client, err := NewNodeClient(NodeClientConfig{
+		Endpoints:        []string{srv.URL},
+		SystemID:         "sys-1",
+		Token:            "test-token",
+		Version:          "1.0.0",
+		MaxResponseBytes: policy.OfflineLogBufferBytes,
+		RequestTimeout:   time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(client, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Command:        []string{"/bin/sh", "-c", "printf 'line-one\n'; sleep 0.05"},
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, err := runner.Run(context.Background(), "att-logfail")
+	if err == nil || !strings.Contains(err.Error(), "flush logs") {
+		t.Fatalf("expected flush error, got %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("expected workload exit code 0 despite log flush failure, got %d", code)
+	}
+	if logAttempts.Load() < 1 {
+		t.Fatal("expected at least one failed log flush attempt")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if completed == nil || completed.ExitCode != 0 {
+		t.Fatalf("expected CompleteAttempt with exit_code=0, got %+v", completed)
+	}
+	if len(buf.Snapshot()) == 0 {
+		t.Fatal("expected buffered logs to remain undrained after failed flush")
+	}
+}
+
+func TestLineWriterBoundsPendingAndPreservesBytes(t *testing.T) {
+	var lines []string
+	w := &lineWriter{append: func(line string) { lines = append(lines, line) }, maxPending: 4}
+	if n, err := w.Write([]byte("abcdefghi\nzz")); err != nil || n != len("abcdefghi\nzz") {
+		t.Fatalf("write %d %v", n, err)
+	}
+	if len(w.pending) > 4 {
+		t.Fatalf("pending length %d exceeds bound", len(w.pending))
+	}
+	w.Flush()
+	if got := strings.Join(lines, "|"); got != "abcd|efgh|i|zz" {
+		t.Fatalf("lines %q", got)
+	}
+}
+
+type blockingAppendNode struct {
+	fakeNodePlane
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (n *blockingAppendNode) AppendLogs(ctx context.Context, attemptID string, fenceToken int64, offset int64, messages []string) error {
+	n.once.Do(func() { close(n.started) })
+	select {
+	case <-n.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return n.fakeNodePlane.AppendLogs(ctx, attemptID, fenceToken, offset, messages)
+}
+
+func TestFlushLogsDoesNotDropLinesAppendedDuringNetworkCall(t *testing.T) {
+	node := &blockingAppendNode{
+		fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}},
+		started:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
+	runner.logbuf.Append([]byte("old"))
+
+	type flushResult struct {
+		offset int64
+		err    error
+	}
+	flushed := make(chan flushResult, 1)
+	go func() {
+		offset, err := runner.flushLogs(context.Background(), "att-flush", 7, 0)
+		flushed <- flushResult{offset: offset, err: err}
+	}()
+	<-node.started
+	runner.logbuf.Append([]byte("new"))
+	close(node.release)
+
+	first := <-flushed
+	if first.err != nil || first.offset != 1 {
+		t.Fatalf("first flush %+v", first)
+	}
+	node.mu.Lock()
+	if got := strings.Join(node.logs, ","); got != "old" {
+		node.mu.Unlock()
+		t.Fatalf("first uploaded logs %q", got)
+	}
+	node.mu.Unlock()
+	if got := runner.logbuf.Snapshot(); len(got) != 1 || string(got[0]) != "new" {
+		t.Fatalf("buffer after concurrent flush %#v", got)
+	}
+
+	secondOffset, err := runner.flushLogs(context.Background(), "att-flush", 7, first.offset)
+	if err != nil || secondOffset != 2 {
+		t.Fatalf("second flush offset=%d err=%v", secondOffset, err)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if got := strings.Join(node.logs, ","); got != "old,new" {
+		t.Fatalf("uploaded logs %q", got)
+	}
+}
+
+func TestAttemptRunnerRenewConflictFencesAndStopsMutations(t *testing.T) {
+	node := &fakeNodePlane{
+		renewErr: &APIError{Status: http.StatusConflict},
+		attempt:  Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()},
+	}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'x\\n'; sleep 2"})
+	code, err := runner.Run(context.Background(), "att-conflict")
+	if err != nil {
+		t.Fatalf("run error: %v", err)
+	}
+	if code != 125 {
+		t.Fatalf("exit code %d; want 125", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.renews != 1 {
+		t.Fatalf("renewals %d; want exactly 1", node.renews)
+	}
+	if len(node.logs) != 0 {
+		t.Fatalf("logs mutated after lease conflict: %#v", node.logs)
+	}
+	if node.completed != nil {
+		t.Fatalf("completion after lease conflict: %+v", node.completed)
+	}
+}
+
+type blockingHeartbeatNode struct {
+	fakeNodePlane
+	started chan struct{}
+	once    sync.Once
+}
+
+func (n *blockingHeartbeatNode) Heartbeat(ctx context.Context, hb Heartbeat) error {
+	n.once.Do(func() { close(n.started) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestTickLeaseUnblocksHeartbeatAtSelfFence(t *testing.T) {
+	node := &blockingHeartbeatNode{started: make(chan struct{})}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
+	fenceEpoch := runner.fence.Arm(time.Now().Add(25 * time.Millisecond).UnixMilli())
+	defer runner.fence.Disarm()
+
+	type tickResult struct {
+		fenced  bool
+		elapsed time.Duration
+	}
+	resultCh := make(chan tickResult, 1)
+	go func() {
+		start := time.Now()
+		hb := Heartbeat{Capacity: runner.cfg.Capacity, AvailableSlots: runner.cfg.AvailableSlots}
+		_, _, fenced := runner.tickLease(context.Background(), "att-hang", 7, hb, fenceEpoch, 0)
+		resultCh <- tickResult{fenced: fenced, elapsed: time.Since(start)}
+	}()
+
+	select {
+	case result := <-resultCh:
+		if !result.fenced {
+			t.Fatal("tickLease did not report fenced state")
+		}
+		if result.elapsed > 500*time.Millisecond {
+			t.Fatalf("tickLease blocked for %s", result.elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("tickLease stayed blocked in heartbeat past self-fence")
+	}
+}
+
+func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
+	node := &fakeNodePlane{disableRenew: true, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 5 & sleep 5"})
+	start := time.Now()
+	code, err := runner.Run(context.Background(), "att-pipes")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("run error: %v", err)
+	}
+	if code != 125 {
+		t.Fatalf("exit code %d; want 125", code)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("fenced command wait took %s", elapsed)
+	}
+}
+
+func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
+	if got := commandExitCode(exec.ErrWaitDelay, false); got != 0 {
+		t.Fatalf("exit code %d; want 0", got)
 	}
 }

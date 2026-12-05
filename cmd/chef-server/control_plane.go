@@ -78,6 +78,12 @@ type controlPlaneFile struct {
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
 	} `json:"waf"`
+	Node struct {
+		LogBatchMaxMessages int   `json:"log_batch_max_messages"`
+		LogMessageMaxBytes  int64 `json:"log_message_max_bytes"`
+		LogMaxStoredLines   int64 `json:"log_max_stored_lines"`
+		LogRetentionTTLMS   int64 `json:"log_retention_ttl_ms"`
+	} `json:"node"`
 	WaitAOF struct {
 		Local     int   `json:"local"`
 		Replicas  int   `json:"replicas"`
@@ -432,6 +438,10 @@ func buildNodePlaneRuntime(configPath string, client *redis.Client, contract off
 		ChannelPageLimit:    cfg.DefaultPageLimit,
 		ReaperBatchSize:     cfg.NodeReaperBatchSize,
 		MaxBodyBytes:        cfg.WAF.MaxBodyBytes,
+		MaxLogMessages:      cfg.Node.LogBatchMaxMessages,
+		MaxLogMessageBytes:  cfg.Node.LogMessageMaxBytes,
+		MaxStoredLogLines:   cfg.Node.LogMaxStoredLines,
+		LogRetentionTTL:     time.Duration(cfg.Node.LogRetentionTTLMS) * time.Millisecond,
 		WritePin:            writePin,
 	}, nodeapi.Dependencies{
 		Entities:    entities,
