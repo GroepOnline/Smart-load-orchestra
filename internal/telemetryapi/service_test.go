@@ -245,18 +245,28 @@ func TestAttemptLogsPaginationAndErrors(t *testing.T) {
 	}
 }
 
-func TestGetAttemptRuntimeState(t *testing.T) {
-	entities := newMemEntities()
-	logs := memLogs{"pool_1/runtime/att_1": {
+func runtimeAttemptFields() map[string]string {
+	return map[string]string{
 		"state": "succeeded", "kind": "jit_ephemeral", "sys": "sys_1", "job": "job_1",
 		"isolation": "container", "estimated_units": "2", "revision": "3",
 		"created_ms": "1700000000000", "updated_ms": "1700000001000", "fence": "7", "measured_usage": "4",
-	}}
+	}
+}
+
+func attemptRuntimeService(t *testing.T, fields map[string]string) *Service {
+	t.Helper()
+	entities := newMemEntities()
+	logs := memLogs{"pool_1/runtime/att_1": fields}
 	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	seed(t, entities)
+	return svc
+}
+
+func TestGetAttemptRuntimeState(t *testing.T) {
+	svc := attemptRuntimeService(t, runtimeAttemptFields())
 	att, err := svc.GetAttempt(context.Background(), "att_1")
 	if err != nil {
 		t.Fatal(err)
@@ -266,6 +276,53 @@ func TestGetAttemptRuntimeState(t *testing.T) {
 	}
 	if _, err := svc.GetAttempt(context.Background(), "att_missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing=%v", err)
+	}
+}
+
+func TestGetAttemptOfferedLeaseState(t *testing.T) {
+	fields := runtimeAttemptFields()
+	fields["state"] = "offered"
+	fields["revision"] = "0"
+	fields["lease_exp"] = "1700000005000"
+	delete(fields, "measured_usage")
+	svc := attemptRuntimeService(t, fields)
+	att, err := svc.GetAttempt(context.Background(), "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.State != "offered" || att.Revision != 0 || att.LeaseExpiresAtMs == nil || *att.LeaseExpiresAtMs != 1700000005000 || att.MeasuredUsage != nil {
+		t.Fatalf("attempt %#v", att)
+	}
+}
+
+func TestGetAttemptRuntimeValidation(t *testing.T) {
+	cases := map[string]func(map[string]string){
+		"missing runtime": func(fields map[string]string) {},
+		"missing fence":   func(fields map[string]string) { delete(fields, "fence") },
+		"invalid units":   func(fields map[string]string) { fields["estimated_units"] = "x" },
+		"missing created": func(fields map[string]string) { delete(fields, "created_ms") },
+		"missing updated": func(fields map[string]string) { delete(fields, "updated_ms") },
+		"job mismatch":    func(fields map[string]string) { fields["job"] = "job_other" },
+		"sys mismatch":    func(fields map[string]string) { fields["sys"] = "sys_other" },
+		"invalid state":   func(fields map[string]string) { fields["state"] = "bogus" },
+		"invalid mode":    func(fields map[string]string) { fields["kind"] = "bogus" },
+		"empty isolation": func(fields map[string]string) { fields["isolation"] = "" },
+		"invalid lease":   func(fields map[string]string) { fields["lease_exp"] = "0" },
+		"invalid usage":   func(fields map[string]string) { fields["measured_usage"] = "-1" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			fields := runtimeAttemptFields()
+			if name == "missing runtime" {
+				fields = nil
+			} else {
+				mutate(fields)
+			}
+			svc := attemptRuntimeService(t, fields)
+			if _, err := svc.GetAttempt(context.Background(), "att_1"); err == nil {
+				t.Fatal("invalid runtime state accepted")
+			}
+		})
 	}
 }
 
@@ -331,6 +388,10 @@ func TestRedisReadModel(t *testing.T) {
 	got, err := logs.AttemptLogs(context.Background(), "pool_1", "att_1")
 	if err != nil || got["0"] != "hello" {
 		t.Fatalf("logs %#v %v", got, err)
+	}
+	runtimeFields, err := logs.AttemptRuntime(context.Background(), "pool_1", "att_1")
+	if err != nil || runtimeFields["0"] != "hello" {
+		t.Fatalf("runtime %#v %v", runtimeFields, err)
 	}
 	settled, err := ledger.Settled(context.Background(), "bud_1")
 	if err != nil || settled["att_1"] != "3" {

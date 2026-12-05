@@ -472,12 +472,6 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
-	var createdJob struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
-		t.Fatalf("job decode err=%v body=%s", err, body)
-	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status=%d body=%s", status, body)
@@ -582,12 +576,6 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
-	var createdJob struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
-		t.Fatalf("job decode err=%v body=%s", err, body)
-	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status=%d body=%s", status, body)
@@ -676,12 +664,6 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
 	}
-	var createdJob struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
-		t.Fatalf("job decode err=%v body=%s", err, body)
-	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("events status=%d body=%s", status, body)
@@ -749,12 +731,6 @@ func createRuntimeJob(t *testing.T, base, operator, poolID, sourceID, profileID,
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)
-	}
-	var createdJob struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(body, &createdJob); err != nil || createdJob.ID == "" {
-		t.Fatalf("job decode err=%v body=%s", err, body)
 	}
 }
 

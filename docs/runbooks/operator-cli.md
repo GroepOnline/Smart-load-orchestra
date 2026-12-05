@@ -37,7 +37,7 @@ This validates every bootstrap JSON document against the complete domain schema 
 
 ```sh
 chef-cli export-config
-chef-cli import-config --input <file> --idempotency-key <unique-key>
+chef-cli import-config --file <file> --if-match rev-<revision>
 ```
 
-Import remains a control-plane mutation and requires write authorization. Host and fleet placement stay external deployment data; this CLI only validates and inspects orchestrator state.
+Import remains a control-plane mutation and requires write authorization. Use `--dry-run` to validate without persisting. Host and fleet placement stay external deployment data; this CLI only validates and inspects orchestrator state.

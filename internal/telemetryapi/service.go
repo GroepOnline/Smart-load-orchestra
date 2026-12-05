@@ -333,6 +333,31 @@ func runtimeInt(fields map[string]string, name string) (int64, error) {
 	return v, nil
 }
 
+func runtimeInts(fields map[string]string, names ...string) (map[string]int64, error) {
+	out := make(map[string]int64, len(names))
+	for _, name := range names {
+		v, err := runtimeInt(fields, name)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = v
+	}
+	return out, nil
+}
+
+func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*int, error) {
+	raw := fields[name]
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < minimum {
+		return nil, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
+	}
+	out := int(v)
+	return &out, nil
+}
+
 func runtimeTime(ms int64) time.Time {
 	if ms <= 0 {
 		return time.Time{}
@@ -356,23 +381,7 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if len(fields) == 0 {
 		return telemetryhttp.Attempt{}, fmt.Errorf("%w: attempt runtime %q", ErrNotFound, attemptID)
 	}
-	fence, err := runtimeInt(fields, "fence")
-	if err != nil {
-		return telemetryhttp.Attempt{}, err
-	}
-	estimated, err := runtimeInt(fields, "estimated_units")
-	if err != nil {
-		return telemetryhttp.Attempt{}, err
-	}
-	revision, err := runtimeInt(fields, "revision")
-	if err != nil {
-		return telemetryhttp.Attempt{}, err
-	}
-	createdMS, err := runtimeInt(fields, "created_ms")
-	if err != nil {
-		return telemetryhttp.Attempt{}, err
-	}
-	updatedMS, err := runtimeInt(fields, "updated_ms")
+	ints, err := runtimeInts(fields, "fence", "estimated_units", "revision", "created_ms", "updated_ms")
 	if err != nil {
 		return telemetryhttp.Attempt{}, err
 	}
@@ -382,36 +391,30 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	out := telemetryhttp.Attempt{
 		Id:             attemptID,
 		SchemaVersion:  telemetryhttp.AttemptSchemaVersionN10,
-		Revision:       int(revision),
-		CreatedAt:      runtimeTime(createdMS),
-		UpdatedAt:      runtimeTime(updatedMS),
+		Revision:       int(ints["revision"]),
+		CreatedAt:      runtimeTime(ints["created_ms"]),
+		UpdatedAt:      runtimeTime(ints["updated_ms"]),
 		JobId:          fields["job"],
 		SystemId:       fields["sys"],
-		FenceToken:     int(fence),
+		FenceToken:     int(ints["fence"]),
 		HandoffMode:    telemetryhttp.AttemptHandoffMode(fields["kind"]),
 		IsolationClass: fields["isolation"],
-		EstimatedUnits: int(estimated),
+		EstimatedUnits: int(ints["estimated_units"]),
 		State:          telemetryhttp.AttemptState(fields["state"]),
 	}
 	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {
 		return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid state or mode")
 	}
-	if raw := fields["lease_exp"]; raw != "" {
-		lease, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || lease < 1 {
-			return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid lease_exp")
-		}
-		v := int(lease)
-		out.LeaseExpiresAtMs = &v
+	lease, err := optionalRuntimeInt(fields, "lease_exp", 1)
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
 	}
-	if raw := fields["measured_usage"]; raw != "" {
-		measured, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || measured < 0 {
-			return telemetryhttp.Attempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid measured_usage")
-		}
-		v := int(measured)
-		out.MeasuredUsage = &v
+	out.LeaseExpiresAtMs = lease
+	measured, err := optionalRuntimeInt(fields, "measured_usage", 0)
+	if err != nil {
+		return telemetryhttp.Attempt{}, err
 	}
+	out.MeasuredUsage = measured
 	return out, nil
 }
 
