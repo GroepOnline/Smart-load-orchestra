@@ -311,6 +311,33 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
 			total += len(reaped)
 		}
 		if next == "" {
+			break
+		}
+		cursor = next
+	}
+
+	// Budget reservations share the lease lifetime chosen at dispatch. When
+	// the holder disappears, expiring the lease must also expire the reserved
+	// units exactly once; settlement remains the only path that converts them
+	// into spend.
+	cursor = ""
+	for {
+		items, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			return total, fmt.Errorf("nodeapi: scan budgets for reaper: %w", err)
+		}
+		for _, raw := range items {
+			var budget domain.Budget
+			if err := json.Unmarshal(raw, &budget); err != nil {
+				return total, fmt.Errorf("nodeapi: decode budget for reaper: %w", err)
+			}
+			released, err := s.deps.Store.ReapExpiredReservations(ctx, budget.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
+			if err != nil {
+				return total, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err)
+			}
+			total += int(released)
+		}
+		if next == "" {
 			return total, nil
 		}
 		cursor = next
@@ -612,6 +639,10 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
+	if err := s.settleAttemptBudget(ctx, att); err != nil {
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
@@ -620,6 +651,35 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
+}
+
+// settleAttemptBudget settles the budget reservation created by dispatch in
+// the same retry boundary as terminal completion. Budget settlement itself is
+// idempotent, so a completion mutation that was applied before its response
+// was lost can be retried without double-spending the reservation.
+func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) error {
+	if att.JobID == "" || att.EstimatedUnits < 0 {
+		return nil
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("nodeapi: load job for budget settlement: %w", err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return fmt.Errorf("nodeapi: decode job for budget settlement: %w", err)
+	}
+	if job.BudgetID == nil || *job.BudgetID == "" {
+		return nil
+	}
+	_, _, err = s.deps.Store.BudgetSettle(ctx, *job.BudgetID, att.ID, att.EstimatedUnits, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: settle attempt budget: %w", err)
+	}
+	return nil
 }
 
 // AppendAttemptLogs validates the live lease and appends the bounded log

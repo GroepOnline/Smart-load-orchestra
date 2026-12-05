@@ -38,7 +38,7 @@ if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or n
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
@@ -50,6 +50,9 @@ if not current or not current:match('^[1-9]%d*$') or ARGV[2] ~= current then
 end
 if holder ~= sys_id then
   return redis.error_reply('ERR_NOT_HOLDER')
+end
+if (state == 'succeeded' or state == 'failed' or state == 'cancelled') and state == outcome and att[5] == reason then
+  return outcome
 end
 if state ~= 'claimed' and state ~= 'running' then
   return redis.error_reply('ERR_ATTEMPT_STATE')

@@ -804,6 +804,9 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if att["sys"] != sysID {
 		return nil, errReply("ERR_NOT_HOLDER")
 	}
+	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason {
+		return outcome, nil
+	}
 	if state != "claimed" && state != "running" {
 		return nil, errReply("ERR_ATTEMPT_STATE")
 	}

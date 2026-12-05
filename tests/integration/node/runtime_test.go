@@ -34,8 +34,13 @@ func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, pro
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = client.Close() }()
+	return seedRuntimeEntitiesWithSlots(t, redisstore.NewStandalonePin(client))
+}
+
+func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvider) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
 	clock := runtimeClock{}
-	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	entities, err := redisstore.NewEntityStore(slots, clock, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,8 +907,8 @@ func TestM7DuplicateRetriesConverge(t *testing.T) {
 
 	secondHeaders := http.Header{"Idempotency-Key": {"m7-dup-complete-second"}, "X-Fence-Token": {fmt.Sprint(claimed.FenceToken)}}
 	status, secondBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/complete", nodeToken, completePayload, secondHeaders)
-	if status != http.StatusConflict {
-		t.Fatalf("second completion status=%d body=%s, want 409", status, secondBody)
+	if status != http.StatusOK || !bytes.Equal(secondBody, completeBody) {
+		t.Fatalf("terminal completion retry status=%d body=%s want=%s", status, secondBody, completeBody)
 	}
 
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})

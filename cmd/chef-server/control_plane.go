@@ -12,8 +12,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/redis/go-redis/v9"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
@@ -172,7 +170,7 @@ type nodePlaneRuntime struct {
 	reaperBatchSize int
 }
 
-func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client) (*controlPlaneRuntime, error) {
+func buildControlPlaneRuntime(configPath, schemaDir string, client *valkeyBackend) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -181,7 +179,7 @@ func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client
 		return nil, fmt.Errorf("control plane requires a Valkey client")
 	}
 	clock := systemClock{}
-	pin := redisstore.NewStandalonePin(client)
+	pin := client.slots
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
 	if err != nil {
@@ -392,7 +390,7 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func buildNodePlaneRuntime(configPath string, client *redis.Client, contract offlineContract) (nodePlaneRuntime, error) {
+func buildNodePlaneRuntime(configPath string, client *valkeyBackend, contract offlineContract) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nodePlaneRuntime{}, err
@@ -405,7 +403,7 @@ func buildNodePlaneRuntime(configPath string, client *redis.Client, contract off
 		return nodePlaneRuntime{}, err
 	}
 	clock := systemClock{}
-	pin := redisstore.NewStandalonePin(client)
+	pin := client.slots
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
 	if err != nil {
@@ -499,7 +497,7 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
 
-func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.Handler, error) {
+func buildTelemetryPlaneRuntime(configPath string, client *valkeyBackend) (http.Handler, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -512,7 +510,7 @@ func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.H
 		return nil, err
 	}
 	clock := systemClock{}
-	pin := redisstore.NewStandalonePin(client)
+	pin := client.slots
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
 	if err != nil {
@@ -567,7 +565,7 @@ func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.H
 	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{})
 }
 
-func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *redis.Client, contracts ...offlineContract) (planeHandlers, error) {
+func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, client *valkeyBackend, contracts ...offlineContract) (planeHandlers, error) {
 	var handlers planeHandlers
 	if controlConfig == "" {
 		controlConfig = "configs/control-plane.json"

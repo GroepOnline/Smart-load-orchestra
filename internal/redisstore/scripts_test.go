@@ -265,8 +265,18 @@ func TestCompleteAttempt(t *testing.T) {
 		}
 	})
 
-	t.Run("second complete rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", Pin{})
+	t.Run("exact terminal completion replay is idempotent", func(t *testing.T) {
+		before := env.hashField(t, ctr, "inflight")
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", Pin{}); err != nil {
+			t.Fatalf("exact terminal replay err=%v, want nil", err)
+		}
+		if got := env.hashField(t, ctr, "inflight"); got != before {
+			t.Fatalf("terminal replay changed inflight=%q, want %q", got, before)
+		}
+	})
+
+	t.Run("conflicting terminal completion rejects terminal state", func(t *testing.T) {
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, "", Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}
