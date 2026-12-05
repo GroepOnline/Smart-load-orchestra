@@ -244,12 +244,40 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	return out, nil
 }
 
+func validateEnrollmentInput(capabilities []string, resources domain.Resources) error {
+	if len(capabilities) == 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
+		return fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
+	}
+	return nil
+}
+
+func (s *Service) recoverEnrollment(ctx context.Context, scope, idemKey string, rawBody []byte, id string, recovering bool) (Enrollment, []byte, bool, error) {
+	if !recovering {
+		return Enrollment{}, nil, false, nil
+	}
+	existingRaw, _, err := s.deps.Entities.Load(ctx, domain.KindRegistration, id)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return Enrollment{}, nil, false, nil
+	}
+	if err != nil {
+		return Enrollment{}, nil, false, err
+	}
+	var existing domain.Registration
+	if err := json.Unmarshal(existingRaw, &existing); err != nil {
+		return Enrollment{}, nil, false, fmt.Errorf("nodeapi: decode recovered registration: %w", err)
+	}
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 201, existingRaw); err != nil {
+		return Enrollment{}, nil, false, err
+	}
+	return enrollmentFromDomain(existing), existingRaw, true, nil
+}
+
 // EnrollNode creates a registration document. Approval/binding to a System is
 // deliberately control-plane work; the node plane never self-promotes.
 func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte, capabilities []string, resources domain.Resources) (Enrollment, int, []byte, error) {
 	const scope = "enroll"
-	if len(capabilities) == 0 || resources.CPUMillis < 1 || resources.MemoryBytes < 1 {
-		return Enrollment{}, 0, nil, fmt.Errorf("%w: capabilities and positive cpu/memory resources are required", ErrUnprocessable)
+	if err := validateEnrollmentInput(capabilities, resources); err != nil {
+		return Enrollment{}, 0, nil, err
 	}
 	candidateID, err := s.deps.IDs.NewEntityID(domain.KindRegistration)
 	if err != nil {
@@ -273,21 +301,14 @@ func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte
 	if rec.ResourceID != "" {
 		id = rec.ResourceID
 	}
-	if rec.Outcome == redisstore.IdemRecover {
-		if existingRaw, _, loadErr := s.deps.Entities.Load(ctx, domain.KindRegistration, id); loadErr == nil {
-			var existing domain.Registration
-			if err := json.Unmarshal(existingRaw, &existing); err != nil {
-				return Enrollment{}, 0, nil, fmt.Errorf("nodeapi: decode recovered registration: %w", err)
-			}
-			if err := s.commitIdem(ctx, scope, idemKey, rawBody, 201, existingRaw); err != nil {
-				return Enrollment{}, 0, nil, err
-			}
-			committed = true
-			return enrollmentFromDomain(existing), 201, existingRaw, nil
-		} else if !errors.Is(loadErr, redisstore.ErrNotFound) {
-			sideEffectFree = false
-			return Enrollment{}, 0, nil, loadErr
-		}
+	recovered, recoveredRaw, ok, err := s.recoverEnrollment(ctx, scope, idemKey, rawBody, id, rec.Outcome == redisstore.IdemRecover)
+	if err != nil {
+		sideEffectFree = false
+		return Enrollment{}, 0, nil, err
+	}
+	if ok {
+		committed = true
+		return recovered, 201, recoveredRaw, nil
 	}
 	now := s.deps.Clock.Now().UTC()
 	reg := domain.Registration{
@@ -558,10 +579,7 @@ func logMutationRejected(err error) bool {
 	return false
 }
 
-// AppendAttemptLogs validates the live lease and appends the bounded log
-// batch atomically in the pool slot. The append is keyed monotonically by the
-// runner-supplied offset, making exact replays converge on the same fields.
-func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
+func (s *Service) validateLogBatch(offset int64, messages []string) error {
 	if offset < 0 || len(messages) == 0 {
 		return fmt.Errorf("%w: offset must be >= 0 and messages non-empty", ErrUnprocessable)
 	}
@@ -575,6 +593,16 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 	}
 	if offset > math.MaxInt64-int64(len(messages)) {
 		return fmt.Errorf("%w: log offset overflow", ErrUnprocessable)
+	}
+	return nil
+}
+
+// AppendAttemptLogs validates the live lease and appends the bounded log
+// batch atomically in the pool slot. The append is keyed monotonically by the
+// runner-supplied offset, making exact replays converge on the same fields.
+func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string, fence, offset int64, messages []string, idemKey string, rawBody []byte) error {
+	if err := s.validateLogBatch(offset, messages); err != nil {
+		return err
 	}
 	scope := "logs/" + attemptID
 	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody, attemptID, "")
