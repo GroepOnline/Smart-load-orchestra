@@ -61,11 +61,11 @@ func writeProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
 		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_IDEMPOTENCY_MISMATCH", "Unprocessable Entity", "idempotency key payload mismatch"
 	case errors.Is(err, ErrNotFound):
-		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", err.Error()
+		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrBadRequest):
-		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", err.Error()
+		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
 	case errors.Is(err, ErrNotImplemented):
-		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", err.Error()
+		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
 	problem := telemetryhttp.Problem{Type: "about:blank", Title: title, Status: status, Code: ptr(telemetryhttp.ProblemCode(code))}
 	if detail != "" {
@@ -220,15 +220,18 @@ func (t *transport) OpenTelemetryChannel(w http.ResponseWriter, r *http.Request)
 		writeProblem(w, ErrBadRequest)
 		return
 	}
-	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
-		writeProblem(w, err)
-		return
-	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
 	if err != nil {
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "telemetry stream closed") }()
+	// Consume the one-time ticket only after the upgrade succeeded: a failed
+	// Accept must not burn the ticket. An invalid ticket closes the upgraded
+	// connection immediately with a policy violation.
+	if err := t.svc.ConsumeTicket(r.Context(), token); err != nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, "invalid or expired ticket")
+		return
+	}
 	poll := time.NewTicker(t.svc.StreamPollInterval())
 	defer poll.Stop()
 	cursor := ""

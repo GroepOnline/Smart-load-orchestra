@@ -187,6 +187,25 @@ func TestTelemetryWebSocketConsumesTicketAndStreamsEvents(t *testing.T) {
 	}
 }
 
+func TestTelemetryWebSocketRejectsUnknownTicketAfterUpgrade(t *testing.T) {
+	svc, entities := env(t)
+	seed(t, entities)
+	h := authedHandler(t, svc)
+	server := httptest.NewServer(h)
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/v1/telemetry/ws"
+	conn, _, err := websocket.Dial(context.Background(), wsURL, &websocket.DialOptions{Subprotocols: []string{"ticket.unknown"}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "test done") }()
+	if _, _, err := conn.Read(context.Background()); err == nil {
+		t.Fatal("unknown ticket stream stayed open")
+	} else if got := websocket.CloseStatus(err); got != websocket.StatusPolicyViolation {
+		t.Fatalf("close status=%v, want policy violation", got)
+	}
+}
+
 func TestTelemetryHandlerConstructorValidation(t *testing.T) {
 	if _, err := NewHandler(nil, nil, telemetry.Config{}); err == nil {
 		t.Fatal("nil service accepted")

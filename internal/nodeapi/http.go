@@ -64,20 +64,20 @@ func writeProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
 		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_IDEMPOTENCY_MISMATCH", "Unprocessable Entity", "idempotency key payload mismatch"
 	case errors.Is(err, ErrBadRequest):
-		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", err.Error()
+		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
 	case errors.Is(err, ErrUnprocessable):
-		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", err.Error()
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", "request does not satisfy the operation contract"
 	case errors.Is(err, ErrForbidden):
-		status, code, title, detail = http.StatusForbidden, "ERR_SUBJECT_MISMATCH", "Forbidden", err.Error()
+		status, code, title, detail = http.StatusForbidden, "ERR_SUBJECT_MISMATCH", "Forbidden", "forbidden"
 	case errors.Is(err, ErrNotFound):
-		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", err.Error()
+		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrConflict):
-		status, code, title, detail = http.StatusConflict, "ERR_STATE_CONFLICT", "Conflict", err.Error()
+		status, code, title, detail = http.StatusConflict, "ERR_STATE_CONFLICT", "Conflict", "state conflict"
 		if strings.Contains(err.Error(), "ERR_FENCE_MISMATCH") {
 			code = "ERR_FENCE_MISMATCH"
 		}
 	case errors.Is(err, ErrNotImplemented):
-		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", err.Error()
+		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", "backing service unavailable"
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
