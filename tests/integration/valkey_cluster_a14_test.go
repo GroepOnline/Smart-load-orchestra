@@ -131,17 +131,19 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	ctr := mk(redisstore.PoolCtrKey(poolID))
 	sys := mk(redisstore.PoolSystemKey(poolID, sysID))
 	attA := mk(redisstore.PoolAttemptKey(poolID, attemptA))
-	attB := mk(redisstore.PoolAttemptKey(poolID, attemptB))
 	attNilFence := mk(redisstore.PoolAttemptKey(poolID, attemptNilFence))
 	leases := mk(redisstore.PoolLeasesKey(poolID))
 	if err := admin.HSet(ctx, sys, "status", "online", "err_streak", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.HSet(ctx, attA, "state", "offered", "kind", "ci").Err(); err != nil {
-		t.Fatal(err)
+	if err := controlStore.OfferAttempt(ctx, poolID, sysID, attemptA, "job-a14-a", domain.HandoffJITEphemeral, "moby-rootless", 1, pin); err != nil {
+		t.Fatalf("offer attempt A on real Valkey: %v", err)
 	}
-	if err := admin.HSet(ctx, attB, "state", "offered", "kind", "ci").Err(); err != nil {
-		t.Fatal(err)
+	if err := controlStore.OfferAttempt(ctx, poolID, sysID, attemptA, "job-a14-a", domain.HandoffJITEphemeral, "moby-rootless", 1, pin); !errors.Is(err, redisstore.ErrAttemptExists) {
+		t.Fatalf("duplicate offer error = %v, want ErrAttemptExists", err)
+	}
+	if err := controlStore.OfferAttempt(ctx, poolID, sysID, attemptB, "job-a14-b", domain.HandoffJITEphemeral, "moby-rootless", 1, pin); err != nil {
+		t.Fatalf("offer attempt B on real Valkey: %v", err)
 	}
 	if err := admin.HSet(ctx, attNilFence, "state", "claimed", "sys", sysID, "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
@@ -663,6 +665,7 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attempts := a14Store(t, controlClient, clock)
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -692,6 +695,7 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 	}, control.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
+		Attempts: attempts, AttemptPin: writePin,
 	})
 	if err != nil {
 		t.Fatal(err)

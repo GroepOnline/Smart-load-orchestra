@@ -10,7 +10,7 @@ import (
 // required error replies. These catch whole classes of fake/mirror drift.
 func TestLuaSourceInvariants(t *testing.T) {
 	needsClock := map[string]bool{
-		"claim_attempt": true, "renew_lease": true, "complete_attempt": true,
+		"offer_attempt": true, "claim_attempt": true, "renew_lease": true, "complete_attempt": true,
 		"reap_expired_leases": true, "budget_reserve": true,
 		"reap_expired_reservations": true,
 	}
@@ -101,6 +101,7 @@ func TestLuaKeyArgumentsAreDeclared(t *testing.T) {
 
 func TestLuaRequiredErrorReplies(t *testing.T) {
 	want := map[string][]string{
+		"offer_attempt":             {"ERR_BAD_INPUT", "ERR_SYSTEM_NOT_ONLINE", "ERR_ATTEMPT_EXISTS"},
 		"claim_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_ATTEMPT", "ERR_ATTEMPT_NOT_CLAIMABLE"},
 		"renew_lease":               {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE"},
 		"complete_attempt":          {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_BAD_OUTCOME"},

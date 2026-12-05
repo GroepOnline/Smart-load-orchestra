@@ -247,9 +247,16 @@ func (d Dependencies) validate() error {
 		return errors.New("control: nil Clock")
 	case d.IDs == nil:
 		return errors.New("control: nil ULIDGenerator")
-	default:
-		return nil
+	case d.Attempts == nil:
+		return errors.New("control: nil AttemptOfferStore")
 	}
+	if err := d.AttemptPin.Validate(); err != nil {
+		return fmt.Errorf("control: invalid AttemptPin: %w", err)
+	}
+	if !d.AttemptPin.Required() {
+		return errors.New("control: AttemptPin must require WAITAOF durability")
+	}
+	return nil
 }
 
 // Service is the transport-neutral Plane 1 Control Plane application service.

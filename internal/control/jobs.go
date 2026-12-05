@@ -218,36 +218,30 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, opts MutateOptio
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	if dispatchMode == domain.DispatchLive {
-		hasAttempt, err := s.jobHasAttempt(ctx, recovered.ID)
-		if err != nil {
+		if err := s.recoverLiveDispatch(ctx, opts, recovered, dispatchMode); err != nil {
 			return idemOutcome[domain.Job]{}, false, err
-		}
-		if !hasAttempt {
-			if err := s.dispatchAcceptedJob(ctx, opts, recovered, dispatchMode); err != nil {
-				return idemOutcome[domain.Job]{}, false, err
-			}
 		}
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
 }
 
-func (s *Service) jobHasAttempt(ctx context.Context, jobID string) (bool, error) {
-	cursor := ""
-	for {
-		page, err := listEntities[domain.Attempt](ctx, s, domain.KindAttempt, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return false, err
+func (s *Service) recoverLiveDispatch(ctx context.Context, opts MutateOptions, job domain.Job, dispatchMode domain.DispatchMode) error {
+	traceID, attemptID := deterministicDispatchIDs(opts, job.ID)
+	attempt, _, err := getEntity[domain.Attempt](ctx, s, domain.KindAttempt, attemptID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return s.dispatchAcceptedJob(ctx, opts, job, dispatchMode)
 		}
-		for _, att := range page.Items {
-			if att.JobID == jobID {
-				return true, nil
-			}
-		}
-		if page.NextCursor == "" {
-			return false, nil
-		}
-		cursor = page.NextCursor
+		return err
 	}
+	if attempt.JobID != job.ID {
+		return conflict(ErrCodeStateConflict, "persisted dispatch attempt belongs to a different job", nil)
+	}
+	trace, _, err := getEntity[domain.DecisionTrace](ctx, s, domain.KindDecisionTrace, traceID)
+	if err != nil {
+		return err
+	}
+	return s.emitRecoveredDispatchEvents(ctx, opts, job, trace, attempt)
 }
 
 func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchMode, domain.DedupePolicy, error) {

@@ -171,6 +171,10 @@ func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client
 	if err != nil {
 		return nil, err
 	}
+	attempts, err := redisstore.NewStore(pin, clock)
+	if err != nil {
+		return nil, err
+	}
 	validator, err := bootstrap.CompileSchemas(schemaDir)
 	if err != nil {
 		return nil, err
@@ -203,6 +207,7 @@ func buildControlPlaneRuntime(configPath, schemaDir string, client *redis.Client
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
+		Attempts: attempts, AttemptPin: writePin,
 	})
 	if err != nil {
 		return nil, err

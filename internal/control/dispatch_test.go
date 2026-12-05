@@ -249,3 +249,152 @@ func TestCreateJobRecoveryDispatchesMissingAttempt(t *testing.T) {
 		t.Fatalf("idempotent replay must not re-offer attempt, got %d calls", rec.calls)
 	}
 }
+
+type failEventOnceOutbox struct {
+	domain.EventOutbox
+	event  string
+	failed bool
+}
+
+func (f *failEventOnceOutbox) Append(ctx context.Context, event domain.Event) error {
+	if event.Type == f.event && !f.failed {
+		f.failed = true
+		return errors.New("transient outbox failure")
+	}
+	return f.EventOutbox.Append(ctx, event)
+}
+
+func dispatchJobForTest(t *testing.T, h *testControlHarness, poolID, profileID, sourceID string, budgetID *string) domain.Job {
+	t.Helper()
+	id, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	return domain.Job{
+		Envelope:       domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID:       "t1",
+		PoolID:         poolID,
+		SourceID:       sourceID,
+		ProfileID:      profileID,
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 3,
+		IdempotencyKey: "direct-dispatch",
+		BudgetID:       budgetID,
+		State:          domain.JobQueued,
+	}
+}
+
+func TestCreateJobRecoveryReemitsMissingAttemptOfferedEvent(t *testing.T) {
+	var outbox *failEventOnceOutbox
+	h := newTestControlHarness(t, func(cfg *Config, deps *Dependencies) {
+		cfg.DefaultDispatchMode = domain.DispatchLive
+		outbox = &failEventOnceOutbox{EventOutbox: deps.Outbox, event: "attempt.offered"}
+		deps.Outbox = outbox
+	})
+	ctx := context.Background()
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	opts := MutateOptions{TenantID: "t1", IdempotencyKey: "job-event-recovery"}
+	req := domain.Job{
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: "j-event-recovery",
+	}
+	if _, _, err := h.svc.CreateJob(ctx, opts, req); err == nil {
+		t.Fatal("expected first CreateJob to fail while emitting attempt.offered")
+	}
+	h.clock.Advance(31 * time.Second)
+	job, _, err := h.svc.CreateJob(ctx, opts, req)
+	if err != nil {
+		t.Fatalf("recovery CreateJob failed: %v", err)
+	}
+	var offered int
+	for _, ev := range h.store.outbox {
+		if ev.Type == "attempt.offered" {
+			offered++
+			if ev.Data["job_id"] != job.ID || ev.Data["system_id"] != sys.ID {
+				t.Fatalf("unexpected recovered attempt.offered event: %+v", ev)
+			}
+		}
+	}
+	if offered != 1 {
+		t.Fatalf("attempt.offered events=%d, want exactly 1", offered)
+	}
+}
+
+func TestPersistDispatchReusesPersistedTraceDecision(t *testing.T) {
+	rec := &recordingAttemptOfferStore{}
+	h := newTestControlHarness(t, func(cfg *Config, deps *Dependencies) {
+		cfg.DefaultDispatchMode = domain.DispatchLive
+		deps.Attempts = rec
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	opts := MutateOptions{TenantID: "t1", IdempotencyKey: "trace-reuse"}
+	job := dispatchJobForTest(t, h, pool.ID, prf.ID, src.ID, nil)
+	plan, err := h.svc.prepareDispatch(ctx, opts, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternateID, err := h.ids.NewEntityID(domain.KindSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	altered := plan.trace
+	altered.ToSystemID = &alternateID
+	raw, err := json.Marshal(altered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindDecisionTrace, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.persistDispatch(ctx, opts, job, plan); err != nil {
+		t.Fatal(err)
+	}
+	if rec.lastSysID != alternateID {
+		t.Fatalf("offer system=%s, want persisted trace system %s", rec.lastSysID, alternateID)
+	}
+}
+
+func TestPersistDispatchDoesNotReleasePreexistingReservation(t *testing.T) {
+	rec := &recordingAttemptOfferStore{failUntil: 100, failErr: redisstore.ErrSystemNotOnline}
+	h := newTestControlHarness(t, func(cfg *Config, deps *Dependencies) {
+		cfg.DefaultDispatchMode = domain.DispatchLive
+		deps.Attempts = rec
+	})
+	ctx := context.Background()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "bud-preexisting"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := MutateOptions{TenantID: "t1", IdempotencyKey: "budget-duplicate"}
+	job := dispatchJobForTest(t, h, pool.ID, prf.ID, src.ID, &bud.ID)
+	plan, err := h.svc.prepareDispatch(ctx, opts, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := h.svc.reserveDispatchBudget(ctx, job, plan)
+	if err != nil || !created {
+		t.Fatalf("initial reserve created=%v err=%v", created, err)
+	}
+	err = h.svc.persistDispatch(ctx, opts, job, plan)
+	if err == nil {
+		t.Fatal("expected offer failure")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("offer failure translation=%v, want 409 state conflict", err)
+	}
+	account := h.store.budAccounts[bud.ID]
+	if account == nil || account.reserved != 3 || len(account.reservations) != 1 {
+		t.Fatalf("pre-existing reservation was released or duplicated: %+v", account)
+	}
+}

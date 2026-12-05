@@ -55,17 +55,35 @@ func (s *Service) prepareDispatch(ctx context.Context, opts MutateOptions, job d
 	if s.deps.Attempts == nil {
 		return zero, fmt.Errorf("control: live dispatch requires an attempt offer store")
 	}
+	now := s.nowUTC()
+	traceID, attemptID := deterministicDispatchIDs(opts, job.ID)
+	existing, _, traceErr := getEntity[domain.DecisionTrace](ctx, s, domain.KindDecisionTrace, traceID)
+	if traceErr == nil {
+		if existing.JobID != job.ID {
+			return zero, conflict(ErrCodeStateConflict, "persisted dispatch trace belongs to a different job", nil)
+		}
+		if existing.ToSystemID == nil || *existing.ToSystemID == "" {
+			return zero, conflict(ErrCodeStateConflict, "persisted dispatch trace selected no system", nil)
+		}
+		return s.buildDispatchPlan(ctx, job, policy, existing, *existing.ToSystemID, attemptID, now)
+	}
+	if !errors.Is(traceErr, redisstore.ErrNotFound) {
+		return zero, traceErr
+	}
 	dec, err := s.placeJob(ctx, job)
 	if err != nil {
 		return zero, err
 	}
+	trace := toDomainTrace(traceID, job.ID, dec.Trace, now)
+	return s.buildDispatchPlan(ctx, job, policy, trace, dec.Chosen.SystemID, attemptID, now)
+}
+
+func (s *Service) buildDispatchPlan(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, trace domain.DecisionTrace, systemID, attemptID string, now time.Time) (dispatchPlan, error) {
+	var zero dispatchPlan
 	isolation, err := s.dispatchIsolation(ctx, job.ProfileID)
 	if err != nil {
 		return zero, err
 	}
-	now := s.nowUTC()
-	traceID, attemptID := deterministicDispatchIDs(opts, job.ID)
-	trace := toDomainTrace(traceID, job.ID, dec.Trace, now)
 	traceRaw, err := json.Marshal(trace)
 	if err != nil {
 		return zero, err
@@ -82,7 +100,7 @@ func (s *Service) prepareDispatch(ctx context.Context, opts MutateOptions, job d
 			UpdatedAt:     now,
 		},
 		JobID:            job.ID,
-		SystemID:         dec.Chosen.SystemID,
+		SystemID:         systemID,
 		FenceToken:       1,
 		LeaseExpiresAtMs: now.Add(time.Duration(policy.AcceptTTLMs) * time.Millisecond).UnixMilli(),
 		HandoffMode:      job.HandoffMode,
@@ -103,7 +121,7 @@ func (s *Service) prepareDispatch(ctx context.Context, opts MutateOptions, job d
 		traceRaw:   traceRaw,
 		attempt:    attempt,
 		attemptRaw: attemptRaw,
-		systemID:   dec.Chosen.SystemID,
+		systemID:   systemID,
 	}, nil
 }
 
@@ -136,19 +154,22 @@ func (s *Service) dispatchIsolation(ctx context.Context, profileID string) (stri
 func (s *Service) persistDispatch(ctx context.Context, opts MutateOptions, job domain.Job, plan dispatchPlan) error {
 	// Persist the trace first: it is the durable explanation for every later
 	// runtime mutation and is independently recoverable by id/traces.
-	if err := s.persistDispatchTrace(ctx, opts, job, plan); err != nil {
+	plan, err := s.persistDispatchTrace(ctx, opts, job, plan)
+	if err != nil {
 		return err
 	}
 	// Reserve budget before offering the attempt so a rejected budget never
 	// leaves behind an offered attempt in Valkey.
-	reservedBudget, err := s.reserveDispatchBudget(ctx, job, plan)
+	createdBudget, err := s.reserveDispatchBudget(ctx, job, plan)
 	if err != nil {
 		return err
 	}
 	if err := s.deps.Attempts.OfferAttempt(ctx, job.PoolID, plan.systemID, plan.attempt.ID, job.ID, job.HandoffMode, plan.attempt.IsolationClass, job.EstimatedUnits, s.deps.AttemptPin); err != nil {
 		if !errors.Is(err, redisstore.ErrAttemptExists) {
-			if reservedBudget {
-				s.releaseDispatchBudget(ctx, job, plan)
+			if createdBudget {
+				if releaseErr := s.releaseDispatchBudget(ctx, job, plan); releaseErr != nil {
+					return errors.Join(translateError(err), releaseErr)
+				}
 			}
 			return translateError(err)
 		}
@@ -156,6 +177,44 @@ func (s *Service) persistDispatch(ctx context.Context, opts MutateOptions, job d
 	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
+	return s.emitAttemptOfferedEvent(ctx, opts, job, plan)
+}
+
+func (s *Service) persistDispatchTrace(ctx context.Context, opts MutateOptions, job domain.Job, plan dispatchPlan) (dispatchPlan, error) {
+	err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, plan.traceRaw)
+	if err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+		return dispatchPlan{}, translateError(err)
+	}
+	if err == nil {
+		return plan, s.emitDispatchTraceEvent(ctx, opts, job, plan)
+	}
+	existing, _, loadErr := getEntity[domain.DecisionTrace](ctx, s, domain.KindDecisionTrace, plan.trace.ID)
+	if loadErr != nil {
+		return dispatchPlan{}, loadErr
+	}
+	if existing.JobID != job.ID {
+		return dispatchPlan{}, conflict(ErrCodeStateConflict, "persisted dispatch trace belongs to a different job", nil)
+	}
+	if existing.ToSystemID == nil || *existing.ToSystemID == "" {
+		return dispatchPlan{}, conflict(ErrCodeStateConflict, "persisted dispatch trace selected no system", nil)
+	}
+	existingPlan, planErr := s.buildDispatchPlan(ctx, job, plan.policy, existing, *existing.ToSystemID, plan.attempt.ID, s.nowUTC())
+	if planErr != nil {
+		return dispatchPlan{}, planErr
+	}
+	return existingPlan, s.emitDispatchTraceEvent(ctx, opts, job, existingPlan)
+}
+
+func (s *Service) emitDispatchTraceEvent(ctx context.Context, opts MutateOptions, job domain.Job, plan dispatchPlan) error {
+	traceEventID := sagaEventID(opts, "dispatch:trace", job.ID+":"+plan.trace.ID)
+	return s.emitEventWithID(ctx, traceEventID, "dispatch.decided", plan.trace.ID, plan.trace.FromSystemID, plan.trace.ToSystemID, map[string]any{
+		"trace_id":  plan.trace.ID,
+		"job_id":    job.ID,
+		"system_id": plan.systemID,
+	})
+}
+
+func (s *Service) emitAttemptOfferedEvent(ctx context.Context, opts MutateOptions, job domain.Job, plan dispatchPlan) error {
 	offerEventID := sagaEventID(opts, "dispatch:offer", job.ID+":"+plan.attempt.ID)
 	return s.emitEventWithID(ctx, offerEventID, "attempt.offered", plan.attempt.ID, nil, &plan.systemID, map[string]any{
 		"attempt_id": plan.attempt.ID,
@@ -165,16 +224,12 @@ func (s *Service) persistDispatch(ctx context.Context, opts MutateOptions, job d
 	})
 }
 
-func (s *Service) persistDispatchTrace(ctx context.Context, opts MutateOptions, job domain.Job, plan dispatchPlan) error {
-	if err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, plan.traceRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
-		return translateError(err)
+func (s *Service) emitRecoveredDispatchEvents(ctx context.Context, opts MutateOptions, job domain.Job, trace domain.DecisionTrace, attempt domain.Attempt) error {
+	plan := dispatchPlan{trace: trace, attempt: attempt, systemID: attempt.SystemID}
+	if err := s.emitDispatchTraceEvent(ctx, opts, job, plan); err != nil {
+		return err
 	}
-	traceEventID := sagaEventID(opts, "dispatch:trace", job.ID+":"+plan.trace.ID)
-	return s.emitEventWithID(ctx, traceEventID, "dispatch.decided", plan.trace.ID, plan.trace.FromSystemID, plan.trace.ToSystemID, map[string]any{
-		"trace_id":  plan.trace.ID,
-		"job_id":    job.ID,
-		"system_id": plan.systemID,
-	})
+	return s.emitAttemptOfferedEvent(ctx, opts, job, plan)
 }
 
 func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, plan dispatchPlan) (bool, error) {
@@ -184,7 +239,7 @@ func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, pla
 	expiresAt := plan.attempt.CreatedAt.Add(time.Duration(plan.policy.RunningLeaseTTLMs) * time.Millisecond).UnixMilli()
 	_, _, err := s.deps.Aux.ReserveBudget(ctx, *job.BudgetID, plan.attempt.ID, job.EstimatedUnits, expiresAt)
 	if errors.Is(err, redisstore.ErrDupReservation) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, translateError(err)
@@ -192,9 +247,16 @@ func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, pla
 	return true, nil
 }
 
-func (s *Service) releaseDispatchBudget(ctx context.Context, job domain.Job, plan dispatchPlan) {
+func (s *Service) releaseDispatchBudget(ctx context.Context, job domain.Job, plan dispatchPlan) error {
 	if job.BudgetID == nil || *job.BudgetID == "" {
-		return
+		return nil
 	}
-	_, _ = s.deps.Aux.ReleaseBudget(ctx, *job.BudgetID, plan.attempt.ID)
+	released, err := s.deps.Aux.ReleaseBudget(ctx, *job.BudgetID, plan.attempt.ID)
+	if err != nil {
+		return fmt.Errorf("control: release budget reservation %q: %w", plan.attempt.ID, translateError(err))
+	}
+	if !released {
+		return fmt.Errorf("control: release budget reservation %q: reservation missing", plan.attempt.ID)
+	}
+	return nil
 }

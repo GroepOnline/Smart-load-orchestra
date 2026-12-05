@@ -132,6 +132,9 @@ func translateError(err error) error {
 	if mapped := translateBudgetStoreError(err); mapped != nil {
 		return mapped
 	}
+	if mapped := translateAttemptStoreError(err); mapped != nil {
+		return mapped
+	}
 	if mapped := translateStoreError(err); mapped != nil {
 		return mapped
 	}
@@ -148,6 +151,23 @@ func translateBudgetStoreError(err error) error {
 	case errors.Is(err, redisstore.ErrNoReservation):
 		return conflict(ErrCodeStateConflict, "budget reservation not found", err)
 	case errors.Is(err, redisstore.ErrBadEstimate), errors.Is(err, redisstore.ErrBadActual):
+		return badRequest(err.Error(), err)
+	default:
+		return nil
+	}
+}
+
+func translateAttemptStoreError(err error) error {
+	switch {
+	case errors.Is(err, redisstore.ErrSystemNotOnline):
+		return conflict(ErrCodeStateConflict, "system is not online", err)
+	case errors.Is(err, redisstore.ErrNoAttempt):
+		return notFound("attempt not found", err)
+	case errors.Is(err, redisstore.ErrAttemptNotClaimable), errors.Is(err, redisstore.ErrAttemptState):
+		return conflict(ErrCodeStateConflict, "attempt is in a conflicting state", err)
+	case errors.Is(err, redisstore.ErrAttemptExists):
+		return conflict(ErrCodeStateConflict, "attempt already exists", err)
+	case errors.Is(err, redisstore.ErrBadOutcome):
 		return badRequest(err.Error(), err)
 	default:
 		return nil

@@ -19,6 +19,7 @@ func TestConfigAndDependenciesValidation(t *testing.T) {
 	validDeps := Dependencies{
 		Entities: h.store, Aux: h.store, Leases: h.store, Outbox: h.store,
 		Idempotency: h.store, Validator: newTestSchemaValidator(t), Clock: h.clock, IDs: h.ids,
+		Attempts: h.store, AttemptPin: redisstore.Pin{Local: 1, Timeout: time.Second},
 	}
 
 	badConfigs := []func(*Config){
@@ -64,6 +65,9 @@ func TestConfigAndDependenciesValidation(t *testing.T) {
 		func(d *Dependencies) { d.Validator = nil },
 		func(d *Dependencies) { d.Clock = nil },
 		func(d *Dependencies) { d.IDs = nil },
+		func(d *Dependencies) { d.Attempts = nil },
+		func(d *Dependencies) { d.AttemptPin = redisstore.Pin{Local: 2, Timeout: time.Second} },
+		func(d *Dependencies) { d.AttemptPin = redisstore.Pin{} },
 	}
 	for i, mutate := range badDeps {
 		deps := validDeps
@@ -104,6 +108,12 @@ func TestTranslateErrorMappings(t *testing.T) {
 		{redisstore.ErrIdempotencyInflight, 409, ErrCodeIdempotencyConflict},
 		{redisstore.ErrIdempotencyMismatch, 422, ErrCodeIdempotencyMismatch},
 		{redisstore.ErrLeaseHeld, 409, ErrCodeStateConflict},
+		{redisstore.ErrSystemNotOnline, 409, ErrCodeStateConflict},
+		{redisstore.ErrNoAttempt, 404, ErrCodeNotFound},
+		{redisstore.ErrAttemptNotClaimable, 409, ErrCodeStateConflict},
+		{redisstore.ErrAttemptExists, 409, ErrCodeStateConflict},
+		{redisstore.ErrAttemptState, 409, ErrCodeStateConflict},
+		{redisstore.ErrBadOutcome, 400, ErrCodeBadRequest},
 		{redisstore.ErrNoLease, 409, ErrCodeStateConflict},
 		{redisstore.ErrFenceMismatch, 409, ErrCodeFenceMismatch},
 		{domain.ErrFenceMismatch, 409, ErrCodeFenceMismatch},

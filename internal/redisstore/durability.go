@@ -21,6 +21,9 @@ type Pin struct {
 // Required reports whether the write must wait for persistence.
 func (p Pin) Required() bool { return p.Local > 0 || p.Replicas > 0 }
 
+// Validate reports whether the configured WAITAOF targets are executable.
+func (p Pin) Validate() error { return p.validate() }
+
 func (p Pin) validate() error {
 	switch {
 	case p.Local < 0 || p.Local > 1 || p.Replicas < 0:

@@ -1314,6 +1314,7 @@ func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *
 		Clock:       clock,
 		IDs:         ids,
 		Attempts:    st,
+		AttemptPin:  redisstore.Pin{Local: 1, Timeout: time.Second},
 	}
 	for _, fn := range opts {
 		fn(&cfg, &deps)
