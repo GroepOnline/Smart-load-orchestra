@@ -180,6 +180,46 @@ func TestAttemptRunnerSelfFenceCancelsLongCommand(t *testing.T) {
 	}
 }
 
+func TestAttemptRunnerFlushFailurePreservesCommandExitCode(t *testing.T) {
+	node := &fakeNodePlane{appendErr: errors.New("log plane unavailable"), attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'lost-in-transit\n'; exit 0"})
+	code, err := runner.Run(context.Background(), "att-test")
+	if err == nil || !strings.Contains(err.Error(), "flush logs") {
+		t.Fatalf("flush error=%v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code %d, want command exit 0", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completion %+v, want exit code 0", node.completed)
+	}
+}
+
+func TestWaitForCommandStopsLeaseMutationsAfterFence(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
+	done := make(chan error, 1)
+	fenceEpoch := make(chan struct{})
+	resultCh := make(chan attemptWaitResult, 1)
+	go func() {
+		resultCh <- runner.waitForCommand(context.Background(), func() {}, "att-test", 7, Heartbeat{Capacity: Capacity{CPUMillis: 1, MemoryBytes: 1}, AvailableSlots: 1}, done, fenceEpoch, time.Now().Add(time.Hour).UnixMilli())
+	}()
+	close(fenceEpoch)
+	time.Sleep(3 * time.Duration(runner.cfg.Policy.HeartbeatIntervalMs) * time.Millisecond)
+	done <- nil
+	result := <-resultCh
+	if !result.cancelledByFence {
+		t.Fatal("fence cancellation not recorded")
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.heartbeats != 0 || node.renews != 0 || len(node.logs) != 0 {
+		t.Fatalf("post-fence mutations heartbeats=%d renews=%d logs=%d", node.heartbeats, node.renews, len(node.logs))
+	}
+}
+
 func TestAttemptRunnerValidationAndFailures(t *testing.T) {
 	if _, err := NewAttemptRunner(nil, RunnerConfig{}, nil, nil); err == nil {
 		t.Fatal("expected nil node error")

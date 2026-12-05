@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/coder/websocket"
 )
@@ -36,6 +37,30 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{ErrBadRequest, 400, "ERR_BAD_REQUEST"},
+		{ErrNotFound, 404, "ERR_NOT_FOUND"},
+		{ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"},
+		{redisstore.ErrIdempotencyInflight, 409, "ERR_IDEMPOTENCY_CONFLICT"},
+		{redisstore.ErrIdempotencyMismatch, 422, "ERR_IDEMPOTENCY_MISMATCH"},
+		{errors.New("store driver detail"), 500, "ERR_INTERNAL"},
+	} {
+		rec := httptest.NewRecorder()
+		writeProblem(rec, tc.err)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("%v status=%d body=%s", tc.err, rec.Code, rec.Body.String())
+		}
+		if tc.status == 500 && strings.Contains(rec.Body.String(), "store driver detail") {
+			t.Fatalf("internal error detail leaked: %s", rec.Body.String())
+		}
+	}
 }
 
 func TestHTTPEndpoints(t *testing.T) {

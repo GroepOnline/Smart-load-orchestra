@@ -28,6 +28,7 @@ type Config struct {
 	ChannelPollInterval time.Duration
 	ChannelPageLimit    int
 	ReaperBatchSize     int
+	MaxBodyBytes        int64
 	WritePin            redisstore.Pin
 }
 
@@ -51,6 +52,8 @@ func (c Config) validate() error {
 		return errors.New("nodeapi: channel page limit must be positive")
 	case c.ReaperBatchSize < 1:
 		return errors.New("nodeapi: reaper batch size must be positive")
+	case c.MaxBodyBytes < 1:
+		return errors.New("nodeapi: max body bytes must be positive")
 	default:
 		return nil
 	}
@@ -362,6 +365,8 @@ func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]domain.A
 
 func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }
 
+func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
+
 // EnrollNode creates a registration document. Approval/binding to a System is
 // deliberately control-plane work; the node plane never self-promotes.
 func (s *Service) EnrollNode(ctx context.Context, idemKey string, rawBody []byte, capabilities []string, resources domain.Resources) (Enrollment, int, []byte, error) {
@@ -489,6 +494,23 @@ func (s *Service) systemAndPool(ctx context.Context, sysID string) (domain.Syste
 	return sys, nil
 }
 
+func leaseValidationFailure(err error) bool {
+	return errors.Is(err, redisstore.ErrNoAttempt) ||
+		errors.Is(err, redisstore.ErrFenceMismatch) ||
+		errors.Is(err, redisstore.ErrNotHolder) ||
+		errors.Is(err, redisstore.ErrSystemNotOnline) ||
+		errors.Is(err, redisstore.ErrAttemptNotClaimable) ||
+		errors.Is(err, redisstore.ErrAttemptState) ||
+		errors.Is(err, redisstore.ErrNoLease)
+}
+
+func (s *Service) translateLeaseFailure(ctx context.Context, scope, key string, rawBody []byte, err error) error {
+	if leaseValidationFailure(err) {
+		s.abortIdem(ctx, scope, key, rawBody)
+	}
+	return translateLeaseErr(err)
+}
+
 func translateLeaseErr(err error) error {
 	switch {
 	case errors.Is(err, redisstore.ErrNoAttempt):
@@ -529,7 +551,7 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 	}
 	_, _, err = s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.AcceptLeaseTTL, s.cfg.WritePin)
 	if err != nil {
-		return Attempt{}, 0, nil, translateLeaseErr(err)
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
@@ -560,7 +582,7 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 	}
 	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
-		return Attempt{}, 0, nil, translateLeaseErr(err)
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
@@ -597,7 +619,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		return Attempt{}, 0, nil, err
 	}
 	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), s.cfg.WritePin); err != nil {
-		return Attempt{}, 0, nil, translateLeaseErr(err)
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
@@ -629,10 +651,11 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 	}
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
+		s.abortIdem(ctx, "logs/"+attemptID, idemKey, rawBody)
 		return err
 	}
 	if err := s.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, messages, s.cfg.WritePin); err != nil {
-		return translateLeaseErr(err)
+		return s.translateLeaseFailure(ctx, "logs/"+attemptID, idemKey, rawBody, err)
 	}
 	body, _ := json.Marshal(map[string]string{"id": attemptID, "state": "accepted"})
 	return s.commitIdem(ctx, "logs/"+attemptID, idemKey, rawBody, 202, body)

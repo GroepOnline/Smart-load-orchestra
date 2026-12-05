@@ -161,7 +161,7 @@ func (m *memIdem) Abort(ctx context.Context, tenantID, scopedKey, reqHash string
 func env(t *testing.T) (*Service, *memEntities) {
 	t.Helper()
 	entities := newMemEntities()
-	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestServiceReadModels(t *testing.T) {
 func TestAttemptLogsPaginationAndErrors(t *testing.T) {
 	entities := newMemEntities()
 	logs := memLogs{"pool_1/att_1": {"0": "zero", "2": "two", "1": "one"}}
-	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestValidationAndLedger(t *testing.T) {
 		t.Fatal("empty config accepted")
 	}
 	entities := newMemEntities()
-	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{"bud_1": {"att_1": "4"}}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{"bud_1": {"att_1": "4"}}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestTicketIssueReplayConsumeAndValidation(t *testing.T) {
 func TestConstructorDependencyValidation(t *testing.T) {
 	entities := newMemEntities()
 	good := Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}}
-	cfg := Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}
+	cfg := Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}
 	cases := []func(*Dependencies){
 		func(d *Dependencies) { d.Entities = nil },
 		func(d *Dependencies) { d.Logs = nil },
@@ -381,7 +381,7 @@ func TestConstructorDependencyValidation(t *testing.T) {
 func TestExpiredTicketRejected(t *testing.T) {
 	tickets := &memTickets{byToken: map[string]TicketRecord{"old": {Token: "old", Subject: "tester", ExpiresAt: time.UnixMilli(1700000000000)}}}
 	entities := newMemEntities()
-	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: tickets, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	svc, err := NewService(Config{PageLimit: 1, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: memLogs{}, Ledger: memLedger{}, Tickets: tickets, Idempotency: &memIdem{}, Clock: fixedClock{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestReplayDeadLetterIdempotentAndAudit(t *testing.T) {
 }
 
 func TestTelemetryConfigValidationBranches(t *testing.T) {
-	valid := Config{PageLimit: 1, TicketTTL: time.Millisecond, TicketTenant: "x", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute}
+	valid := Config{PageLimit: 1, TicketTTL: time.Millisecond, TicketTenant: "x", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}
 	if err := valid.validate(); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	nodehttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/node"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
@@ -55,26 +57,31 @@ func writeProblem(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
+	detail := ""
 	switch {
+	case errors.Is(err, redisstore.ErrIdempotencyInflight):
+		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", "idempotency key request in progress"
+	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_IDEMPOTENCY_MISMATCH", "Unprocessable Entity", "idempotency key payload mismatch"
 	case errors.Is(err, ErrBadRequest):
-		status, code, title = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request"
+		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", err.Error()
 	case errors.Is(err, ErrUnprocessable):
-		status, code, title = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity"
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", err.Error()
 	case errors.Is(err, ErrForbidden):
-		status, code, title = http.StatusForbidden, "ERR_SUBJECT_MISMATCH", "Forbidden"
+		status, code, title, detail = http.StatusForbidden, "ERR_SUBJECT_MISMATCH", "Forbidden", err.Error()
 	case errors.Is(err, ErrNotFound):
-		status, code, title = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found"
+		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", err.Error()
 	case errors.Is(err, ErrConflict):
-		status, code, title = http.StatusConflict, "ERR_STATE_CONFLICT", "Conflict"
+		status, code, title, detail = http.StatusConflict, "ERR_STATE_CONFLICT", "Conflict", err.Error()
 		if strings.Contains(err.Error(), "ERR_FENCE_MISMATCH") {
 			code = "ERR_FENCE_MISMATCH"
 		}
 	case errors.Is(err, ErrNotImplemented):
-		status, code, title = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented"
+		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", err.Error()
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(problem{Type: "about:blank", Title: title, Status: status, Detail: err.Error(), Code: code})
+	_ = json.NewEncoder(w).Encode(problem{Type: "about:blank", Title: title, Status: status, Detail: detail, Code: code})
 }
 
 func writeRaw(w http.ResponseWriter, status int, body []byte) {
@@ -92,13 +99,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	writeRaw(w, status, body)
 }
 
-func readBody(r *http.Request) ([]byte, error) {
+func readBody(r *http.Request, maxBytes int64) ([]byte, error) {
 	defer func() { _ = r.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
+	readCap := maxBytes
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, readCap))
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > 1<<20 {
+	if int64(len(raw)) > maxBytes {
 		return nil, ErrBadRequest
 	}
 	return raw, nil
@@ -164,7 +175,7 @@ func enrollmentHTTP(e Enrollment) nodehttp.Registration {
 }
 
 func (t *transport) EnrollNode(w http.ResponseWriter, r *http.Request, params nodehttp.EnrollNodeParams) {
-	raw, err := readBody(r)
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -200,7 +211,7 @@ func (t *transport) Heartbeat(w http.ResponseWriter, r *http.Request, sysId stri
 		writeProblem(w, err)
 		return
 	}
-	raw, err := readBody(r)
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -223,7 +234,7 @@ func (t *transport) ClaimLease(w http.ResponseWriter, r *http.Request, sysId str
 		writeProblem(w, err)
 		return
 	}
-	raw, err := readBody(r)
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -247,7 +258,7 @@ func (t *transport) RenewLease(w http.ResponseWriter, r *http.Request, attId str
 		writeProblem(w, err)
 		return
 	}
-	raw, err := readBody(r)
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -266,7 +277,7 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		writeProblem(w, err)
 		return
 	}
-	raw, err := readBody(r)
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
 		return
@@ -290,7 +301,7 @@ func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, at
 		writeProblem(w, err)
 		return
 	}
-	raw, err := readBody(r)
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
 	if err != nil {
 		writeProblem(w, err)
 		return

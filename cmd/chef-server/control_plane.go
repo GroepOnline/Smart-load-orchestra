@@ -431,6 +431,7 @@ func buildNodePlaneRuntime(configPath string, client *redis.Client, contract off
 		ChannelPollInterval: time.Duration(contract.HeartbeatIntervalMS) * time.Millisecond,
 		ChannelPageLimit:    cfg.DefaultPageLimit,
 		ReaperBatchSize:     cfg.NodeReaperBatchSize,
+		MaxBodyBytes:        cfg.WAF.MaxBodyBytes,
 		WritePin:            writePin,
 	}, nodeapi.Dependencies{
 		Entities:    entities,
@@ -540,6 +541,7 @@ func buildTelemetryPlaneRuntime(configPath string, client *redis.Client) (http.H
 		TicketTenant:           cfg.TelemetryWSTicketTenant,
 		StreamPollInterval:     time.Duration(cfg.TelemetryStreamPollMS) * time.Millisecond,
 		MutationIdempotencyTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MaxBodyBytes:           cfg.WAF.MaxBodyBytes,
 	}, telemetryapi.Dependencies{
 		Entities:    entities,
 		Logs:        logs,

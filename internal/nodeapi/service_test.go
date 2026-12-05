@@ -67,6 +67,7 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		ChannelPollInterval: 10 * time.Millisecond,
 		ChannelPageLimit:    10,
 		ReaperBatchSize:     10,
+		MaxBodyBytes:        1 << 20,
 		WritePin:            redisstore.Pin{},
 	}
 	svc, err := NewService(cfg, Dependencies{
@@ -288,7 +289,7 @@ func TestOfflineAndWrongSystemCannotClaim(t *testing.T) {
 
 func TestValidationAndErrorBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
-	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", WritePin: redisstore.Pin{}}
+	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, WritePin: redisstore.Pin{}}
 	validDeps := Dependencies{Entities: env.entities, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
 	if _, err := NewService(Config{}, validDeps); err == nil {
 		t.Fatal("empty config accepted")
@@ -425,7 +426,7 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 func TestConfigValidationBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
 	deps := Dependencies{Entities: env.entities, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
-	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t"}
+	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1}
 	for name, mutate := range map[string]func(*Config){
 		"running":  func(c *Config) { c.RunningLeaseTTL = 0 },
 		"idem ttl": func(c *Config) { c.IdempotencyTTL = 0 },
@@ -455,12 +456,12 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	if err := cfg.validate(); err == nil {
 		t.Fatal("empty config accepted")
 	}
-	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, ChannelPageLimit: 1, ReaperBatchSize: 1, WritePin: redisstore.Pin{}}
+	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, WritePin: redisstore.Pin{}}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config %v", err)
 	}
 	for _, mutate := range []func(*Config){
-		func(c *Config) { c.AcceptLeaseTTL = 0 }, func(c *Config) { c.RunningLeaseTTL = 0 }, func(c *Config) { c.IdempotencyTTL = 0 }, func(c *Config) { c.IdempotencyTenant = "" }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.ChannelPollInterval = 0 }, func(c *Config) { c.ChannelPageLimit = 0 }, func(c *Config) { c.ReaperBatchSize = 0 },
+		func(c *Config) { c.AcceptLeaseTTL = 0 }, func(c *Config) { c.RunningLeaseTTL = 0 }, func(c *Config) { c.IdempotencyTTL = 0 }, func(c *Config) { c.IdempotencyTenant = "" }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.ChannelPollInterval = 0 }, func(c *Config) { c.ChannelPageLimit = 0 }, func(c *Config) { c.ReaperBatchSize = 0 }, func(c *Config) { c.MaxBodyBytes = 0 },
 	} {
 		bad := valid
 		mutate(&bad)

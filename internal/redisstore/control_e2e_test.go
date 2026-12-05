@@ -103,6 +103,10 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attemptStore, err := redisstore.NewStore(pin, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	svc, err := control.NewService(control.Config{
 		Planes:              []string{domain.Control},
@@ -113,7 +117,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 		DefaultPageLimit:    20,
 		MaxPageLimit:        100,
 		EventShardCount:     16,
-		DefaultDispatchMode: domain.DispatchShadow,
+		DefaultDispatchMode: domain.DispatchLive,
 		DefaultDedupePolicy: domain.DedupeNone,
 		ApprovalPolicy:      control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
 		ILBPolicy: ilb.PolicyConfig{
@@ -124,6 +128,7 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	}, control.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: newRealValidator(t), Clock: clock, IDs: ids,
+		Attempts: attemptStore, AttemptPin: wPin,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -171,8 +176,73 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := clock.Now().UTC()
+	adtID, err := ids.NewEntityID(domain.KindAdapterType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adtRaw, err := json.Marshal(domain.AdapterType{Envelope: domain.Envelope{ID: adtID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(ctx, domain.KindAdapterType, adtRaw); err != nil {
+		t.Fatal(err)
+	}
+	prcID, err := ids.NewEntityID(domain.KindRateCard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prcRaw, err := json.Marshal(domain.RateCard{Envelope: domain.Envelope{ID: prcID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Unit: domain.UnitCredits, UnitMultiplier: 1, Source: domain.RateCardManual, EffectiveAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(ctx, domain.KindRateCard, prcRaw); err != nil {
+		t.Fatal(err)
+	}
+	sys, _, err := svc.CreateSystem(ctx, control.MutateOptions{IdempotencyKey: "e2e-sys"}, domain.System{
+		AdapterTypeID: adtID, PoolID: pool.ID, Tier: 1,
+		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities: []string{"linux"}, Labels: []string{"amd64"}, TrustPolicy: "trusted", RateCardRef: &prcID,
+		MaxConcurrency: 1, Status: domain.SystemOnline,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bud, _, err := svc.CreateBudget(ctx, control.MutateOptions{IdempotencyKey: "e2e-bud"}, domain.Budget{
+		Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyID, err := ids.NewEntityID(domain.KindPlatformPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyRaw, err := json.Marshal(domain.PlatformPolicy{
+		Envelope:              domain.Envelope{ID: policyID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		HeartbeatIntervalMs:   5000,
+		AcceptTTLMs:           20000,
+		RunningLeaseTTLMs:     45000,
+		ReaperIntervalMs:      5000,
+		FailoverBudgetMs:      15000,
+		SelfFenceMarginMs:     5000,
+		OfflineLogBufferBytes: 1048576,
+		NodeJWTMaxTTLSec:      600,
+		RunnerImageMaxAgeDays: 63,
+		Limits:                []domain.Limit{{Name: "burst_body", Value: 104857600, Unit: "bytes"}},
+		ControlEndpoints:      []string{"https://exec-control.chefgroep.online"},
+		DispatchMode:          domain.DispatchLive,
+		DedupePolicy:          domain.DedupeNone,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.Create(ctx, domain.KindPlatformPolicy, policyRaw); err != nil {
+		t.Fatal(err)
+	}
 	job, _, err := svc.CreateJob(ctx, control.MutateOptions{IdempotencyKey: "e2e-job", TenantID: "t1"}, domain.Job{
-		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, BudgetID: &bud.ID,
 		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "e2e-j1",
 	})
 	if err != nil {
@@ -181,5 +251,44 @@ func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
 	has, err := entities.HasPoolJobMeta(ctx, pool.ID, job.ID)
 	if err != nil || !has {
 		t.Fatalf("Phase 2 job meta missing: has=%v err=%v", has, err)
+	}
+	attempts, _, err := entities.Scan(ctx, domain.KindAttempt, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 1 {
+		t.Fatalf("live dispatch created %d attempts, want 1", len(attempts))
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attempts[0], &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt.JobID != job.ID || attempt.SystemID != sys.ID || attempt.State != domain.AttemptOffered {
+		t.Fatalf("unexpected live attempt %+v", attempt)
+	}
+	traces, _, err := entities.Scan(ctx, domain.KindDecisionTrace, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(traces) != 1 {
+		t.Fatalf("live dispatch created %d decision traces, want 1", len(traces))
+	}
+	var trace domain.DecisionTrace
+	if err := json.Unmarshal(traces[0], &trace); err != nil {
+		t.Fatal(err)
+	}
+	if trace.JobID != job.ID || trace.ToSystemID == nil || *trace.ToSystemID != sys.ID {
+		t.Fatalf("unexpected decision trace %+v", trace)
+	}
+	reservationsKey, err := redisstore.BudgetReservationsKey(bud.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := client.HGet(ctx, reservationsKey, attempt.ID).Result()
+	if err != nil {
+		t.Fatalf("budget reservation for attempt missing: %v", err)
+	}
+	if reserved != "1" {
+		t.Fatalf("budget reservation units=%q, want 1", reserved)
 	}
 }

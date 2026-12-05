@@ -313,7 +313,7 @@ func TestHandlerConstructorValidation(t *testing.T) {
 
 func TestTransportHelperBranches(t *testing.T) {
 	req := httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat("x", 1<<20+1)))
-	if _, err := readBody(req); !errors.Is(err, ErrBadRequest) {
+	if _, err := readBody(req, 1<<20); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("oversize %v", err)
 	}
 	var v map[string]any
@@ -364,7 +364,7 @@ func TestWriteProblemMappings(t *testing.T) {
 		status int
 		code   string
 	}{
-		{ErrBadRequest, 400, "ERR_BAD_REQUEST"}, {ErrUnprocessable, 422, "ERR_UNPROCESSABLE"}, {ErrForbidden, 403, "ERR_SUBJECT_MISMATCH"}, {ErrNotFound, 404, "ERR_NOT_FOUND"}, {ErrConflict, 409, "ERR_STATE_CONFLICT"}, {errors.Join(ErrConflict, errors.New("ERR_FENCE_MISMATCH")), 409, "ERR_FENCE_MISMATCH"}, {ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"}, {errors.New("x"), 500, "ERR_INTERNAL"},
+		{ErrBadRequest, 400, "ERR_BAD_REQUEST"}, {ErrUnprocessable, 422, "ERR_UNPROCESSABLE"}, {ErrForbidden, 403, "ERR_SUBJECT_MISMATCH"}, {ErrNotFound, 404, "ERR_NOT_FOUND"}, {ErrConflict, 409, "ERR_STATE_CONFLICT"}, {errors.Join(ErrConflict, errors.New("ERR_FENCE_MISMATCH")), 409, "ERR_FENCE_MISMATCH"}, {ErrNotImplemented, 501, "ERR_NOT_IMPLEMENTED"}, {redisstore.ErrIdempotencyInflight, 409, "ERR_IDEMPOTENCY_CONFLICT"}, {redisstore.ErrIdempotencyMismatch, 422, "ERR_IDEMPOTENCY_MISMATCH"}, {errors.New("x"), 500, "ERR_INTERNAL"},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -372,5 +372,10 @@ func TestWriteProblemMappings(t *testing.T) {
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
 			t.Fatalf("%v status=%d body=%s", tc.err, rec.Code, rec.Body.String())
 		}
+	}
+	rec := httptest.NewRecorder()
+	writeProblem(rec, errors.New("redis internal detail"))
+	if strings.Contains(rec.Body.String(), "redis internal detail") {
+		t.Fatalf("internal error detail leaked: %s", rec.Body.String())
 	}
 }

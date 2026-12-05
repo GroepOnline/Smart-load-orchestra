@@ -150,12 +150,16 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	out := attemptWaitResult{leaseExpiresAtMs: leaseExpiresAtMs}
+	fenced := false
 	running := true
 	for running {
 		select {
 		case out.waitErr = <-done:
 			running = false
 		case <-ticker.C:
+			if fenced {
+				continue
+			}
 			// A transient control-plane or network failure must not kill the
 			// workload immediately. The lease holder remains authoritative until
 			// the armed self-fence deadline; if a later renewal succeeds first,
@@ -168,6 +172,9 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 			out.logOffset, out.flushErr = r.flushLogs(ctx, attemptID, fenceToken, out.logOffset)
 		case <-fenceEpoch:
 			out.cancelledByFence = true
+			fenced = true
+			fenceEpoch = nil
+			ticker.Stop()
 			cancel()
 		case <-ctx.Done():
 			cancel()
@@ -260,13 +267,18 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	if flushErr == nil {
 		result.flushErr = nil
 	}
-	cancelled := result.cancelledByFence || flushErr != nil || result.flushErr != nil
-	exitCode := commandExitCode(result.waitErr, cancelled)
+	if flushErr != nil {
+		result.flushErr = flushErr
+	}
+	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
 	_, completeErr := withBreakerRetry(ctx, result.leaseExpiresAtMs, func() (Attempt, error) {
 		return r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
 	})
 	if completeErr != nil {
 		return exitCode, fmt.Errorf("runtime: complete attempt: %w", completeErr)
+	}
+	if result.flushErr != nil {
+		return exitCode, fmt.Errorf("runtime: flush logs: %w", result.flushErr)
 	}
 	if result.waitErr != nil && exitCode == 0 {
 		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
@@ -52,15 +54,24 @@ func writeProblem(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	code := "ERR_INTERNAL"
 	title := "Internal Server Error"
+	detail := ""
 	switch {
+	case errors.Is(err, redisstore.ErrIdempotencyInflight):
+		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", "idempotency key request in progress"
+	case errors.Is(err, redisstore.ErrIdempotencyMismatch):
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_IDEMPOTENCY_MISMATCH", "Unprocessable Entity", "idempotency key payload mismatch"
 	case errors.Is(err, ErrNotFound):
-		status, code, title = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found"
+		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", err.Error()
 	case errors.Is(err, ErrBadRequest):
-		status, code, title = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request"
+		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", err.Error()
 	case errors.Is(err, ErrNotImplemented):
-		status, code, title = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented"
+		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", err.Error()
 	}
-	writeJSON(w, status, telemetryhttp.Problem{Type: "about:blank", Title: title, Status: status, Detail: ptr(err.Error()), Code: ptr(telemetryhttp.ProblemCode(code))})
+	problem := telemetryhttp.Problem{Type: "about:blank", Title: title, Status: status, Code: ptr(telemetryhttp.ProblemCode(code))}
+	if detail != "" {
+		problem.Detail = ptr(detail)
+	}
+	writeJSON(w, status, problem)
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -168,9 +179,17 @@ func (t *transport) StreamEvents(w http.ResponseWriter, r *http.Request, params 
 
 func (t *transport) ReplayDeadLetter(w http.ResponseWriter, r *http.Request, subId string, params telemetryhttp.ReplayDeadLetterParams) {
 	defer func() { _ = r.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	readCap := t.svc.MaxBodyBytes()
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, readCap))
 	if err != nil {
 		writeProblem(w, err)
+		return
+	}
+	if int64(len(raw)) > t.svc.MaxBodyBytes() {
+		writeProblem(w, ErrBadRequest)
 		return
 	}
 	var body telemetryhttp.ReplayDeadLetterJSONBody
