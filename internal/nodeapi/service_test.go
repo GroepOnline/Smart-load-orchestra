@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -464,14 +465,36 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config %v", err)
 	}
-	for _, mutate := range []func(*Config){
-		func(c *Config) { c.AcceptLeaseTTL = 0 }, func(c *Config) { c.RunningLeaseTTL = 0 }, func(c *Config) { c.IdempotencyTTL = 0 }, func(c *Config) { c.IdempotencyTenant = "" }, func(c *Config) { c.TicketTTL = 0 }, func(c *Config) { c.TicketTenant = "" }, func(c *Config) { c.ChannelPollInterval = 0 }, func(c *Config) { c.ChannelPageLimit = 0 }, func(c *Config) { c.ReaperBatchSize = 0 }, func(c *Config) { c.MaxBodyBytes = 0 },
+	for _, check := range []struct {
+		mutate func(*Config)
+		want   string
+	}{
+		{func(c *Config) { c.AcceptLeaseTTL = 0 }, "accept lease TTL"},
+		{func(c *Config) { c.RunningLeaseTTL = 0 }, "running lease TTL"},
+		{func(c *Config) { c.IdempotencyTTL = 0 }, "idempotency TTL"},
+		{func(c *Config) { c.IdempotencyTenant = "" }, "idempotency tenant"},
+		{func(c *Config) { c.TicketTTL = 0 }, "ticket TTL"},
+		{func(c *Config) { c.TicketTenant = "" }, "ticket tenant"},
+		{func(c *Config) { c.ChannelPollInterval = 0 }, "channel poll interval"},
+		{func(c *Config) { c.ChannelPageLimit = 0 }, "channel page limit"},
+		{func(c *Config) { c.ReaperBatchSize = 0 }, "reaper batch size"},
+		{func(c *Config) { c.MaxBodyBytes = 0 }, "max body bytes"},
+		{func(c *Config) { c.MaxLogMessages = 0 }, "max log messages"},
+		{func(c *Config) { c.MaxLogMessageBytes = 0 }, "max log message bytes"},
+		{func(c *Config) { c.MaxStoredLogLines = 0 }, "max stored log lines"},
+		{func(c *Config) { c.LogRetentionTTL = 0 }, "log retention TTL"},
 	} {
 		bad := valid
-		mutate(&bad)
-		if err := bad.validate(); err == nil {
-			t.Fatal("invalid config accepted")
+		check.mutate(&bad)
+		if err := bad.validate(); err == nil || !strings.Contains(err.Error(), check.want) {
+			t.Fatalf("%s: got %v", check.want, err)
 		}
+	}
+	ordered := valid
+	ordered.RunningLeaseTTL = 0
+	ordered.IdempotencyTenant = ""
+	if err := ordered.validate(); err == nil || !strings.Contains(err.Error(), "running lease TTL") {
+		t.Fatalf("ordering: got %v", err)
 	}
 }
 

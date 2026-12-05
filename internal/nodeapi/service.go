@@ -38,38 +38,31 @@ type Config struct {
 }
 
 func (c Config) validate() error {
-	switch {
-	case c.AcceptLeaseTTL < time.Millisecond:
-		return errors.New("nodeapi: accept lease TTL must be positive")
-	case c.RunningLeaseTTL < time.Millisecond:
-		return errors.New("nodeapi: running lease TTL must be positive")
-	case c.IdempotencyTTL < time.Millisecond:
-		return errors.New("nodeapi: idempotency TTL must be positive")
-	case c.IdempotencyTenant == "":
-		return errors.New("nodeapi: idempotency tenant is required")
-	case c.TicketTTL < time.Millisecond:
-		return errors.New("nodeapi: ticket TTL must be positive")
-	case c.TicketTenant == "":
-		return errors.New("nodeapi: ticket tenant is required")
-	case c.ChannelPollInterval < time.Millisecond:
-		return errors.New("nodeapi: channel poll interval must be positive")
-	case c.ChannelPageLimit < 1:
-		return errors.New("nodeapi: channel page limit must be positive")
-	case c.ReaperBatchSize < 1:
-		return errors.New("nodeapi: reaper batch size must be positive")
-	case c.MaxBodyBytes < 1:
-		return errors.New("nodeapi: max body bytes must be positive")
-	case c.MaxLogMessages < 1:
-		return errors.New("nodeapi: max log messages must be positive")
-	case c.MaxLogMessageBytes < 1:
-		return errors.New("nodeapi: max log message bytes must be positive")
-	case c.MaxStoredLogLines < 1:
-		return errors.New("nodeapi: max stored log lines must be positive")
-	case c.LogRetentionTTL < time.Millisecond:
-		return errors.New("nodeapi: log retention TTL must be positive")
-	default:
-		return nil
+	checks := []struct {
+		invalid bool
+		msg     string
+	}{
+		{c.AcceptLeaseTTL < time.Millisecond, "nodeapi: accept lease TTL must be positive"},
+		{c.RunningLeaseTTL < time.Millisecond, "nodeapi: running lease TTL must be positive"},
+		{c.IdempotencyTTL < time.Millisecond, "nodeapi: idempotency TTL must be positive"},
+		{c.IdempotencyTenant == "", "nodeapi: idempotency tenant is required"},
+		{c.TicketTTL < time.Millisecond, "nodeapi: ticket TTL must be positive"},
+		{c.TicketTenant == "", "nodeapi: ticket tenant is required"},
+		{c.ChannelPollInterval < time.Millisecond, "nodeapi: channel poll interval must be positive"},
+		{c.ChannelPageLimit < 1, "nodeapi: channel page limit must be positive"},
+		{c.ReaperBatchSize < 1, "nodeapi: reaper batch size must be positive"},
+		{c.MaxBodyBytes < 1, "nodeapi: max body bytes must be positive"},
+		{c.MaxLogMessages < 1, "nodeapi: max log messages must be positive"},
+		{c.MaxLogMessageBytes < 1, "nodeapi: max log message bytes must be positive"},
+		{c.MaxStoredLogLines < 1, "nodeapi: max stored log lines must be positive"},
+		{c.LogRetentionTTL < time.Millisecond, "nodeapi: log retention TTL must be positive"},
 	}
+	for _, check := range checks {
+		if check.invalid {
+			return errors.New(check.msg)
+		}
+	}
+	return nil
 }
 
 // Dependencies are the production ports the node plane uses. The lease

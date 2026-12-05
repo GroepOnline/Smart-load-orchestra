@@ -311,13 +311,13 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
-		runErr := fmt.Errorf("runtime: start command: %w", err)
+		err = fmt.Errorf("runtime: start command: %w", err)
 		if !fenceFired(fenceEpoch) {
-			if _, completeErr := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); completeErr != nil {
-				runErr = errors.Join(runErr, fmt.Errorf("runtime: complete attempt: %w", completeErr))
+			if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); errComplete != nil {
+				err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 			}
 		}
-		return 126, runErr
+		return 126, err
 	}
 
 	done := make(chan error, 1)
@@ -331,21 +331,20 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
-	_, flushErr := r.flushLogs(finalCtx, attemptID, att.FenceToken, result.logOffset)
-	if leaseConflict(flushErr) || fenceFired(result.fenceEpoch) {
+	_, errFlush := r.flushLogs(finalCtx, attemptID, att.FenceToken, result.logOffset)
+	if leaseConflict(errFlush) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	_, completeErr := r.node.CompleteAttempt(finalCtx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
-	if completeErr != nil {
-		completeFailure := fmt.Errorf("runtime: complete attempt: %w", completeErr)
-		if flushErr != nil {
-			completeFailure = errors.Join(completeFailure, fmt.Errorf("runtime: flush logs: %w", flushErr))
+	if _, err := r.node.CompleteAttempt(finalCtx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"}); err != nil {
+		err = fmt.Errorf("runtime: complete attempt: %w", err)
+		if errFlush != nil {
+			err = errors.Join(err, fmt.Errorf("runtime: flush logs: %w", errFlush))
 		}
-		return exitCode, completeFailure
+		return exitCode, err
 	}
-	if flushErr != nil {
-		return exitCode, fmt.Errorf("runtime: flush logs: %w", flushErr)
+	if errFlush != nil {
+		return exitCode, fmt.Errorf("runtime: flush logs: %w", errFlush)
 	}
 	if result.waitErr != nil && exitCode == 0 {
 		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)
