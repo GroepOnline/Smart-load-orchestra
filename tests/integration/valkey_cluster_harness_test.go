@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -144,7 +145,7 @@ valkey-cli -e --cluster create %s --cluster-yes
 for port in %d %d %d; do
   for attempt in $(seq 1 60); do
     info="$(valkey-cli -e -p "$port" CLUSTER INFO)"
-    if printf '%%s\n' "$info" | grep -q '^cluster_state:ok' && printf '%%s\n' "$info" | grep -q '^cluster_slots_assigned:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_fail:0'; then break; fi
+    if printf '%%s\n' "$info" | grep -q '^cluster_state:ok' && printf '%%s\n' "$info" | grep -q '^cluster_slots_assigned:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_ok:16384' && printf '%%s\n' "$info" | grep -q '^cluster_slots_pfail:0' && printf '%%s\n' "$info" | grep -q '^cluster_slots_fail:0'; then break; fi
     if [ "$attempt" = 60 ]; then exit 1; fi
     sleep 1
   done
@@ -240,7 +241,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedA14Cluster.cluster != nil && sharedA14Cluster.cluster.container != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
+		if err := sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "terminate shared A14 cluster: %v\n", err)
+			if code == 0 {
+				code = 1
+			}
+		}
 		cancel()
 	}
 	os.Exit(code)
@@ -259,20 +265,61 @@ func startSharedValkeyCluster(t *testing.T) *valkeyCluster {
 
 func flushSharedValkeyCluster(t *testing.T, cluster *valkeyCluster) {
 	t.Helper()
+	failures := make([]string, 0)
 	for i := range cluster.ports {
-		node := redis.NewClient(&redis.Options{
-			Addr:     cluster.published[i],
-			Username: cluster.adminUser,
-			Password: cluster.adminPassword,
-		})
-		if err := node.Do(t.Context(), "FLUSHALL").Err(); err != nil {
-			_ = node.Close()
-			t.Fatalf("flush shared cluster node %d: %v", cluster.ports[i], err)
-		}
-		if err := node.Close(); err != nil {
-			t.Fatalf("close shared cluster flush client %d: %v", cluster.ports[i], err)
+		if err := resetSharedValkeyNode(t, cluster, i); err != nil {
+			failures = append(failures, fmt.Sprintf("node %d: %v", cluster.ports[i], err))
 		}
 	}
+	if len(failures) != 0 {
+		t.Fatalf("reset shared cluster: %s", strings.Join(failures, "; "))
+	}
+}
+
+func resetSharedValkeyNode(t *testing.T, cluster *valkeyCluster, i int) error {
+	t.Helper()
+	node := redis.NewClient(&redis.Options{
+		Addr:     cluster.published[i],
+		Username: cluster.adminUser,
+		Password: cluster.adminPassword,
+	})
+	var errs []error
+	if err := node.Do(t.Context(), "FLUSHALL", "SYNC").Err(); err != nil {
+		errs = append(errs, fmt.Errorf("flushall sync: %w", err))
+	} else {
+		if keys, err := node.Do(t.Context(), "DBSIZE").Int(); err != nil {
+			errs = append(errs, fmt.Errorf("dbsize: %w", err))
+		} else if keys != 0 {
+			errs = append(errs, fmt.Errorf("dbsize = %d, want 0", keys))
+		}
+		if info, err := node.Do(t.Context(), "CLUSTER", "INFO").Text(); err != nil {
+			errs = append(errs, fmt.Errorf("cluster info: %w", err))
+		} else if !clusterInfoHealthy(info) {
+			errs = append(errs, errors.New("cluster is not fully healthy after reset"))
+		}
+	}
+	if err := node.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("close reset client: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+func clusterInfoHealthy(info string) bool {
+	return clusterInfoValue(info, "cluster_state") == "ok" &&
+		clusterInfoValue(info, "cluster_slots_assigned") == "16384" &&
+		clusterInfoValue(info, "cluster_slots_ok") == "16384" &&
+		clusterInfoValue(info, "cluster_slots_pfail") == "0" &&
+		clusterInfoValue(info, "cluster_slots_fail") == "0"
+}
+
+func clusterInfoValue(info, key string) string {
+	for _, line := range strings.Split(info, "\n") {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && name == key {
+			return value
+		}
+	}
+	return ""
 }
 
 func (c *valkeyCluster) password(t *testing.T, name string) string {
