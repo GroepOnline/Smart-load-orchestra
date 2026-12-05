@@ -67,6 +67,11 @@ func TestHTTPNodeLifecycle(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &reg); err != nil {
 		t.Fatal(err)
 	}
+	firstBody := rec.Body.String()
+	rec = doJSON(t, h, "POST", "/v1/node/enroll", enrollBody, map[string]string{"Idempotency-Key": "http-enroll"})
+	if rec.Code != 201 || rec.Body.String() != firstBody || !strings.Contains(rec.Body.String(), reg.ID) {
+		t.Fatalf("enroll replay status=%d body=%s", rec.Code, rec.Body.String())
+	}
 	rec = doJSON(t, h, "GET", "/v1/node/enroll/"+reg.ID+"/status", nil, nil)
 	if rec.Code != 200 {
 		t.Fatalf("enrollment status=%d", rec.Code)
@@ -99,7 +104,7 @@ func TestHTTPNodeLifecycle(t *testing.T) {
 	if rec.Code != 202 {
 		t.Fatalf("logs status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/complete", map[string]any{"exit_code": 0}, map[string]string{"Idempotency-Key": "http-complete", "X-Fence-Token": fence})
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/complete", map[string]any{"exit_code": 0, "completion_id": "cmp-http"}, map[string]string{"Idempotency-Key": "http-complete", "X-Fence-Token": fence})
 	if rec.Code != 200 {
 		t.Fatalf("complete status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -128,7 +133,7 @@ func TestHTTPAuthzValidationAndUnavailable(t *testing.T) {
 		{"POST", "/v1/node/attempts/att_x/artifacts/presign"},
 	} {
 		rec = doJSON(t, h, tc.method, tc.path, map[string]any{}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
-		if rec.Code != 501 {
+		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s %s status=%d", tc.method, tc.path, rec.Code)
 		}
 	}
@@ -186,6 +191,10 @@ func TestHTTPMoreValidationBranches(t *testing.T) {
 	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/logs", map[string]any{"offset": -1, "messages": []string{"x"}}, map[string]string{"Idempotency-Key": "logneg", "X-Fence-Token": "1"})
 	if rec.Code != 422 {
 		t.Fatalf("negative log status=%d", rec.Code)
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/complete", map[string]any{"exit_code": 0}, map[string]string{"Idempotency-Key": "complete-missing", "X-Fence-Token": "1"})
+	if rec.Code != 422 {
+		t.Fatalf("missing completion_id status=%d", rec.Code)
 	}
 }
 
@@ -295,5 +304,26 @@ func TestHTTPMaxBodyBytesLimit(t *testing.T) {
 	rec := doJSON(t, h, "POST", "/v1/node/enroll", oversized, map[string]string{"Idempotency-Key": "too-big"})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized status=%d body=%s, want 400", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHTTPProblemCodes(t *testing.T) {
+	for err, want := range map[error]string{
+		ErrNotHolder:           "ERR_NOT_HOLDER",
+		ErrSystemNotOnline:     "ERR_SYSTEM_NOT_ONLINE",
+		ErrAttemptNotClaimable: "ERR_ATTEMPT_NOT_CLAIMABLE",
+		ErrAttemptState:        "ERR_ATTEMPT_STATE",
+		ErrNoLease:             "ERR_NO_LEASE",
+		ErrNotImplemented:      "ERR_SERVICE_UNAVAILABLE",
+	} {
+		rec := httptest.NewRecorder()
+		writeProblem(rec, err)
+		var p problem
+		if uerr := json.Unmarshal(rec.Body.Bytes(), &p); uerr != nil {
+			t.Fatal(uerr)
+		}
+		if p.Code != want {
+			t.Errorf("%v code=%q want %q", err, p.Code, want)
+		}
 	}
 }

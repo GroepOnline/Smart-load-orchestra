@@ -940,8 +940,10 @@ components:
           minimum: 0
         messages:
           type: array
+          maxItems: 1000
           items:
             type: string
+            maxLength: 16384
       required:
         - offset
         - messages

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -48,24 +47,34 @@ func writeProblem(w http.ResponseWriter, err error) {
 	detail := "internal server error"
 	switch {
 	case errors.Is(err, ErrBadRequest):
-		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", err.Error()
+		status, code, title, detail = http.StatusBadRequest, "ERR_BAD_REQUEST", "Bad Request", "bad request"
 	case errors.Is(err, ErrUnprocessable):
-		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", err.Error()
+		status, code, title, detail = http.StatusUnprocessableEntity, "ERR_UNPROCESSABLE", "Unprocessable Entity", "request does not satisfy the operation contract"
+	case errors.Is(err, ErrNotHolder):
+		status, code, title, detail = http.StatusForbidden, "ERR_NOT_HOLDER", "Forbidden", "not lease holder"
 	case errors.Is(err, ErrForbidden):
-		status, code, title, detail = http.StatusForbidden, "ERR_SUBJECT_MISMATCH", "Forbidden", err.Error()
+		status, code, title, detail = http.StatusForbidden, "ERR_SUBJECT_MISMATCH", "Forbidden", "forbidden"
 	case errors.Is(err, ErrNotFound):
-		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", err.Error()
+		status, code, title, detail = http.StatusNotFound, "ERR_NOT_FOUND", "Not Found", "not found"
 	case errors.Is(err, ErrIdempotency),
 		errors.Is(err, redisstore.ErrIdempotencyInflight),
 		errors.Is(err, redisstore.ErrIdempotencyMismatch):
-		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", err.Error()
+		status, code, title, detail = http.StatusConflict, "ERR_IDEMPOTENCY_CONFLICT", "Conflict", "idempotency key conflict"
+	case errors.Is(err, ErrSystemNotOnline):
+		status, code, title, detail = http.StatusConflict, "ERR_SYSTEM_NOT_ONLINE", "Conflict", "system is not online"
+	case errors.Is(err, ErrAttemptNotClaimable):
+		status, code, title, detail = http.StatusConflict, "ERR_ATTEMPT_NOT_CLAIMABLE", "Conflict", "attempt is not claimable"
+	case errors.Is(err, ErrAttemptState):
+		status, code, title, detail = http.StatusConflict, "ERR_ATTEMPT_STATE", "Conflict", "attempt is in unexpected state"
+	case errors.Is(err, ErrNoLease):
+		status, code, title, detail = http.StatusConflict, "ERR_NO_LEASE", "Conflict", "attempt has no active lease"
 	case errors.Is(err, ErrConflict):
-		status, code, title, detail = http.StatusConflict, "ERR_STATE_CONFLICT", "Conflict", err.Error()
+		status, code, title, detail = http.StatusConflict, "ERR_STATE_CONFLICT", "Conflict", "state conflict"
 		if strings.Contains(err.Error(), "ERR_FENCE_MISMATCH") {
 			code = "ERR_FENCE_MISMATCH"
 		}
 	case errors.Is(err, ErrNotImplemented):
-		status, code, title, detail = http.StatusNotImplemented, "ERR_NOT_IMPLEMENTED", "Not Implemented", err.Error()
+		status, code, title, detail = http.StatusServiceUnavailable, "ERR_SERVICE_UNAVAILABLE", "Service Unavailable", "backing service unavailable"
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
@@ -170,13 +179,9 @@ func (t *transport) EnrollNode(w http.ResponseWriter, r *http.Request, params no
 		writeProblem(w, err)
 		return
 	}
-	enr, status, out, err := t.svc.EnrollNode(r.Context(), params.IdempotencyKey, raw, body.Capabilities, intResources(body.Resources.CpuMillis, body.Resources.MemoryBytes, body.Resources.DiskBytes))
+	_, status, out, err := t.svc.EnrollNode(r.Context(), params.IdempotencyKey, raw, body.Capabilities, intResources(body.Resources.CpuMillis, body.Resources.MemoryBytes, body.Resources.DiskBytes))
 	if err != nil {
 		writeProblem(w, err)
-		return
-	}
-	if status == 201 {
-		writeJSON(w, status, enrollmentHTTP(enr))
 		return
 	}
 	writeRaw(w, status, out)
@@ -272,6 +277,10 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		writeProblem(w, err)
 		return
 	}
+	if body.CompletionId == "" {
+		writeProblem(w, fmt.Errorf("%w: completion_id is required", ErrUnprocessable))
+		return
+	}
 	_, status, out, err := t.svc.CompleteAttempt(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
@@ -319,12 +328,3 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 }
 
 var _ nodehttp.ServerInterface = (*transport)(nil)
-
-// ParsePositiveFence is retained for tests and future strict transport use.
-func ParsePositiveFence(raw string) (int64, error) {
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n < 1 {
-		return 0, ErrBadRequest
-	}
-	return n, nil
-}

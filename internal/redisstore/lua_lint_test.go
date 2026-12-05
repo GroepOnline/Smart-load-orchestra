@@ -121,8 +121,8 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 }
 
 func TestScriptRegistry(t *testing.T) {
-	if len(Scripts) != 8 {
-		t.Fatalf("len(Scripts)=%d, want 8", len(Scripts))
+	if len(Scripts) != 10 {
+		t.Fatalf("len(Scripts)=%d, want 10", len(Scripts))
 	}
 	for _, s := range Scripts {
 		if ScriptBySHA(s.SHA) != s {

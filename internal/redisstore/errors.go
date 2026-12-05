@@ -21,6 +21,7 @@ var (
 	ErrNoLease             = errors.New("redisstore: attempt has no active lease")
 	ErrFenceMismatch       = errors.New("redisstore: fence token mismatch")
 	ErrNotHolder           = errors.New("redisstore: not the lease holder")
+	ErrLogLimit            = errors.New("redisstore: log storage limit exceeded")
 	ErrBadOutcome          = errors.New("redisstore: unknown attempt outcome")
 	ErrBadEstimate         = errors.New("redisstore: estimate must be a positive integer")
 	ErrDupReservation      = errors.New("redisstore: reservation already exists")
@@ -41,6 +42,7 @@ var scriptErrorSentinels = []struct {
 	{"ERR_NO_LEASE", ErrNoLease},
 	{"ERR_FENCE_MISMATCH", ErrFenceMismatch},
 	{"ERR_NOT_HOLDER", ErrNotHolder},
+	{"ERR_LOG_LIMIT", ErrLogLimit},
 	{"ERR_BAD_OUTCOME", ErrBadOutcome},
 	{"ERR_BAD_EST", ErrBadEstimate},
 	{"ERR_DUP_RESERVATION", ErrDupReservation},

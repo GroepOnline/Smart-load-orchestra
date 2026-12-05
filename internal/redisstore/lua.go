@@ -29,6 +29,12 @@ var renewLeaseLua string
 //go:embed lua/complete_attempt.lua
 var completeAttemptLua string
 
+//go:embed lua/append_attempt_logs.lua
+var appendAttemptLogsLua string
+
+//go:embed lua/heartbeat_system.lua
+var heartbeatSystemLua string
+
 //go:embed lua/reap_expired_leases.lua
 var reapExpiredLeasesLua string
 
@@ -53,6 +59,12 @@ var RenewLease = newScript("renew_lease", renewLeaseLua)
 // CompleteAttempt settles a held lease into a terminal state.
 var CompleteAttempt = newScript("complete_attempt", completeAttemptLua)
 
+// AppendAttemptLogs validates a held lease and appends monotonic log fields atomically.
+var AppendAttemptLogs = newScript("append_attempt_logs", appendAttemptLogsLua)
+
+// HeartbeatSystem projects live node capacity into the pool system hash.
+var HeartbeatSystem = newScript("heartbeat_system", heartbeatSystemLua)
+
 // ReapExpiredLeases fences off expired leases and marks them reconciling.
 var ReapExpiredLeases = newScript("reap_expired_leases", reapExpiredLeasesLua)
 
@@ -73,6 +85,8 @@ var Scripts = []*Script{
 	ClaimAttempt,
 	RenewLease,
 	CompleteAttempt,
+	AppendAttemptLogs,
+	HeartbeatSystem,
 	ReapExpiredLeases,
 	BudgetReserve,
 	BudgetRelease,

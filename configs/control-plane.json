@@ -24,6 +24,12 @@
     "rate_limit_requests": 600,
     "rate_limit_window_ms": 60000
   },
+  "node": {
+    "log_batch_max_messages": 1000,
+    "log_message_max_bytes": 16384,
+    "log_max_stored_lines": 100000,
+    "log_retention_ttl_ms": 604800000
+  },
   "waitaof": {
     "local": 1,
     "replicas": 0,

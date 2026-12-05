@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,12 +37,17 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		t.Fatal(err)
 	}
 	cfg := Config{
-		AcceptLeaseTTL:    20 * time.Second,
-		RunningLeaseTTL:   45 * time.Second,
-		IdempotencyTTL:    time.Minute,
-		IdempotencyTenant: "node-test",
-		MaxBodyBytes:      1 << 20,
-		WritePin:          redisstore.Pin{},
+		AcceptLeaseTTL:         20 * time.Second,
+		RunningLeaseTTL:        45 * time.Second,
+		IdempotencyInflightTTL: 5 * time.Second,
+		IdempotencyDoneTTL:     time.Minute,
+		IdempotencyTenant:      "node-test",
+		MaxBodyBytes:           1 << 20,
+		MaxLogMessages:         100,
+		MaxLogMessageBytes:     1024,
+		MaxStoredLogLines:      1000,
+		LogRetentionTTL:        time.Minute,
+		WritePin:               redisstore.Pin{},
 	}
 	svc, err := NewService(cfg, Dependencies{
 		Entities:    base.entities,
@@ -194,7 +200,7 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("stale renew=%v", err)
 	}
 
-	completeRaw := []byte(`{"exit_code":0}`)
+	completeRaw := []byte(`{"exit_code":0,"completion_id":"cmp"}`)
 	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-1", completeRaw)
 	if err != nil || status != 200 {
 		t.Fatalf("complete: %d %v", status, err)
@@ -229,7 +235,7 @@ func TestOfflineAndWrongSystemCannotClaim(t *testing.T) {
 
 func TestValidationAndErrorBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
-	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1024, WritePin: redisstore.Pin{}}
+	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyInflightTTL: time.Second, IdempotencyDoneTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1024, MaxLogMessages: 10, MaxLogMessageBytes: 100, MaxStoredLogLines: 100, LogRetentionTTL: time.Second, WritePin: redisstore.Pin{}}
 	validDeps := Dependencies{Entities: env.entities, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
 	if _, err := NewService(Config{}, validDeps); err == nil {
 		t.Fatal("empty config accepted")
@@ -302,12 +308,6 @@ func TestValidationAndErrorBranches(t *testing.T) {
 			t.Errorf("translate %v = %v, want %v", in, got, want)
 		}
 	}
-	if _, err := ParsePositiveFence("0"); err == nil {
-		t.Fatal("zero fence accepted")
-	}
-	if got, err := ParsePositiveFence("2"); err != nil || got != 2 {
-		t.Fatalf("fence=%d %v", got, err)
-	}
 }
 
 func TestAttemptReadAndLogStateBranches(t *testing.T) {
@@ -366,12 +366,13 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 func TestConfigValidationBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
 	deps := Dependencies{Entities: env.entities, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
-	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1024}
+	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyInflightTTL: time.Second, IdempotencyDoneTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1024, MaxLogMessages: 10, MaxLogMessageBytes: 100, MaxStoredLogLines: 100, LogRetentionTTL: time.Second}
 	for name, mutate := range map[string]func(*Config){
-		"running":  func(c *Config) { c.RunningLeaseTTL = 0 },
-		"idem ttl": func(c *Config) { c.IdempotencyTTL = 0 },
-		"tenant":   func(c *Config) { c.IdempotencyTenant = "" },
-		"max body": func(c *Config) { c.MaxBodyBytes = 0 },
+		"running":           func(c *Config) { c.RunningLeaseTTL = 0 },
+		"idem inflight ttl": func(c *Config) { c.IdempotencyInflightTTL = 0 },
+		"idem done ttl":     func(c *Config) { c.IdempotencyDoneTTL = 0 },
+		"tenant":            func(c *Config) { c.IdempotencyTenant = "" },
+		"max body":          func(c *Config) { c.MaxBodyBytes = 0 },
 	} {
 		cfg := base
 		mutate(&cfg)
@@ -426,7 +427,7 @@ func TestAbortIdemOnFailurePaths(t *testing.T) {
 		t.Fatalf("retry renew after abort: status=%d err=%v", status, err)
 	}
 
-	completeRaw := []byte(`{"exit_code":0}`)
+	completeRaw := []byte(`{"exit_code":0,"completion_id":"cmp"}`)
 	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken+99, 0, "idem-complete-retry", completeRaw); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale complete fence err=%v", err)
 	}
@@ -446,5 +447,18 @@ func TestAppendAttemptLogsOverflowGuard(t *testing.T) {
 	}
 	if err := env.svc.AppendAttemptLogs(ctx, sysID, attemptID, 1, math.MaxInt64-1, []string{"a", "b"}, "ovf-2", []byte(`{}`)); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("MaxInt64-1 with 2 messages err=%v, want ErrUnprocessable", err)
+	}
+}
+
+func TestAppendAttemptLogsPolicyLimits(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	tooMany := make([]string, env.svc.cfg.MaxLogMessages+1)
+	if err := env.svc.AppendAttemptLogs(ctx, "sys_x", "att_x", 1, 0, tooMany, "lim-count", []byte(`{}`)); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("count limit err=%v", err)
+	}
+	tooLarge := []string{strings.Repeat("x", int(env.svc.cfg.MaxLogMessageBytes)+1)}
+	if err := env.svc.AppendAttemptLogs(ctx, "sys_x", "att_x", 1, 0, tooLarge, "lim-bytes", []byte(`{}`)); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("bytes limit err=%v", err)
 	}
 }
