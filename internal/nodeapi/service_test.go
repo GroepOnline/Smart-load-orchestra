@@ -572,6 +572,12 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, attemptID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {
 		t.Fatalf("settlement replay applied=%v spent=%d err=%v, want idempotent spent 1", applied, spent, err)
 	}
+	if err := env.svc.releaseAttemptBudget(ctx, done); err != nil {
+		t.Fatalf("settled budget release stays idempotent: %v", err)
+	}
+	if err := env.svc.releaseAttemptBudget(ctx, Attempt{JobID: "missing-job"}); err != nil {
+		t.Fatalf("missing job budget release bypass: %v", err)
+	}
 	if err := env.svc.settleAttemptBudget(ctx, Attempt{EstimatedUnits: 1}); err != nil {
 		t.Fatalf("empty job settlement bypass: %v", err)
 	}
@@ -593,10 +599,28 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if err := env.svc.settleAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID, EstimatedUnits: 1}); err != nil {
 		t.Fatalf("job without budget settlement bypass: %v", err)
 	}
+	if err := env.svc.releaseAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID}); err != nil {
+		t.Fatalf("job without budget release bypass: %v", err)
+	}
+	if err := env.svc.extendAttemptBudget(ctx, Attempt{}, now.UnixMilli()); err != nil {
+		t.Fatalf("empty job extension bypass: %v", err)
+	}
+	if err := env.svc.extendAttemptBudget(ctx, Attempt{JobID: "missing-job"}, now.UnixMilli()); err != nil {
+		t.Fatalf("missing job extension bypass: %v", err)
+	}
+	if err := env.svc.extendAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID}, now.UnixMilli()); err != nil {
+		t.Fatalf("job without budget extension bypass: %v", err)
+	}
 	cancelled, cancelNow := context.WithCancel(ctx)
 	cancelNow()
 	if err := env.svc.settleAttemptBudget(cancelled, missingReservation); err == nil {
 		t.Fatal("cancelled settlement load = nil error")
+	}
+	if err := env.svc.extendAttemptBudget(cancelled, Attempt{JobID: jobID}, now.UnixMilli()); err == nil {
+		t.Fatal("cancelled extension load = nil error")
+	}
+	if err := env.svc.releaseAttemptBudget(cancelled, Attempt{JobID: jobID}); err == nil {
+		t.Fatal("cancelled release load = nil error")
 	}
 
 	expiredBudgetID := env.id(t, domain.KindBudget)
@@ -614,12 +638,24 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	if _, _, err := env.entities.ReserveBudget(ctx, expiredBudgetID, "expired-attempt", 2, now.Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+	interruptedID := env.id(t, domain.KindAttempt)
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, interruptedID, 1, now.Add(10*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, interruptedID, jobID)
+	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "interrupted-claim", []byte(`{"attempt_id":"`+interruptedID+`"}`), interruptedID)
+	if err != nil || status != 200 || claimed.FenceToken < 1 {
+		t.Fatalf("interrupted claim: %d %#v %v", status, claimed, err)
+	}
 	env.clock.Advance(2 * time.Minute)
 	reaped, err := env.svc.ReapExpiredLeases(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reaped != 1 {
-		t.Fatalf("reaped=%d, want one expired budget reservation", reaped)
+	if reaped != 2 {
+		t.Fatalf("reaped=%d, want one interrupted lease and one expired budget reservation", reaped)
+	}
+	if exists := env.fake.db["{bud:"+budgetID+"}:resv"][interruptedID]; exists != "" {
+		t.Fatalf("interrupted reservation %q was not released", interruptedID)
 	}
 }
