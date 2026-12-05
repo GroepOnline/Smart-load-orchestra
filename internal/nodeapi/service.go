@@ -291,8 +291,8 @@ func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wstic
 // pool. Expired claimed/running attempts become reconciling with a fresh fence
 // generation; they are never blindly returned to queued. The scan is bounded
 // by the same Class-C page/batch knobs as the rest of the node plane.
-func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
-	total := 0
+func (s *Service) ReapExpiredLeases(ctx context.Context) (int64, error) {
+	var total int64
 	cursor := ""
 	for {
 		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
@@ -308,7 +308,7 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
 			if err != nil {
 				return total, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err)
 			}
-			total += len(reaped)
+			total += int64(len(reaped))
 		}
 		if next == "" {
 			break
@@ -335,10 +335,7 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
 			if err != nil {
 				return total, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err)
 			}
-			if released < 0 || released > int64(s.cfg.ReaperBatchSize) {
-				return total, fmt.Errorf("nodeapi: reap budget %q returned invalid count %d", budget.ID, released)
-			}
-			total += int(released)
+			total += released
 		}
 		if next == "" {
 			return total, nil
