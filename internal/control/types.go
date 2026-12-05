@@ -177,7 +177,7 @@ type AuxStore interface {
 	InitConfigRevision(ctx context.Context) error
 	BumpConfigRevision(ctx context.Context, ifMatch int64, importToken string) (int64, error)
 
-	SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string, entityRev int64) error
+	SyncPoolSystem(ctx context.Context, sys domain.System, entityRev int64) error
 	SyncBudgetLimit(ctx context.Context, budgetID string, limit, entityRev int64) error
 	ReserveBudget(ctx context.Context, budgetID, reservationID string, estimatedUnits, expiresAtMs int64) (reserved, remaining int64, err error)
 	ReleaseBudget(ctx context.Context, budgetID, reservationID string) (released bool, err error)
@@ -210,7 +210,7 @@ type SystemProber interface {
 // AttemptOfferStore is the runtime pool-slot write boundary used by live
 // dispatch. *redisstore.Store implements it; tests can substitute a fake.
 type AttemptOfferStore interface {
-	OfferAttempt(ctx context.Context, poolID, sysID, attemptID, jobID string, handoffMode domain.HandoffMode, isolation string, estimatedUnits int64, pin redisstore.Pin) error
+	OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error)
 }
 
 // Dependencies bundles all ports and adapters required by Service.

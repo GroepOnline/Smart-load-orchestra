@@ -101,6 +101,7 @@ func TestLuaKeyArgumentsAreDeclared(t *testing.T) {
 
 func TestLuaRequiredErrorReplies(t *testing.T) {
 	want := map[string][]string{
+		"offer_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_SYSTEM_NOT_ELIGIBLE", "ERR_SYSTEM_AT_CAPACITY", "ERR_ATTEMPT_CONFLICT"},
 		"claim_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_ATTEMPT", "ERR_ATTEMPT_NOT_CLAIMABLE"},
 		"renew_lease":               {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE"},
 		"complete_attempt":          {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_BAD_OUTCOME"},

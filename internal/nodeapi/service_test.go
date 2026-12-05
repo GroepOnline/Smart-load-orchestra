@@ -120,7 +120,22 @@ func (e *nodeTestEnv) createSystem(t *testing.T, status domain.SystemStatus) (st
 	if err := e.entities.Create(context.Background(), domain.KindSystem, raw); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.entities.SyncPoolSystem(context.Background(), sys, 1); err != nil {
+		t.Fatalf("sync system projection: %v", err)
+	}
 	return poolID, sysID
+}
+
+func offerTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID string) {
+	t.Helper()
+	_, err := store.OfferAttempt(context.Background(), redisstore.OfferAttemptInput{
+		PoolID: poolID, SystemID: sysID, AttemptID: attemptID, JobID: jobID,
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: 30 * time.Second,
+	}, redisstore.Pin{})
+	if err != nil {
+		t.Fatalf("offer attempt: %v", err)
+	}
 }
 
 func TestEnrollmentLifecycleAndReplay(t *testing.T) {
@@ -168,14 +183,9 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("heartbeat replay")
 	}
 
-	if err := env.entities.SyncPoolSystemStatus(ctx, poolID, sysID, string(domain.SystemOnline), 1); err != nil {
-		t.Fatal(err)
-	}
 	attemptID := env.id(t, domain.KindAttempt)
 	jobID := env.id(t, domain.KindJob)
-	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
-		t.Fatal(err)
-	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 
 	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
 	att, status, claimBody, err := env.svc.ClaimLease(ctx, sysID, "claim-1", claimRaw, attemptID)
@@ -237,14 +247,9 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.SyncPoolSystemStatus(ctx, poolID, sysID, string(domain.SystemOnline), 1); err != nil {
-		t.Fatal(err)
-	}
 	attemptID := env.id(t, domain.KindAttempt)
 	jobID := env.id(t, domain.KindJob)
-	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
-		t.Fatal(err)
-	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
 	att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-reaper", claimRaw, attemptID)
 	if err != nil {
@@ -281,9 +286,7 @@ func TestOfflineAndWrongSystemCannotClaim(t *testing.T) {
 	env.fake.mu.Lock()
 	env.fake.hash(key)["status"] = "online"
 	env.fake.mu.Unlock()
-	if err := env.store.OfferAttempt(ctx, poolID, sysID, attemptID, jobID, domain.HandoffJITEphemeral, "moby-rootless", 1, redisstore.Pin{}); err != nil {
-		t.Fatal(err)
-	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 	if _, _, _, err := env.svc.ClaimLease(ctx, otherID, "claim-off", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("offline claim=%v", err)
 	}

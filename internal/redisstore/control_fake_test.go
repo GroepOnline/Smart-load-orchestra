@@ -741,16 +741,60 @@ func mirrorControlOutboxAck(f *fakeServer, keys, args []string) (any, *replyErro
 }
 
 func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 1 || len(args) < 2 || args[0] == "" || atoi(args[1]) < 1 {
+	if len(keys) != 1 || len(args) < 10 || args[0] == "" || atoi(args[1]) < 1 || atoi(args[2]) < 1 || atoi(args[3]) < 1 || atoi(args[4]) < 1 || atoi(args[5]) < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	idx := 6
+	readList := func() ([]string, bool) {
+		if idx >= len(args) {
+			return nil, false
+		}
+		n := int(atoi(args[idx]))
+		idx++
+		if n < 0 || len(args) < idx+n {
+			return nil, false
+		}
+		out := append([]string{}, args[idx:idx+n]...)
+		idx += n
+		return out, true
+	}
+	modes, ok := readList()
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	isolations, ok := readList()
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	capabilities, ok := readList()
+	if !ok || idx != len(args) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	rev := atoi(args[1])
 	h := f.hash(keys[0])
-	if atoi(h["entity_rev"]) > rev {
+	if atoi(h["entity_rev"]) >= rev {
 		return int64(0), nil
+	}
+	for field := range h {
+		if strings.HasPrefix(field, "hm:") || strings.HasPrefix(field, "iso:") || strings.HasPrefix(field, "cap:") {
+			delete(h, field)
+		}
 	}
 	h["status"] = args[0]
 	h["entity_rev"] = strconv.FormatInt(rev, 10)
+	h["max_concurrency"] = strconv.FormatInt(atoi(args[2]), 10)
+	h["capacity_cpu_millis"] = strconv.FormatInt(atoi(args[3]), 10)
+	h["capacity_memory_bytes"] = strconv.FormatInt(atoi(args[4]), 10)
+	h["capacity_disk_bytes"] = strconv.FormatInt(atoi(args[5]), 10)
+	for _, mode := range modes {
+		h["hm:"+mode] = "1"
+	}
+	for _, isolation := range isolations {
+		h["iso:"+isolation] = "1"
+	}
+	for _, capability := range capabilities {
+		h["cap:"+capability] = "1"
+	}
 	return int64(1), nil
 }
 
@@ -771,7 +815,7 @@ func mirrorControlBudgetSync(f *fakeServer, keys, args []string) (any, *replyErr
 	}
 	rev := atoi(args[1])
 	h := f.hash(keys[0])
-	if atoi(h["entity_rev"]) > rev {
+	if atoi(h["entity_rev"]) >= rev {
 		return int64(0), nil
 	}
 	h["limit"] = strconv.FormatInt(atoi(args[0]), 10)

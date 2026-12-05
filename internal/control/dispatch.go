@@ -193,10 +193,29 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	if err := s.persistDecisionTrace(ctx, MutateOptions{}, plan.trace.ID, plan.trace, plan.traceRaw, job.ID); err != nil {
 		return err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
-		return translateError(err)
+	resources, err := s.dispatchResources(ctx, job)
+	if err != nil {
+		return err
 	}
-	if err := s.deps.Attempts.OfferAttempt(ctx, job.PoolID, plan.systemID, plan.attempt.ID, job.ID, job.HandoffMode, plan.attempt.IsolationClass, job.EstimatedUnits, s.deps.AttemptPin); err != nil && !errors.Is(err, redisstore.ErrAttemptExists) {
+	offer, err := s.offerDispatchCandidates(ctx, job, plan, resources)
+	if err != nil {
+		return err
+	}
+	plan.systemID = offer.SystemID
+	if err := s.retargetDispatchTrace(ctx, &plan, offer.SystemID); err != nil {
+		return err
+	}
+	plan.attempt.SystemID = offer.SystemID
+	plan.attempt.FenceToken = offer.FenceToken
+	plan.attempt.LeaseExpiresAtMs = offer.LeaseExpiresAtMs
+	plan.attemptRaw, err = json.Marshal(plan.attempt)
+	if err != nil {
+		return err
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindAttempt, plan.attemptRaw, plan.attempt.Validate); err != nil {
+		return err
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
 	if err := s.reserveDispatchBudget(ctx, job, plan); err != nil {
@@ -208,6 +227,101 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 		"system_id":  plan.systemID,
 		"trace_id":   plan.trace.ID,
 	})
+}
+
+func dispatchCandidateIDs(trace domain.DecisionTrace) []string {
+	out := make([]string, 0, len(trace.Candidates))
+	for _, candidate := range trace.Candidates {
+		if len(candidate.RejectionReasons) == 0 && candidate.SystemID != "" {
+			out = append(out, candidate.SystemID)
+		}
+	}
+	return out
+}
+
+func retryableDispatchOffer(err error) bool {
+	return errors.Is(err, redisstore.ErrSystemNotOnline) || errors.Is(err, redisstore.ErrSystemNotEligible) || errors.Is(err, redisstore.ErrSystemAtCapacity)
+}
+
+func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, plan dispatchPlan, resources domain.Resources) (redisstore.OfferedAttempt, error) {
+	var zero redisstore.OfferedAttempt
+	candidates := dispatchCandidateIDs(plan.trace)
+	if len(candidates) == 0 {
+		return zero, conflict(ErrCodeStateConflict, "live dispatch trace has no eligible candidate", nil)
+	}
+	candidateSet := make(map[string]bool, len(candidates))
+	for _, systemID := range candidates {
+		candidateSet[systemID] = true
+	}
+	var lastErr error
+	for _, systemID := range candidates {
+		sys, sysRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, systemID)
+		if err != nil {
+			return zero, err
+		}
+		if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sysRev); err != nil {
+			return zero, translateError(err)
+		}
+		offer, err := s.deps.Attempts.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+			PoolID:         job.PoolID,
+			SystemID:       systemID,
+			AttemptID:      plan.attempt.ID,
+			JobID:          job.ID,
+			HandoffMode:    job.HandoffMode,
+			Isolation:      plan.attempt.IsolationClass,
+			EstimatedUnits: job.EstimatedUnits,
+			Resources:      resources,
+			AcceptTTL:      time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
+		}, s.deps.AttemptPin)
+		if err == nil {
+			if !candidateSet[offer.SystemID] {
+				return zero, conflict(ErrCodeStateConflict, "recovered pool attempt is outside the DecisionTrace candidate set", nil)
+			}
+			return offer, nil
+		}
+		if !retryableDispatchOffer(err) {
+			return zero, translateError(err)
+		}
+		lastErr = err
+	}
+	return zero, translateError(lastErr)
+}
+
+func (s *Service) retargetDispatchTrace(ctx context.Context, plan *dispatchPlan, systemID string) error {
+	if plan.trace.ToSystemID != nil && *plan.trace.ToSystemID == systemID {
+		return nil
+	}
+	plan.trace.ToSystemID = &systemID
+	preRev := plan.trace.Revision
+	plan.trace.Revision++
+	plan.trace.UpdatedAt = s.nowUTC()
+	raw, err := json.Marshal(plan.trace)
+	if err != nil {
+		return err
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindDecisionTrace, raw, plan.trace.Validate); err != nil {
+		return err
+	}
+	if _, err := s.deps.Entities.Save(ctx, domain.KindDecisionTrace, raw, preRev); err != nil {
+		return translateError(err)
+	}
+	plan.traceRaw = raw
+	return nil
+}
+
+func (s *Service) dispatchResources(ctx context.Context, job domain.Job) (domain.Resources, error) {
+	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s, domain.KindExecutionProfile, job.ProfileID)
+	if err != nil {
+		return domain.Resources{}, err
+	}
+	res := profile.DefaultResources
+	if job.ResourcesOverride != nil {
+		res = *job.ResourcesOverride
+	}
+	if res.CPUMillis < 1 || res.MemoryBytes < 1 {
+		return domain.Resources{}, unprocessable(ErrCodeUnprocessable, "execution profile resource shape is empty", nil)
+	}
+	return res, nil
 }
 
 func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, plan dispatchPlan) error {

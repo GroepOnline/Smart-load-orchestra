@@ -81,7 +81,7 @@ func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, pro
 			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,
 			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
 			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
-			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 1, Status: domain.SystemOnline,
+			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 4, Status: domain.SystemOnline,
 		}},
 		{domain.KindRule, domain.Rule{
 			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
@@ -100,7 +100,15 @@ func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, pro
 			t.Fatalf("seed %s: %v", doc.kind, err)
 		}
 	}
-	if err := entities.SyncPoolSystemStatus(context.Background(), poolID, systemID, string(domain.SystemOnline), 1); err != nil {
+	sysRaw, _, err := entities.Load(context.Background(), domain.KindSystem, systemID)
+	if err != nil {
+		t.Fatalf("load runtime system: %v", err)
+	}
+	var projectedSystem domain.System
+	if err := json.Unmarshal(sysRaw, &projectedSystem); err != nil {
+		t.Fatalf("decode runtime system: %v", err)
+	}
+	if err := entities.SyncPoolSystem(context.Background(), projectedSystem, projectedSystem.Revision); err != nil {
 		t.Fatalf("project runtime system: %v", err)
 	}
 	return poolID, systemID, profileID, sourceID
@@ -138,7 +146,7 @@ func seedAdditionalSystem(t *testing.T, valkeyAddr, poolID, templateSystemID str
 	if err := entities.Create(context.Background(), domain.KindSystem, raw); err != nil {
 		t.Fatalf("seed additional system: %v", err)
 	}
-	if err := entities.SyncPoolSystemStatus(context.Background(), poolID, id, string(domain.SystemOnline), 1); err != nil {
+	if err := entities.SyncPoolSystem(context.Background(), sys, sys.Revision); err != nil {
 		t.Fatalf("project additional system: %v", err)
 	}
 	return id

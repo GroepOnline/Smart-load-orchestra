@@ -54,8 +54,11 @@ if assigned and assigned ~= '' and assigned ~= sys_id then
   return redis.error_reply('ERR_NOT_HOLDER')
 end
 
-redis.call('HINCRBY', KEYS[1], 'seq', 1)
-local fence = redis.call('HGET', KEYS[1], 'seq')
+local fence = tonumber(redis.call('HGET', KEYS[3], 'fence'))
+if not fence or fence < 1 then
+  redis.call('HINCRBY', KEYS[1], 'seq', 1)
+  fence = tonumber(redis.call('HGET', KEYS[1], 'seq'))
+end
 local lease_exp = now_ms + ttl_ms
 redis.call('HSET', KEYS[3],
   'state', 'claimed',

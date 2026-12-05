@@ -207,6 +207,45 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 		t.Fatalf("reaped stale complete error = %v, want ErrFenceMismatch", err)
 	}
 
+	const offerPool = "pa14offer"
+	offerSysKey := mk(redisstore.PoolSystemKey(offerPool, sysID))
+	if err := admin.HSet(ctx, offerSysKey,
+		"status", "online",
+		"max_concurrency", 1,
+		"capacity_cpu_millis", 1000,
+		"capacity_memory_bytes", 1024,
+		"capacity_disk_bytes", 128,
+		"hm:jit_ephemeral", "1",
+		"iso:moby-rootless", "1",
+		"cap:linux", "1",
+	).Err(); err != nil {
+		t.Fatal(err)
+	}
+	offerIn := redisstore.OfferAttemptInput{
+		PoolID: offerPool, SystemID: sysID, AttemptID: "offer-a", JobID: "job-offer-a",
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, RequiredCapabilities: []string{"linux"}, AcceptTTL: time.Minute,
+	}
+	offer, err := execStore.OfferAttempt(ctx, offerIn, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil {
+		t.Fatalf("atomic offer: %v", err)
+	}
+	if offer.SystemID != sysID || offer.FenceToken != 1 || offer.LeaseExpiresAtMs != clock.now.Add(time.Minute).UnixMilli() {
+		t.Fatalf("atomic offer = %+v", offer)
+	}
+	replay, err := execStore.OfferAttempt(ctx, offerIn, pin)
+	requireNoCrossSlot(t, err)
+	if err != nil || replay != offer {
+		t.Fatalf("atomic offer replay = %+v, %v; want %+v", replay, err, offer)
+	}
+	full := offerIn
+	full.AttemptID = "offer-b"
+	full.JobID = "job-offer-b"
+	if _, err := execStore.OfferAttempt(ctx, full, pin); !errors.Is(err, redisstore.ErrSystemAtCapacity) {
+		t.Fatalf("capacity offer error = %v, want ErrSystemAtCapacity", err)
+	}
+
 	const budgetID = "ba14"
 	budget := mk(redisstore.BudgetKey(budgetID))
 	if err := admin.HSet(ctx, budget, "limit", 100, "spent", 0, "reserved", 0).Err(); err != nil {
