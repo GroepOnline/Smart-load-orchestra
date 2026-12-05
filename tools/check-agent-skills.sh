@@ -6,7 +6,7 @@ if grep -Eq 'VERIFY_PROFILE=m[0-9]+ make verify' "$skill_file"; then
   echo "verify-before-pr hardcodes a milestone profile; derive VERIFY_PROFILE from GNUmakefile" >&2
   exit 1
 fi
-if ! grep -Fq 'VERIFY_PROFILE ?=' "$skill_file" || ! grep -Fq 'GNUmakefile' "$skill_file"; then
-  echo "verify-before-pr must point agents at VERIFY_PROFILE ?= in GNUmakefile" >&2
+if ! grep -Eq 'active (Smart-load-orchestra )?.*verification|active verification command|actief-profiel' "$skill_file"; then
+  echo "verify-before-pr must resolve the active verification contract instead of freezing one milestone" >&2
   exit 1
 fi
