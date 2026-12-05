@@ -275,6 +275,80 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 	}
 }
 
+// retryableNodeErr reports whether a node-plane failure is transient and worth
+// retrying. Only transport failures — no HTTP response at all, including an
+// open circuit breaker — are retried, because the mutation may never have
+// reached the control plane and every mutation carries an idempotency key. A
+// status response, including 5xx, is authoritative per the node-client
+// contract and must surface instead of being hidden by a retry loop.
+func retryableNodeErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	return !errors.As(err, &apiErr)
+}
+
+// flushAndComplete drains the buffered logs and completes the attempt once,
+// retrying transient failures once per heartbeat interval until the fence
+// epoch or the context ends. Completion is only attempted when the flush
+// succeeded or failed permanently, so a terminal completion cannot strand
+// buffered log lines that a retry would still deliver. The retry budget is
+// the lease itself: once the fence epoch fires the runner is no longer the
+// lease holder and completion is intentionally abandoned.
+func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int) (errFlush, errComplete error) {
+	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
+	logOffset := result.logOffset
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"}
+	for {
+		if fenceFired(result.fenceEpoch) {
+			return errFlush, errComplete
+		}
+		var ferr error
+		logOffset, ferr = r.flushLogs(ctx, attemptID, fenceToken, logOffset)
+		errFlush = ferr
+		var cerr error
+		if ferr == nil || !retryableNodeErr(ferr) {
+			_, cerr = r.node.CompleteAttempt(ctx, attemptID, fenceToken, completion)
+			errComplete = cerr
+		}
+		if cerr == nil && !retryableNodeErr(ferr) {
+			return errFlush, nil
+		}
+		firstErr := ferr
+		if firstErr == nil {
+			firstErr = cerr
+		}
+		if leaseConflict(firstErr) || (!retryableNodeErr(ferr) && !retryableNodeErr(cerr)) {
+			return errFlush, errComplete
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errFlush, errComplete
+		case <-timer.C:
+		}
+	}
+}
+
+// finishError composes the terminal Run error after flushAndComplete: a
+// rejected completion dominates, with a flush failure joined alongside it; a
+// flush failure alone is still reported even when completion succeeded.
+func finishError(errFlush, errComplete error) error {
+	if errComplete != nil {
+		err := fmt.Errorf("runtime: complete attempt: %w", errComplete)
+		if errFlush != nil {
+			err = errors.Join(err, fmt.Errorf("runtime: flush logs: %w", errFlush))
+		}
+		return err
+	}
+	if errFlush != nil {
+		return fmt.Errorf("runtime: flush logs: %w", errFlush)
+	}
+	return nil
+}
+
 func commandExitCode(waitErr error, cancelled bool) int {
 	code := exitCodeFor(waitErr)
 	if cancelled {
@@ -311,13 +385,13 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
-		runErr := fmt.Errorf("runtime: start command: %w", err)
+		err = fmt.Errorf("runtime: start command: %w", err)
 		if !fenceFired(fenceEpoch) {
-			if _, completeErr := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); completeErr != nil {
-				runErr = errors.Join(runErr, fmt.Errorf("runtime: complete attempt: %w", completeErr))
+			if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); errComplete != nil {
+				err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 			}
 		}
-		return 126, runErr
+		return 126, err
 	}
 
 	done := make(chan error, 1)
@@ -331,21 +405,13 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
-	_, flushErr := r.flushLogs(finalCtx, attemptID, att.FenceToken, result.logOffset)
-	if leaseConflict(flushErr) || fenceFired(result.fenceEpoch) {
+	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
+	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, att.FenceToken, result, exitCode)
+	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}
-	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	_, completeErr := r.node.CompleteAttempt(finalCtx, attemptID, att.FenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"})
-	if completeErr != nil {
-		completeFailure := fmt.Errorf("runtime: complete attempt: %w", completeErr)
-		if flushErr != nil {
-			completeFailure = errors.Join(completeFailure, fmt.Errorf("runtime: flush logs: %w", flushErr))
-		}
-		return exitCode, completeFailure
-	}
-	if flushErr != nil {
-		return exitCode, fmt.Errorf("runtime: flush logs: %w", flushErr)
+	if err := finishError(errFlush, errComplete); err != nil {
+		return exitCode, err
 	}
 	if result.waitErr != nil && exitCode == 0 {
 		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)

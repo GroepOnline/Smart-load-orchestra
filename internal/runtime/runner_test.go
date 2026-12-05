@@ -576,3 +576,71 @@ func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
 		t.Fatalf("exit code %d; want 0", got)
 	}
 }
+
+// flakyTransportNode fails the first appendFails AppendLogs and completeFails
+// CompleteAttempt calls with a transport-style error (no HTTP response), then
+// delegates to the embedded fake. It reproduces the partition pattern in which
+// the control plane is unreachable for a bounded window after the workload has
+// already finished.
+type flakyTransportNode struct {
+	*fakeNodePlane
+	mu            sync.Mutex
+	appendFails   int
+	completeFails int
+}
+
+func (n *flakyTransportNode) AppendLogs(ctx context.Context, attemptID string, fence, offset int64, messages []string) error {
+	n.mu.Lock()
+	if n.appendFails > 0 {
+		n.appendFails--
+		n.mu.Unlock()
+		return errors.New("dial tcp 127.0.0.1: connect: connection refused")
+	}
+	n.mu.Unlock()
+	return n.fakeNodePlane.AppendLogs(ctx, attemptID, fence, offset, messages)
+}
+
+func (n *flakyTransportNode) CompleteAttempt(ctx context.Context, attemptID string, fence int64, completion Completion) (Attempt, error) {
+	n.mu.Lock()
+	if n.completeFails > 0 {
+		n.completeFails--
+		n.mu.Unlock()
+		return Attempt{}, errors.New("dial tcp 127.0.0.1: connect: connection refused")
+	}
+	n.mu.Unlock()
+	return n.fakeNodePlane.CompleteAttempt(ctx, attemptID, fence, completion)
+}
+
+// TestAttemptRunnerTransientPartitionStillDrainsAndCompletes proves the
+// offline-contract recovery path: transient transport failures of the final
+// flush and completion are retried instead of aborting the runner, so the
+// buffered logs drain and the completion lands once the partition heals.
+func TestAttemptRunnerTransientPartitionStillDrainsAndCompletes(t *testing.T) {
+	node := &flakyTransportNode{
+		fakeNodePlane: &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}},
+		appendFails:   2,
+		completeFails: 1,
+	}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'kept-line\\n'; sleep 0.02"})
+	code, err := runner.Run(context.Background(), "att-partition")
+	if err != nil {
+		t.Fatalf("transient partition must not fail the run: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.appendFails != 0 || node.completeFails != 0 {
+		t.Fatalf("expected every injected failure consumed, appendFails=%d completeFails=%d", node.appendFails, node.completeFails)
+	}
+	if node.completed == nil || node.completed.ExitCode != 0 {
+		t.Fatalf("completion %+v", node.completed)
+	}
+	if joined := strings.Join(node.logs, "\n"); !strings.Contains(joined, "kept-line") {
+		t.Fatalf("logs %q", joined)
+	}
+	if len(runner.logbuf.Snapshot()) != 0 {
+		t.Fatal("buffered logs must be drained after a successful flush")
+	}
+}
