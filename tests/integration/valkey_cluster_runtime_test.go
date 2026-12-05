@@ -1,0 +1,259 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
+)
+
+func seedClusterRuntimeEntities(t *testing.T, cluster *valkeyCluster) (poolID, systemID, profileID, sourceID, budgetID string) {
+	t.Helper()
+	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	clock := &integrationClock{now: time.Now().UTC()}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := func(kind domain.EntityKind) string {
+		id, err := ids.NewEntityID(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	poolID, systemID, profileID, sourceID, budgetID = newID(domain.KindPool), newID(domain.KindSystem), newID(domain.KindExecutionProfile), newID(domain.KindSource), newID(domain.KindBudget)
+	adapterID, rateCardID, secretID := newID(domain.KindAdapterType), newID(domain.KindRateCard), newID(domain.KindSecretRef)
+	now := clock.Now()
+	env := func(id string) domain.Envelope {
+		return domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	}
+	disk := int64(1 << 30)
+	docs := []struct {
+		kind domain.EntityKind
+		v    any
+	}{
+		{domain.KindPlatformPolicy, domain.PlatformPolicy{
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 5000,
+			RunningLeaseTTLMs: 5000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
+			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
+			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
+			DispatchMode: domain.DispatchLive, DedupePolicy: domain.DedupeNone,
+		}},
+		{domain.KindAdapterType, domain.AdapterType{Envelope: env(adapterID), Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}}},
+		{domain.KindRateCard, domain.RateCard{Envelope: env(rateCardID), Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now}},
+		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"}}},
+		{domain.KindPool, domain.Pool{Envelope: env(poolID), Name: "m4-cluster", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}},
+		{domain.KindExecutionProfile, domain.ExecutionProfile{
+			Envelope: env(profileID), PreferredIsolationOrder: []string{"moby-rootless"},
+			SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
+			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{},
+		}},
+		{domain.KindSystem, domain.System{
+			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,
+			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
+			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 1, Status: domain.SystemOnline,
+		}},
+		{domain.KindRule, domain.Rule{
+			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
+			AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{"fit": 1, "load": 1, "pressure": 1, "latency": 1, "health": 1, "cost": 1},
+			PsiThresholds: map[string]float64{"cpu_avg10_micro_pct": 0, "memory_avg10_micro_pct": 0, "io_avg10_micro_pct": 0, "max_age_ms": 0}, TierHysteresis: 0, Preemption: false,
+		}},
+		{domain.KindSource, domain.Source{Envelope: env(sourceID), TrustTier: "trusted", SecretRef: secretID, CronPriorityCap: 100, LabelMapping: map[string]string{}}},
+		{domain.KindTenantQuota, domain.TenantQuota{Envelope: env(newID(domain.KindTenantQuota)), TenantID: "m4-cluster", MaxConcurrentJobs: 1, MaxQueuedJobs: 1, MaxBurstSpendUSD24h: 0, MaxAPIRPS: 100, MaxActiveWSStreams: 1}},
+		{domain.KindBudget, domain.Budget{Envelope: env(budgetID), Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10}},
+	}
+	for _, doc := range docs {
+		raw, err := json.Marshal(doc.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := entities.Create(context.Background(), doc.kind, raw); err != nil {
+			t.Fatalf("seed %s: %v", doc.kind, err)
+		}
+	}
+	if err := entities.SyncBudgetLimit(context.Background(), budgetID, 10, 1); err != nil {
+		t.Fatalf("project runtime budget: %v", err)
+	}
+	sysRaw, _, err := entities.Load(context.Background(), domain.KindSystem, systemID)
+	if err != nil {
+		t.Fatalf("load runtime system: %v", err)
+	}
+	var projectedSystem domain.System
+	if err := json.Unmarshal(sysRaw, &projectedSystem); err != nil {
+		t.Fatalf("decode runtime system: %v", err)
+	}
+	if err := entities.SyncPoolSystem(context.Background(), projectedSystem, projectedSystem.Revision); err != nil {
+		t.Fatalf("project runtime system: %v", err)
+	}
+	return poolID, systemID, profileID, sourceID, budgetID
+}
+
+func clusterAttemptID(t *testing.T, base, operator string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+		if status == http.StatusOK {
+			var events struct {
+				Items []struct {
+					Type string         `json:"type"`
+					Data map[string]any `json:"data"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(body, &events); err == nil {
+				for _, ev := range events.Items {
+					if ev.Type == "attempt.offered" {
+						if id, _ := ev.Data["attempt_id"].(string); id != "" {
+							return id
+						}
+					}
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attempt.offered missing status=%d body=%s", status, body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
+	cluster := startSharedValkeyCluster(t)
+	requireProvisionedACLRoles(t, cluster)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID, budgetID := seedClusterRuntimeEntities(t, cluster)
+	base := harness.StartControlPlanesWithEnv(t, "", jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_REDIS_ADDR":            "",
+		"CHEF_REDIS_CLUSTER_ADDRS":   strings.Join(cluster.addrs(), ","),
+		"CHEF_REDIS_ACL_USER":        "acl_control",
+		"CHEF_REDIS_ACL_PASSWORD":    cluster.password(t, "acl_control"),
+		"CHEF_ACCEPT_TTL_MS":         "5000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "5000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-cluster","pool_id":%q,"source_id":%q,"profile_id":%q,"budget_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-cluster-job","state":"queued"}`, poolID, sourceID, profileID, budgetID)
+	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, http.Header{"Idempotency-Key": {"create-m4-cluster-job"}})
+	if status != http.StatusCreated {
+		t.Fatalf("create job status=%d body=%s", status, body)
+	}
+	attemptID := clusterAttemptID(t, base, operator)
+
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	tokenFile := writeClusterTokenFile(t, nodeToken)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
+		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "5000",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"/bin/sh", "-c", "printf 'cluster-budget-ok\\n'; sleep 1",
+	)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		debug := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+		mk := keyMaker(t)
+		sysKey := mk(redisstore.PoolSystemKey(poolID, systemID))
+		attKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
+		ctrKey := mk(redisstore.PoolCtrKey(poolID))
+		sysHash, _ := debug.HGetAll(t.Context(), sysKey).Result()
+		attHash, _ := debug.HGetAll(t.Context(), attKey).Result()
+		ctrHash, _ := debug.HGetAll(t.Context(), ctrKey).Result()
+		t.Fatalf("chef-runner err=%v output=%s sys=%v att=%v ctr=%v", err, output, sysHash, attHash, ctrHash)
+	}
+
+	waitForClusterLog(t, base, operator, attemptID, "cluster-budget-ok")
+	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	mk := keyMaker(t)
+	attemptKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
+	attemptHash, err := client.HGetAll(t.Context(), attemptKey).Result()
+	if err != nil {
+		t.Fatalf("read completed attempt: %v", err)
+	}
+	if attemptHash["state"] != string(domain.AttemptSucceeded) || attemptHash["renewed_ms"] == "" {
+		t.Fatalf("attempt state=%q renewed_ms=%q hash=%v", attemptHash["state"], attemptHash["renewed_ms"], attemptHash)
+	}
+	budgetKey := mk(redisstore.BudgetKey(budgetID))
+	reservationsKey := mk(redisstore.BudgetReservationsKey(budgetID))
+	before, err := client.HGetAll(t.Context(), budgetKey).Result()
+	if err != nil {
+		t.Fatalf("read budget before settle: %v", err)
+	}
+	reserved, err := client.HGet(t.Context(), reservationsKey, attemptID).Result()
+	if err != nil {
+		t.Fatalf("read reservation before settle: %v", err)
+	}
+	if before["reserved"] != "1" || reserved != "1" || (before["spent"] != "" && before["spent"] != "0") {
+		t.Fatalf("budget before settle hash=%v reservation=%q", before, reserved)
+	}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), &integrationClock{now: time.Now().UTC()}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, spent, err := entities.SettleBudget(t.Context(), budgetID, attemptID, 1)
+	if err != nil || !applied || spent != 1 {
+		t.Fatalf("first settle applied=%v spent=%d err=%v", applied, spent, err)
+	}
+	applied, spent, err = entities.SettleBudget(t.Context(), budgetID, attemptID, 1)
+	if err != nil || applied || spent != 1 {
+		t.Fatalf("settle retry double-charged applied=%v spent=%d err=%v", applied, spent, err)
+	}
+	after, err := client.HGetAll(t.Context(), budgetKey).Result()
+	if err != nil {
+		t.Fatalf("read budget after settle: %v", err)
+	}
+	settledKey := mk(redisstore.BudgetSettledKey(budgetID))
+	settled, err := client.HGet(t.Context(), settledKey, attemptID).Result()
+	if err != nil {
+		t.Fatalf("read settled reservation: %v", err)
+	}
+	if after["spent"] != "1" || after["reserved"] != "0" || settled != "1" {
+		t.Fatalf("budget after settle hash=%v settled=%q", after, settled)
+	}
+}
+
+func writeClusterTokenFile(t *testing.T, token string) string {
+	t.Helper()
+	path := t.TempDir() + "/node-token"
+	if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func waitForClusterLog(t *testing.T, base, operator, attemptID, line string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		if status == http.StatusOK && strings.Contains(string(body), line) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log missing status=%d body=%s line=%q", status, body, line)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

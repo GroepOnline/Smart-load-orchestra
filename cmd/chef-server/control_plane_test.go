@@ -93,7 +93,7 @@ func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client)
+	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestControlPlaneHandlerServesCapabilitiesThroughIntrospection(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client)
+	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func controlPlaneOnlyLocalJWKS(t *testing.T) (*http.ServeMux, ed25519.PrivateKey
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close() })
-	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client)
+	handlers, err := buildPlaneHandlers([]string{"control"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin())
 	if err != nil {
 		t.Fatal(err)
 	}

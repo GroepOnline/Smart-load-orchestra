@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -249,15 +250,25 @@ func StartControlPlanes(t *testing.T, valkeyAddr, issuer, jwksURL, introspection
 	return StartControlPlanesWithEnv(t, valkeyAddr, issuer, jwksURL, introspectionURL, planes, nil)
 }
 
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("harness source path unavailable")
+	}
+	root, err := filepath.Abs(filepath.Join(filepath.Dir(file), "../../.."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // StartControlPlanesWithEnv is StartControlPlanes with explicit test-local
 // CHEF_BOOTSTRAP/offline-contract overrides. The harness still scrubs inherited
 // operator configuration; only these deliberate test values are added back.
 func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string, extraEnv map[string]string) string {
 	t.Helper()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := repoRoot(t)
 	bin := filepath.Join(t.TempDir(), "chef-server")
 	buildCtx, buildCancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer buildCancel()
@@ -389,10 +400,7 @@ func ListeningAddr(log []byte) string {
 
 func BuildRunner(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := repoRoot(t)
 	bin := filepath.Join(t.TempDir(), "chef-runner")
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
