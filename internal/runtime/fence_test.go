@@ -202,7 +202,20 @@ func TestSelfFenceFireOncePerArm(t *testing.T) {
 	}
 	defer w.Disarm()
 	w.Arm(time.Now().Add(30 * time.Millisecond).UnixMilli())
-	time.Sleep(80 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		fired := count
+		mu.Unlock()
+		if fired >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("callback fired %d times; want exactly 1", fired)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
 	mu.Lock()
 	defer mu.Unlock()
 	if count != 1 {
