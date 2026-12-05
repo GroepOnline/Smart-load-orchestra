@@ -504,51 +504,6 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
-	if AttemptHandoffMode("m0-invalid").Valid() {
-		t.Errorf("invalid AttemptHandoffMode should be rejected")
-	}
-	if !Cd.Valid() {
-		t.Errorf("Cd should be valid")
-	}
-	if !ExternalCi.Valid() {
-		t.Errorf("ExternalCi should be valid")
-	}
-	if !HttpBurst.Valid() {
-		t.Errorf("HttpBurst should be valid")
-	}
-	if !JitEphemeral.Valid() {
-		t.Errorf("JitEphemeral should be valid")
-	}
-	if AttemptSchemaVersion("m0-invalid").Valid() {
-		t.Errorf("invalid AttemptSchemaVersion should be rejected")
-	}
-	if !AttemptSchemaVersionN10.Valid() {
-		t.Errorf("AttemptSchemaVersionN10 should be valid")
-	}
-	if AttemptState("m0-invalid").Valid() {
-		t.Errorf("invalid AttemptState should be rejected")
-	}
-	if !Cancelled.Valid() {
-		t.Errorf("Cancelled should be valid")
-	}
-	if !Claimed.Valid() {
-		t.Errorf("Claimed should be valid")
-	}
-	if !Failed.Valid() {
-		t.Errorf("Failed should be valid")
-	}
-	if !Offered.Valid() {
-		t.Errorf("Offered should be valid")
-	}
-	if !Reconciling.Valid() {
-		t.Errorf("Reconciling should be valid")
-	}
-	if !Running.Valid() {
-		t.Errorf("Running should be valid")
-	}
-	if !Succeeded.Valid() {
-		t.Errorf("Succeeded should be valid")
-	}
 	if DecisionTraceSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceSchemaVersion should be rejected")
 	}
@@ -710,5 +665,50 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !ProblemCodeUnknownSecretProvider.Valid() {
 		t.Errorf("ProblemCodeUnknownSecretProvider should be valid")
+	}
+	if RuntimeAttemptHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid RuntimeAttemptHandoffMode should be rejected")
+	}
+	if !Cd.Valid() {
+		t.Errorf("Cd should be valid")
+	}
+	if !ExternalCi.Valid() {
+		t.Errorf("ExternalCi should be valid")
+	}
+	if !HttpBurst.Valid() {
+		t.Errorf("HttpBurst should be valid")
+	}
+	if !JitEphemeral.Valid() {
+		t.Errorf("JitEphemeral should be valid")
+	}
+	if RuntimeAttemptSchemaVersion("m0-invalid").Valid() {
+		t.Errorf("invalid RuntimeAttemptSchemaVersion should be rejected")
+	}
+	if !RuntimeAttemptSchemaVersionN10.Valid() {
+		t.Errorf("RuntimeAttemptSchemaVersionN10 should be valid")
+	}
+	if RuntimeAttemptState("m0-invalid").Valid() {
+		t.Errorf("invalid RuntimeAttemptState should be rejected")
+	}
+	if !Cancelled.Valid() {
+		t.Errorf("Cancelled should be valid")
+	}
+	if !Claimed.Valid() {
+		t.Errorf("Claimed should be valid")
+	}
+	if !Failed.Valid() {
+		t.Errorf("Failed should be valid")
+	}
+	if !Offered.Valid() {
+		t.Errorf("Offered should be valid")
+	}
+	if !Reconciling.Valid() {
+		t.Errorf("Reconciling should be valid")
+	}
+	if !Running.Valid() {
+		t.Errorf("Running should be valid")
+	}
+	if !Succeeded.Valid() {
+		t.Errorf("Succeeded should be valid")
 	}
 }

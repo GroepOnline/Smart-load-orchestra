@@ -234,7 +234,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Attempt'
+                $ref: '#/components/schemas/RuntimeAttempt'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -523,8 +523,8 @@ components:
         - id
         - state
       additionalProperties: false
-    Attempt:
-      description: Single execution attempt of a job on an assigned runner system.
+    RuntimeAttempt:
+      description: Live runtime projection of one execution attempt of a job on an assigned runner system.
       type: object
       properties:
         id:

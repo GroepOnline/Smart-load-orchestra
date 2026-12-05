@@ -18,78 +18,6 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
-// Defines values for AttemptHandoffMode.
-const (
-	Cd           AttemptHandoffMode = "cd"
-	ExternalCi   AttemptHandoffMode = "external-ci"
-	HttpBurst    AttemptHandoffMode = "http-burst"
-	JitEphemeral AttemptHandoffMode = "jit_ephemeral"
-)
-
-// Valid indicates whether the value is a known member of the AttemptHandoffMode enum.
-func (e AttemptHandoffMode) Valid() bool {
-	switch e {
-	case Cd:
-		return true
-	case ExternalCi:
-		return true
-	case HttpBurst:
-		return true
-	case JitEphemeral:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AttemptSchemaVersion.
-const (
-	AttemptSchemaVersionN10 AttemptSchemaVersion = "1.0"
-)
-
-// Valid indicates whether the value is a known member of the AttemptSchemaVersion enum.
-func (e AttemptSchemaVersion) Valid() bool {
-	switch e {
-	case AttemptSchemaVersionN10:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AttemptState.
-const (
-	Cancelled   AttemptState = "cancelled"
-	Claimed     AttemptState = "claimed"
-	Failed      AttemptState = "failed"
-	Offered     AttemptState = "offered"
-	Reconciling AttemptState = "reconciling"
-	Running     AttemptState = "running"
-	Succeeded   AttemptState = "succeeded"
-)
-
-// Valid indicates whether the value is a known member of the AttemptState enum.
-func (e AttemptState) Valid() bool {
-	switch e {
-	case Cancelled:
-		return true
-	case Claimed:
-		return true
-	case Failed:
-		return true
-	case Offered:
-		return true
-	case Reconciling:
-		return true
-	case Running:
-		return true
-	case Succeeded:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for DecisionTraceSchemaVersion.
 const (
 	DecisionTraceSchemaVersionN10 DecisionTraceSchemaVersion = "1.0"
@@ -279,38 +207,83 @@ func (e ProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeAttemptHandoffMode.
+const (
+	Cd           RuntimeAttemptHandoffMode = "cd"
+	ExternalCi   RuntimeAttemptHandoffMode = "external-ci"
+	HttpBurst    RuntimeAttemptHandoffMode = "http-burst"
+	JitEphemeral RuntimeAttemptHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeAttemptHandoffMode enum.
+func (e RuntimeAttemptHandoffMode) Valid() bool {
+	switch e {
+	case Cd:
+		return true
+	case ExternalCi:
+		return true
+	case HttpBurst:
+		return true
+	case JitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeAttemptSchemaVersion.
+const (
+	RuntimeAttemptSchemaVersionN10 RuntimeAttemptSchemaVersion = "1.0"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeAttemptSchemaVersion enum.
+func (e RuntimeAttemptSchemaVersion) Valid() bool {
+	switch e {
+	case RuntimeAttemptSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeAttemptState.
+const (
+	Cancelled   RuntimeAttemptState = "cancelled"
+	Claimed     RuntimeAttemptState = "claimed"
+	Failed      RuntimeAttemptState = "failed"
+	Offered     RuntimeAttemptState = "offered"
+	Reconciling RuntimeAttemptState = "reconciling"
+	Running     RuntimeAttemptState = "running"
+	Succeeded   RuntimeAttemptState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeAttemptState enum.
+func (e RuntimeAttemptState) Valid() bool {
+	switch e {
+	case Cancelled:
+		return true
+	case Claimed:
+		return true
+	case Failed:
+		return true
+	case Offered:
+		return true
+	case Reconciling:
+		return true
+	case Running:
+		return true
+	case Succeeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Accepted Asynchronous operation acceptance acknowledgment.
 type Accepted struct {
 	Id    string `json:"id"`
 	State string `json:"state"`
 }
-
-// Attempt Single execution attempt of a job on an assigned runner system.
-type Attempt struct {
-	CreatedAt        time.Time            `json:"created_at"`
-	EstimatedUnits   int                  `json:"estimated_units"`
-	FenceToken       int                  `json:"fence_token"`
-	HandoffMode      AttemptHandoffMode   `json:"handoff_mode"`
-	Id               string               `json:"id"`
-	IsolationClass   string               `json:"isolation_class"`
-	JobId            string               `json:"job_id"`
-	LeaseExpiresAtMs *int                 `json:"lease_expires_at_ms,omitempty"`
-	MeasuredUsage    *int                 `json:"measured_usage,omitempty"`
-	Revision         int                  `json:"revision"`
-	SchemaVersion    AttemptSchemaVersion `json:"schema_version"`
-	State            AttemptState         `json:"state"`
-	SystemId         string               `json:"system_id"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-}
-
-// AttemptHandoffMode defines model for Attempt.HandoffMode.
-type AttemptHandoffMode string
-
-// AttemptSchemaVersion defines model for Attempt.SchemaVersion.
-type AttemptSchemaVersion string
-
-// AttemptState defines model for Attempt.State.
-type AttemptState string
 
 // AuditRecord Control-plane audit log entry recording actor, action, and target resource.
 type AuditRecord struct {
@@ -392,6 +365,33 @@ type Problem struct {
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
+
+// RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
+type RuntimeAttempt struct {
+	CreatedAt        time.Time                   `json:"created_at"`
+	EstimatedUnits   int                         `json:"estimated_units"`
+	FenceToken       int                         `json:"fence_token"`
+	HandoffMode      RuntimeAttemptHandoffMode   `json:"handoff_mode"`
+	Id               string                      `json:"id"`
+	IsolationClass   string                      `json:"isolation_class"`
+	JobId            string                      `json:"job_id"`
+	LeaseExpiresAtMs *int                        `json:"lease_expires_at_ms,omitempty"`
+	MeasuredUsage    *int                        `json:"measured_usage,omitempty"`
+	Revision         int                         `json:"revision"`
+	SchemaVersion    RuntimeAttemptSchemaVersion `json:"schema_version"`
+	State            RuntimeAttemptState         `json:"state"`
+	SystemId         string                      `json:"system_id"`
+	UpdatedAt        time.Time                   `json:"updated_at"`
+}
+
+// RuntimeAttemptHandoffMode defines model for RuntimeAttempt.HandoffMode.
+type RuntimeAttemptHandoffMode string
+
+// RuntimeAttemptSchemaVersion defines model for RuntimeAttempt.SchemaVersion.
+type RuntimeAttemptSchemaVersion string
+
+// RuntimeAttemptState defines model for RuntimeAttempt.State.
+type RuntimeAttemptState string
 
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
@@ -1044,7 +1044,7 @@ type GetAttemptResponseObject interface {
 	VisitGetAttemptResponse(w http.ResponseWriter) error
 }
 
-type GetAttempt200JSONResponse Attempt
+type GetAttempt200JSONResponse RuntimeAttempt
 
 func (response GetAttempt200JSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
 
