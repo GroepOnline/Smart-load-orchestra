@@ -375,8 +375,11 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	if _, err := client.RenewLease(t.Context(), attemptID, att.FenceToken+100); err == nil || !isFenceMismatch(err) {
 		t.Fatalf("wrong-fence renew err=%v, want ERR_FENCE_MISMATCH", err)
 	}
+	if att, err = client.RenewLease(t.Context(), attemptID, att.FenceToken); err != nil {
+		t.Fatalf("correct-fence renew: %v", err)
+	}
 
-	// Let the accept lease expire while this holder stays silent. First prove
+	// Let the renewed lease expire while this holder stays silent. First prove
 	// the server-side reaper actually changed the pool projection; only then
 	// exercise the stale holder once, so an early completion cannot consume the
 	// lease before the failover boundary is observed.
