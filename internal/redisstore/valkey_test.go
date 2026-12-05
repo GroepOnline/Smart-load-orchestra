@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // TestRealValkey runs the embedded Lua against a real server when a binary is
@@ -115,6 +117,30 @@ func TestRealValkey(t *testing.T) {
 	}
 	if got := client.HGet(ctx, sysKey, "err_streak").Val(); got != "1" {
 		t.Fatalf("err_streak=%q", got)
+	}
+
+	// Live-dispatch offer path: an online system gets an offered attempt, a
+	// duplicate offer is rejected, and an offline system refuses the offer.
+	// Dedicated attempt ids keep the shared pool fixtures untouched.
+	offerSysKey, _ := PoolSystemKey("rv", "s2")
+	offerAttKey, _ := PoolAttemptKey("rv", "a4")
+	if err := client.HSet(ctx, offerSysKey, "status", "online").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.OfferAttempt(ctx, "rv", "s2", "a4", "job_rv_1", domain.HandoffJITEphemeral, "container", 3, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+		t.Fatalf("real offer: %v", err)
+	}
+	if got := client.HGet(ctx, offerAttKey, "state").Val(); got != "offered" {
+		t.Fatalf("offer state=%q", got)
+	}
+	if err := store.OfferAttempt(ctx, "rv", "s2", "a4", "job_rv_1", domain.HandoffJITEphemeral, "container", 3, Pin{}); !errors.Is(err, ErrAttemptExists) {
+		t.Fatalf("real duplicate offer err=%v, want ErrAttemptExists", err)
+	}
+	if err := client.HSet(ctx, offerSysKey, "status", "offline").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.OfferAttempt(ctx, "rv", "s2", "a5", "job_rv_2", domain.HandoffJITEphemeral, "container", 1, Pin{}); !errors.Is(err, ErrSystemNotOnline) {
+		t.Fatalf("real offline offer err=%v, want ErrSystemNotOnline", err)
 	}
 
 	if _, _, err := store.BudgetReserve(ctx, "rb", "r1", 30, time.Minute, Pin{}); err != nil {
