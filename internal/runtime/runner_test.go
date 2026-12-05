@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -567,5 +568,11 @@ func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
 	}
 	if elapsed > time.Second {
 		t.Fatalf("fenced command wait took %s", elapsed)
+	}
+}
+
+func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
+	if got := commandExitCode(exec.ErrWaitDelay, false); got != 0 {
+		t.Fatalf("exit code %d; want 0", got)
 	}
 }

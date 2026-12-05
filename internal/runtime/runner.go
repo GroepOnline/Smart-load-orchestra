@@ -354,7 +354,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 }
 
 func exitCodeFor(err error) int {
-	if err == nil {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return 0
 	}
 	var exitErr *exec.ExitError
