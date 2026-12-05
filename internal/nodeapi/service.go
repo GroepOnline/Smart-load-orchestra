@@ -335,6 +335,9 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
 			if err != nil {
 				return total, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err)
 			}
+			if released < 0 || released > int64(math.MaxInt) {
+				return total, fmt.Errorf("nodeapi: reap budget %q returned invalid count %d", budget.ID, released)
+			}
 			total += int(released)
 		}
 		if next == "" {
