@@ -315,7 +315,8 @@ func TestRunAttemptEndToEndAgainstNodePlane(t *testing.T) {
 		"--token-file", tokenFile,
 		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
 		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "100",
-		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "4096",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "16",
+		"--node-response-body-bytes", "4096",
 		"/bin/sh", "-c", "printf 'ok\\n'",
 	)
 	if code != 0 {
@@ -330,6 +331,16 @@ func TestRunAttemptValidation(t *testing.T) {
 	code, _, errOut := runCLI(t, "--run-attempt", "att_1", "/bin/true")
 	if code != 2 || !strings.Contains(errOut, "timers source required") {
 		t.Fatalf("code=%d err=%q", code, errOut)
+	}
+	code, _, errOut = runCLI(t,
+		"--run-attempt", "att_1",
+		"--node-endpoints", "http://127.0.0.1", "--system-id", "sys_1", "--token-file", "missing",
+		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "100",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "16",
+		"/bin/true",
+	)
+	if code != 2 || !strings.Contains(errOut, "--node-response-body-bytes") {
+		t.Fatalf("missing node response limit: code=%d err=%q", code, errOut)
 	}
 	if got := endpointsFromCSV(" http://a, ,http://b "); len(got) != 2 || got[0] != "http://a" || got[1] != "http://b" {
 		t.Fatalf("endpoints %#v", got)
