@@ -76,6 +76,7 @@ func runnerTestPolicy() RuntimePolicy {
 		FailoverBudgetMs:      10,
 		SelfFenceMarginMs:     5,
 		OfflineLogBufferBytes: 4096,
+		NodeMaxResponseBytes:  65536,
 	}
 }
 

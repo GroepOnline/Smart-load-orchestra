@@ -21,6 +21,7 @@ func tinyPolicy() RuntimePolicy {
 		FailoverBudgetMs:      0,
 		SelfFenceMarginMs:     1,
 		OfflineLogBufferBytes: 1,
+		NodeMaxResponseBytes:  4096,
 	}
 }
 

@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// RuntimePolicy carries the Class-C timer and buffer limits the runner
-// consumes. Every value arrives as data (PlatformPolicy document, flags or
-// JSON); no timer or buffer size is ever a Go constant.
+// RuntimePolicy carries the Class-C timer, buffer and node-client limits the
+// runner consumes. Every value arrives as data (PlatformPolicy document, flags
+// or JSON); no timer, buffer size or transport limit is ever a Go constant.
 type RuntimePolicy struct {
 	HeartbeatIntervalMs   int64 `json:"heartbeat_interval_ms"`
 	AcceptTTLMs           int64 `json:"accept_ttl_ms"`
@@ -16,6 +16,7 @@ type RuntimePolicy struct {
 	FailoverBudgetMs      int64 `json:"failover_budget_ms"`
 	SelfFenceMarginMs     int64 `json:"self_fence_margin_ms"`
 	OfflineLogBufferBytes int64 `json:"offline_log_buffer_bytes"`
+	NodeMaxResponseBytes  int64 `json:"node_max_response_bytes"`
 }
 
 // PolicyError reports every invariant a RuntimePolicy violates.
@@ -48,6 +49,7 @@ func (p RuntimePolicy) Validate() error {
 		{"failover_budget_ms", p.FailoverBudgetMs, 0},
 		{"self_fence_margin_ms", p.SelfFenceMarginMs, 1},
 		{"offline_log_buffer_bytes", p.OfflineLogBufferBytes, 1},
+		{"node_max_response_bytes", p.NodeMaxResponseBytes, 1},
 	}
 	var violations []string
 	for _, m := range minimums {
