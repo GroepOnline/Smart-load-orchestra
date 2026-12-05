@@ -1124,6 +1124,41 @@ func TestLiveDispatchFallsBackWhenAtomicCapacityRejectsWinner(t *testing.T) {
 	}
 }
 
+func TestLiveDispatchAtomicAdmissionFailureReleasesBudgetReservation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "bud-dispatch-compensate"}, domain.Budget{Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.poolReserved[pool.ID+":"+sys.ID] = sys.MaxConcurrency
+	h.store.mu.Unlock()
+
+	_, _, err = h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-dispatch-compensate", TenantID: "t-compensate"}, domain.Job{
+		TenantID: "t-compensate", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, BudgetID: &bud.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-dispatch-compensate",
+	})
+	if err == nil {
+		t.Fatal("dispatch unexpectedly succeeded with exhausted atomic capacity")
+	}
+	h.store.mu.Lock()
+	account := h.store.budAccounts[bud.ID]
+	reservations := 0
+	reserved := int64(0)
+	if account != nil {
+		reservations = len(account.reservations)
+		reserved = account.reserved
+	}
+	offerCount := len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if reservations != 0 || reserved != 0 || offerCount != 0 {
+		t.Fatalf("half reservation left behind: reservations=%d reserved=%d offers=%d", reservations, reserved, offerCount)
+	}
+}
+
 func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

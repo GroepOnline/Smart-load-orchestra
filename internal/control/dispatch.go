@@ -190,19 +190,28 @@ func (s *Service) dispatchIsolation(ctx context.Context, profileID string) (stri
 func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan dispatchPlan) error {
 	// Persist the trace first: it is the durable explanation for every later
 	// runtime mutation and lets recovery reconstruct the original placement.
-	if err := s.persistDecisionTrace(ctx, MutateOptions{}, plan.trace.ID, plan.trace, plan.traceRaw, job.ID); err != nil {
+	if err := s.createDecisionTrace(ctx, plan.traceRaw); err != nil {
 		return err
 	}
 	resources, err := s.dispatchResources(ctx, job)
 	if err != nil {
 		return err
 	}
+	if err := s.reserveDispatchBudget(ctx, job, plan); err != nil {
+		return err
+	}
 	offer, err := s.offerDispatchCandidates(ctx, job, plan, resources)
 	if err != nil {
+		if retryableDispatchOffer(err) && job.BudgetID != nil && *job.BudgetID != "" {
+			_, _ = s.deps.Aux.ReleaseBudget(ctx, *job.BudgetID, plan.attempt.ID)
+		}
 		return err
 	}
 	plan.systemID = offer.SystemID
 	if err := s.retargetDispatchTrace(ctx, &plan, offer.SystemID); err != nil {
+		return err
+	}
+	if err := s.emitDecisionTraceEvent(ctx, MutateOptions{}, plan.trace.ID, plan.trace, job.ID); err != nil {
 		return err
 	}
 	plan.attempt.SystemID = offer.SystemID
@@ -217,9 +226,6 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	}
 	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
-	}
-	if err := s.reserveDispatchBudget(ctx, job, plan); err != nil {
-		return err
 	}
 	return s.emitEventWithID(ctx, deterministicEventID("control-attempt-offered-v1", plan.attempt.ID), "attempt.offered", plan.attempt.ID, nil, &plan.systemID, map[string]any{
 		"attempt_id": plan.attempt.ID,
