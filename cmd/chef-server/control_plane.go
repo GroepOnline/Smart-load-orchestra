@@ -562,7 +562,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if err != nil {
 		return nil, err
 	}
-	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{})
+	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
 }
 
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, contracts ...offlineContract) (planeHandlers, error) {

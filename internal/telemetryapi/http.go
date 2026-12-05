@@ -12,18 +12,27 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
-func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config) (http.Handler, error) {
+func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config, scopes controlhttp.ScopePolicy) (http.Handler, error) {
 	if service == nil {
 		return nil, fmt.Errorf("telemetryapi: nil service")
 	}
 	if authenticator == nil {
 		return nil, fmt.Errorf("telemetryapi: nil authenticator")
+	}
+	if len(scopes.Read) == 0 || len(scopes.Write) == 0 {
+		return nil, fmt.Errorf("telemetryapi: read and write scopes are required")
+	}
+	for _, scope := range append(append([]string{}, scopes.Read...), scopes.Write...) {
+		if scope == "" {
+			return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
+		}
 	}
 	formatter, err := telemetry.NewSSEFormatter(streamCfg)
 	if err != nil {
@@ -32,7 +41,8 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	mux := http.NewServeMux()
 	tr := &transport{svc: service, sse: formatter}
 	core := telemetryhttp.HandlerFromMux(tr, mux)
-	authed := auth.RequireAuthentication(authenticator, core)
+	scoped := controlhttp.RequireScopeAuthorization(scopes, core)
+	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
 	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
 	root.Handle("/", authed)
