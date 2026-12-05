@@ -195,6 +195,9 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	if att.State != domain.AttemptClaimed || att.FenceToken != 1 || att.SystemID != sysID {
 		t.Fatalf("bad claim %#v", att)
 	}
+	if want := env.clock.Now().Add(env.svc.cfg.RunningLeaseTTL).UnixMilli(); att.LeaseExpiresAtMs != want {
+		t.Fatalf("claim lease expires at %d, want running lease expiry %d", att.LeaseExpiresAtMs, want)
+	}
 	if _, st, replay, err := env.svc.ClaimLease(ctx, sysID, "claim-1", claimRaw, attemptID); err != nil || st != 200 || string(replay) != string(claimBody) {
 		t.Fatalf("claim replay")
 	}
@@ -255,7 +258,7 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.clock.Advance(env.svc.cfg.AcceptLeaseTTL + time.Millisecond)
+	env.clock.Advance(env.svc.cfg.RunningLeaseTTL + time.Millisecond)
 	reaped, err := env.svc.ReapExpiredLeases(ctx)
 	if err != nil {
 		t.Fatal(err)
