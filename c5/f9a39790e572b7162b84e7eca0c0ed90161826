@@ -1,0 +1,18 @@
+tests/integration/node/clustered_runtime_test.go
+  h_1ef368c051bbc1 162,164
+tests/integration/node/valkey_cluster_harness_test.go
+  h_1ef368c051bbc1 181-182
+tests/integration/valkey_cluster_harness_test.go
+  h_1ef368c051bbc1 183-184,243-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c5f9a39790e572b7162b84e7eca0c0ed90161826",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
