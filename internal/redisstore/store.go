@@ -79,12 +79,14 @@ type OfferAttemptInput struct {
 	SystemID             string
 	AttemptID            string
 	JobID                string
+	BudgetID             string
 	HandoffMode          domain.HandoffMode
 	Isolation            string
 	EstimatedUnits       int64
 	Resources            domain.Resources
 	RequiredCapabilities []string
 	AcceptTTL            time.Duration
+	AcceptDeadlineMs     int64 // Optional absolute deadline shared with budget admission.
 }
 
 // OfferedAttempt is the authoritative pool-slot placement returned by the atomic offer.
@@ -155,11 +157,20 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if err != nil {
 		return zero, err
 	}
-	args := make([]any, 0, 12+len(in.RequiredCapabilities))
-	args = append(args, s.nowMs(), in.AcceptTTL.Milliseconds(), in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
+	now := s.nowMs()
+	ttlMs := in.AcceptTTL.Milliseconds()
+	if in.AcceptDeadlineMs != 0 {
+		ttlMs = in.AcceptDeadlineMs - now
+		if ttlMs < 1 {
+			return zero, ErrNoLease
+		}
+	}
+	args := make([]any, 0, 13+len(in.RequiredCapabilities))
+	args = append(args, now, ttlMs, in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
 	for _, capability := range in.RequiredCapabilities {
 		args = append(args, capability)
 	}
+	args = append(args, in.BudgetID)
 	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases}, args, pin)
 	if err != nil {
 		return zero, translate(err)
@@ -373,7 +384,7 @@ func (s *Store) ExtendBudgetReservation(ctx context.Context, budgetID, resvID st
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetExtendReservation, keys[:4], []any{resvID, expiresAtMs}, pin)
+	reply, err := s.pin.Run(ctx, BudgetExtendReservation, keys[:4], []any{resvID, expiresAtMs, s.nowMs()}, pin)
 	if err != nil {
 		return 0, err
 	}

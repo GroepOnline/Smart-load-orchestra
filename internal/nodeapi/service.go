@@ -137,6 +137,7 @@ type Enrollment struct {
 }
 
 type Attempt struct {
+	budgetID         *string             // Original reservation budget. Nil identifies a legacy projection.
 	ID               string              `json:"id"`
 	JobID            string              `json:"job_id"`
 	SystemID         string              `json:"system_id"`
@@ -240,6 +241,9 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		Revision:         parseInt(fields["revision"]),
 		CreatedAt:        msTime(parseInt(fields["created_ms"])),
 		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
+	}
+	if budgetID, ok := fields["budget_id"]; ok {
+		out.budgetID = &budgetID
 	}
 	if v := fields["measured_usage"]; v != "" {
 		n := parseInt(v)
@@ -560,25 +564,38 @@ func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string
 	return nil
 }
 
-func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
+// attemptBudgetID reads the immutable dispatch snapshot. Legacy attempts fall
+// back to the job document because they were created without that snapshot.
+func (s *Service) attemptBudgetID(ctx context.Context, att Attempt) (string, error) {
+	if att.budgetID != nil {
+		return *att.budgetID, nil
+	}
 	if att.JobID == "" {
-		return nil
+		return "", nil
 	}
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
-		return nil
+		return "", nil // Legacy and test fixtures can have no job projection.
 	}
 	if err != nil {
-		return fmt.Errorf("nodeapi: load job for budget release: %w", err)
+		return "", fmt.Errorf("nodeapi: load job for attempt budget: %w", err)
 	}
 	var job domain.Job
 	if err := json.Unmarshal(raw, &job); err != nil {
-		return fmt.Errorf("nodeapi: decode job for budget release: %w", err)
+		return "", fmt.Errorf("nodeapi: decode job for attempt budget: %w", err)
 	}
-	if job.BudgetID == nil || *job.BudgetID == "" {
-		return nil
+	if job.BudgetID == nil {
+		return "", nil
 	}
-	_, err = s.deps.Store.BudgetRelease(ctx, *job.BudgetID, att.ID, s.cfg.WritePin)
+	return *job.BudgetID, nil
+}
+
+func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
+	}
+	_, err = s.deps.Store.BudgetRelease(ctx, budgetID, att.ID, s.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: release attempt budget: %w", err)
 	}
@@ -586,36 +603,15 @@ func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
 }
 
 func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
-	if att.JobID == "" {
-		return nil
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
 	}
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
-	if errors.Is(err, redisstore.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("nodeapi: load job for budget extension: %w", err)
-	}
-	var job domain.Job
-	if err := json.Unmarshal(raw, &job); err != nil {
-		return fmt.Errorf("nodeapi: decode job for budget extension: %w", err)
-	}
-	if job.BudgetID == nil || *job.BudgetID == "" {
-		return nil
-	}
-	_, err = s.deps.Store.ExtendBudgetReservation(ctx, *job.BudgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	_, err = s.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: extend attempt budget: %w", err)
 	}
 	return nil
-}
-
-func (s *Service) extendAttemptBudgetForLease(ctx context.Context, poolID, attemptID string) error {
-	att, err := s.readAttempt(ctx, poolID, attemptID)
-	if err != nil {
-		return err
-	}
-	return s.extendAttemptBudget(ctx, att, s.deps.Clock.Now().Add(s.cfg.RunningLeaseTTL).UnixMilli())
 }
 
 func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody []byte, attemptID string) (Attempt, int, []byte, error) {
@@ -638,17 +634,18 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
 	}
-	if err := s.extendAttemptBudgetForLease(ctx, sys.PoolID, attemptID); err != nil {
-		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
-		return Attempt{}, 0, nil, translateLeaseErr(err)
-	}
-	_, _, err = s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	_, expiresAtMs, err := s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
 		return Attempt{}, 0, nil, err
+	}
+	// Only a validated lease mutation can extend the budget reservation.
+	if err := s.extendAttemptBudget(ctx, att, expiresAtMs); err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
@@ -673,17 +670,18 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.extendAttemptBudgetForLease(ctx, sys.PoolID, attemptID); err != nil {
-		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
-		return Attempt{}, 0, nil, translateLeaseErr(err)
-	}
-	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	expiresAtMs, err := s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
 		return Attempt{}, 0, nil, err
+	}
+	// Only a validated lease mutation can extend the budget reservation.
+	if err := s.extendAttemptBudget(ctx, att, expiresAtMs); err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
@@ -724,7 +722,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	if err := s.settleAttemptBudget(ctx, att); err != nil {
 		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
-		return Attempt{}, 0, nil, err
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
@@ -741,24 +739,14 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 // idempotent, so a completion mutation that was applied before its response
 // was lost can be retried without double-spending the reservation.
 func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) error {
-	if att.JobID == "" || att.EstimatedUnits < 0 {
+	if att.EstimatedUnits < 0 {
 		return nil
 	}
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
-	if errors.Is(err, redisstore.ErrNotFound) {
-		return nil
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("nodeapi: load job for budget settlement: %w", err)
-	}
-	var job domain.Job
-	if err := json.Unmarshal(raw, &job); err != nil {
-		return fmt.Errorf("nodeapi: decode job for budget settlement: %w", err)
-	}
-	if job.BudgetID == nil || *job.BudgetID == "" {
-		return nil
-	}
-	_, _, err = s.deps.Store.BudgetSettle(ctx, *job.BudgetID, att.ID, att.EstimatedUnits, s.cfg.WritePin)
+	_, _, err = s.deps.Store.BudgetSettle(ctx, budgetID, att.ID, att.EstimatedUnits, s.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: settle attempt budget: %w", err)
 	}

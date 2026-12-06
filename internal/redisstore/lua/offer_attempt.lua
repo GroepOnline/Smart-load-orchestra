@@ -18,7 +18,8 @@
 -- ARGV[10] = memory_bytes  positive integer demand
 -- ARGV[11] = disk_bytes    non-negative integer demand
 -- ARGV[12] = capability_count
--- ARGV[13...] = required capabilities
+-- ARGV[13...(12 + capability_count)] = required capabilities
+-- ARGV[13 + capability_count] = original budget ID (empty for unbudgeted offers)
 -- Returns {sys_id, fence_token, lease_exp_ms} or redis.error_reply. A replay
 -- of the same attempt/job returns the stored placement without a second mutation.
 
@@ -44,7 +45,7 @@ if not estimated or estimated < 1 or estimated % 1 ~= 0 or estimated > 900719925
   or not cpu_need or cpu_need < 1 or cpu_need % 1 ~= 0 or cpu_need > 9007199254740991
   or not mem_need or mem_need < 1 or mem_need % 1 ~= 0 or mem_need > 9007199254740991
   or not disk_need or disk_need < 0 or disk_need % 1 ~= 0 or disk_need > 9007199254740991
-  or not cap_count or cap_count < 0 or cap_count % 1 ~= 0 or #ARGV ~= 12 + cap_count then
+  or not cap_count or cap_count < 0 or cap_count % 1 ~= 0 or #ARGV ~= 13 + cap_count then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -119,6 +120,7 @@ redis.call('HSET', KEYS[3],
   'kind', kind,
   'sys', sys_id,
   'job', job_id,
+  'budget_id', ARGV[13 + cap_count],
   'isolation', isolation,
   'estimated_units', string.format('%.0f', estimated),
   'revision', 0,

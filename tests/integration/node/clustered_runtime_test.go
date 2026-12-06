@@ -156,6 +156,7 @@ func countOfferedAttempts(t *testing.T, base, operator, jobID string) int {
 // admission visibility, idempotent job admission, fenced execution, stale
 // fencing after lease expiry, and exactly-once budget settlement on retry.
 func TestM44ClusteredRuntimeEvidence(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	cluster := startValkeyCluster(t)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -259,6 +260,9 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 		t.Fatalf("job replay changed budget reservation fields=%+v err=%v", budgetFields, err)
 	}
 
+	if fields["budget_id"] != budget.ID {
+		t.Fatalf("offer budget=%q, want %q", fields["budget_id"], budget.ID)
+	}
 	tokenFile := filepath.Join(t.TempDir(), "node-token")
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
@@ -266,7 +270,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "2000",
@@ -306,8 +310,8 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 		t.Fatalf("settled[%s]=%q err=%v, want exactly one unit", attemptID, settled, err)
 	}
 
-	// A completion retry after a lost response is idempotent at the lease and
-	// budget boundary: the same terminal fact replays without another spend.
+	// A second completion request for the same terminal outcome must not
+	// produce a second budget charge.
 	client, err := runtimeclient.NewNodeClient(runtimeclient.NodeClientConfig{
 		Endpoints: []string{base}, SystemID: systemID, Token: nodeToken, Version: "integration",
 		MaxResponseBytes: 65536, RequestTimeout: 2 * time.Second,
@@ -338,8 +342,17 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim second clustered attempt: %v", err)
 	}
+	reservationExpiryKey := fmt.Sprintf("{bud:%s}:resv_exp", budget.ID)
+	expiresBefore, err := observer.ZScore(t.Context(), reservationExpiryKey, attempt2ID).Result()
+	if err != nil {
+		t.Fatalf("read reservation expiry before rejected renewal: %v", err)
+	}
 	if _, err := client.RenewLease(t.Context(), attempt2ID, claimed.FenceToken+100); err == nil || !isFenceMismatch(err) {
 		t.Fatalf("stale fence renew err=%v, want ERR_FENCE_MISMATCH", err)
+	}
+	expiresAfter, err := observer.ZScore(t.Context(), reservationExpiryKey, attempt2ID).Result()
+	if err != nil || expiresAfter != expiresBefore {
+		t.Fatalf("rejected renewal changed reservation expiry: before=%v after=%v err=%v", expiresBefore, expiresAfter, err)
 	}
 	attempt2Key := fmt.Sprintf("{pool:%s}:att:%s", poolID, attempt2ID)
 	deadline := time.Now().Add(5 * time.Second)
@@ -362,15 +375,25 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	if _, err := client.CompleteAttempt(t.Context(), attempt2ID, claimed.FenceToken, runtimeclient.Completion{ExitCode: 0, CompletionID: "stale-cluster-holder"}); !isFenceMismatch(err) {
 		t.Fatalf("stale clustered holder completion err=%v, want ERR_FENCE_MISMATCH", err)
 	}
+	reservationKey := fmt.Sprintf("{bud:%s}:resv", budget.ID)
+	for {
+		exists, err := observer.HExists(t.Context(), reservationKey, attempt2ID).Result()
+		if err != nil {
+			t.Fatalf("read interrupted reservation: %v", err)
+		}
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("interrupted reservation %q was not released", attempt2ID)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	budgetFields, err = observer.HGetAll(t.Context(), budgetKey).Result()
 	if err != nil {
 		t.Fatalf("read post-interruption budget projection: %v", err)
 	}
 	if hashFieldOrZero(budgetFields, "spent") != "1" || hashFieldOrZero(budgetFields, "reserved") != "0" {
 		t.Fatalf("interrupted attempt left an orphan reservation or extra spend: %+v", budgetFields)
-	}
-	reservationKey := fmt.Sprintf("{bud:%s}:resv", budget.ID)
-	if exists, err := observer.HExists(t.Context(), reservationKey, attempt2ID).Result(); err != nil || exists {
-		t.Fatalf("interrupted reservation exists=%v err=%v, want released exactly once", exists, err)
 	}
 }

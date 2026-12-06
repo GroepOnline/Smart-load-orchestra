@@ -557,6 +557,19 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	env.fake.hash("{pool:" + poolID + "}:att:" + attemptID)["budget_id"] = budgetID
+	// Updating the Job after dispatch must not retarget the reservation.
+	updatedJob := job
+	replacementBudgetID := env.id(t, domain.KindBudget)
+	updatedJob.BudgetID = &replacementBudgetID
+	updatedJob.Revision++
+	updatedRaw, err := json.Marshal(updatedJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindJob, updatedRaw, job.Revision); err != nil {
+		t.Fatal(err)
+	}
 	att, status, _, err := env.svc.ClaimLease(ctx, sysID, "settle-claim", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
 	if err != nil || status != 200 {
 		t.Fatalf("claim: %d %v", status, err)
@@ -623,6 +636,15 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 		t.Fatal("cancelled release load = nil error")
 	}
 
+	pool := domain.Pool{Envelope: envdoc(poolID), Name: "reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	rawPool, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
+		t.Fatal(err)
+	}
+
 	expiredBudgetID := env.id(t, domain.KindBudget)
 	budget.ID = expiredBudgetID
 	raw, err = json.Marshal(budget)
@@ -643,6 +665,7 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	offerTestAttempt(t, env.store, poolID, sysID, interruptedID, jobID)
+	env.fake.hash("{pool:" + poolID + "}:att:" + interruptedID)["budget_id"] = budgetID
 	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "interrupted-claim", []byte(`{"attempt_id":"`+interruptedID+`"}`), interruptedID)
 	if err != nil || status != 200 || claimed.FenceToken < 1 {
 		t.Fatalf("interrupted claim: %d %#v %v", status, claimed, err)
@@ -654,6 +677,10 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	}
 	if reaped != 2 {
 		t.Fatalf("reaped=%d, want one interrupted lease and one expired budget reservation", reaped)
+	}
+	after, err := env.svc.readAttempt(ctx, poolID, interruptedID)
+	if err != nil || after.State != domain.AttemptReconciling || after.FenceToken == claimed.FenceToken {
+		t.Fatalf("interrupted attempt did not reconcile with a fresh fence: %+v err=%v", after, err)
 	}
 	if exists := env.fake.db["{bud:"+budgetID+"}:resv"][interruptedID]; exists != "" {
 		t.Fatalf("interrupted reservation %q was not released", interruptedID)

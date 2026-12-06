@@ -260,6 +260,10 @@ func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, p
 		candidateSet[systemID] = true
 	}
 	var lastErr error
+	var budgetID string
+	if job.BudgetID != nil {
+		budgetID = *job.BudgetID
+	}
 	for _, systemID := range candidates {
 		sys, sysRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, systemID)
 		if err != nil {
@@ -269,15 +273,17 @@ func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, p
 			return zero, translateError(err)
 		}
 		offer, err := s.deps.Attempts.OfferAttempt(ctx, redisstore.OfferAttemptInput{
-			PoolID:         job.PoolID,
-			SystemID:       systemID,
-			AttemptID:      plan.attempt.ID,
-			JobID:          job.ID,
-			HandoffMode:    job.HandoffMode,
-			Isolation:      plan.attempt.IsolationClass,
-			EstimatedUnits: job.EstimatedUnits,
-			Resources:      resources,
-			AcceptTTL:      time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
+			PoolID:           job.PoolID,
+			SystemID:         systemID,
+			AttemptID:        plan.attempt.ID,
+			JobID:            job.ID,
+			BudgetID:         budgetID,
+			HandoffMode:      job.HandoffMode,
+			Isolation:        plan.attempt.IsolationClass,
+			EstimatedUnits:   job.EstimatedUnits,
+			Resources:        resources,
+			AcceptTTL:        time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
+			AcceptDeadlineMs: plan.attempt.LeaseExpiresAtMs,
 		}, s.deps.AttemptPin)
 		if err == nil {
 			if !candidateSet[offer.SystemID] {
@@ -334,7 +340,7 @@ func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, pla
 	if job.BudgetID == nil || *job.BudgetID == "" {
 		return nil
 	}
-	expiresAt := s.nowUTC().Add(time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond).UnixMilli()
+	expiresAt := plan.attempt.LeaseExpiresAtMs
 	_, _, err := s.deps.Aux.ReserveBudget(ctx, *job.BudgetID, plan.attempt.ID, job.EstimatedUnits, expiresAt)
 	if errors.Is(err, redisstore.ErrDupReservation) {
 		return nil
