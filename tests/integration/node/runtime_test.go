@@ -168,7 +168,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "2000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "4000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -216,9 +216,9 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
-		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "2000",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "4000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"/bin/sh", "-c", "sleep 2.2; printf 'm4-integration-log\\n'",
+		"/bin/sh", "-c", "sleep 4.2; printf 'm4-integration-log\\n'",
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
