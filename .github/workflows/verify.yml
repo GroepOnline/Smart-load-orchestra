@@ -27,6 +27,8 @@ env:
 jobs:
   native-amd64:
     name: verify (amd64)
+    outputs:
+      coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
     # Group-25 ARC pods cap ephemeral storage at 8Gi per pod (ci-runners
     # pool/company-ci.yaml). A cold `go tool vacuum` build alone peaks at
     # ~7.7 GiB (GOCACHE + GOTMPDIR + module cache), so the pod is evicted
@@ -60,6 +62,30 @@ jobs:
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
+      # verify-unit-pbt-cov already produced coverage.out and enforces the
+      # hard coverage-threshold gate; this step only exports a report format
+      # for the coverage API. continue-on-error keeps a converter/artifact
+      # failure from reddening the required M4 verification (and the
+      # release gate that depends on it) — the threshold check above still
+      # fails the job on its own.
+      - name: Generate Cobertura coverage report
+        id: coverage_report
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: make coverage-report
+      - name: Upload coverage artifact
+        id: coverage_artifact
+        if: steps.coverage_report.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report-go
+          path: coverage.xml
+          if-no-files-found: error
 
   native-arm64:
     name: verify (arm64)
@@ -112,6 +138,33 @@ jobs:
         run: docker info --format '{{.ServerVersion}}'
       - name: Run cumulative cluster integration (testcontainers)
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+
+  upload-coverage-go:
+    name: upload-coverage (go)
+    needs: native-amd64
+    if: ${{ !cancelled() && needs.native-amd64.result == 'success' && needs.native-amd64.outputs.coverage-artifact-id != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Publication-only signal: must never flip the workflow run's own
+    # conclusion to failure, since release.yml gates on a green verify.yml
+    # run for the target SHA. The coverage threshold is still enforced,
+    # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
+    continue-on-error: true
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      code-quality: write
+    steps:
+      - name: Download coverage artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-report-go
+      - uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: coverage.xml
+          language: Go
+          label: code-coverage-agent
 
   verify:
     name: verify
