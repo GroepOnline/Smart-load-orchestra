@@ -228,6 +228,9 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 		t.Fatalf("decode budget id=%q err=%v body=%s", budget.ID, err, body)
 	}
 
+	// Build outside the acceptance lease so a cold compile cannot consume its TTL.
+	runnerBin := harness.BuildRunner(t)
+
 	jobID := createClusterJob(t, base, operator, poolID, sourceID, profileID, budget.ID, "m44-job-1")
 	attemptID := offeredAttemptForJob(t, base, operator, jobID)
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
