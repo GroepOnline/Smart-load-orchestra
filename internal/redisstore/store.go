@@ -280,8 +280,12 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys},
+		[]string{ctr, att, leases, sys, actions},
 		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason},
 		pin)
 	return err
@@ -314,8 +318,12 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if len(expired) == 0 {
 		return []string{}, nil
 	}
-	keys := make([]string, 0, len(expired)+2)
-	keys = append(keys, ctr, leases)
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(expired)+3)
+	keys = append(keys, ctr, leases, actions)
 	args := make([]any, 0, len(expired)+1)
 	args = append(args, now)
 	var unaddressable []any
@@ -390,7 +398,7 @@ func (s *Store) ExtendBudgetReservation(ctx context.Context, budgetID, resvID st
 	if err != nil {
 		return 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetExtendReservation, keys[:4], []any{resvID, expiresAtMs, s.nowMs()}, pin)
+	reply, err := s.pin.Run(ctx, BudgetExtendReservation, keys[:], []any{resvID, expiresAtMs, s.nowMs()}, pin)
 	if err != nil {
 		return 0, err
 	}
@@ -407,7 +415,7 @@ func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin 
 	if err != nil {
 		return false, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:3], []any{resvID}, pin)
+	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:], []any{resvID}, pin)
 	if err != nil {
 		return false, err
 	}
@@ -428,7 +436,7 @@ func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actua
 	if err != nil {
 		return false, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:4], []any{resvID, actual}, pin)
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{resvID, actual}, pin)
 	if err != nil {
 		return false, 0, err
 	}
@@ -476,8 +484,8 @@ func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, er
 	return ctr, sys, att, leases, nil
 }
 
-func budgetKeys(budgetID string) ([4]string, error) {
-	var keys [4]string
+func budgetKeys(budgetID string) ([5]string, error) {
+	var keys [5]string
 	var err error
 	if keys[0], err = BudgetKey(budgetID); err != nil {
 		return keys, err
@@ -488,6 +496,9 @@ func budgetKeys(budgetID string) ([4]string, error) {
 	if keys[2], err = BudgetReservationExpiryKey(budgetID); err != nil {
 		return keys, err
 	}
-	keys[3], err = BudgetSettledKey(budgetID)
+	if keys[3], err = BudgetSettledKey(budgetID); err != nil {
+		return keys, err
+	}
+	keys[4], err = BudgetActiveExpiryKey(budgetID)
 	return keys, err
 }

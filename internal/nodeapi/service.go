@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -101,8 +102,10 @@ func (d Dependencies) validate() error {
 
 // Service is the transport-neutral plane-2 application service.
 type Service struct {
-	cfg  Config
-	deps Dependencies
+	budgetActionMu     sync.Mutex
+	budgetActionCursor string
+	cfg                Config
+	deps               Dependencies
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -137,6 +140,7 @@ type Enrollment struct {
 }
 
 type Attempt struct {
+	budgetAction     string
 	budgetID         *string             // Original reservation budget. Nil identifies a legacy projection.
 	ID               string              `json:"id"`
 	JobID            string              `json:"job_id"`
@@ -229,6 +233,7 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	out := Attempt{
 		SchemaVersion:    string(domain.SchemaV1),
 		ID:               attemptID,
+		budgetAction:     fields["budget_action"],
 		PoolID:           poolID,
 		JobID:            fields["job"],
 		SystemID:         fields["sys"],
@@ -606,6 +611,10 @@ func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresA
 	budgetID, err := s.attemptBudgetID(ctx, att)
 	if err != nil || budgetID == "" {
 		return err
+	}
+	// Legacy attempts have no immutable ownership record for durable actions.
+	if att.budgetID == nil {
+		return fmt.Errorf("%w: budgeted attempt is missing its reservation snapshot", ErrConflict)
 	}
 	_, err = s.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
 	if err != nil {

@@ -5,6 +5,7 @@
 -- KEYS[2] = {bud:<bid>}:resv      hash: reservation_id -> est
 -- KEYS[3] = {bud:<bid>}:resv_exp  zset: reservation_id -> expiry_ms
 -- KEYS[4] = {bud:<bid>}:settled   hash: reservation_id -> actual
+-- KEYS[5] = {bud:<bid>}:resv_active_exp zset: claimed reservation -> lease deadline
 -- ARGV[1] = reservation_id
 -- ARGV[2] = new expiry_ms
 -- ARGV[3] = now_ms
@@ -27,16 +28,19 @@ local estimate = redis.call('HGET', KEYS[2], rid)
 if estimate == false then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
-local current = tonumber(redis.call('ZSCORE', KEYS[3], rid))
+local active = tonumber(redis.call('ZSCORE', KEYS[5], rid))
+local current = active or tonumber(redis.call('ZSCORE', KEYS[3], rid))
 if not current or current <= now then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
-if current >= expiry then
-  -- A prior attempt may have written the expiry but lost the durability
-  -- acknowledgement. Anchor the replay on this connection for WaitAOF
-  -- without shortening the reservation or changing its accounting.
+local effective = math.max(current, expiry)
+if active and active == effective then
+  -- Anchor an exact replay on this connection for WAITAOF.
   redis.call('HSET', KEYS[2], rid, estimate)
-  return current
+else
+  redis.call('ZADD', KEYS[5], effective, rid)
 end
-redis.call('ZADD', KEYS[3], expiry, rid)
-return expiry
+-- Pending offers still expire generically. Once the first claim succeeds,
+-- the pool fence or terminal completion is the only accounting authority.
+redis.call('ZREM', KEYS[3], rid)
+return effective

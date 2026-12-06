@@ -8,6 +8,7 @@
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- KEYS[4] = {pool:<pid>}:sys:<sid>  hash: err_streak
+-- KEYS[5] = {pool:<pid>}:budget_actions zset: durable settle/release work
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence          fence token presented by the lease holder
 -- ARGV[3] = sys_id         expected holder system
@@ -34,7 +35,7 @@ end
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
-  or KEYS[4] ~= base .. ':sys:' .. sys_id then
+  or KEYS[4] ~= base .. ':sys:' .. sys_id or KEYS[5] ~= base .. ':budget_actions' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -71,6 +72,11 @@ redis.call('HSET', KEYS[2],
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
+local budget_id = redis.call('HGET', KEYS[2], 'budget_id')
+if budget_id and budget_id ~= '' then
+  redis.call('HSET', KEYS[2], 'budget_action', 'settle')
+  redis.call('ZADD', KEYS[5], now_ms, aid)
+end
 if redis.call('HGET', KEYS[2], 'capacity_reserved') == '1' then
   local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. sys_id)) or 0
   if reserved_slots > 0 then

@@ -375,7 +375,7 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	leases, _ := PoolLeasesKey("p1")
 	att1, _ := PoolAttemptKey("p1", "a1")
 	att2, _ := PoolAttemptKey("p1", "a2")
-	want := []string{ReapExpiredLeases.SHA, "4", ctr, leases, att1, att2,
+	want := []string{ReapExpiredLeases.SHA, "5", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2,
 		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
 	env.fake.mu.Lock()
 	defer env.fake.mu.Unlock()
@@ -475,7 +475,7 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 
 	t.Run("unexpired member is re-checked and kept", func(t *testing.T) {
 		now := env.clock.Now().UnixMilli()
-		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases}, []any{now, "late}"}, Pin{})
+		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, "late}"}, Pin{})
 		if items, ok := reply.([]interface{}); err != nil || !ok || len(items) != 0 {
 			t.Fatalf("reply=%v err=%v, want none", reply, err)
 		}
@@ -511,15 +511,15 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
 		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys}, []any{now, 1, "s1", "a2", "succeeded", ""}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys}, []any{now, 1, "s2", "a1", "succeeded", ""}},
-		{"reap aid", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a2"}},
-		{"reap arity", ReapExpiredLeases, []string{ctr, leases, att}, []any{now}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, 1, "s1", "a2", "succeeded", ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, 1, "s2", "a1", "succeeded", ""}},
+		{"reap aid", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att}, []any{now, "a2"}},
+		{"reap arity", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
-		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a1", "a2"}},
-		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases}, []any{now, "a1"}},
-		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
-		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:"}, []any{now, ""}},
+		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att}, []any{now, "a1", "a2"}},
+		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, "a1"}},
+		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
+		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", "{pool:p1}:att:"}, []any{now, ""}},
 	} {
 		if _, err := env.store.pin.Run(ctx, tc.script, tc.keys, tc.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Errorf("%s: err=%v, want ErrBadInput", tc.name, err)

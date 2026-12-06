@@ -342,7 +342,10 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim second clustered attempt: %v", err)
 	}
-	reservationExpiryKey := fmt.Sprintf("{bud:%s}:resv_exp", budget.ID)
+	reservationExpiryKey, err := redisstore.BudgetActiveExpiryKey(budget.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expiresBefore, err := observer.ZScore(t.Context(), reservationExpiryKey, attempt2ID).Result()
 	if err != nil {
 		t.Fatalf("read reservation expiry before rejected renewal: %v", err)
