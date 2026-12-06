@@ -111,8 +111,10 @@ func seedClusterRuntimeEntities(t *testing.T, cluster *valkeyCluster) (poolID, s
 func clusterAttemptID(t *testing.T, base, operator string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
 	for {
-		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+		status, body, _ := harness.RequestContext(ctx, t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 		if status == http.StatusOK {
 			var events struct {
 				Items []struct {
@@ -154,6 +156,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
+	runnerBin := harness.BuildRunner(t)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-cluster","pool_id":%q,"source_id":%q,"profile_id":%q,"budget_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-cluster-job","state":"queued"}`, poolID, sourceID, profileID, budgetID)
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, http.Header{"Idempotency-Key": {"create-m4-cluster-job"}})
@@ -166,7 +169,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	tokenFile := writeClusterTokenFile(t, nodeToken)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "5000",
@@ -246,8 +249,10 @@ func writeClusterTokenFile(t *testing.T, token string) string {
 func waitForClusterLog(t *testing.T, base, operator, attemptID, line string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
 	for {
-		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		status, body, _ := harness.RequestContext(ctx, t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
 		if status == http.StatusOK && strings.Contains(string(body), line) {
 			return
 		}
