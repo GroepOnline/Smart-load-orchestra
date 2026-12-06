@@ -159,9 +159,9 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
 	cluster := startValkeyCluster(t)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if err := cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+		if err := cluster.container.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 			t.Errorf("terminate cluster: %v", err)
 		}
 	})

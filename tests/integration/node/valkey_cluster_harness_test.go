@@ -178,8 +178,8 @@ exec tail -f /dev/null
 			if ready {
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(0))
 			cancel()
 		}()
 	}
