@@ -4,6 +4,8 @@ import re
 import sys
 from pathlib import Path
 
+import jsonschema
+
 SECRET_VALUE_RE = re.compile(r"(-----BEGIN [A-Z ]+PRIVATE KEY-----|ghp_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,})")
 REQUIRED_MAPPING = {"pool_id", "profile_id", "handoff_mode", "isolation", "artifact_mode", "cache_mode", "budget"}
 
@@ -23,7 +25,10 @@ def strings(value):
 def main():
     path = Path(sys.argv[1] if len(sys.argv) > 1 else "docs/ci03/workload-catalog.json")
     catalog = json.loads(path.read_text())
+    schema = json.loads((path.parent / "workload-catalog.schema.json").read_text())
     errors = []
+    for validation_error in jsonschema.Draft202012Validator(schema).iter_errors(catalog):
+        errors.append("schema: " + validation_error.json_path + ": " + validation_error.message)
     workloads = catalog.get("workloads", [])
     if not workloads:
         errors.append("catalog has no workloads")

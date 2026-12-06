@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/GroepOnline/Smart-load-orchestra/docs/ci03/workload-catalog.schema.json",
+  "title": "CI-03 workload catalog evidence",
+  "type": "object",
+  "required": [
+    "catalog_version",
+    "scope",
+    "source_repositories",
+    "counts",
+    "workload_count",
+    "errors",
+    "workloads"
+  ],
+  "properties": {
+    "catalog_version": {
+      "const": "ci03-o1-o3/v1"
+    },
+    "scope": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_repositories": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "go-candidate",
+        "conditional",
+        "no-go-excluded",
+        "review-gap"
+      ],
+      "properties": {
+        "go-candidate": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conditional": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no-go-excluded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "review-gap": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "workload_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "errors": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "workloads": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/workload"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "workload": {
+      "type": "object",
+      "required": [
+        "repo",
+        "source_ref",
+        "source_sha",
+        "workflow_path",
+        "workflow_name",
+        "job_id",
+        "job_name",
+        "runs_on",
+        "needs",
+        "language",
+        "arch",
+        "artifact",
+        "cache",
+        "services",
+        "container",
+        "secret_classes",
+        "secret_ref_names",
+        "uses",
+        "fit",
+        "gap",
+        "orchestrator_mapping"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "workflow_path": {
+          "type": "string",
+          "pattern": "^\\.github/workflows/.+\\.(ya?ml)$"
+        },
+        "workflow_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runs_on": {
+          "type": "string"
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        },
+        "arch": {
+          "enum": [
+            "x64",
+            "arm64"
+          ]
+        },
+        "timeout_minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "artifact": {
+          "type": "boolean"
+        },
+        "cache": {
+          "type": "boolean"
+        },
+        "services": {
+          "type": "array"
+        },
+        "container": {
+          "type": "boolean"
+        },
+        "secret_classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "secret_ref_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fit": {
+          "enum": [
+            "go-candidate",
+            "conditional",
+            "no-go-excluded",
+            "review-gap"
+          ]
+        },
+        "gap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orchestrator_mapping": {
+          "type": "object",
+          "required": [
+            "pool_id",
+            "profile_id",
+            "handoff_mode",
+            "isolation",
+            "artifact_mode",
+            "cache_mode",
+            "budget"
+          ],
+          "properties": {
+            "pool_id": {
+              "type": "string",
+              "pattern": "^pool-ci-ephemeral-(x64|arm64)$"
+            },
+            "profile_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "handoff_mode": {
+              "const": "jit_ephemeral"
+            },
+            "isolation": {
+              "const": "jit_ephemeral"
+            },
+            "artifact_mode": {
+              "enum": [
+                "artifact-contract-required",
+                "logs-only"
+              ]
+            },
+            "cache_mode": {
+              "enum": [
+                "namespaced-cachestore-required",
+                "no-cache"
+              ]
+            },
+            "budget": {
+              "type": "object",
+              "required": [
+                "rate_card_id",
+                "estimated_units"
+              ],
+              "properties": {
+                "rate_card_id": {
+                  "const": "rate-ci-seconds"
+                },
+                "estimated_units": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
