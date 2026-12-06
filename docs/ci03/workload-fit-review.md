@@ -81,7 +81,7 @@ De 25 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of o
 
 ## Validatie
 
-De catalog is gevalideerd met:
+De catalog en het bijgeleverde sample-manifest zijn gevalideerd tegen [`workload-catalog.schema.json`](workload-catalog.schema.json); de inhoudelijke fail-closed checks lopen via:
 
 ```sh
 python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
@@ -89,7 +89,7 @@ python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
 
 Resultaat op deze snapshot: `ci03 catalog ok: workloads=248 counts={'conditional': 42, 'go-candidate': 97, 'no-go-excluded': 84, 'review-gap': 25}`.
 
-De validator controleert dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat niet-go workloads een expliciete gap hebben, dat secret/service/containerworkloads niet onvoorwaardelijk go zijn en dat er geen waarschijnlijke secretwaarden in de catalog staan.
+De schema-check controleert verplichte velden, enumwaarden en mappingvorm. De validator controleert daarnaast dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat niet-go workloads een expliciete gap hebben, dat secret/service/containerworkloads niet onvoorwaardelijk go zijn en dat er geen waarschijnlijke secretwaarden in de catalog staan.
 
 ## Beperkingen
 
