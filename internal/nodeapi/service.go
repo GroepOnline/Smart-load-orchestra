@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
 	"time"
@@ -616,17 +617,22 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	if measuredUsage != nil {
 		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
 			s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
-			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be >= 0", ErrUnprocessable)
+			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
 		}
 		measured = *measuredUsage
 	}
 	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
 	}
-	_ = s.settleAttemptBudget(ctx, attemptID, before.JobID, measured)
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
 		return Attempt{}, 0, nil, err
+	}
+	if att.MeasuredUsage != nil {
+		// Terminal replays must settle the amount stored by the first completion.
+		if err := s.settleAttemptBudget(ctx, attemptID, att.JobID, *att.MeasuredUsage); err != nil {
+			slog.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "error", err)
+		}
 	}
 	body, err := json.Marshal(att)
 	if err != nil {

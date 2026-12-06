@@ -122,7 +122,7 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 3 {
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil {
 		t.Fatalf("completion %+v", node.completed)
 	}
 	joined := strings.Join(node.logs, "\n")

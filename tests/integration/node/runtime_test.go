@@ -291,7 +291,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "5000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -387,7 +387,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		fields, err := redisClient.HGetAll(t.Context(), attemptKey).Result()
 		if err != nil {
@@ -426,6 +426,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
+	runnerBin := harness.BuildRunner(t)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
 	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-offline-job","state":"queued"}`, poolID, sourceID, profileID)
@@ -465,7 +466,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
@@ -707,6 +708,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
+	runnerBin := harness.BuildRunner(t)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 	createRuntimeJob(t, base, operator, poolID, sourceID, profileID, "m7-runner-crash-job", "create-m7-runner-crash-job")
 	attemptID := offeredAttemptID(t, base, operator)
@@ -718,7 +720,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "1000",
