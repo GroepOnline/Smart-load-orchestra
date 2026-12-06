@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -424,6 +425,9 @@ func reqString(obj map[string]any, key string) (string, bool) {
 func reqInt(obj map[string]any, key string) (int64, bool) {
 	switch v := obj[key].(type) {
 	case float64:
+		if math.Trunc(v) != v || v > math.MaxInt64 || v < math.MinInt64 {
+			return 0, false
+		}
 		return int64(v), true
 	case json.Number:
 		n, err := v.Int64()
