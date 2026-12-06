@@ -634,7 +634,9 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
 	}
-	_, expiresAtMs, err := s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	// Bind recovery to this exact request, not merely to the assigned system.
+	claimRequest := hashRequest([]byte(hashRequest([]byte(idemKey)) + hashRequest(rawBody)))
+	_, expiresAtMs, err := s.deps.Store.ClaimAttemptWithRecovery(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, claimRequest, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}

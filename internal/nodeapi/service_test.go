@@ -723,6 +723,37 @@ func TestLeaseBudgetFailuresPreserveFencingAndRejectExpiredReservations(t *testi
 		t.Fatalf("claim changed expired reservation to %d, want %d", got, expiresAt.UnixMilli())
 	}
 
+	recoverable := offer()
+	// The pool mutation succeeds, but the reservation write cannot find
+	// the reservation yet. The same request can finish after recovery.
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "retryable-claim", []byte("{}"), recoverable); !errors.Is(err, ErrConflict) {
+		t.Fatalf("initial claim without reservation error=%v", err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, recoverable, 1, env.clock.Now().Add(time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "different-claim", []byte("{}"), recoverable); !errors.Is(err, ErrConflict) {
+		t.Fatalf("different request recovered another claim: %v", err)
+	}
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "retryable-claim", []byte("{ }"), recoverable); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed request body recovered an earlier claim: %v", err)
+	}
+	// Use the real lease and reservation so the regression detects any
+	// second claim, fence increment or duplicate in-flight reservation.
+	beforeRecovery, err := env.svc.readAttempt(ctx, poolID, recoverable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterRecovery, _, _, err := env.svc.ClaimLease(ctx, sysID, "retryable-claim", []byte("{}"), recoverable)
+	if err != nil || afterRecovery.FenceToken != beforeRecovery.FenceToken || afterRecovery.Revision != beforeRecovery.Revision || afterRecovery.LeaseExpiresAtMs != beforeRecovery.LeaseExpiresAtMs {
+		t.Fatalf("recovered claim=%+v before=%+v error=%v", afterRecovery, beforeRecovery, err)
+	}
+	if got := env.fake.zsets[expiryKey][recoverable]; got != afterRecovery.LeaseExpiresAtMs {
+		t.Fatalf("recovered reservation expires at %d, want %d", got, afterRecovery.LeaseExpiresAtMs)
+	}
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, recoverable, afterRecovery.FenceToken, 0, "settle-recovered", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
 	live := offer()
 	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, live, 1, env.clock.Now().Add(time.Second).UnixMilli()); err != nil {
 		t.Fatal(err)

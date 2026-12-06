@@ -664,7 +664,15 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	if !ok {
 		return nil, errReply("ERR_NO_ATTEMPT")
 	}
+	claimRequest := ""
+	if len(args) > 4 {
+		claimRequest = args[4]
+	}
 	if state != "offered" {
+		fence, expires := atoi(att["fence"]), atoi(att["lease_exp"])
+		if state == "claimed" && claimRequest != "" && att["sys"] == sysID && att["claim_request"] == claimRequest && fence >= 1 && expires > now {
+			return []any{fence, expires}, nil
+		}
 		return nil, errReply("ERR_ATTEMPT_NOT_CLAIMABLE")
 	}
 	if assigned := att["sys"]; assigned != "" && assigned != sysID {
@@ -682,6 +690,7 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["fence"] = strconv.FormatInt(fence, 10)
 	att["lease_exp"] = strconv.FormatInt(exp, 10)
 	att["claimed_ms"] = strconv.FormatInt(now, 10)
+	att["claim_request"] = claimRequest
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	f.zset(keys[3])[aid] = exp
 	ctr["inflight"] = strconv.FormatInt(atoi(ctr["inflight"])+1, 10)

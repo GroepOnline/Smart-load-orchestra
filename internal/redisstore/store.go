@@ -181,6 +181,12 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 // ClaimAttempt leases an offered attempt to an online system and
 // returns its fence token and lease expiry (ms).
 func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
+	return s.ClaimAttemptWithRecovery(ctx, poolID, sysID, attemptID, leaseTTL, "", pin)
+}
+
+// ClaimAttemptWithRecovery can replay the same still-live claim after a pool
+// write succeeded but the cross-slot reservation update did not.
+func (s *Store) ClaimAttemptWithRecovery(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
 	if leaseTTL < time.Millisecond {
 		return 0, 0, ErrBadInput
 	}
@@ -190,7 +196,7 @@ func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
 		[]string{ctr, sys, att, leases},
-		[]any{s.nowMs(), leaseTTL.Milliseconds(), sysID, attemptID},
+		[]any{s.nowMs(), leaseTTL.Milliseconds(), sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
 		return 0, 0, err
