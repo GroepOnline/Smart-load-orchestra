@@ -239,7 +239,8 @@ func TestNodeClientClaimRenewComplete(t *testing.T) {
 		t.Fatalf("renew should have no body, got content-type %q", req.ContentType)
 	}
 
-	att, err = c.CompleteAttempt(ctx, "att_01", 7, Completion{ExitCode: 0, CompletionID: "cmp_1"})
+	measured := int64(2)
+	att, err = c.CompleteAttempt(ctx, "att_01", 7, Completion{ExitCode: 0, CompletionID: "cmp_1", MeasuredUsage: &measured})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func TestNodeClientClaimRenewComplete(t *testing.T) {
 	if req.Path != "/v1/node/attempts/att_01/complete" || req.Fence != "7" {
 		t.Fatalf("complete req = %s fence=%q", req.Path, req.Fence)
 	}
-	if req.Body["exit_code"] != float64(0) || req.Body["completion_id"] != "cmp_1" {
+	if req.Body["exit_code"] != float64(0) || req.Body["completion_id"] != "cmp_1" || req.Body["measured_usage"] != float64(2) {
 		t.Fatalf("complete body = %v", req.Body)
 	}
 }

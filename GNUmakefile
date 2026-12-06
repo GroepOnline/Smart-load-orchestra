@@ -4,6 +4,8 @@ SHELL := /bin/bash
 VERIFY_PROFILE ?= m4
 GOLANGCI_VERSION := 2.15.0
 GOLANGCI_BIN := .bin/golangci-lint-$(GOLANGCI_VERSION)
+GOLANGCI_CACHE := $(CURDIR)/.bin/golangci-lint-cache
+GOLANGCI_TMP := $(CURDIR)/.bin/golangci-tmp
 GOLANGCI_ARCH := $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
@@ -38,9 +40,10 @@ $(GOLANGCI_BIN):
 	  mv "$$tmp/$$asset/golangci-lint" "$@"
 
 verify-lint: $(GOLANGCI_BIN)
+	@mkdir -p $(GOLANGCI_TMP)
 	tools/check-agent-skills.sh
-	CGO_ENABLED=1 $(GOLANGCI_BIN) run ./...
-	CGO_ENABLED=1 $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
+	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run ./...
+	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...
 
 verify-unit-pbt-cov:

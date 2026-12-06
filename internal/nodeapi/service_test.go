@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -59,21 +60,23 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		t.Fatal(err)
 	}
 	cfg := Config{
-		AcceptLeaseTTL:      20 * time.Second,
-		RunningLeaseTTL:     45 * time.Second,
-		IdempotencyTTL:      time.Minute,
-		IdempotencyTenant:   "node-test",
-		TicketTTL:           time.Minute,
-		TicketTenant:        "node-ws-test",
-		ChannelPollInterval: 10 * time.Millisecond,
-		ChannelPageLimit:    10,
-		ReaperBatchSize:     10,
-		MaxBodyBytes:        1 << 20,
-		MaxLogMessages:      8,
-		MaxLogMessageBytes:  128,
-		MaxStoredLogLines:   64,
-		LogRetentionTTL:     time.Minute,
-		WritePin:            redisstore.Pin{},
+		AcceptLeaseTTL:          20 * time.Second,
+		RunningLeaseTTL:         45 * time.Second,
+		IdempotencyTTL:          time.Minute,
+		IdempotencyTenant:       "node-test",
+		TicketTTL:               time.Minute,
+		TicketTenant:            "node-ws-test",
+		ChannelPollInterval:     10 * time.Millisecond,
+		SettlementRetryInterval: 10 * time.Millisecond,
+		SettlementScanPageSize:  10,
+		ChannelPageLimit:        10,
+		ReaperBatchSize:         10,
+		MaxBodyBytes:            1 << 20,
+		MaxLogMessages:          8,
+		MaxLogMessageBytes:      128,
+		MaxStoredLogLines:       64,
+		LogRetentionTTL:         time.Minute,
+		WritePin:                redisstore.Pin{},
 	}
 	svc, err := NewService(cfg, Dependencies{
 		Entities:    base.entities,
@@ -128,8 +131,14 @@ func (e *nodeTestEnv) createSystem(t *testing.T, status domain.SystemStatus) (st
 
 func offerTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID string) {
 	t.Helper()
+	offerBudgetedTestAttempt(t, store, poolID, sysID, attemptID, jobID, "")
+}
+
+func offerBudgetedTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID, budgetID string) {
+	t.Helper()
 	_, err := store.OfferAttempt(context.Background(), redisstore.OfferAttemptInput{
-		PoolID: poolID, SystemID: sysID, AttemptID: attemptID, JobID: jobID,
+		BudgetID: budgetID,
+		PoolID:   poolID, SystemID: sysID, AttemptID: attemptID, JobID: jobID,
 		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
 		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: 30 * time.Second,
 	}, redisstore.Pin{})
@@ -224,16 +233,147 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("stale renew=%v", err)
 	}
 
-	completeRaw := []byte(`{"exit_code":0}`)
-	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-1", completeRaw)
+	completeRaw := []byte(`{"exit_code":0,"measured_usage":-1}`)
+	badMeasured := int64(-1)
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &badMeasured, "complete-negative", completeRaw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("negative measured usage err=%v", err)
+	}
+	tooLargeMeasured := int64(1 << 53)
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &tooLargeMeasured, "complete-large", completeRaw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("too-large measured usage err=%v", err)
+	}
+	completeRaw = []byte(`{"exit_code":0,"measured_usage":2}`)
+	measured := int64(2)
+	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &measured, "complete-1", completeRaw)
 	if err != nil || status != 200 {
 		t.Fatalf("complete: %d %v", status, err)
 	}
-	if done.State != domain.AttemptSucceeded {
+	if done.State != domain.AttemptSucceeded || done.MeasuredUsage == nil || *done.MeasuredUsage != 2 {
 		t.Fatalf("bad completion %#v", done)
 	}
-	if _, st, replay, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-1", completeRaw); err != nil || st != 200 || string(replay) != string(completeBody) {
+	if _, st, replay, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-1", completeRaw); err != nil || st != 200 || string(replay) != string(completeBody) {
 		t.Fatalf("complete replay")
+	}
+}
+
+func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "settlement", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	poolRaw, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, poolRaw); err != nil {
+		t.Fatal(err)
+	}
+	attemptID, jobID, budgetID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
+	if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	offerBudgetedTestAttempt(t, env.store, poolID, sysID, attemptID, jobID, budgetID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-settlement", claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Commit the pool-slot completion without performing the inline settlement,
+	// modeling a process crash immediately after the atomic write. No Job exists.
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, "0", 1, redisstore.Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	processed, err := env.svc.SettleCompletedAttemptBudgets(ctx)
+	if err != nil || processed != 1 {
+		t.Fatalf("settlement recovery processed=%d err=%v", processed, err)
+	}
+	applied, spent, err := env.entities.SettleBudget(ctx, budgetID, attemptID, 1)
+	if err != nil || applied || spent != 1 {
+		t.Fatalf("settlement replay applied=%v spent=%d err=%v", applied, spent, err)
+	}
+	pending, err := env.store.PendingAttemptSettlements(ctx, poolID, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending=%v err=%v", pending, err)
+	}
+}
+
+func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "settlement-order", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	poolRaw, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, poolRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	completeAttempt := func(attemptID, jobID, budgetID string, withReservation bool) {
+		t.Helper()
+		if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+			t.Fatal(err)
+		}
+		if withReservation {
+			if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		offerBudgetedTestAttempt(t, env.store, poolID, sysID, attemptID, jobID, budgetID)
+		claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+		att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-"+attemptID, claimRaw, attemptID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-"+attemptID, []byte(`{"exit_code":0}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	blockedAttempt, missingJob, blockedBudget := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
+	completeAttempt(blockedAttempt, missingJob, blockedBudget, false)
+	env.clock.Advance(time.Millisecond)
+	laterAttempt, laterJob, laterBudget := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
+	completeAttempt(laterAttempt, laterJob, laterBudget, true)
+
+	processed, err := env.svc.SettleCompletedAttemptBudgets(ctx)
+	if err == nil {
+		t.Fatal("settlement without its reservation unexpectedly succeeded")
+	}
+	if processed != 1 {
+		t.Fatalf("processed=%d, want only later intent settled", processed)
+	}
+	env.clock.Advance(20 * time.Millisecond)
+	pending, err := env.store.PendingAttemptSettlements(ctx, poolID, 10)
+	if err != nil || len(pending) != 1 || pending[0] != blockedAttempt {
+		t.Fatalf("pending=%v err=%v, want only blocked attempt", pending, err)
+	}
+	applied, spent, err := env.entities.SettleBudget(ctx, laterBudget, laterAttempt, 1)
+	if err != nil || applied || spent != 1 {
+		t.Fatalf("later settlement replay applied=%v spent=%d err=%v", applied, spent, err)
+	}
+}
+
+func TestValidateLogBatchPolicyBounds(t *testing.T) {
+	env := newNodeTestEnv(t)
+	for name, tc := range map[string]struct {
+		offset   int64
+		messages []string
+	}{
+		"empty batch":   {0, nil},
+		"too many":      {0, make([]string, env.svc.cfg.MaxLogMessages+1)},
+		"message bytes": {0, []string{strings.Repeat("x", int(env.svc.cfg.MaxLogMessageBytes)+1)}},
+		"offset end":    {math.MaxInt64, []string{"x", "y"}},
+	} {
+		if err := env.svc.validateLogBatch(tc.offset, tc.messages); !errors.Is(err, ErrUnprocessable) {
+			t.Errorf("%s err=%v, want ErrUnprocessable", name, err)
+		}
 	}
 }
 
@@ -273,7 +413,7 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 	if after.State != domain.AttemptReconciling || after.FenceToken == att.FenceToken {
 		t.Fatalf("bad reaped attempt %#v", after)
 	}
-	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "complete-stale", []byte(`{"exit_code":0}`)); !errors.Is(err, ErrConflict) {
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-stale", []byte(`{"exit_code":0}`)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale completion=%v", err)
 	}
 }
@@ -354,7 +494,7 @@ func TestValidationAndErrorBranches(t *testing.T) {
 	if _, _, _, err := env.svc.RenewLease(ctx, "missing", "att_x", 1, "r", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("renew missing=%v", err)
 	}
-	if _, _, _, err := env.svc.CompleteAttempt(ctx, "missing", "att_x", 1, 1, "c", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, "missing", "att_x", 1, 1, nil, "c", []byte(`{}`)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("complete missing=%v", err)
 	}
 	if got := outcomeForExit(2); got != redisstore.OutcomeFailed {
@@ -467,7 +607,7 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	if err := cfg.validate(); err == nil {
 		t.Fatal("empty config accepted")
 	}
-	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Millisecond, WritePin: redisstore.Pin{}}
+	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, SettlementRetryInterval: time.Millisecond, SettlementScanPageSize: 1, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Millisecond, WritePin: redisstore.Pin{}}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config %v", err)
 	}
@@ -482,6 +622,8 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 		{func(c *Config) { c.TicketTTL = 0 }, "ticket TTL"},
 		{func(c *Config) { c.TicketTenant = "" }, "ticket tenant"},
 		{func(c *Config) { c.ChannelPollInterval = 0 }, "channel poll interval"},
+		{func(c *Config) { c.SettlementRetryInterval = 0 }, "settlement retry interval"},
+		{func(c *Config) { c.SettlementScanPageSize = 0 }, "settlement scan page size"},
 		{func(c *Config) { c.ChannelPageLimit = 0 }, "channel page limit"},
 		{func(c *Config) { c.ReaperBatchSize = 0 }, "reaper batch size"},
 		{func(c *Config) { c.MaxBodyBytes = 0 }, "max body bytes"},

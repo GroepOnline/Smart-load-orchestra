@@ -19,7 +19,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
-	"github.com/redis/go-redis/v9"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=<v>".
@@ -74,7 +73,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listeners.Close()
 
-	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient, contract)
+	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), observability.NewLogger(settings.level, os.Stderr), contract)
 	if err != nil {
 		return err
 	}
@@ -231,7 +230,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 	return planes, nil
 }
 
-func servingDependencies(configDirFlag string) (offlineContract, observability.Check, *redis.Client, error) {
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, valkeyConnection, error) {
 	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "configs/bootstrap"

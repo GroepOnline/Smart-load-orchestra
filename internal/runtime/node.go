@@ -234,8 +234,9 @@ type Attempt struct {
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode     int64  `json:"exit_code"`
-	CompletionID string `json:"completion_id"`
+	ExitCode      int64  `json:"exit_code"`
+	CompletionID  string `json:"completion_id"`
+	MeasuredUsage *int64 `json:"measured_usage,omitempty"`
 }
 
 type claimRequest struct {

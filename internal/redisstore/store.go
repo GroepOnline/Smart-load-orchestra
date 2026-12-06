@@ -79,6 +79,7 @@ type OfferAttemptInput struct {
 	SystemID             string
 	AttemptID            string
 	JobID                string
+	BudgetID             string // Original reservation owner; empty means no reservation.
 	HandoffMode          domain.HandoffMode
 	Isolation            string
 	EstimatedUnits       int64
@@ -155,11 +156,12 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if err != nil {
 		return zero, err
 	}
-	args := make([]any, 0, 12+len(in.RequiredCapabilities))
+	args := make([]any, 0, 13+len(in.RequiredCapabilities))
 	args = append(args, s.nowMs(), in.AcceptTTL.Milliseconds(), in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
 	for _, capability := range in.RequiredCapabilities {
 		args = append(args, capability)
 	}
+	args = append(args, in.BudgetID)
 	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases}, args, pin)
 	if err != nil {
 		return zero, translate(err)
@@ -257,16 +259,69 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 	return translate(err)
 }
 
-// CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
+// CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
+// and atomically records measured usage plus the same-slot settlement intent.
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, pin Pin) error {
+	if measuredUsage < 0 || measuredUsage > 1<<53-1 {
+		return ErrBadInput
+	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return err
 	}
+	settle, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason},
+		[]string{ctr, att, leases, sys, settle},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage},
 		pin)
+	return err
+}
+
+// PendingAttemptSettlements reads up to batch due completion-settlement intents in
+// due-time order. Settlement itself stays idempotent in the budget slot.
+func (s *Store) PendingAttemptSettlements(ctx context.Context, poolID string, batch int) ([]string, error) {
+	if batch < 1 {
+		return nil, ErrBadInput
+	}
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	return s.pin.RangeByScore(ctx, key, s.nowMs(), batch)
+}
+
+// AckAttemptSettlement removes a settlement intent after the budget mutation
+// either succeeded idempotently or is proven unnecessary. A lost ack only
+// causes a harmless idempotent retry on the next pass.
+func (s *Store) AckAttemptSettlement(ctx context.Context, poolID, attemptID string) error {
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, AckAttemptSettlement, []string{key}, []any{attemptID}, Pin{})
+	return err
+}
+
+// RetryAttemptSettlement defers a failed settlement intent without recreating
+// it if a concurrent pass already acknowledged it.
+func (s *Store) RetryAttemptSettlement(ctx context.Context, poolID, attemptID string, retryAtMs int64, pin Pin) error {
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	if retryAtMs < 0 || retryAtMs > 1<<53-1 {
+		return ErrBadInput
+	}
+	_, err = s.pin.Run(ctx, RetryAttemptSettlement, []string{key}, []any{attemptID, retryAtMs}, pin)
 	return err
 }
 
