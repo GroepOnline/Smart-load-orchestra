@@ -245,6 +245,9 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 	defer srv.Close()
 
 	policy := runnerTestPolicy()
+	policy.HeartbeatIntervalMs = 200
+	policy.RunningLeaseTTLMs = 610
+	policy.AcceptTTLMs = 210
 	client, err := NewNodeClient(NodeClientConfig{
 		Endpoints:        []string{srv.URL},
 		SystemID:         "sys-1",
