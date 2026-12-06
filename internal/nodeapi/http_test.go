@@ -189,6 +189,10 @@ func TestHTTPMoreValidationBranches(t *testing.T) {
 	if rec.Code != 422 {
 		t.Fatalf("negative log status=%d", rec.Code)
 	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/complete", map[string]any{"exit_code": 0, "measured_usage": 1 << 53}, map[string]string{"Idempotency-Key": "complete-large", "X-Fence-Token": "1"})
+	if rec.Code != 422 {
+		t.Fatalf("too-large measured usage status=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestHTTPMalformedMutationBodies(t *testing.T) {

@@ -278,8 +278,8 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	return err
 }
 
-// PendingAttemptSettlements reads up to batch completion-settlement intents in
-// completion order. Settlement itself stays idempotent in the budget slot.
+// PendingAttemptSettlements reads up to batch due completion-settlement intents in
+// due-time order. Settlement itself stays idempotent in the budget slot.
 func (s *Store) PendingAttemptSettlements(ctx context.Context, poolID string, batch int) ([]string, error) {
 	if batch < 1 {
 		return nil, ErrBadInput
@@ -288,7 +288,7 @@ func (s *Store) PendingAttemptSettlements(ctx context.Context, poolID string, ba
 	if err != nil {
 		return nil, err
 	}
-	return s.pin.RangeByScore(ctx, key, int64(1<<63-1), batch)
+	return s.pin.RangeByScore(ctx, key, s.nowMs(), batch)
 }
 
 // AckAttemptSettlement removes a settlement intent after the budget mutation
@@ -303,6 +303,23 @@ func (s *Store) AckAttemptSettlement(ctx context.Context, poolID, attemptID stri
 		return err
 	}
 	_, err = s.pin.Run(ctx, AckAttemptSettlement, []string{key}, []any{attemptID}, Pin{})
+	return err
+}
+
+// RetryAttemptSettlement defers a failed settlement intent without recreating
+// it if a concurrent pass already acknowledged it.
+func (s *Store) RetryAttemptSettlement(ctx context.Context, poolID, attemptID string, retryAtMs int64) error {
+	key, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	if retryAtMs < 0 || retryAtMs > 1<<53-1 {
+		return ErrBadInput
+	}
+	_, err = s.pin.Run(ctx, RetryAttemptSettlement, []string{key}, []any{attemptID, retryAtMs}, Pin{})
 	return err
 }
 
