@@ -1,0 +1,16 @@
+internal/runtime/runner.go
+  h_1ef368c051bbc1 416-417,422-432
+internal/runtime/runner_test.go
+  h_1ef368c051bbc1 610-625
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "77b816b5bfb4c2cd68c0a2332fad8fe773df28e8",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
