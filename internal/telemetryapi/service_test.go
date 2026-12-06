@@ -295,6 +295,38 @@ func TestGetAttemptOfferedLeaseState(t *testing.T) {
 	}
 }
 
+func TestGetAttemptUpdatedAtIncludesLifecycle(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields map[string]string
+		wantMs int64
+	}{
+		{"legacy", nil, 1700000001000},
+		{"claimed", map[string]string{"claimed_ms": "1700000002000"}, 1700000002000},
+		{"renewed", map[string]string{"renewed_ms": "1700000003000"}, 1700000003000},
+		{"completed", map[string]string{"completed_ms": "1700000004000"}, 1700000004000},
+		{"reconciled", map[string]string{"reconciled_ms": "1700000005000"}, 1700000005000},
+		{"latest regardless of field order", map[string]string{"completed_ms": "1700000006000", "reconciled_ms": "1700000005000"}, 1700000006000},
+		{"does not regress", map[string]string{"claimed_ms": "1700000000000"}, 1700000001000},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := runtimeAttemptFields()
+			for name, value := range tc.fields {
+				fields[name] = value
+			}
+			svc := attemptRuntimeService(t, fields)
+			att, err := svc.GetAttempt(context.Background(), "att_1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := att.UpdatedAt.UnixMilli(); got != tc.wantMs {
+				t.Fatalf("updated_at ms = %d; want %d", got, tc.wantMs)
+			}
+		})
+	}
+}
+
 func TestGetAttemptRuntimeValidation(t *testing.T) {
 	cases := map[string]func(map[string]string){
 		"missing runtime": func(fields map[string]string) {},
@@ -311,6 +343,11 @@ func TestGetAttemptRuntimeValidation(t *testing.T) {
 		"empty isolation": func(fields map[string]string) { fields["isolation"] = "" },
 		"invalid lease":   func(fields map[string]string) { fields["lease_exp"] = "0" },
 		"invalid usage":   func(fields map[string]string) { fields["measured_usage"] = "-1" },
+		"invalid renewal": func(fields map[string]string) { fields["renewed_ms"] = "x" },
+		"invalid claim":   func(fields map[string]string) { fields["claimed_ms"] = "0" },
+		"invalid completion": func(fields map[string]string) {
+			fields["completed_ms"] = "9223372036854775807"
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

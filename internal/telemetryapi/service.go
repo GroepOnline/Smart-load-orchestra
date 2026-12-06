@@ -365,6 +365,25 @@ func runtimeTime(ms int64) time.Time {
 	return time.UnixMilli(ms).UTC()
 }
 
+// runtimeUpdatedAt includes the timestamps written by the pool-slot
+// lifecycle scripts. The persisted updated_ms alone is the offer time.
+func runtimeUpdatedAt(fields map[string]string, updatedMs int64) (time.Time, error) {
+	for _, name := range []string{"claimed_ms", "renewed_ms", "completed_ms", "reconciled_ms"} {
+		if _, ok := fields[name]; !ok {
+			continue
+		}
+		ms, err := runtimeInt(fields, name)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if ms == 0 || time.UnixMilli(ms).Year() > 9999 {
+			return time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
+		}
+		updatedMs = max(updatedMs, ms)
+	}
+	return runtimeTime(updatedMs), nil
+}
+
 func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryhttp.RuntimeAttempt, error) {
 	att, err := s.loadAttempt(ctx, attemptID)
 	if err != nil {
@@ -394,12 +413,16 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if fields["job"] != att.JobID || fields["sys"] != att.SystemID {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt identity mismatch")
 	}
+	updatedAt, err := runtimeUpdatedAt(fields, ints["updated_ms"])
+	if err != nil {
+		return telemetryhttp.RuntimeAttempt{}, err
+	}
 	out := telemetryhttp.RuntimeAttempt{
 		Id:             attemptID,
 		SchemaVersion:  telemetryhttp.RuntimeAttemptSchemaVersionN10,
 		Revision:       int(ints["revision"]),
 		CreatedAt:      runtimeTime(ints["created_ms"]),
-		UpdatedAt:      runtimeTime(ints["updated_ms"]),
+		UpdatedAt:      updatedAt,
 		JobId:          fields["job"],
 		SystemId:       fields["sys"],
 		FenceToken:     int(ints["fence"]),
