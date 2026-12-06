@@ -7,7 +7,8 @@
 -- Returns the number of removed members or redis.error_reply.
 
 local aid = ARGV[1]
-if type(KEYS[1]) ~= 'string' or not KEYS[1]:match('^%{[^{}]+%}:settle$') or not aid or aid == '' then
+local tag = type(KEYS[1]) == 'string' and KEYS[1]:match('^%{([^{}]+)%}:settle$')
+if not tag or not tag:match('^pool:.+$') or not aid or aid == '' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 return redis.call('ZREM', KEYS[1], aid)

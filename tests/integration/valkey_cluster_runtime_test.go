@@ -111,8 +111,10 @@ func seedClusterRuntimeEntities(t *testing.T, cluster *valkeyCluster) (poolID, s
 func clusterAttemptID(t *testing.T, base, operator string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
 	for {
-		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+		status, body, _ := harness.RequestContext(t, ctx, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
 		if status == http.StatusOK {
 			var events struct {
 				Items []struct {
@@ -247,8 +249,10 @@ func writeClusterTokenFile(t *testing.T, token string) string {
 func waitForClusterLog(t *testing.T, base, operator, attemptID, line string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
 	for {
-		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
+		status, body, _ := harness.RequestContext(t, ctx, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID+"/logs", operator, "", nil)
 		if status == http.StatusOK && strings.Contains(string(body), line) {
 			return
 		}

@@ -187,12 +187,18 @@ func ScopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope st
 // returns status, a body bounded to 1MiB and the full response headers.
 func Request(t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
 	t.Helper()
+	return RequestContext(t, t.Context(), method, url, bearer, payload, headers)
+}
+
+// RequestContext also honors the caller's overall deadline, such as a poll budget.
+func RequestContext(t *testing.T, ctx context.Context, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
+	t.Helper()
 	client := &http.Client{Timeout: 15 * time.Second}
 	var body io.Reader
 	if payload != "" {
 		body = strings.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		t.Fatal(err)
 	}
