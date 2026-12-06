@@ -301,10 +301,12 @@ func ptrZeroInt64() *int64 {
 // buffered log lines that a retry would still deliver. The retry budget is
 // the lease itself: once the fence epoch fires the runner is no longer the
 // lease holder and completion is intentionally abandoned.
-func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int, measuredUsage int64) (errFlush, errComplete error) {
+func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int) (errFlush, errComplete error) {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
-	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", MeasuredUsage: &measuredUsage}
+	// This runner has no usage meter. The node API settles the estimate when
+	// measured_usage is omitted.
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"}
 	for {
 		if fenceFired(result.fenceEpoch) {
 			return errFlush, errComplete
@@ -411,7 +413,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, att.FenceToken, result, exitCode, att.EstimatedUnits)
+	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, att.FenceToken, result, exitCode)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}
