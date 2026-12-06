@@ -34,8 +34,13 @@ func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, pro
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = client.Close() }()
+	return seedRuntimeEntitiesWithSlots(t, redisstore.NewStandalonePin(client))
+}
+
+func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvider) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
 	clock := runtimeClock{}
-	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	entities, err := redisstore.NewEntityStore(slots, clock, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +168,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "2000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "4000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -211,9 +216,9 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
-		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "2000",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "4000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"/bin/sh", "-c", "sleep 2.2; printf 'm4-integration-log\\n'",
+		"/bin/sh", "-c", "sleep 4.2; printf 'm4-integration-log\\n'",
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -902,8 +907,8 @@ func TestM7DuplicateRetriesConverge(t *testing.T) {
 
 	secondHeaders := http.Header{"Idempotency-Key": {"m7-dup-complete-second"}, "X-Fence-Token": {fmt.Sprint(claimed.FenceToken)}}
 	status, secondBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/complete", nodeToken, completePayload, secondHeaders)
-	if status != http.StatusConflict {
-		t.Fatalf("second completion status=%d body=%s, want 409", status, secondBody)
+	if status != http.StatusOK || !bytes.Equal(secondBody, completeBody) {
+		t.Fatalf("terminal completion retry status=%d body=%s want=%s", status, secondBody, completeBody)
 	}
 
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})

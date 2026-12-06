@@ -97,6 +97,25 @@ func BudgetReservationExpiryKey(budgetID string) (string, error) {
 	return base + ":resv_exp", nil
 }
 
+// BudgetActiveExpiryKey holds claimed attempt reservations. Only the
+// authoritative pool-slot lifecycle can release or settle these obligations.
+func BudgetActiveExpiryKey(budgetID string) (string, error) {
+	base, err := BudgetBase(budgetID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":resv_active_exp", nil
+}
+
+// PoolBudgetActionsKey holds due accounting actions published by pool scripts.
+func PoolBudgetActionsKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":budget_actions", nil
+}
+
 // BudgetSettledKey is the {bud:<bid>}:settled hash making settles idempotent.
 func BudgetSettledKey(budgetID string) (string, error) {
 	base, err := BudgetBase(budgetID)

@@ -1164,6 +1164,10 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+	budget, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "budget-dispatch-recovery"}, domain.Budget{Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	jobID, err := h.ids.NewEntityID(domain.KindJob)
 	if err != nil {
@@ -1180,6 +1184,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		TrustTier:      "trusted",
 		HandoffMode:    domain.HandoffJITEphemeral,
 		EstimatedUnits: 1,
+		BudgetID:       &budget.ID,
 		IdempotencyKey: "logical-recovery",
 		State:          domain.JobQueued,
 	}
@@ -1196,6 +1201,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		if err != nil || !ok || out.Value.ID != jobID {
 			t.Fatalf("recovery pass %d: out=%+v ok=%v err=%v", i+1, out, ok, err)
 		}
+		h.clock.Advance(time.Hour)
 	}
 
 	attemptID := dispatchAttemptID(jobID)

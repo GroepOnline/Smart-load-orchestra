@@ -19,7 +19,6 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
-	"github.com/redis/go-redis/v9"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=<v>".
@@ -231,7 +230,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 	return planes, nil
 }
 
-func servingDependencies(configDirFlag string) (offlineContract, observability.Check, *redis.Client, error) {
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, *valkeyBackend, error) {
 	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "configs/bootstrap"

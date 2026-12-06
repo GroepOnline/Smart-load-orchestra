@@ -10,6 +10,7 @@
 -- ARGV[2] = lease_ttl_ms   running-lease TTL from policy
 -- ARGV[3] = sys_id         claiming system
 -- ARGV[4] = attempt_id     attempt leased (zset member)
+-- ARGV[5] = optional exact request identity for recovery
 -- Returns {fence_token, lease_exp_ms} or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
@@ -45,7 +46,19 @@ local state = redis.call('HGET', KEYS[3], 'state')
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
+local claim_request = ARGV[5] or ''
 if state ~= 'offered' then
+  if state == 'claimed' and claim_request ~= '' then
+    local stored = redis.call('HMGET', KEYS[3], 'sys', 'claim_request', 'fence', 'lease_exp')
+    local stored_fence = tonumber(stored[3])
+    local stored_exp = tonumber(stored[4])
+    if stored[1] == sys_id and stored[2] == claim_request and stored_fence and stored_fence >= 1 and stored_exp and stored_exp > now_ms then
+      -- Anchor the replay on this connection for WaitAOF without changing
+      -- lease expiry, revision, fence, or inflight state.
+      redis.call('HSET', KEYS[3], 'claim_request', claim_request)
+      return { stored_fence, stored_exp }
+    end
+  end
   return redis.error_reply('ERR_ATTEMPT_NOT_CLAIMABLE')
 end
 
@@ -65,7 +78,8 @@ redis.call('HSET', KEYS[3],
   'sys', sys_id,
   'fence', fence,
   'lease_exp', lease_exp,
-  'claimed_ms', now_ms)
+  'claimed_ms', now_ms,
+  'claim_request', claim_request)
 redis.call('HINCRBY', KEYS[3], 'revision', 1)
 redis.call('ZADD', KEYS[4], lease_exp, aid)
 redis.call('HINCRBY', KEYS[1], 'inflight', 1)

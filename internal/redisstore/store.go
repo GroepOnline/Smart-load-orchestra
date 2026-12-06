@@ -79,12 +79,14 @@ type OfferAttemptInput struct {
 	SystemID             string
 	AttemptID            string
 	JobID                string
+	BudgetID             string
 	HandoffMode          domain.HandoffMode
 	Isolation            string
 	EstimatedUnits       int64
 	Resources            domain.Resources
 	RequiredCapabilities []string
 	AcceptTTL            time.Duration
+	AcceptDeadlineMs     int64 // Optional absolute deadline shared with budget admission.
 }
 
 // OfferedAttempt is the authoritative pool-slot placement returned by the atomic offer.
@@ -155,11 +157,20 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if err != nil {
 		return zero, err
 	}
-	args := make([]any, 0, 12+len(in.RequiredCapabilities))
-	args = append(args, s.nowMs(), in.AcceptTTL.Milliseconds(), in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
+	now := s.nowMs()
+	ttlMs := in.AcceptTTL.Milliseconds()
+	if in.AcceptDeadlineMs != 0 {
+		ttlMs = in.AcceptDeadlineMs - now
+		if ttlMs < 1 {
+			return zero, ErrNoLease
+		}
+	}
+	args := make([]any, 0, 13+len(in.RequiredCapabilities))
+	args = append(args, now, ttlMs, in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
 	for _, capability := range in.RequiredCapabilities {
 		args = append(args, capability)
 	}
+	args = append(args, in.BudgetID)
 	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases}, args, pin)
 	if err != nil {
 		return zero, translate(err)
@@ -170,6 +181,12 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 // ClaimAttempt leases an offered attempt to an online system and
 // returns its fence token and lease expiry (ms).
 func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
+	return s.ClaimAttemptWithRecovery(ctx, poolID, sysID, attemptID, leaseTTL, "", pin)
+}
+
+// ClaimAttemptWithRecovery can replay the same still-live claim after a pool
+// write succeeded but the cross-slot reservation update did not.
+func (s *Store) ClaimAttemptWithRecovery(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
 	if leaseTTL < time.Millisecond {
 		return 0, 0, ErrBadInput
 	}
@@ -179,7 +196,7 @@ func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
 		[]string{ctr, sys, att, leases},
-		[]any{s.nowMs(), leaseTTL.Milliseconds(), sysID, attemptID},
+		[]any{s.nowMs(), leaseTTL.Milliseconds(), sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
 		return 0, 0, err
@@ -263,8 +280,12 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys},
+		[]string{ctr, att, leases, sys, actions},
 		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason},
 		pin)
 	return err
@@ -297,8 +318,12 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if len(expired) == 0 {
 		return []string{}, nil
 	}
-	keys := make([]string, 0, len(expired)+2)
-	keys = append(keys, ctr, leases)
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(expired)+3)
+	keys = append(keys, ctr, leases, actions)
 	args := make([]any, 0, len(expired)+1)
 	args = append(args, now)
 	var unaddressable []any
@@ -363,6 +388,23 @@ func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est 
 	return reserved, remaining, nil
 }
 
+// ExtendBudgetReservation monotonically extends a live reservation expiry.
+// Settled or missing reservations fail closed; an already-later expiry is kept.
+func (s *Store) ExtendBudgetReservation(ctx context.Context, budgetID, resvID string, expiresAtMs int64, pin Pin) (int64, error) {
+	if resvID == "" || expiresAtMs < 1 {
+		return 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetExtendReservation, keys[:], []any{resvID, expiresAtMs, s.nowMs()}, pin)
+	if err != nil {
+		return 0, err
+	}
+	return int64Reply(reply)
+}
+
 // BudgetRelease idempotently releases a reservation; reports whether one was
 // actually released.
 func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin Pin) (bool, error) {
@@ -373,7 +415,7 @@ func (s *Store) BudgetRelease(ctx context.Context, budgetID, resvID string, pin 
 	if err != nil {
 		return false, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:3], []any{resvID}, pin)
+	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:], []any{resvID}, pin)
 	if err != nil {
 		return false, err
 	}
@@ -394,7 +436,7 @@ func (s *Store) BudgetSettle(ctx context.Context, budgetID, resvID string, actua
 	if err != nil {
 		return false, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:4], []any{resvID, actual}, pin)
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{resvID, actual}, pin)
 	if err != nil {
 		return false, 0, err
 	}
@@ -442,8 +484,8 @@ func poolKeys(poolID, sysID, attemptID string) (ctr, sys, att, leases string, er
 	return ctr, sys, att, leases, nil
 }
 
-func budgetKeys(budgetID string) ([4]string, error) {
-	var keys [4]string
+func budgetKeys(budgetID string) ([5]string, error) {
+	var keys [5]string
 	var err error
 	if keys[0], err = BudgetKey(budgetID); err != nil {
 		return keys, err
@@ -454,6 +496,9 @@ func budgetKeys(budgetID string) ([4]string, error) {
 	if keys[2], err = BudgetReservationExpiryKey(budgetID); err != nil {
 		return keys, err
 	}
-	keys[3], err = BudgetSettledKey(budgetID)
+	if keys[3], err = BudgetSettledKey(budgetID); err != nil {
+		return keys, err
+	}
+	keys[4], err = BudgetActiveExpiryKey(budgetID)
 	return keys, err
 }

@@ -259,6 +259,7 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.clock.Advance(env.svc.cfg.RunningLeaseTTL + time.Millisecond)
+	env.clock.Advance(2 * time.Minute)
 	reaped, err := env.svc.ReapExpiredLeases(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -521,5 +522,262 @@ func TestDependencyValidationBranches(t *testing.T) {
 	}
 	if _, err := NewService(env.svc.cfg, valid); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID, budgetID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
+	now := env.clock.Now().UTC()
+	envdoc := func(id string) domain.Envelope {
+		return domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	}
+	job := domain.Job{Envelope: envdoc(jobID), TenantID: "node-test", PoolID: poolID, SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job-settle", BudgetID: &budgetID, State: domain.JobQueued}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	budget := domain.Budget{Envelope: envdoc(budgetID), Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10}
+	raw, err = json.Marshal(budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindBudget, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, now.Add(10*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	env.fake.hash("{pool:" + poolID + "}:att:" + attemptID)["budget_id"] = budgetID
+	// Updating the Job after dispatch must not retarget the reservation.
+	updatedJob := job
+	replacementBudgetID := env.id(t, domain.KindBudget)
+	updatedJob.BudgetID = &replacementBudgetID
+	updatedJob.Revision++
+	updatedRaw, err := json.Marshal(updatedJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindJob, updatedRaw, job.Revision); err != nil {
+		t.Fatal(err)
+	}
+	att, status, _, err := env.svc.ClaimLease(ctx, sysID, "settle-claim", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
+	if err != nil || status != 200 {
+		t.Fatalf("claim: %d %v", status, err)
+	}
+	reservationExpiry := env.fake.zsets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]
+	if want := now.Add(env.svc.cfg.RunningLeaseTTL).UnixMilli(); reservationExpiry < want {
+		t.Fatalf("claim did not extend reservation expiry to running lease: got %d, want at least %d", reservationExpiry, want)
+	}
+	done, status, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, "settle-complete", []byte(`{"exit_code":0}`))
+	if err != nil || status != 200 || done.State != domain.AttemptSucceeded {
+		t.Fatalf("complete: %d %#v %v", status, done, err)
+	}
+	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, attemptID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {
+		t.Fatalf("settlement replay applied=%v spent=%d err=%v, want idempotent spent 1", applied, spent, err)
+	}
+	if err := env.svc.releaseAttemptBudget(ctx, done); err != nil {
+		t.Fatalf("settled budget release stays idempotent: %v", err)
+	}
+	if err := env.svc.releaseAttemptBudget(ctx, Attempt{JobID: "missing-job"}); err != nil {
+		t.Fatalf("missing job budget release bypass: %v", err)
+	}
+	if err := env.svc.settleAttemptBudget(ctx, Attempt{EstimatedUnits: 1}); err != nil {
+		t.Fatalf("empty job settlement bypass: %v", err)
+	}
+	missingReservation := done
+	missingReservation.ID = "missing-reservation"
+	if err := env.svc.settleAttemptBudget(ctx, missingReservation); err == nil {
+		t.Fatal("missing reservation settlement = nil error")
+	}
+	jobWithoutBudget := job
+	jobWithoutBudget.ID = env.id(t, domain.KindJob)
+	jobWithoutBudget.BudgetID = nil
+	raw, err = json.Marshal(jobWithoutBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.settleAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID, EstimatedUnits: 1}); err != nil {
+		t.Fatalf("job without budget settlement bypass: %v", err)
+	}
+	if err := env.svc.releaseAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID}); err != nil {
+		t.Fatalf("job without budget release bypass: %v", err)
+	}
+	if err := env.svc.extendAttemptBudget(ctx, Attempt{}, now.UnixMilli()); err != nil {
+		t.Fatalf("empty job extension bypass: %v", err)
+	}
+	if err := env.svc.extendAttemptBudget(ctx, Attempt{JobID: "missing-job"}, now.UnixMilli()); err != nil {
+		t.Fatalf("missing job extension bypass: %v", err)
+	}
+	if err := env.svc.extendAttemptBudget(ctx, Attempt{ID: "no-budget-attempt", JobID: jobWithoutBudget.ID}, now.UnixMilli()); err != nil {
+		t.Fatalf("job without budget extension bypass: %v", err)
+	}
+	cancelled, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	if err := env.svc.settleAttemptBudget(cancelled, missingReservation); err == nil {
+		t.Fatal("cancelled settlement load = nil error")
+	}
+	if err := env.svc.extendAttemptBudget(cancelled, Attempt{JobID: jobID}, now.UnixMilli()); err == nil {
+		t.Fatal("cancelled extension load = nil error")
+	}
+	if err := env.svc.releaseAttemptBudget(cancelled, Attempt{JobID: jobID}); err == nil {
+		t.Fatal("cancelled release load = nil error")
+	}
+
+	pool := domain.Pool{Envelope: envdoc(poolID), Name: "reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	rawPool, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
+		t.Fatal(err)
+	}
+
+	expiredBudgetID := env.id(t, domain.KindBudget)
+	budget.ID = expiredBudgetID
+	raw, err = json.Marshal(budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindBudget, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.SyncBudgetLimit(ctx, expiredBudgetID, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, expiredBudgetID, "expired-attempt", 2, now.Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	interruptedID := env.id(t, domain.KindAttempt)
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, interruptedID, 1, now.Add(10*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, interruptedID, jobID)
+	env.fake.hash("{pool:" + poolID + "}:att:" + interruptedID)["budget_id"] = budgetID
+	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "interrupted-claim", []byte(`{"attempt_id":"`+interruptedID+`"}`), interruptedID)
+	if err != nil || status != 200 || claimed.FenceToken < 1 {
+		t.Fatalf("interrupted claim: %d %#v %v", status, claimed, err)
+	}
+	env.clock.Advance(2 * time.Minute)
+	reaped, err := env.svc.ReapExpiredLeases(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reaped != 2 {
+		t.Fatalf("reaped=%d, want one interrupted lease and one expired budget reservation", reaped)
+	}
+	after, err := env.svc.readAttempt(ctx, poolID, interruptedID)
+	if err != nil || after.State != domain.AttemptReconciling || after.FenceToken == claimed.FenceToken {
+		t.Fatalf("interrupted attempt did not reconcile with a fresh fence: %+v err=%v", after, err)
+	}
+	if exists := env.fake.db["{bud:"+budgetID+"}:resv"][interruptedID]; exists != "" {
+		t.Fatalf("interrupted reservation %q was not released", interruptedID)
+	}
+}
+
+func TestLeaseBudgetFailuresPreserveFencingAndRejectExpiredReservations(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := t.Context()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	budgetID, jobID := env.id(t, domain.KindBudget), env.id(t, domain.KindJob)
+	if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	offer := func() string {
+		t.Helper()
+		id := env.id(t, domain.KindAttempt)
+		_, err := env.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+			PoolID: poolID, SystemID: sysID, AttemptID: id, JobID: jobID, BudgetID: budgetID,
+			HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+			Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: 30 * time.Second,
+		}, redisstore.Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	expired := offer()
+	expiresAt := env.clock.Now().Add(time.Second)
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, expired, 1, expiresAt.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(time.Second)
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "expired-budget-claim", []byte("{}"), expired); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expired budget claim error=%v, want conflict", err)
+	}
+	expiryKey := "{bud:" + budgetID + "}:resv_exp"
+	activeExpiryKey := "{bud:" + budgetID + "}:resv_active_exp"
+	if got := env.fake.zsets[expiryKey][expired]; got != expiresAt.UnixMilli() {
+		t.Fatalf("claim changed expired reservation to %d, want %d", got, expiresAt.UnixMilli())
+	}
+
+	recoverable := offer()
+	// The pool mutation succeeds, but the reservation write cannot find
+	// the reservation yet. The same request can finish after recovery.
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "retryable-claim", []byte("{}"), recoverable); !errors.Is(err, ErrConflict) {
+		t.Fatalf("initial claim without reservation error=%v", err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, recoverable, 1, env.clock.Now().Add(time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "different-claim", []byte("{}"), recoverable); !errors.Is(err, ErrConflict) {
+		t.Fatalf("different request recovered another claim: %v", err)
+	}
+	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "retryable-claim", []byte("{ }"), recoverable); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed request body recovered an earlier claim: %v", err)
+	}
+	// Use the real lease and reservation so the regression detects any
+	// second claim, fence increment or duplicate in-flight reservation.
+	beforeRecovery, err := env.svc.readAttempt(ctx, poolID, recoverable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterRecovery, _, _, err := env.svc.ClaimLease(ctx, sysID, "retryable-claim", []byte("{}"), recoverable)
+	if err != nil || afterRecovery.FenceToken != beforeRecovery.FenceToken || afterRecovery.Revision != beforeRecovery.Revision || afterRecovery.LeaseExpiresAtMs != beforeRecovery.LeaseExpiresAtMs {
+		t.Fatalf("recovered claim=%+v before=%+v error=%v", afterRecovery, beforeRecovery, err)
+	}
+	if got := env.fake.zsets[activeExpiryKey][recoverable]; got != afterRecovery.LeaseExpiresAtMs {
+		t.Fatalf("recovered reservation expires at %d, want %d", got, afterRecovery.LeaseExpiresAtMs)
+	}
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, recoverable, afterRecovery.FenceToken, 0, "settle-recovered", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	live := offer()
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, live, 1, env.clock.Now().Add(time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "live-budget-claim", []byte("{}"), live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservedUntil := env.fake.zsets[activeExpiryKey][live]
+	env.clock.Advance(time.Second)
+	if _, _, _, err := env.svc.RenewLease(ctx, sysID, live, claimed.FenceToken+1, "bad-fence-renew", []byte("{}")); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "ERR_FENCE_MISMATCH") {
+		t.Fatalf("wrong-fence renew error=%v", err)
+	}
+	if got := env.fake.zsets[activeExpiryKey][live]; got != reservedUntil {
+		t.Fatalf("rejected renewal changed reservation to %d, want %d", got, reservedUntil)
+	}
+	if _, err := env.store.BudgetRelease(ctx, budgetID, live, redisstore.Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := env.svc.RenewLease(ctx, sysID, live, claimed.FenceToken, "missing-budget-renew", []byte("{}")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("missing budget renew error=%v, want conflict", err)
+	}
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, live, claimed.FenceToken, 0, "missing-budget-complete", []byte("{}")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("missing budget completion error=%v, want conflict", err)
 	}
 }
