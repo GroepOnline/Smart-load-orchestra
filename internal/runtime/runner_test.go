@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +27,7 @@ type fakeNodePlane struct {
 	claimErr     error
 	appendErr    error
 	renewErr     error
+	onRenew      func() error
 	disableRenew bool
 }
 
@@ -49,6 +52,11 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	}
 	if f.renewErr != nil {
 		return f.attempt, f.renewErr
+	}
+	if f.onRenew != nil {
+		if err := f.onRenew(); err != nil {
+			return f.attempt, err
+		}
 	}
 	f.attempt.FenceToken = fence
 	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
@@ -89,7 +97,11 @@ func runnerTestPolicy() RuntimePolicy {
 
 func newTestAttemptRunner(t *testing.T, node NodePlane, command []string) *AttemptRunner {
 	t.Helper()
-	policy := runnerTestPolicy()
+	return newTestAttemptRunnerWithPolicy(t, node, command, runnerTestPolicy())
+}
+
+func newTestAttemptRunnerWithPolicy(t *testing.T, node NodePlane, command []string, policy RuntimePolicy) *AttemptRunner {
+	t.Helper()
 	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
 	if err != nil {
 		t.Fatal(err)
@@ -111,9 +123,26 @@ func newTestAttemptRunner(t *testing.T, node NodePlane, command []string) *Attem
 }
 
 func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
-	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
-	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'out-one\\n'; printf 'err-one\\n' >&2; sleep 0.05"})
-	code, err := runner.Run(context.Background(), "att-test")
+	renewed := filepath.Join(t.TempDir(), "renewed")
+	node := &fakeNodePlane{
+		attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()},
+		onRenew: func() error { return os.WriteFile(renewed, nil, 0o600) },
+	}
+	policy := runnerTestPolicy()
+	// This test verifies successful output delivery, not the minimal drain
+	// interval. Allow the race-enabled log copiers to finish on busy runners.
+	policy.SelfFenceMarginMs = 500
+	policy.RunningLeaseTTLMs = 1000
+	// Close both output descriptors before waiting for the first renewal.
+	// The workload no longer relies on an arbitrary sleep to get a tick.
+	runner := newTestAttemptRunnerWithPolicy(t, node, []string{
+		"/bin/sh", "-c",
+		`printf 'out-one\n'; printf 'err-one\n' >&2; exec 1>&- 2>&-; while [ ! -f "$1" ]; do sleep 0.01; done`,
+		"runner-test", renewed,
+	}, policy)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	code, err := runner.Run(ctx, "att-test")
 	if err != nil {
 		t.Fatal(err)
 	}
