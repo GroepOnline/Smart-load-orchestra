@@ -392,7 +392,7 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
-func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract) (nodePlaneRuntime, error) {
+func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nodePlaneRuntime{}, err
@@ -435,6 +435,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		TicketTenant:            cfg.NodeWSTicketTenant,
 		ChannelPollInterval:     time.Duration(contract.HeartbeatIntervalMS) * time.Millisecond,
 		SettlementRetryInterval: time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
+		SettlementScanPageSize:  cfg.DefaultPageLimit,
 		ChannelPageLimit:        cfg.DefaultPageLimit,
 		ReaperBatchSize:         cfg.NodeReaperBatchSize,
 		MaxBodyBytes:            cfg.WAF.MaxBodyBytes,
@@ -443,6 +444,7 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		MaxStoredLogLines:       cfg.Node.LogMaxStoredLines,
 		LogRetentionTTL:         time.Duration(cfg.Node.LogRetentionTTLMS) * time.Millisecond,
 		WritePin:                writePin,
+		Logger:                  logger,
 	}, nodeapi.Dependencies{
 		Entities:    entities,
 		Store:       store,
@@ -566,7 +568,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
 }
 
-func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, contracts ...offlineContract) (planeHandlers, error) {
+func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
 	var handlers planeHandlers
 	if controlConfig == "" {
 		controlConfig = "configs/control-plane.json"
@@ -589,7 +591,7 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin re
 			if len(contracts) == 0 {
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
 			}
-			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0])
+			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger)
 			if err != nil {
 				return planeHandlers{}, err
 			}
