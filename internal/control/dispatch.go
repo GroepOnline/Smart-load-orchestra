@@ -13,6 +13,7 @@ import (
 )
 
 type dispatchPlan struct {
+	recovered  bool
 	policy     domain.PlatformPolicy
 	trace      domain.DecisionTrace
 	traceRaw   json.RawMessage
@@ -101,7 +102,7 @@ func (s *Service) recoverDispatchPlan(ctx context.Context, jobID, traceID, attem
 	if trace.ID != traceID || trace.JobID != jobID {
 		return zero, false, conflict(ErrCodeStateConflict, "deterministic dispatch trace belongs to another job", nil)
 	}
-	return dispatchPlan{trace: trace, traceRaw: traceRaw, attempt: attempt, attemptRaw: attemptRaw, systemID: attempt.SystemID}, true, nil
+	return dispatchPlan{recovered: true, trace: trace, traceRaw: traceRaw, attempt: attempt, attemptRaw: attemptRaw, systemID: attempt.SystemID}, true, nil
 }
 
 func (s *Service) prepareDispatchTrace(ctx context.Context, job domain.Job, traceID string) (domain.DecisionTrace, json.RawMessage, string, error) {
@@ -188,6 +189,11 @@ func (s *Service) dispatchIsolation(ctx context.Context, profileID string) (stri
 }
 
 func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan dispatchPlan) error {
+	if plan.recovered {
+		// The attempt entity is created after the pool offer and reservation.
+		// Recovery only needs to publish the final event, even after expiry.
+		return s.emitAttemptOffered(ctx, job.ID, plan)
+	}
 	// Persist the trace first: it is the durable explanation for every later
 	// runtime mutation and lets recovery reconstruct the original placement.
 	if err := s.createDecisionTrace(ctx, plan.traceRaw); err != nil {
@@ -227,9 +233,13 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
+	return s.emitAttemptOffered(ctx, job.ID, plan)
+}
+
+func (s *Service) emitAttemptOffered(ctx context.Context, jobID string, plan dispatchPlan) error {
 	return s.emitEventWithID(ctx, deterministicEventID("control-attempt-offered-v1", plan.attempt.ID), "attempt.offered", plan.attempt.ID, nil, &plan.systemID, map[string]any{
 		"attempt_id": plan.attempt.ID,
-		"job_id":     job.ID,
+		"job_id":     jobID,
 		"system_id":  plan.systemID,
 		"trace_id":   plan.trace.ID,
 	})
