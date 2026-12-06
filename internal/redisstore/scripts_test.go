@@ -640,7 +640,7 @@ func TestRetryAttemptSettlementDefersWithoutRecreate(t *testing.T) {
 	z["a1"] = env.clock.Now().UnixMilli()
 
 	retryAt := env.clock.Now().Add(time.Second).UnixMilli()
-	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt); err != nil {
+	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt, Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if z["a1"] != retryAt {
@@ -655,7 +655,7 @@ func TestRetryAttemptSettlementDefersWithoutRecreate(t *testing.T) {
 	}
 
 	delete(z, "a1")
-	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt+1000); err != nil {
+	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt+1000, Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := z["a1"]; ok {
@@ -712,7 +712,7 @@ func TestStoreInputContracts(t *testing.T) {
 	_, _, reserve := s.BudgetReserve(ctx, "b", "", 1, time.Second, Pin{})
 	_, release := s.BudgetRelease(ctx, "b", "", Pin{})
 	_, _, settle := s.BudgetSettle(ctx, "b", "", 0, Pin{})
-	retry := s.RetryAttemptSettlement(ctx, "p", "a", -1)
+	retry := s.RetryAttemptSettlement(ctx, "p", "a", -1, Pin{})
 	for _, err := range []error{claim, renew, leases, reservations, reserve, release, settle, retry} {
 		if !errors.Is(err, ErrBadInput) {
 			t.Fatalf("want ErrBadInput, got %v", err)

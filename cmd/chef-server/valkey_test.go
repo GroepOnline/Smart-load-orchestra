@@ -65,6 +65,13 @@ func TestValkeyClusterConfiguration(t *testing.T) {
 			t.Fatal("empty CHEF_REDIS_CLUSTER_ADDRS = nil error")
 		}
 	})
+	t.Run("whitespace standalone addr", func(t *testing.T) {
+		t.Setenv("CHEF_REDIS_ADDR", "  ")
+		t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "")
+		if _, err := valkeyClient(); err == nil {
+			t.Fatal("whitespace CHEF_REDIS_ADDR = nil error")
+		}
+	})
 	t.Run("cluster client uses durability pin", func(t *testing.T) {
 		t.Setenv("CHEF_REDIS_ADDR", "")
 		t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000, 127.0.0.1:7001")
