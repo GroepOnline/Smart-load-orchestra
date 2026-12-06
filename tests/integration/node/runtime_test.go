@@ -195,6 +195,7 @@ func seedRuntimeBudget(t *testing.T, valkeyAddr string) string {
 // telemetry reads back the attempt log. Failover and restart chaos are separate
 // M7 evidence and are not claimed here.
 func TestM4RuntimeProcessEvidence(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -246,7 +247,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "2000",
