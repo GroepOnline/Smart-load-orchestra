@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -369,6 +370,23 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 	applied, spent, err := env.entities.SettleBudget(ctx, laterBudget, laterAttempt, 1)
 	if err != nil || applied || spent != 1 {
 		t.Fatalf("later settlement replay applied=%v spent=%d err=%v", applied, spent, err)
+	}
+}
+
+func TestValidateLogBatchPolicyBounds(t *testing.T) {
+	env := newNodeTestEnv(t)
+	for name, tc := range map[string]struct {
+		offset   int64
+		messages []string
+	}{
+		"empty batch":   {0, nil},
+		"too many":      {0, make([]string, env.svc.cfg.MaxLogMessages+1)},
+		"message bytes": {0, []string{strings.Repeat("x", int(env.svc.cfg.MaxLogMessageBytes)+1)}},
+		"offset end":    {math.MaxInt64, []string{"x", "y"}},
+	} {
+		if err := env.svc.validateLogBatch(tc.offset, tc.messages); !errors.Is(err, ErrUnprocessable) {
+			t.Errorf("%s err=%v, want ErrUnprocessable", name, err)
+		}
 	}
 }
 
