@@ -1,0 +1,14 @@
+tests/integration/node/runtime_test.go
+  h_1ef368c051bbc1 157-158,206,208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c985f6946acad48707d71b8420fb9d1be6e426c0",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
