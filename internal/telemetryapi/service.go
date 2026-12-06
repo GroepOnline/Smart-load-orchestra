@@ -384,6 +384,24 @@ func runtimeUpdatedAt(fields map[string]string, updatedMs int64) (time.Time, err
 	return runtimeTime(updatedMs), nil
 }
 
+func runtimeAttemptBaseline(fields map[string]string) (map[string]int64, time.Time, error) {
+	ints, err := runtimeInts(fields, "fence", "estimated_units", "revision", "created_ms", "updated_ms")
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if ints["fence"] < 1 {
+		return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid fence")
+	}
+	if ints["estimated_units"] < 1 {
+		return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid estimated_units")
+	}
+	updatedAt, err := runtimeUpdatedAt(fields, ints["updated_ms"])
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return ints, updatedAt, nil
+}
+
 func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryhttp.RuntimeAttempt, error) {
 	att, err := s.loadAttempt(ctx, attemptID)
 	if err != nil {
@@ -400,22 +418,12 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if len(fields) == 0 {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("%w: attempt runtime %q", ErrNotFound, attemptID)
 	}
-	ints, err := runtimeInts(fields, "fence", "estimated_units", "revision", "created_ms", "updated_ms")
+	ints, updatedAt, err := runtimeAttemptBaseline(fields)
 	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
-	}
-	if ints["fence"] < 1 {
-		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid fence")
-	}
-	if ints["estimated_units"] < 1 {
-		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid estimated_units")
 	}
 	if fields["job"] != att.JobID || fields["sys"] != att.SystemID {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt identity mismatch")
-	}
-	updatedAt, err := runtimeUpdatedAt(fields, ints["updated_ms"])
-	if err != nil {
-		return telemetryhttp.RuntimeAttempt{}, err
 	}
 	out := telemetryhttp.RuntimeAttempt{
 		Id:             attemptID,
