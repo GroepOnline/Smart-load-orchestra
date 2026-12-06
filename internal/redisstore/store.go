@@ -308,7 +308,7 @@ func (s *Store) AckAttemptSettlement(ctx context.Context, poolID, attemptID stri
 
 // RetryAttemptSettlement defers a failed settlement intent without recreating
 // it if a concurrent pass already acknowledged it.
-func (s *Store) RetryAttemptSettlement(ctx context.Context, poolID, attemptID string, retryAtMs int64) error {
+func (s *Store) RetryAttemptSettlement(ctx context.Context, poolID, attemptID string, retryAtMs int64, pin Pin) error {
 	key, err := PoolSettlementKey(poolID)
 	if err != nil {
 		return err
@@ -319,7 +319,7 @@ func (s *Store) RetryAttemptSettlement(ctx context.Context, poolID, attemptID st
 	if retryAtMs < 0 || retryAtMs > 1<<53-1 {
 		return ErrBadInput
 	}
-	_, err = s.pin.Run(ctx, RetryAttemptSettlement, []string{key}, []any{attemptID, retryAtMs}, Pin{})
+	_, err = s.pin.Run(ctx, RetryAttemptSettlement, []string{key}, []any{attemptID, retryAtMs}, pin)
 	return err
 }
 

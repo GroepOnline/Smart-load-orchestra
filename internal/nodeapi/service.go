@@ -687,7 +687,7 @@ func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error
 				done, err := s.settleQueuedAttempt(ctx, pool.ID, attemptID)
 				if err != nil {
 					retryAt := s.deps.Clock.Now().Add(s.cfg.SettlementRetryInterval).UnixMilli()
-					if retryErr := s.deps.Store.RetryAttemptSettlement(ctx, pool.ID, attemptID, retryAt); retryErr != nil {
+					if retryErr := s.deps.Store.RetryAttemptSettlement(ctx, pool.ID, attemptID, retryAt, s.cfg.WritePin); retryErr != nil {
 						return total, fmt.Errorf("nodeapi: defer settlement intent for attempt %q: %w", attemptID, retryErr)
 					}
 					if firstErr == nil {

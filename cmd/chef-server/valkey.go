@@ -32,8 +32,8 @@ func (c clusterValkey) DurabilityPin() redisstore.SlotClientProvider {
 }
 
 func valkeyClient() (valkeyConnection, error) {
-	addr := os.Getenv("CHEF_REDIS_ADDR")
-	clusterRaw := os.Getenv("CHEF_REDIS_CLUSTER_ADDRS")
+	addr := strings.TrimSpace(os.Getenv("CHEF_REDIS_ADDR"))
+	clusterRaw := strings.TrimSpace(os.Getenv("CHEF_REDIS_CLUSTER_ADDRS"))
 	if addr != "" && clusterRaw != "" {
 		return nil, fmt.Errorf("choose either CHEF_REDIS_ADDR or CHEF_REDIS_CLUSTER_ADDRS, not both")
 	}
