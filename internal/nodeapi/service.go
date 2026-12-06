@@ -614,7 +614,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	measured := before.EstimatedUnits
 	if measuredUsage != nil {
-		if *measuredUsage < 0 {
+		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
 			s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be >= 0", ErrUnprocessable)
 		}

@@ -230,6 +230,10 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &badMeasured, "complete-negative", completeRaw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("negative measured usage err=%v", err)
 	}
+	tooLargeMeasured := int64(1 << 53)
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &tooLargeMeasured, "complete-large", completeRaw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("too-large measured usage err=%v", err)
+	}
 	completeRaw = []byte(`{"exit_code":0,"measured_usage":2}`)
 	measured := int64(2)
 	done, status, completeBody, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, &measured, "complete-1", completeRaw)
