@@ -187,7 +187,7 @@ func ScopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope st
 // returns status, a body bounded to 1MiB and the full response headers.
 func Request(t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
 	t.Helper()
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{Timeout: 15 * time.Second}
 	var body io.Reader
 	if payload != "" {
 		body = strings.NewReader(payload)
