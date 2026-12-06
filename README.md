@@ -58,7 +58,7 @@ Every phase must exit 0 before any PR (never add unexplained `//nolint`):
 
 `make build` is `CGO_ENABLED=0 go build ./cmd/...` (static release binaries).
 
-`make coverage-report` converts the `coverage.out` profile produced by `verify-unit-pbt-cov` into Cobertura XML (`coverage.xml`, via `go tool gocover-cobertura`) for IDEs and the CI coverage upload; both outputs are gitignored.
+`make coverage-report` converts the `coverage.out` profile produced by `verify-unit-pbt-cov` into Cobertura XML (`coverage.xml`, via `go tool gocover-cobertura`) for IDEs and the CI coverage upload, generating a profile if it is missing. Both outputs are gitignored. Report generation and publication are best-effort; `verify-unit-pbt-cov` still enforces the required thresholds.
 
 ## Error to insight
 

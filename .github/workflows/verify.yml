@@ -27,6 +27,8 @@ env:
 jobs:
   native-amd64:
     name: verify (amd64)
+    outputs:
+      coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
     # Group-25 ARC pods cap ephemeral storage at 8Gi per pod (ci-runners
     # pool/company-ci.yaml). A cold `go tool vacuum` build alone peaks at
     # ~7.7 GiB (GOCACHE + GOTMPDIR + module cache), so the pod is evicted
@@ -67,17 +69,23 @@ jobs:
       # release gate that depends on it) — the threshold check above still
       # fails the job on its own.
       - name: Generate Cobertura coverage report
+        id: coverage_report
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
+        timeout-minutes: 2
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: make coverage-report
       - name: Upload coverage artifact
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        id: coverage_artifact
+        if: steps.coverage_report.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report-go
           path: coverage.xml
+          if-no-files-found: error
 
   native-arm64:
     name: verify (arm64)
@@ -134,7 +142,7 @@ jobs:
   upload-coverage-go:
     name: upload-coverage (go)
     needs: native-amd64
-    if: ${{ !cancelled() && needs.native-amd64.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && needs.native-amd64.result == 'success' && needs.native-amd64.outputs.coverage-artifact-id != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # Publication-only signal: must never flip the workflow run's own
     # conclusion to failure, since release.yml gates on a green verify.yml
     # run for the target SHA. The coverage threshold is still enforced,
