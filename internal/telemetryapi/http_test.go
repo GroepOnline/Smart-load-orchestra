@@ -22,7 +22,7 @@ func authedHandler(t *testing.T, svc *Service) http.Handler {
 		if token != "ok" {
 			return nil, errors.New("bad token")
 		}
-		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read", "control:write"}, Method: auth.MethodIntrospection}, nil
+		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read", "control:write", "control:approve"}, Method: auth.MethodIntrospection}, nil
 	})
 	h, err := NewHandler(svc, a, telemetry.Config{}, controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}})
 	if err != nil {
@@ -240,6 +240,38 @@ func TestTelemetryScopeAuthorizationFailClosed(t *testing.T) {
 	writeOnly.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_FORBIDDEN") {
 		t.Fatalf("write-only read status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestReplayRequiresConfiguredApprovalScope(t *testing.T) {
+	svc, _ := env(t)
+	policy := controlhttp.ScopePolicy{Read: []string{"read"}, Write: []string{"write"}, Approve: []string{"incident:approve"}}
+	for _, tc := range []struct {
+		name   string
+		scopes []string
+		want   int
+	}{
+		{"read-only", []string{"read"}, http.StatusForbidden},
+		{"ordinary writer", []string{"read", "write"}, http.StatusForbidden},
+		{"configured approver reaches service", []string{"incident:approve"}, http.StatusNotImplemented},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
+				return &auth.Principal{Subject: "tester", Scopes: tc.scopes}, nil
+			})
+			h, err := NewHandler(svc, a, telemetry.Config{}, policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", strings.NewReader(`{"event_id":"evt_1"}`))
+			req.Header.Set("Authorization", "Bearer ok")
+			req.Header.Set("Idempotency-Key", "replay-scope-test")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("replay status=%d want=%d body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
 	}
 }
 

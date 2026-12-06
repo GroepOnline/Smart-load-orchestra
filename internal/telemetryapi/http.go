@@ -26,12 +26,14 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	if authenticator == nil {
 		return nil, fmt.Errorf("telemetryapi: nil authenticator")
 	}
-	if len(scopes.Read) == 0 || len(scopes.Write) == 0 {
-		return nil, fmt.Errorf("telemetryapi: read and write scopes are required")
+	if len(scopes.Read) == 0 || len(scopes.Write) == 0 || len(scopes.Approve) == 0 {
+		return nil, fmt.Errorf("telemetryapi: read, write, and approval scopes are required")
 	}
-	for _, scope := range append(append([]string{}, scopes.Read...), scopes.Write...) {
-		if scope == "" {
-			return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
+	for _, family := range [][]string{scopes.Read, scopes.Write, scopes.Approve} {
+		for _, scope := range family {
+			if scope == "" {
+				return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
+			}
 		}
 	}
 	formatter, err := telemetry.NewSSEFormatter(streamCfg)
@@ -41,7 +43,11 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	mux := http.NewServeMux()
 	tr := &transport{svc: service, sse: formatter}
 	core := telemetryhttp.HandlerFromMux(tr, mux)
-	scoped := controlhttp.RequireScopeAuthorization(scopes, core)
+	scoped := http.NewServeMux()
+	// Replay can redeliver to external systems. Use the configured operator
+	// approval scope instead of granting replay to ordinary control writers.
+	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Approve}, core))
+	scoped.Handle("/", controlhttp.RequireScopeAuthorization(scopes, core))
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
 	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
