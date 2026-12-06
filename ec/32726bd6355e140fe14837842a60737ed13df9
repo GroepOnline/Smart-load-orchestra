@@ -1,0 +1,14 @@
+tests/integration/node/clustered_runtime_test.go
+  h_1ef368c051bbc1 199,276,361
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ec32726bd6355e140fe14837842a60737ed13df9",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
