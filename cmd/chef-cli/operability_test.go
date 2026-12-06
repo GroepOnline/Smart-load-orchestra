@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -165,5 +166,44 @@ func TestValidateBootstrapValidation(t *testing.T) {
 		if _, _, err := runCLI(t, args, ""); err == nil {
 			t.Errorf("%v succeeded; want validation error", args)
 		}
+	}
+}
+
+func TestValidateBootstrapRequiresDirectoryAndPlatformPolicy(t *testing.T) {
+	isolateEnv(t)
+	empty := t.TempDir()
+	noPolicy := copyBootstrapDir(t)
+	notDir := filepath.Join(noPolicy, "platform-policy.json")
+	for _, tc := range []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{"missing", filepath.Join(empty, "missing"), "inspect bootstrap directory"},
+		{"file", notDir, "is not a directory"},
+		{"empty", empty, "missing platform-policy.json"},
+		{"without policy", noPolicy, "missing platform-policy.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.dir == noPolicy {
+				if err := os.Remove(notDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _, err := runCLI(t, []string{"validate-bootstrap", "--json", "--schemas", "../../schemas", tc.dir}, "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v; want %q", err, tc.want)
+			}
+			var report struct {
+				Valid *bool  `json:"valid"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatalf("invalid JSON report %q: %v", out, err)
+			}
+			if report.Valid == nil || *report.Valid || !strings.Contains(report.Error, tc.want) {
+				t.Fatalf("unexpected validation report: %s", out)
+			}
+		})
 	}
 }

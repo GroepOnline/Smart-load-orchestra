@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func resourceID(value, name string) (string, error) {
@@ -164,11 +166,7 @@ func validateBootstrapCmd(_ context.Context, args []string, _ io.Reader, stdout,
 		return fmt.Errorf("--schemas is required")
 	}
 	dir := fs.Arg(0)
-	validator, err := bootstrap.CompileSchemas(*schemas)
-	if err != nil {
-		return err
-	}
-	records, err := validator.LoadBootstrapDir(dir)
+	records, err := loadOperatorBootstrap(dir, *schemas)
 	report := map[string]any{
 		"valid":         err == nil,
 		"bootstrap_dir": dir,
@@ -189,7 +187,33 @@ func validateBootstrapCmd(_ context.Context, args []string, _ io.Reader, stdout,
 			return werr
 		}
 	} else {
-		_, _ = fmt.Fprintf(stdout, "invalid: %s\n", err)
+		if _, werr := fmt.Fprintf(stdout, "invalid: %s\n", err); werr != nil {
+			return errors.Join(err, werr)
+		}
 	}
 	return err
+}
+
+func loadOperatorBootstrap(dir, schemaDir string) ([]bootstrap.EntityRecord, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("inspect bootstrap directory: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("bootstrap path %q is not a directory", dir)
+	}
+	validator, err := bootstrap.CompileSchemas(schemaDir)
+	if err != nil {
+		return nil, err
+	}
+	records, err := validator.LoadBootstrapDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		if record.Stem == string(domain.KindPlatformPolicy) {
+			return records, nil
+		}
+	}
+	return records, fmt.Errorf("bootstrap directory %q is missing %s.json", dir, domain.KindPlatformPolicy)
 }

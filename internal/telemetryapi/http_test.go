@@ -58,6 +58,9 @@ func TestWriteProblemMappingsAndInternalDetail(t *testing.T) {
 		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
 			t.Fatalf("%v status=%d body=%s", tc.err, rec.Code, rec.Body.String())
 		}
+		if got := rec.Header().Get("Content-Type"); got != "application/problem+json" {
+			t.Fatalf("%v Content-Type = %q; want application/problem+json", tc.err, got)
+		}
 		if tc.status == 500 && strings.Contains(rec.Body.String(), "store driver detail") {
 			t.Fatalf("internal error detail leaked: %s", rec.Body.String())
 		}

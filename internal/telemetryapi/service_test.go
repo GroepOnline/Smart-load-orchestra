@@ -299,6 +299,8 @@ func TestGetAttemptRuntimeValidation(t *testing.T) {
 	cases := map[string]func(map[string]string){
 		"missing runtime": func(fields map[string]string) {},
 		"missing fence":   func(fields map[string]string) { delete(fields, "fence") },
+		"zero fence":      func(fields map[string]string) { fields["fence"] = "0" },
+		"zero units":      func(fields map[string]string) { fields["estimated_units"] = "0" },
 		"invalid units":   func(fields map[string]string) { fields["estimated_units"] = "x" },
 		"missing created": func(fields map[string]string) { delete(fields, "created_ms") },
 		"missing updated": func(fields map[string]string) { delete(fields, "updated_ms") },

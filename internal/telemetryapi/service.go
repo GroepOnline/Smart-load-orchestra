@@ -385,6 +385,12 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
 	}
+	if ints["fence"] < 1 {
+		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid fence")
+	}
+	if ints["estimated_units"] < 1 {
+		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid estimated_units")
+	}
 	if fields["job"] != att.JobID || fields["sys"] != att.SystemID {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt identity mismatch")
 	}

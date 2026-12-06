@@ -55,7 +55,9 @@ type transport struct {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -81,6 +83,7 @@ func writeProblem(w http.ResponseWriter, err error) {
 	if detail != "" {
 		problem.Detail = ptr(detail)
 	}
+	w.Header().Set("Content-Type", "application/problem+json")
 	writeJSON(w, status, problem)
 }
 
