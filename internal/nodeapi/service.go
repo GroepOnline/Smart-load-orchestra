@@ -30,6 +30,7 @@ type Config struct {
 	TicketTenant            string
 	ChannelPollInterval     time.Duration
 	SettlementRetryInterval time.Duration
+	SettlementScanPageSize  int
 	ChannelPageLimit        int
 	ReaperBatchSize         int
 	MaxBodyBytes            int64
@@ -38,6 +39,7 @@ type Config struct {
 	MaxStoredLogLines       int64
 	LogRetentionTTL         time.Duration
 	WritePin                redisstore.Pin
+	Logger                  *slog.Logger
 }
 
 func (c Config) validate() error {
@@ -53,6 +55,7 @@ func (c Config) validate() error {
 		{c.TicketTenant == "", "nodeapi: ticket tenant is required"},
 		{c.ChannelPollInterval < time.Millisecond, "nodeapi: channel poll interval must be positive"},
 		{c.SettlementRetryInterval < time.Millisecond, "nodeapi: settlement retry interval must be positive"},
+		{c.SettlementScanPageSize < 1, "nodeapi: settlement scan page size must be positive"},
 		{c.ChannelPageLimit < 1, "nodeapi: channel page limit must be positive"},
 		{c.ReaperBatchSize < 1, "nodeapi: reaper batch size must be positive"},
 		{c.MaxBodyBytes < 1, "nodeapi: max body bytes must be positive"},
@@ -118,6 +121,9 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	}
 	if err := deps.validate(); err != nil {
 		return nil, err
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
 	}
 	return &Service{cfg: cfg, deps: deps}, nil
 }
@@ -635,7 +641,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	if att.MeasuredUsage != nil {
 		// Terminal replays must settle the amount stored by the first completion.
 		if err := s.settleAttemptBudget(ctx, attemptID, att.JobID, *att.MeasuredUsage); err != nil {
-			slog.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "error", err)
+			s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "error", err)
 		}
 	}
 	body, err := json.Marshal(att)
@@ -681,7 +687,7 @@ func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error
 
 	// Process one page per pass. Retaining the cursor lets busy pools near
 	// the start of the scan coexist with settlement in later pools.
-	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.settlementCursor, s.cfg.ChannelPageLimit)
+	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.settlementCursor, s.cfg.SettlementScanPageSize)
 	if err != nil {
 		return 0, fmt.Errorf("nodeapi: scan pools for settlement: %w", err)
 	}
@@ -692,7 +698,12 @@ func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error
 	for _, rawPool := range items {
 		var pool domain.Pool
 		if err := json.Unmarshal(rawPool, &pool); err != nil {
-			return total, fmt.Errorf("nodeapi: decode pool for settlement: %w", err)
+			err = fmt.Errorf("nodeapi: decode pool for settlement: %w", err)
+			s.cfg.Logger.WarnContext(ctx, "skip undecodable pool during settlement", "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		done, err := s.settlePoolAttempts(ctx, pool.ID)
 		total += done
