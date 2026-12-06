@@ -415,6 +415,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 // keeps running within its fenced lease, log lines remain bounded offline, and
 // the first successful post-recovery flush drains them before completion.
 func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -465,7 +466,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
@@ -502,6 +503,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 // logs survive, renewal/log failure does not kill the workload, and post-restart
 // drain plus completion use the same attempt and fence.
 func TestM7ValkeyRestartRecovery(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkey := harness.StartValkeyInstance(t)
 	valkeyAddr := valkey.Endpoint
 	jwks, key, _ := harness.StartJWKS(t)
@@ -552,7 +554,7 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
@@ -696,6 +698,7 @@ func TestM7DeterministicPlacementTieBreak(t *testing.T) {
 // reaper advances the fence and the attempt is reconciled rather than blindly
 // requeued or completed.
 func TestM7RunnerCrashReconcilesLease(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -718,7 +721,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "1000",
@@ -760,6 +763,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 // runner drops oldest lines instead of growing unbounded, while the newest
 // lines still drain after recovery.
 func TestM7OfflineLogLossIsBounded(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -783,7 +787,7 @@ func TestM7OfflineLogLossIsBounded(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
