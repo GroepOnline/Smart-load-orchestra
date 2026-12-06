@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/coder/websocket"
@@ -21,9 +22,9 @@ func authedHandler(t *testing.T, svc *Service) http.Handler {
 		if token != "ok" {
 			return nil, errors.New("bad token")
 		}
-		return &auth.Principal{Subject: "tester", Method: auth.MethodIntrospection}, nil
+		return &auth.Principal{Subject: "tester", Scopes: []string{"control:read", "control:write", "control:approve"}, Method: auth.MethodIntrospection}, nil
 	})
-	h, err := NewHandler(svc, a, telemetry.Config{})
+	h, err := NewHandler(svc, a, telemetry.Config{}, controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,12 +207,84 @@ func TestTelemetryWebSocketRejectsUnknownTicketAfterUpgrade(t *testing.T) {
 	}
 }
 
+func TestTelemetryScopeAuthorizationFailClosed(t *testing.T) {
+	svc, entities := env(t)
+	seed(t, entities)
+	scopedPrincipal := func(scopes ...string) auth.Authenticator {
+		return auth.AuthenticatorFunc(func(ctx context.Context, r *http.Request, token string) (*auth.Principal, error) {
+			return &auth.Principal{Subject: "tester", Scopes: scopes, Method: auth.MethodIntrospection}, nil
+		})
+	}
+	policy := controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+
+	readOnly, err := NewHandler(svc, scopedPrincipal("control:read"), telemetry.Config{}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/v1/telemetry/ws-tickets", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", "scope-test")
+	rec := httptest.NewRecorder()
+	readOnly.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_FORBIDDEN") {
+		t.Fatalf("read-only mutation status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	writeOnly, err := NewHandler(svc, scopedPrincipal("control:write"), telemetry.Config{}, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest("GET", "/v1/telemetry/events", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	rec = httptest.NewRecorder()
+	writeOnly.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_FORBIDDEN") {
+		t.Fatalf("write-only read status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestReplayRequiresConfiguredApprovalScope(t *testing.T) {
+	svc, _ := env(t)
+	policy := controlhttp.ScopePolicy{Read: []string{"read"}, Write: []string{"write"}, Approve: []string{"incident:approve"}}
+	for _, tc := range []struct {
+		name   string
+		scopes []string
+		want   int
+	}{
+		{"read-only", []string{"read"}, http.StatusForbidden},
+		{"ordinary writer", []string{"read", "write"}, http.StatusForbidden},
+		{"configured approver reaches service", []string{"incident:approve"}, http.StatusNotImplemented},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) {
+				return &auth.Principal{Subject: "tester", Scopes: tc.scopes}, nil
+			})
+			h, err := NewHandler(svc, a, telemetry.Config{}, policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/telemetry/dlq/sub_1/replay", strings.NewReader(`{"event_id":"evt_1"}`))
+			req.Header.Set("Authorization", "Bearer ok")
+			req.Header.Set("Idempotency-Key", "replay-scope-test")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("replay status=%d want=%d body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestTelemetryHandlerConstructorValidation(t *testing.T) {
-	if _, err := NewHandler(nil, nil, telemetry.Config{}); err == nil {
+	scopes := controlhttp.ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	if _, err := NewHandler(nil, nil, telemetry.Config{}, scopes); err == nil {
 		t.Fatal("nil service accepted")
 	}
 	svc, _ := env(t)
-	if _, err := NewHandler(svc, nil, telemetry.Config{}); err == nil {
+	if _, err := NewHandler(svc, nil, telemetry.Config{}, scopes); err == nil {
 		t.Fatal("nil authenticator accepted")
+	}
+	if _, err := NewHandler(svc, auth.AuthenticatorFunc(func(context.Context, *http.Request, string) (*auth.Principal, error) { return &auth.Principal{}, nil }), telemetry.Config{}, controlhttp.ScopePolicy{}); err == nil {
+		t.Fatal("empty scopes accepted")
 	}
 }

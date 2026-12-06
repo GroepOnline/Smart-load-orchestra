@@ -37,9 +37,10 @@ Replay is authorized only when **all** hold:
 
 ## Replay procedure
 
-1. Use the operator CLI path (`chef-cli` webhook replay) or the control-plane
-   admin endpoint — never hand-craft signed payloads; signatures must come
-   from the Standard Webhooks signer.
+1. Use `POST /v1/telemetry/dlq/{subId}/replay` with an operator credential
+   that has a configured `scopes.approve` permission. The normal write scope
+   is not enough. The API scope check does not replace the incident approval
+   above. Never hand-craft signed payloads; use the Standard Webhooks signer.
 2. Replay oldest-first in small batches; watch downstream `2xx` rate and
    DLQ drain counters.
 3. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;
