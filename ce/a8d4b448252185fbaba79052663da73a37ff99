@@ -1,0 +1,14 @@
+internal/redisstore/budget_actions_test.go
+  h_1ef368c051bbc1 1-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cea8d4b448252185fbaba79052663da73a37ff99",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
