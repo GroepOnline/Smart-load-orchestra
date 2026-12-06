@@ -20,21 +20,22 @@ import (
 // Config carries Class-C node-plane policy. No operational timer or limit is
 // defaulted here; chef-server injects bootstrap/policy values explicitly.
 type Config struct {
-	AcceptLeaseTTL      time.Duration
-	RunningLeaseTTL     time.Duration
-	IdempotencyTTL      time.Duration
-	IdempotencyTenant   string
-	TicketTTL           time.Duration
-	TicketTenant        string
-	ChannelPollInterval time.Duration
-	ChannelPageLimit    int
-	ReaperBatchSize     int
-	MaxBodyBytes        int64
-	MaxLogMessages      int
-	MaxLogMessageBytes  int64
-	MaxStoredLogLines   int64
-	LogRetentionTTL     time.Duration
-	WritePin            redisstore.Pin
+	AcceptLeaseTTL          time.Duration
+	RunningLeaseTTL         time.Duration
+	IdempotencyTTL          time.Duration
+	IdempotencyTenant       string
+	TicketTTL               time.Duration
+	TicketTenant            string
+	ChannelPollInterval     time.Duration
+	SettlementRetryInterval time.Duration
+	ChannelPageLimit        int
+	ReaperBatchSize         int
+	MaxBodyBytes            int64
+	MaxLogMessages          int
+	MaxLogMessageBytes      int64
+	MaxStoredLogLines       int64
+	LogRetentionTTL         time.Duration
+	WritePin                redisstore.Pin
 }
 
 func (c Config) validate() error {
@@ -49,6 +50,7 @@ func (c Config) validate() error {
 		{c.TicketTTL < time.Millisecond, "nodeapi: ticket TTL must be positive"},
 		{c.TicketTenant == "", "nodeapi: ticket tenant is required"},
 		{c.ChannelPollInterval < time.Millisecond, "nodeapi: channel poll interval must be positive"},
+		{c.SettlementRetryInterval < time.Millisecond, "nodeapi: settlement retry interval must be positive"},
 		{c.ChannelPageLimit < 1, "nodeapi: channel page limit must be positive"},
 		{c.ReaperBatchSize < 1, "nodeapi: reaper batch size must be positive"},
 		{c.MaxBodyBytes < 1, "nodeapi: max body bytes must be positive"},
@@ -612,7 +614,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	measured := before.EstimatedUnits
 	if measuredUsage != nil {
-		if *measuredUsage < 0 {
+		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
 			s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be >= 0", ErrUnprocessable)
 		}
@@ -665,6 +667,7 @@ func (s *Service) settleAttemptBudget(ctx context.Context, attemptID, jobID stri
 // remains idempotent in the budget slot, so a crash or lost ack never charges twice.
 func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error) {
 	total := 0
+	var firstErr error
 	cursor := ""
 	for {
 		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
@@ -683,7 +686,14 @@ func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error
 			for _, attemptID := range ids {
 				done, err := s.settleQueuedAttempt(ctx, pool.ID, attemptID)
 				if err != nil {
-					return total, err
+					retryAt := s.deps.Clock.Now().Add(s.cfg.SettlementRetryInterval).UnixMilli()
+					if retryErr := s.deps.Store.RetryAttemptSettlement(ctx, pool.ID, attemptID, retryAt); retryErr != nil {
+						return total, fmt.Errorf("nodeapi: defer settlement intent for attempt %q: %w", attemptID, retryErr)
+					}
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
 				}
 				if done {
 					total++
@@ -691,7 +701,7 @@ func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error
 			}
 		}
 		if next == "" {
-			return total, nil
+			return total, firstErr
 		}
 		cursor = next
 	}

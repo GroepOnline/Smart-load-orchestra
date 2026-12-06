@@ -108,6 +108,7 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 		"append_attempt_logs":       {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_LOG_LIMIT"},
 		"reap_expired_leases":       {"reconciling"},
 		"ack_attempt_settlement":    {"ERR_BAD_INPUT"},
+		"retry_attempt_settlement":  {"ERR_BAD_INPUT"},
 		"budget_reserve":            {"ERR_BAD_EST", "ERR_DUP_RESERVATION", "ERR_BUDGET_EXCEEDED"},
 		"budget_release":            {},
 		"budget_settle":             {"ERR_NO_RESERVATION", "ERR_BAD_ACTUAL", "ERR_BUDGET_EXCEEDED", "settled"},
@@ -124,8 +125,8 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 }
 
 func TestScriptRegistry(t *testing.T) {
-	if len(Scripts) != 12 {
-		t.Fatalf("len(Scripts)=%d, want 12", len(Scripts))
+	if len(Scripts) != 13 {
+		t.Fatalf("len(Scripts)=%d, want 13", len(Scripts))
 	}
 	for _, s := range Scripts {
 		if ScriptBySHA(s.SHA) != s {
