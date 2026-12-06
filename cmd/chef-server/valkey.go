@@ -67,7 +67,8 @@ func parseClusterAddressMap(raw string) (map[string]string, error) {
 		return out, nil
 	}
 	for _, entry := range strings.Split(raw, ",") {
-		from, to, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		from, to, ok := strings.Cut(entry, "=")
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 		if !ok || from == "" || to == "" {
 			return nil, fmt.Errorf("invalid CHEF_REDIS_CLUSTER_ADDR_MAP entry %q: expected announced-host:port=dial-host:port", entry)
 		}
@@ -79,6 +80,32 @@ func parseClusterAddressMap(raw string) (map[string]string, error) {
 		out[from] = to
 	}
 	return out, nil
+}
+
+// mappedClusterDialer preserves the announced node's TLS identity even when
+// the TCP connection must use a translated address.
+func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, announced string) (net.Conn, error) {
+		addr := announced
+		if mapped, ok := translations[announced]; ok {
+			addr = mapped
+		}
+		if tlsConfig == nil {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, network, addr)
+		}
+		config := tlsConfig
+		if config.ServerName == "" {
+			host, _, err := net.SplitHostPort(announced)
+			if err != nil {
+				return nil, fmt.Errorf("invalid announced Valkey node address %q: %w", announced, err)
+			}
+			config = tlsConfig.Clone()
+			config.ServerName = host
+		}
+		dialer := tls.Dialer{Config: config}
+		return dialer.DialContext(ctx, network, addr)
+	}
 }
 
 func valkeyClient() (*valkeyBackend, error) {
@@ -110,13 +137,7 @@ func valkeyClient() (*valkeyBackend, error) {
 			DisableIdentity: true,
 		}
 		if len(translations) != 0 {
-			options.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if mapped, ok := translations[addr]; ok {
-					addr = mapped
-				}
-				var dialer net.Dialer
-				return dialer.DialContext(ctx, network, addr)
-			}
+			options.Dialer = mappedClusterDialer(translations, tlsConfig)
 		}
 		client := redis.NewClusterClient(options)
 		return &valkeyBackend{

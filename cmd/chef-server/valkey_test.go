@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -68,7 +72,7 @@ func TestValkeyClusterConfiguration(t *testing.T) {
 	t.Run("valid cluster config", func(t *testing.T) {
 		t.Setenv("CHEF_REDIS_CLUSTER_ENABLED", "true")
 		t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "10.0.0.1:6379, 10.0.0.2:6379")
-		t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "10.0.0.1:6379=127.0.0.1:16379")
+		t.Setenv("CHEF_REDIS_CLUSTER_ADDR_MAP", "10.0.0.1:6379 = 127.0.0.1:16379")
 		t.Setenv("CHEF_REDIS_READINESS_TIMEOUT_MS", "1000")
 		_, closer, err := valkeyReadiness()
 		if err != nil {
@@ -79,4 +83,31 @@ func TestValkeyClusterConfiguration(t *testing.T) {
 		}
 		_ = closer.Close()
 	})
+}
+
+func TestMappedClusterDialerPreservesTLSIdentity(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	config := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
+	announced := "example.com:6379" // httptest's certificate includes this DNS name.
+	untrusted := "other.invalid:6379"
+	target := server.Listener.Addr().String()
+	dial := mappedClusterDialer(map[string]string{announced: target, untrusted: target}, config)
+
+	conn, err := dial(t.Context(), "tcp", announced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	secured, ok := conn.(*tls.Conn)
+	if !ok || secured.ConnectionState().ServerName != "example.com" {
+		t.Fatal("expected TLS authenticated against the announced address")
+	}
+	if wrong, err := dial(t.Context(), "tcp", untrusted); err == nil {
+		_ = wrong.Close()
+		t.Fatal("accepted the certificate for a different announced address")
+	}
 }
