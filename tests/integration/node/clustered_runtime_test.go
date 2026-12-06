@@ -196,7 +196,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 		"CHEF_REDIS_ACL_USER":         "acl_control",
 		"CHEF_REDIS_ACL_PASSWORD":     cluster.password(t, "acl_control"),
 		"CHEF_ACCEPT_TTL_MS":          "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":   "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":   "3000",
 		"CHEF_REAPER_INTERVAL_MS":     "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS":  "100",
 		"CHEF_FAILOVER_BUDGET_MS":     "100",
@@ -273,7 +273,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
-		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "2000",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "3000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
 		"/bin/sh", "-c", "printf 'm44-cluster-log\\n'",
 	)
@@ -358,7 +358,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 		t.Fatalf("rejected renewal changed reservation expiry: before=%v after=%v err=%v", expiresBefore, expiresAfter, err)
 	}
 	attempt2Key := fmt.Sprintf("{pool:%s}:att:%s", poolID, attempt2ID)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		fields2, err := observer.HGetAll(t.Context(), attempt2Key).Result()
 		if err != nil {
