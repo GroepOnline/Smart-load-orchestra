@@ -607,6 +607,22 @@ func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
 	}
 }
 
+func TestTerminalWaitError(t *testing.T) {
+	if err := terminalWaitError(exec.ErrWaitDelay, 0); err != nil {
+		t.Fatalf("WaitDelay after successful process: %v", err)
+	}
+	boom := errors.New("pipe exploded")
+	if err := terminalWaitError(boom, 0); !errors.Is(err, boom) {
+		t.Fatalf("wait failure err=%v, want %v", err, boom)
+	}
+	if err := terminalWaitError(boom, 1); err != nil {
+		t.Fatalf("non-zero exit must keep its code without adding a wait error: %v", err)
+	}
+	if err := terminalWaitError(nil, 0); err != nil {
+		t.Fatalf("nil wait err: %v", err)
+	}
+}
+
 // flakyTransportNode fails the first appendFails AppendLogs and completeFails
 // CompleteAttempt calls with a transport-style error (no HTTP response), then
 // delegates to the embedded fake. It reproduces the partition pattern in which

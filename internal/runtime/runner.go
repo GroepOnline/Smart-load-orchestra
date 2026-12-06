@@ -413,10 +413,21 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	if err := finishError(errFlush, errComplete); err != nil {
 		return exitCode, err
 	}
-	if result.waitErr != nil && exitCode == 0 {
-		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)
+	if err := terminalWaitError(result.waitErr, exitCode); err != nil {
+		return exitCode, err
 	}
 	return exitCode, nil
+}
+
+// terminalWaitError surfaces a wait failure that the completed attempt would
+// otherwise hide. A process that exited successfully is not failed when only
+// its pipes missed WaitDelay: exitCodeFor already treats that as success, and
+// the completion recorded for the lease stays authoritative.
+func terminalWaitError(waitErr error, exitCode int) error {
+	if waitErr == nil || exitCode != 0 || errors.Is(waitErr, exec.ErrWaitDelay) {
+		return nil
+	}
+	return fmt.Errorf("runtime: wait command: %w", waitErr)
 }
 
 func exitCodeFor(err error) int {
