@@ -238,7 +238,7 @@ func TestHTTPHelpersAndDiskResource(t *testing.T) {
 
 func TestNodeTicketAndChannelDiscoversOfferedAttempt(t *testing.T) {
 	env := newNodeTestEnv(t)
-	_, sysID := env.createSystem(t, domain.SystemOnline)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	now := env.clock.Now().UTC()
 	attID := env.id(t, domain.KindAttempt)
 	att := domain.Attempt{
@@ -253,6 +253,7 @@ func TestNodeTicketAndChannelDiscoversOfferedAttempt(t *testing.T) {
 	if err := env.entities.Create(context.Background(), domain.KindAttempt, raw); err != nil {
 		t.Fatal(err)
 	}
+	offerTestAttempt(t, env.store, poolID, sysID, attID, att.JobID)
 
 	h := testHandler(t, env, sysID)
 	rec := doJSON(t, h, "POST", "/v1/node/"+sysID+"/ws-ticket", nil, map[string]string{"Idempotency-Key": "ticket-1"})

@@ -359,6 +359,10 @@ func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error 
 // this system. The scan is bounded by Class-C page settings; the channel uses
 // it as a recoverable projection rather than a second scheduler queue.
 func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]domain.Attempt, error) {
+	sys, err := s.systemAndPool(ctx, sysID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.Attempt, 0)
 	cursor := ""
 	for len(out) < s.cfg.ChannelPageLimit {
@@ -372,6 +376,16 @@ func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]domain.A
 				return nil, fmt.Errorf("nodeapi: decode attempt entity: %w", err)
 			}
 			if att.SystemID == sysID && att.State == domain.AttemptOffered {
+				projection, err := s.readAttempt(ctx, sys.PoolID, att.ID)
+				if errors.Is(err, ErrNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if projection.State != domain.AttemptOffered {
+					continue
+				}
 				out = append(out, att)
 				if len(out) >= s.cfg.ChannelPageLimit {
 					break
