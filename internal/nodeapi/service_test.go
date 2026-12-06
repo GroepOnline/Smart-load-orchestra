@@ -131,8 +131,14 @@ func (e *nodeTestEnv) createSystem(t *testing.T, status domain.SystemStatus) (st
 
 func offerTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID string) {
 	t.Helper()
+	offerBudgetedTestAttempt(t, store, poolID, sysID, attemptID, jobID, "")
+}
+
+func offerBudgetedTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID, budgetID string) {
+	t.Helper()
 	_, err := store.OfferAttempt(context.Background(), redisstore.OfferAttemptInput{
-		PoolID: poolID, SystemID: sysID, AttemptID: attemptID, JobID: jobID,
+		BudgetID: budgetID,
+		PoolID:   poolID, SystemID: sysID, AttemptID: attemptID, JobID: jobID,
 		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
 		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: 30 * time.Second,
 	}, redisstore.Pin{})
@@ -270,29 +276,17 @@ func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
 	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	offerBudgetedTestAttempt(t, env.store, poolID, sysID, attemptID, jobID, budgetID)
 	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
 	att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-settlement", claimRaw, attemptID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	completeRaw := []byte(`{"exit_code":0}`)
-	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-settlement", completeRaw); err != nil {
+	// Commit the pool-slot completion without performing the inline settlement,
+	// modeling a process crash immediately after the atomic write. No Job exists.
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, "0", 1, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.svc.SettleCompletedAttemptBudgets(ctx); err == nil {
-		t.Fatal("settlement without job entity unexpectedly succeeded")
-	}
-
-	job := domain.Job{Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: "tenant", PoolID: poolID, SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job", BudgetID: &budgetID, State: domain.JobRunning}
-	jobRaw, err := json.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := env.entities.Create(ctx, domain.KindJob, jobRaw); err != nil {
-		t.Fatal(err)
-	}
-	env.clock.Advance(20 * time.Millisecond)
 	processed, err := env.svc.SettleCompletedAttemptBudgets(ctx)
 	if err != nil || processed != 1 {
 		t.Fatalf("settlement recovery processed=%d err=%v", processed, err)
@@ -321,25 +315,17 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	completeAttempt := func(attemptID, jobID, budgetID string, withJob bool) {
+	completeAttempt := func(attemptID, jobID, budgetID string, withReservation bool) {
 		t.Helper()
 		if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
-			t.Fatal(err)
-		}
-		if withJob {
-			job := domain.Job{Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: "tenant", PoolID: poolID, SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "job-" + jobID, BudgetID: &budgetID, State: domain.JobRunning}
-			jobRaw, err := json.Marshal(job)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := env.entities.Create(ctx, domain.KindJob, jobRaw); err != nil {
+		if withReservation {
+			if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, env.clock.Now().Add(time.Minute).UnixMilli()); err != nil {
 				t.Fatal(err)
 			}
 		}
-		offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+		offerBudgetedTestAttempt(t, env.store, poolID, sysID, attemptID, jobID, budgetID)
 		claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
 		att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-"+attemptID, claimRaw, attemptID)
 		if err != nil {
@@ -358,7 +344,7 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 
 	processed, err := env.svc.SettleCompletedAttemptBudgets(ctx)
 	if err == nil {
-		t.Fatal("missing-job settlement unexpectedly succeeded")
+		t.Fatal("settlement without its reservation unexpectedly succeeded")
 	}
 	if processed != 1 {
 		t.Fatalf("processed=%d, want only later intent settled", processed)

@@ -150,6 +150,7 @@ type Enrollment struct {
 }
 
 type Attempt struct {
+	budgetID         *string             // Nil denotes a legacy attempt without reservation ownership.
 	ID               string              `json:"id"`
 	JobID            string              `json:"job_id"`
 	SystemID         string              `json:"system_id"`
@@ -253,6 +254,9 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		Revision:         parseInt(fields["revision"]),
 		CreatedAt:        msTime(parseInt(fields["created_ms"])),
 		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
+	}
+	if value, ok := fields["budget_id"]; ok {
+		out.budgetID = &value
 	}
 	if v := fields["measured_usage"]; v != "" {
 		n := parseInt(v)
@@ -640,7 +644,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	if att.MeasuredUsage != nil {
 		// Terminal replays must settle the amount stored by the first completion.
-		if err := s.settleAttemptBudget(ctx, attemptID, att.JobID, *att.MeasuredUsage); err != nil {
+		if err := s.settleAttemptBudget(ctx, att); err != nil {
 			s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "error", err)
 		}
 	}
@@ -658,23 +662,19 @@ type attemptBudgetSettler interface {
 	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error)
 }
 
-func (s *Service) settleAttemptBudget(ctx context.Context, attemptID, jobID string, actualUnits int64) error {
-	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, jobID)
-	if err != nil {
-		return err
+func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) error {
+	if att.budgetID == nil {
+		// The current Job is not proof of which account owns an old reservation.
+		return fmt.Errorf("nodeapi: attempt %q is missing its reservation budget snapshot", att.ID)
 	}
-	var job domain.Job
-	if err := json.Unmarshal(raw, &job); err != nil {
-		return fmt.Errorf("nodeapi: decode job for settlement: %w", err)
-	}
-	if job.BudgetID == nil || *job.BudgetID == "" {
+	if *att.budgetID == "" {
 		return nil
 	}
 	settler, ok := s.deps.Entities.(attemptBudgetSettler)
 	if !ok {
 		return ErrNotImplemented
 	}
-	_, _, err = settler.SettleBudget(ctx, *job.BudgetID, attemptID, actualUnits)
+	_, _, err := settler.SettleBudget(ctx, *att.budgetID, att.ID, *att.MeasuredUsage)
 	return err
 }
 
@@ -742,16 +742,13 @@ func (s *Service) settlePoolAttempts(ctx context.Context, poolID string) (int, e
 
 func (s *Service) settleQueuedAttempt(ctx context.Context, poolID, attemptID string) (bool, error) {
 	att, err := s.readAttempt(ctx, poolID, attemptID)
-	if errors.Is(err, ErrNotFound) {
-		return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
-	}
 	if err != nil {
 		return false, err
 	}
 	if att.MeasuredUsage == nil || (att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed && att.State != domain.AttemptCancelled) {
-		return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
+		return false, fmt.Errorf("nodeapi: pending settlement has no terminal usage for attempt %q", attemptID)
 	}
-	if err := s.settleAttemptBudget(ctx, attemptID, att.JobID, *att.MeasuredUsage); err != nil {
+	if err := s.settleAttemptBudget(ctx, att); err != nil {
 		return false, fmt.Errorf("nodeapi: settle attempt %q: %w", attemptID, err)
 	}
 	return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
