@@ -892,10 +892,14 @@ func mirrorRetrySettlement(f *fakeServer, keys, args []string) (any, *replyError
 	if err != nil || retryAt < 0 || retryAt > 1<<53-1 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	if _, ok := f.zset(keys[0])[args[0]]; !ok {
+	z, exists := f.zsets[keys[0]]
+	if !exists {
 		return int64(0), nil
 	}
-	f.zset(keys[0])[args[0]] = retryAt
+	if _, ok := z[args[0]]; !ok {
+		return int64(0), nil
+	}
+	z[args[0]] = retryAt
 	return int64(1), nil
 }
 
