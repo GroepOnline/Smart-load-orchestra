@@ -334,7 +334,7 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
-// Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units.
+// Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
 type Completion struct {
 	CompletionId  string `json:"completion_id"`
 	ExitCode      int    `json:"exit_code"`

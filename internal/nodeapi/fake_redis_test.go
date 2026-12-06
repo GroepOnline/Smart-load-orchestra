@@ -803,10 +803,17 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	now, fence, sysID, aid, outcome, reason, measured := atoi(args[0]), args[1], args[2], args[3], args[4], args[5], atoi(args[6])
+	if len(keys) != 5 || len(args) != 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
+	measured, err := strconv.ParseInt(args[6], 10, 64)
+	if err != nil || measured < 0 || measured > 1<<53-1 {
+		return nil, errReply("ERR_BAD_MEASURED_USAGE")
+	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
-		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":settle" || measured < 0 {
+		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":settle" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
@@ -860,7 +867,10 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 }
 
 func mirrorAckSettlement(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 1 || len(args) != 1 || !strings.HasSuffix(keys[0], ":settle") || args[0] == "" {
+	if len(keys) != 1 || len(args) != 1 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := poolShapeBase(keys[0], ":settle"); !ok {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	removed := int64(0)
@@ -869,6 +879,24 @@ func mirrorAckSettlement(f *fakeServer, keys, args []string) (any, *replyError) 
 	}
 	delete(f.zset(keys[0]), args[0])
 	return removed, nil
+}
+
+func mirrorRetrySettlement(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 2 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := poolShapeBase(keys[0], ":settle"); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	retryAt, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || retryAt < 0 || retryAt > 1<<53-1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.zset(keys[0])[args[0]]; !ok {
+		return int64(0), nil
+	}
+	f.zset(keys[0])[args[0]] = retryAt
+	return int64(1), nil
 }
 
 func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -1050,6 +1078,7 @@ var scriptImpls = map[string]scriptImpl{
 	"append_attempt_logs":       mirrorAppendAttemptLogs,
 	"reap_expired_leases":       mirrorReapLeases,
 	"ack_attempt_settlement":    mirrorAckSettlement,
+	"retry_attempt_settlement":  mirrorRetrySettlement,
 	"budget_reserve":            mirrorReserve,
 	"budget_release":            mirrorRelease,
 	"budget_settle":             mirrorSettle,

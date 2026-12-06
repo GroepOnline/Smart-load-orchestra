@@ -8,7 +8,7 @@
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- KEYS[4] = {pool:<pid>}:sys:<sid>  hash: err_streak
--- KEYS[5] = {pool:<pid>}:settle     zset: attempt_id -> completion_ms awaiting budget settlement
+-- KEYS[5] = {pool:<pid>}:settle     zset: attempt_id -> due_ms for budget settlement
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence          fence token presented by the lease holder
 -- ARGV[3] = sys_id         expected holder system

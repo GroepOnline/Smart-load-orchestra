@@ -50,6 +50,7 @@ func TestValkeyReadinessConfiguration(t *testing.T) {
 }
 
 func TestValkeyClusterConfiguration(t *testing.T) {
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "false")
 	t.Run("standalone and cluster conflict", func(t *testing.T) {
 		t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:1")
 		t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "127.0.0.1:7000,127.0.0.1:7001")

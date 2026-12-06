@@ -629,6 +629,40 @@ func TestBudgetReserveReleaseSettle(t *testing.T) {
 	})
 }
 
+func TestRetryAttemptSettlementDefersWithoutRecreate(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	key, err := PoolSettlementKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := env.fake.zset(key)
+	z["a1"] = env.clock.Now().UnixMilli()
+
+	retryAt := env.clock.Now().Add(time.Second).UnixMilli()
+	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt); err != nil {
+		t.Fatal(err)
+	}
+	if z["a1"] != retryAt {
+		t.Fatalf("score=%d, want %d", z["a1"], retryAt)
+	}
+	if pending, err := env.store.PendingAttemptSettlements(ctx, "p1", 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending before retry time=%v err=%v", pending, err)
+	}
+	env.clock.Advance(time.Second)
+	if pending, err := env.store.PendingAttemptSettlements(ctx, "p1", 10); err != nil || len(pending) != 1 || pending[0] != "a1" {
+		t.Fatalf("pending at retry time=%v err=%v", pending, err)
+	}
+
+	delete(z, "a1")
+	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt+1000); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := z["a1"]; ok {
+		t.Fatal("retry recreated an acknowledged settlement intent")
+	}
+}
+
 func TestReapExpiredReservations(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
@@ -678,7 +712,8 @@ func TestStoreInputContracts(t *testing.T) {
 	_, _, reserve := s.BudgetReserve(ctx, "b", "", 1, time.Second, Pin{})
 	_, release := s.BudgetRelease(ctx, "b", "", Pin{})
 	_, _, settle := s.BudgetSettle(ctx, "b", "", 0, Pin{})
-	for _, err := range []error{claim, renew, leases, reservations, reserve, release, settle} {
+	retry := s.RetryAttemptSettlement(ctx, "p", "a", -1)
+	for _, err := range []error{claim, renew, leases, reservations, reserve, release, settle, retry} {
 		if !errors.Is(err, ErrBadInput) {
 			t.Fatalf("want ErrBadInput, got %v", err)
 		}
