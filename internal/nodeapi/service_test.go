@@ -68,6 +68,7 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		TicketTenant:            "node-ws-test",
 		ChannelPollInterval:     10 * time.Millisecond,
 		SettlementRetryInterval: 10 * time.Millisecond,
+		SettlementScanPageSize:  10,
 		ChannelPageLimit:        10,
 		ReaperBatchSize:         10,
 		MaxBodyBytes:            1 << 20,
@@ -606,7 +607,7 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	if err := cfg.validate(); err == nil {
 		t.Fatal("empty config accepted")
 	}
-	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, SettlementRetryInterval: time.Millisecond, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Millisecond, WritePin: redisstore.Pin{}}
+	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, SettlementRetryInterval: time.Millisecond, SettlementScanPageSize: 1, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Millisecond, WritePin: redisstore.Pin{}}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config %v", err)
 	}
@@ -622,6 +623,7 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 		{func(c *Config) { c.TicketTenant = "" }, "ticket tenant"},
 		{func(c *Config) { c.ChannelPollInterval = 0 }, "channel poll interval"},
 		{func(c *Config) { c.SettlementRetryInterval = 0 }, "settlement retry interval"},
+		{func(c *Config) { c.SettlementScanPageSize = 0 }, "settlement scan page size"},
 		{func(c *Config) { c.ChannelPageLimit = 0 }, "channel page limit"},
 		{func(c *Config) { c.ReaperBatchSize = 0 }, "reaper batch size"},
 		{func(c *Config) { c.MaxBodyBytes = 0 }, "max body bytes"},

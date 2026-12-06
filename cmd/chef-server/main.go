@@ -73,7 +73,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listeners.Close()
 
-	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), contract)
+	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), observability.NewLogger(settings.level, os.Stderr), contract)
 	if err != nil {
 		return err
 	}
