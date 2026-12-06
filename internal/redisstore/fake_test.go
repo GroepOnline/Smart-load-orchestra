@@ -580,7 +580,7 @@ func poolShapeBase(key, suffix string) (string, bool) {
 }
 
 func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) < 12 {
+	if len(keys) != 4 || len(args) < 13 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, ttl := atoi(args[0]), atoi(args[1])
@@ -588,7 +588,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	estimated, cpuNeed, memNeed, diskNeed := atoi(args[7]), atoi(args[8]), atoi(args[9]), atoi(args[10])
 	capCount := int(atoi(args[11]))
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || ttl < 1 || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 12+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+	if !ok || ttl < 1 || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
@@ -634,6 +634,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["kind"] = kind
 	att["sys"] = sysID
 	att["job"] = jobID
+	att["budget_id"] = args[12+capCount]
 	att["isolation"] = isolation
 	att["estimated_units"] = strconv.FormatInt(estimated, 10)
 	att["revision"] = "0"
