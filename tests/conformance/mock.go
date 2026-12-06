@@ -520,11 +520,17 @@ func validLogs(obj map[string]any) bool {
 }
 
 func validCompletion(obj map[string]any) bool {
-	if !allowedKeys(obj, "exit_code", "completion_id") {
+	if !allowedKeys(obj, "exit_code", "completion_id", "measured_usage") {
 		return false
 	}
 	if _, ok := reqInt(obj, "exit_code"); !ok {
 		return false
+	}
+	if raw, present := obj["measured_usage"]; present {
+		measured, ok := reqInt(map[string]any{"measured_usage": raw}, "measured_usage")
+		if !ok || measured < 0 || measured > 1<<53-1 {
+			return false
+		}
 	}
 	id, ok := reqString(obj, "completion_id")
 	return ok && id != ""

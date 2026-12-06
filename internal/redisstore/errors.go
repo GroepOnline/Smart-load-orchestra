@@ -31,6 +31,7 @@ var (
 	ErrNoReservation       = errors.New("redisstore: reservation not found")
 	ErrBudgetExceeded      = errors.New("redisstore: budget exceeded")
 	ErrBadActual           = errors.New("redisstore: actual must be a non-negative integer")
+	ErrBadMeasuredUsage    = errors.New("redisstore: measured usage must be a non-negative integer")
 )
 
 var scriptErrorSentinels = []struct {
@@ -55,7 +56,7 @@ var scriptErrorSentinels = []struct {
 	{"ERR_NO_RESERVATION", ErrNoReservation},
 	{"ERR_BUDGET_EXCEEDED", ErrBudgetExceeded},
 	{"ERR_BAD_ACTUAL", ErrBadActual},
-	{"ERR_BAD_MEASURED_USAGE", ErrBadActual},
+	{"ERR_BAD_MEASURED_USAGE", ErrBadMeasuredUsage},
 }
 
 // translate maps a script error reply onto its sentinel. Unknown errors pass

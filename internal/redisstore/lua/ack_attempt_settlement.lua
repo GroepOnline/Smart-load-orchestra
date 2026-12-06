@@ -2,7 +2,7 @@
 --
 -- Single slot: the key shares the {pool:<pid>} hash tag. Losing this ack is
 -- safe because the preceding budget settle is idempotent and will be retried.
--- KEYS[1] = {pool:<pid>}:settle  zset: attempt_id -> completion_ms
+-- KEYS[1] = {pool:<pid>}:settle  zset: attempt_id -> due_ms
 -- ARGV[1] = attempt_id
 -- Returns the number of removed members or redis.error_reply.
 
