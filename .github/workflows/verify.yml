@@ -60,12 +60,20 @@ jobs:
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
-      # verify-unit-pbt-cov already produced coverage.out; convert it to the
-      # Cobertura XML format consumed by the code coverage API.
+      # verify-unit-pbt-cov already produced coverage.out and enforces the
+      # hard coverage-threshold gate; this step only exports a report format
+      # for the coverage API. continue-on-error keeps a converter/artifact
+      # failure from reddening the required M4 verification (and the
+      # release gate that depends on it) — the threshold check above still
+      # fails the job on its own.
       - name: Generate Cobertura coverage report
+        continue-on-error: true
+        env:
+          GOTMPDIR: ${{ runner.temp }}
         run: make coverage-report
       - name: Upload coverage artifact
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report-go
@@ -127,6 +135,11 @@ jobs:
     name: upload-coverage (go)
     needs: native-amd64
     if: ${{ !cancelled() && needs.native-amd64.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Publication-only signal: must never flip the workflow run's own
+    # conclusion to failure, since release.yml gates on a green verify.yml
+    # run for the target SHA. The coverage threshold is still enforced,
+    # hard, inside verify-unit-pbt-cov (native-amd64/native-arm64).
+    continue-on-error: true
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
