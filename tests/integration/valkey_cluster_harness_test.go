@@ -240,8 +240,8 @@ var sharedA14Cluster struct {
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedA14Cluster.cluster != nil && sharedA14Cluster.cluster.container != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(10*time.Second)); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "terminate shared A14 cluster: %v\n", err)
 			if code == 0 {
 				code = 1
