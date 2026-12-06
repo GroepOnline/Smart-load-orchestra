@@ -1,0 +1,14 @@
+tests/integration/valkey_cluster_harness_test.go
+  h_1ef368c051bbc1 243-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1673d98bd1889b1844df0af551ce14947439c772",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
