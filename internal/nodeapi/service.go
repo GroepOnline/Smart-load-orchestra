@@ -688,25 +688,7 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
-	if err != nil {
-		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
-		return Attempt{}, 0, nil, err
-	}
-	// Only a validated lease mutation can extend the budget reservation.
-	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
-		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
-		return Attempt{}, 0, nil, translateLeaseErr(err)
-	}
-	body, err := json.Marshal(att)
-	if err != nil {
-		return Attempt{}, 0, nil, err
-	}
-	if err := s.commitIdem(ctx, "claim/"+sysID, idemKey, rawBody, 200, body); err != nil {
-		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
-		return Attempt{}, 0, nil, err
-	}
-	return att, 200, body, nil
+	return s.finishLeaseMutation(ctx, sys.PoolID, attemptID, "claim/"+sysID, idemKey, rawBody)
 }
 
 func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
@@ -754,22 +736,26 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, err)
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	return s.finishLeaseMutation(ctx, sys.PoolID, attemptID, "renew/"+attemptID, idemKey, rawBody)
+}
+
+func (s *Service) finishLeaseMutation(ctx context.Context, poolID, attemptID, scope, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	att, err := s.readAttempt(ctx, poolID, attemptID)
 	if err != nil {
-		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	// Only a validated lease mutation can extend the budget reservation.
 	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
-		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, "renew/"+attemptID, idemKey, rawBody, 200, body); err != nil {
-		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
