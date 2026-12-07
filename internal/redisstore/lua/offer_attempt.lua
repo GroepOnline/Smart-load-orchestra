@@ -28,7 +28,7 @@ if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local input_lease_exp = tonumber(ARGV[2])
-if not input_lease_exp or input_lease_exp <= now_ms or input_lease_exp % 1 ~= 0 or input_lease_exp > 9007199254740991 then
+if not input_lease_exp or input_lease_exp % 1 ~= 0 or input_lease_exp > 9007199254740991 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local sys_id = ARGV[3]
@@ -75,6 +75,10 @@ if att_state ~= false then
     return redis.error_reply('ERR_ATTEMPT_CONFLICT')
   end
   return { assigned, existing_fence, existing_exp }
+end
+
+if input_lease_exp <= now_ms then
+  return redis.error_reply('ERR_BAD_INPUT')
 end
 
 local sys = redis.call('HMGET', KEYS[2], 'status', 'max_concurrency', 'available_slots', 'cpu_millis', 'memory_bytes', 'disk_bytes', 'capacity_cpu_millis', 'capacity_memory_bytes', 'capacity_disk_bytes')

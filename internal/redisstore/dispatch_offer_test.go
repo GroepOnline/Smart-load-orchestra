@@ -198,3 +198,23 @@ func TestOfferAttemptUsesCallerOwnedAcceptDeadline(t *testing.T) {
 		t.Fatalf("expired caller deadline err=%v", err)
 	}
 }
+
+func TestOfferAttemptExactReplayAfterAcceptExpiryForRecovery(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	in := dispatchOfferInput("p1", "s1", "a-crash-before-entity", "j1")
+	in.AcceptDeadlineMs = env.clock.Now().Add(time.Second).UnixMilli()
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(2 * time.Second)
+	replay, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatalf("exact recovery replay after accept expiry: %v", err)
+	}
+	if replay != offer {
+		t.Fatalf("replay=%#v want %#v", replay, offer)
+	}
+}

@@ -605,7 +605,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	estimated, cpuNeed, memNeed, diskNeed := atoi(args[7]), atoi(args[8]), atoi(args[9]), atoi(args[10])
 	capCount := int(atoi(args[11]))
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || leaseExp <= now || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+	if !ok || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
@@ -614,6 +614,9 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
 		}
 		return []any{att["sys"], atoi(att["fence"]), atoi(att["lease_exp"])}, nil
+	}
+	if leaseExp <= now {
+		return nil, errReply("ERR_BAD_INPUT")
 	}
 	sys := f.db[keys[1]]
 	if sys["status"] != "online" {

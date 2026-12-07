@@ -1279,3 +1279,70 @@ func TestLiveDispatchPassesSharedAcceptDeadlineToPoolOffer(t *testing.T) {
 		t.Fatal("pool offer did not receive the shared accept deadline")
 	}
 }
+
+type crashAttemptCreateStore struct {
+	domain.EntityStore
+	fail bool
+	err  error
+}
+
+func (s *crashAttemptCreateStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	if s.fail && kind == domain.KindAttempt {
+		s.fail = false
+		return s.err
+	}
+	return s.EntityStore.Create(ctx, kind, payload)
+}
+
+func TestCreateJobRecoversPoolOfferAfterAcceptExpiry(t *testing.T) {
+	crashErr := errors.New("injected crash before attempt entity")
+	var crashing *crashAttemptCreateStore
+	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
+		crashing = &crashAttemptCreateStore{EntityStore: deps.Entities, fail: true, err: crashErr}
+		deps.Entities = crashing
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job := domain.Job{
+		TenantID: "t-offer-recovery", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-offer-recovery",
+	}
+	opts := MutateOptions{IdempotencyKey: "job-offer-recovery", TenantID: job.TenantID}
+	if _, _, err := h.svc.CreateJob(ctx, opts, job); !errors.Is(err, crashErr) {
+		t.Fatalf("first create err=%v, want injected crash", err)
+	}
+	h.store.mu.Lock()
+	offerCount := len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if offerCount != 1 {
+		t.Fatalf("pool offers after crash=%d, want 1", offerCount)
+	}
+	h.clock.Advance(31 * time.Second)
+	recovered, _, err := h.svc.CreateJob(ctx, opts, job)
+	if err != nil {
+		t.Fatalf("recovery after accept expiry: %v", err)
+	}
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(recovered.ID))
+	if err != nil {
+		t.Fatalf("recovered attempt entity missing: %v", err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt.ID == "" || attempt.SystemID == "" {
+		t.Fatalf("bad recovered attempt %+v", attempt)
+	}
+	nowMs := h.clock.Now().UnixMilli()
+	h.store.mu.Lock()
+	storedOffer := h.store.poolOffers[pool.ID+":"+attempt.ID]
+	offerCount = len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if storedOffer.leaseExpiresAtMs != attempt.LeaseExpiresAtMs || attempt.LeaseExpiresAtMs > nowMs {
+		t.Fatalf("attempt lease=%d stored offer lease=%d now=%d", attempt.LeaseExpiresAtMs, storedOffer.leaseExpiresAtMs, nowMs)
+	}
+	if offerCount != 1 {
+		t.Fatalf("recovery duplicated pool offers: %d", offerCount)
+	}
+}

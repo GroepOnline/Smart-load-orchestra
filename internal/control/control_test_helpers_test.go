@@ -1048,6 +1048,13 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 		return redisstore.OfferedAttempt{SystemID: existing.systemID, FenceToken: existing.fenceToken, LeaseExpiresAtMs: existing.leaseExpiresAtMs}, nil
 	}
 	key := in.PoolID + ":" + in.SystemID
+	leaseExpiresAt := in.AcceptDeadlineMs
+	if leaseExpiresAt == 0 {
+		leaseExpiresAt = m.clock.Now().Add(in.AcceptTTL).UnixMilli()
+	}
+	if leaseExpiresAt <= m.clock.Now().UnixMilli() {
+		return zero, redisstore.ErrBadInput
+	}
 	if status, ok := m.poolSys[key]; ok && status != string(domain.SystemOnline) {
 		return zero, redisstore.ErrSystemNotOnline
 	}
@@ -1073,13 +1080,6 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 		if !foundIsolation || !foundMode || sys.Resources.CPUMillis < in.Resources.CPUMillis || sys.Resources.MemoryBytes < in.Resources.MemoryBytes {
 			return zero, redisstore.ErrSystemNotEligible
 		}
-	}
-	leaseExpiresAt := in.AcceptDeadlineMs
-	if leaseExpiresAt == 0 {
-		leaseExpiresAt = m.clock.Now().Add(in.AcceptTTL).UnixMilli()
-	}
-	if leaseExpiresAt <= m.clock.Now().UnixMilli() {
-		return zero, redisstore.ErrBadInput
 	}
 	m.poolReserved[key]++
 	m.poolSeq[in.PoolID]++
