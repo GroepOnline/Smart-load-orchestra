@@ -565,6 +565,11 @@ func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string
 		if err := s.releaseAttemptBudget(ctx, att); err != nil {
 			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
 		}
+		if att.budgetID != nil {
+			if err := s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin); err != nil {
+				return fmt.Errorf("nodeapi: ack reaped attempt %q budget release: %w", attemptID, err)
+			}
+		}
 	}
 	return nil
 }
@@ -612,9 +617,8 @@ func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresA
 	if err != nil || budgetID == "" {
 		return err
 	}
-	// Legacy attempts have no immutable ownership record for durable actions.
 	if att.budgetID == nil {
-		return fmt.Errorf("%w: budgeted attempt is missing its reservation snapshot", ErrConflict)
+		return nil
 	}
 	_, err = s.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
 	if err != nil {
@@ -645,16 +649,17 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 	}
 	// Bind recovery to this exact request, not merely to the assigned system.
 	claimRequest := hashRequest([]byte(hashRequest([]byte(idemKey)) + hashRequest(rawBody)))
-	_, expiresAtMs, err := s.deps.Store.ClaimAttemptWithRecovery(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, claimRequest, s.cfg.WritePin)
+	_, _, err = s.deps.Store.ClaimAttemptWithRecovery(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, claimRequest, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	// Only a validated lease mutation can extend the budget reservation.
-	if err := s.extendAttemptBudget(ctx, att, expiresAtMs); err != nil {
+	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
@@ -663,6 +668,7 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		return Attempt{}, 0, nil, err
 	}
 	if err := s.commitIdem(ctx, "claim/"+sysID, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
@@ -681,16 +687,17 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	expiresAtMs, err := s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	// Only a validated lease mutation can extend the budget reservation.
-	if err := s.extendAttemptBudget(ctx, att, expiresAtMs); err != nil {
+	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
 		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
@@ -699,6 +706,7 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 		return Attempt{}, 0, nil, err
 	}
 	if err := s.commitIdem(ctx, "renew/"+attemptID, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
@@ -729,6 +737,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	if err := s.settleAttemptBudget(ctx, att); err != nil {
@@ -740,6 +749,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		return Attempt{}, 0, nil, err
 	}
 	if err := s.commitIdem(ctx, "complete/"+attemptID, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
@@ -750,7 +760,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 // idempotent, so a completion mutation that was applied before its response
 // was lost can be retried without double-spending the reservation.
 func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) error {
-	if att.EstimatedUnits < 0 {
+	if att.EstimatedUnits < 0 || att.budgetID == nil {
 		return nil
 	}
 	budgetID, err := s.attemptBudgetID(ctx, att)

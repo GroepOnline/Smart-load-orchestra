@@ -1233,4 +1233,18 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	if reservedSlots != 1 || offerCount != 1 {
 		t.Fatalf("recovery duplicated capacity reservation: slots=%d offers=%d", reservedSlots, offerCount)
 	}
+	h.store.mu.Lock()
+	account := h.store.budAccounts[budget.ID]
+	reservations := 0
+	reserved := int64(0)
+	reservationUnits := int64(0)
+	if account != nil {
+		reservations = len(account.reservations)
+		reserved = account.reserved
+		reservationUnits = account.reservations[attemptID].est
+	}
+	h.store.mu.Unlock()
+	if reservations != 1 || reserved != 1 || reservationUnits != job.EstimatedUnits {
+		t.Fatalf("recovery budget reservation count=%d reserved=%d units=%d, want exactly one unit", reservations, reserved, reservationUnits)
+	}
 }

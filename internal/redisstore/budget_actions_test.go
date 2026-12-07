@@ -54,6 +54,10 @@ func TestBudgetActionQueueAckDefer(t *testing.T) {
 	if err := env.store.DeferBudgetAction(ctx, "p1", "ghost", retryAt, Pin{}); err != nil {
 		t.Fatal(err)
 	}
+	pending, err = env.store.PendingBudgetActions(ctx, "p1", 10)
+	if err != nil || len(pending) != 1 || pending[0] == "ghost" {
+		t.Fatalf("ghost defer requeued action: pending=%v err=%v", pending, err)
+	}
 
 	if _, err := env.store.PendingBudgetActions(ctx, "p1", 0); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("zero batch err=%v, want ErrBadInput", err)

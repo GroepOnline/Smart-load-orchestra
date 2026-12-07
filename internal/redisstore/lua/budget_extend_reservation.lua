@@ -30,7 +30,7 @@ if estimate == false then
 end
 local active = tonumber(redis.call('ZSCORE', KEYS[5], rid))
 local current = active or tonumber(redis.call('ZSCORE', KEYS[3], rid))
-if not current or current <= now then
+if not current or (not active and current <= now) then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
 local effective = math.max(current, expiry)

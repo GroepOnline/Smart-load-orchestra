@@ -771,6 +771,14 @@ func TestLeaseBudgetFailuresPreserveFencingAndRejectExpiredReservations(t *testi
 	if got := env.fake.zsets[activeExpiryKey][live]; got != reservedUntil {
 		t.Fatalf("rejected renewal changed reservation to %d, want %d", got, reservedUntil)
 	}
+	env.fake.zsets[activeExpiryKey][live] = env.clock.Now().Add(-time.Millisecond).UnixMilli()
+	renewed, _, _, err := env.svc.RenewLease(ctx, sysID, live, claimed.FenceToken, "expired-active-renew", []byte("{}"))
+	if err != nil {
+		t.Fatalf("renew with expired active reservation deadline: %v", err)
+	}
+	if got := env.fake.zsets[activeExpiryKey][live]; got != renewed.LeaseExpiresAtMs {
+		t.Fatalf("active reservation expiry=%d, want renewed lease deadline %d", got, renewed.LeaseExpiresAtMs)
+	}
 	if _, err := env.store.BudgetRelease(ctx, budgetID, live, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}

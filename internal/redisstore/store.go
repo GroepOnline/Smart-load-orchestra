@@ -160,10 +160,10 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	now := s.nowMs()
 	ttlMs := in.AcceptTTL.Milliseconds()
 	if in.AcceptDeadlineMs != 0 {
-		ttlMs = in.AcceptDeadlineMs - now
-		if ttlMs < 1 {
+		if in.AcceptDeadlineMs <= now {
 			return zero, ErrNoLease
 		}
+		ttlMs = in.AcceptDeadlineMs - now
 	}
 	args := make([]any, 0, 13+len(in.RequiredCapabilities))
 	args = append(args, now, ttlMs, in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
@@ -181,12 +181,20 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 // ClaimAttempt leases an offered attempt to an online system and
 // returns its fence token and lease expiry (ms).
 func (s *Store) ClaimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, pin Pin) (int64, int64, error) {
-	return s.ClaimAttemptWithRecovery(ctx, poolID, sysID, attemptID, leaseTTL, "", pin)
+	return s.claimAttempt(ctx, poolID, sysID, attemptID, leaseTTL, "", pin)
 }
 
 // ClaimAttemptWithRecovery can replay the same still-live claim after a pool
-// write succeeded but the cross-slot reservation update did not.
+// write succeeded but the cross-slot reservation update did not. claimRequest
+// must be stable across retries of that one logical request.
 func (s *Store) ClaimAttemptWithRecovery(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
+	if claimRequest == "" {
+		return 0, 0, ErrBadInput
+	}
+	return s.claimAttempt(ctx, poolID, sysID, attemptID, leaseTTL, claimRequest, pin)
+}
+
+func (s *Store) claimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
 	if leaseTTL < time.Millisecond {
 		return 0, 0, ErrBadInput
 	}

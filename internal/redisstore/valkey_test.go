@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +16,16 @@ import (
 // TestRealValkey runs the embedded Lua against a real server when a binary is
 // available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
 // lives in the fake tests; this run proves the Lua text itself is correct.
+
+func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
+	t.Helper()
+	key, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 func TestRealValkey(t *testing.T) {
 	bin := os.Getenv("CHEF_TEST_VALKEY_BIN")
 	if bin == "" {
@@ -159,7 +168,7 @@ func TestRealValkey(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := clock.Now().UnixMilli()
-	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att3}, []any{now, "a3"}, Pin{})
+	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3"}, Pin{})
 	if items, ok := live.([]interface{}); err != nil || !ok || len(items) != 0 {
 		t.Fatalf("reap of a live lease=%v err=%v, want none", live, err)
 	}
@@ -183,11 +192,11 @@ func TestRealValkey(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		"reap":     {ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att3}, []any{now, "a9"}},
-		"strays":   {ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att3}, []any{now, "a3", "a9"}},
+		"reap":     {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a9"}},
+		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, 1, "s1", "a9", "failed", ""}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", ""}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)

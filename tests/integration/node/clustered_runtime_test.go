@@ -311,7 +311,7 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	}
 
 	// A second completion request for the same terminal outcome must not
-	// produce a second budget charge.
+	// produce a second budget charge, even when it is not an Idempotency-Key replay.
 	client, err := runtimeclient.NewNodeClient(runtimeclient.NodeClientConfig{
 		Endpoints: []string{base}, SystemID: systemID, Token: nodeToken, Version: "integration",
 		MaxResponseBytes: 65536, RequestTimeout: 2 * time.Second,
@@ -350,12 +350,20 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read reservation expiry before rejected renewal: %v", err)
 	}
+	budgetBeforeRenew, err := observer.HGetAll(t.Context(), budgetKey).Result()
+	if err != nil {
+		t.Fatalf("read budget before rejected renewal: %v", err)
+	}
 	if _, err := client.RenewLease(t.Context(), attempt2ID, claimed.FenceToken+100); err == nil || !isFenceMismatch(err) {
 		t.Fatalf("stale fence renew err=%v, want ERR_FENCE_MISMATCH", err)
 	}
 	expiresAfter, err := observer.ZScore(t.Context(), reservationExpiryKey, attempt2ID).Result()
 	if err != nil || expiresAfter != expiresBefore {
 		t.Fatalf("rejected renewal changed reservation expiry: before=%v after=%v err=%v", expiresBefore, expiresAfter, err)
+	}
+	budgetAfterRenew, err := observer.HGetAll(t.Context(), budgetKey).Result()
+	if err != nil || budgetAfterRenew["reserved"] != budgetBeforeRenew["reserved"] || budgetAfterRenew["spent"] != budgetBeforeRenew["spent"] {
+		t.Fatalf("rejected renewal changed budget accounting: before=%+v after=%+v err=%v", budgetBeforeRenew, budgetAfterRenew, err)
 	}
 	attempt2Key := fmt.Sprintf("{pool:%s}:att:%s", poolID, attempt2ID)
 	deadline := time.Now().Add(10 * time.Second)

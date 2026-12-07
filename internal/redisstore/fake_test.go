@@ -966,11 +966,14 @@ func mirrorExtendReservation(f *fakeServer, keys, args []string) (any, *replyErr
 	if _, ok := fakeGet(f, keys[1], rid); !ok {
 		return nil, errReply("ERR_NO_RESERVATION")
 	}
-	current, ok := f.zsets[keys[4]][rid]
-	if !ok {
+	current, active := f.zsets[keys[4]][rid]
+	var ok bool
+	if active {
+		ok = true
+	} else {
 		current, ok = f.zsets[keys[2]][rid]
 	}
-	if !ok || current <= now {
+	if !ok || (!active && current <= now) {
 		return nil, errReply("ERR_NO_RESERVATION")
 	}
 	effective := max(current, expiry)
