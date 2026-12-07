@@ -10,7 +10,7 @@ De huidige source-of-truth in CI is:
 VERIFY_PROFILE=m4 make verify
 ```
 
-`m4` is actief omdat de M0–M3-bewijslagen cumulatief aanwezig zijn en `tests/integration/node` echte Valkey/server/runner-dispatch, lease-renewal, enrollment/auth, failover/reaper en fence-mismatch evidence bevat. Op deze branch omvat die node-suite ook `TestM44ClusteredRuntimeEvidence`: live dispatch en runner-executie tegen een echte clustered Valkey met de vijf canonieke ACL-rollen, budget-settlement en lease-expiry/fencing.
+`m4` is actief omdat de M0–M3-bewijslagen cumulatief aanwezig zijn en `tests/integration/node` echte Valkey/server/runner-dispatch, lease-renewal, enrollment/auth, failover/reaper en fence-mismatch evidence bevat. Op deze branch omvat die node-suite ook `TestM44ClusteredRuntimeEvidence`: live dispatch en runner-executie tegen een echte clustered Valkey met canoniek ACL-beleid, budget-settlement en lease-expiry/fencing; de proef valideert de vijf canonieke rollen en voert de workload als acl_control uit.
 
 ## Cumulatieve profielen
 

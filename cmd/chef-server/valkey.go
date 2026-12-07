@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -84,15 +85,18 @@ func parseClusterAddressMap(raw string) (map[string]string, error) {
 
 // mappedClusterDialer preserves the announced node's TLS identity even when
 // the TCP connection must use a translated address.
-func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config) func(context.Context, string, string) (net.Conn, error) {
+func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config, timeout *time.Duration) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, announced string) (net.Conn, error) {
 		addr := announced
 		if mapped, ok := translations[announced]; ok {
 			addr = mapped
 		}
+		netDialer := &net.Dialer{}
+		if timeout != nil && *timeout > 0 {
+			netDialer.Timeout = *timeout
+		}
 		if tlsConfig == nil {
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, network, addr)
+			return netDialer.DialContext(ctx, network, addr)
 		}
 		config := tlsConfig
 		if config.ServerName == "" {
@@ -103,7 +107,7 @@ func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config) 
 			config = tlsConfig.Clone()
 			config.ServerName = host
 		}
-		dialer := tls.Dialer{Config: config}
+		dialer := tls.Dialer{NetDialer: netDialer, Config: config}
 		return dialer.DialContext(ctx, network, addr)
 	}
 }
@@ -137,7 +141,7 @@ func valkeyClient() (*valkeyBackend, error) {
 			DisableIdentity: true,
 		}
 		if len(translations) != 0 {
-			options.Dialer = mappedClusterDialer(translations, tlsConfig)
+			options.Dialer = mappedClusterDialer(translations, tlsConfig, &options.DialTimeout)
 		}
 		client := redis.NewClusterClient(options)
 		return &valkeyBackend{

@@ -617,9 +617,6 @@ func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresA
 	if err != nil || budgetID == "" {
 		return err
 	}
-	if att.budgetID == nil {
-		return nil
-	}
 	_, err = s.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: extend attempt budget: %w", err)
@@ -760,7 +757,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 // idempotent, so a completion mutation that was applied before its response
 // was lost can be retried without double-spending the reservation.
 func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) error {
-	if att.EstimatedUnits < 0 || att.budgetID == nil {
+	if att.EstimatedUnits < 0 {
 		return nil
 	}
 	budgetID, err := s.attemptBudgetID(ctx, att)

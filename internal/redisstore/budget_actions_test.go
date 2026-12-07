@@ -72,3 +72,21 @@ func TestBudgetActionQueueAckDefer(t *testing.T) {
 		t.Fatalf("empty defer attempt err=%v, want ErrKey", err)
 	}
 }
+
+func TestExpiredOwnedReservationCanBePromotedBeforeReaper(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := t.Context()
+	env.seedBudget(t, "b1", 10)
+	if _, _, err := env.store.BudgetReserve(ctx, "b1", "a1", 1, time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(2 * time.Second)
+	deadline := env.clock.Now().Add(time.Minute).UnixMilli()
+	got, err := env.store.ExtendBudgetReservation(ctx, "b1", "a1", deadline, Pin{})
+	if err != nil || got != deadline {
+		t.Fatalf("expired owned reservation extension=%d err=%v, want %d", got, err, deadline)
+	}
+	if _, pending := env.fake.zsets["{bud:b1}:resv_exp"]["a1"]; pending {
+		t.Fatal("promoted reservation remained pending")
+	}
+}

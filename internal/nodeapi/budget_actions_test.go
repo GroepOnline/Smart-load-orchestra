@@ -108,3 +108,29 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 		t.Fatalf("settle replay applied=%v, spent=%d, err=%v", applied, spent, err)
 	}
 }
+
+func TestReconcileBudgetActionsRejectsNonPositiveRetryInterval(t *testing.T) {
+	env := newNodeTestEnv(t)
+	if err := env.svc.ReconcileBudgetActions(t.Context(), 0); err == nil {
+		t.Fatal("zero budget action retry interval accepted")
+	}
+}
+
+func TestApplyBudgetActionRejectsMalformedQueueEntries(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := t.Context()
+	if err := env.svc.applyBudgetAction(ctx, "p1", "missing"); err == nil {
+		t.Fatal("missing budget-action attempt accepted")
+	}
+	key := "{pool:p1}:att:a1"
+	env.fake.hash(key)["state"] = "failed"
+	env.fake.hash(key)["budget_id"] = "b1"
+	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
+		t.Fatal("budget action without action kind accepted")
+	}
+	delete(env.fake.hash(key), "budget_id")
+	env.fake.hash(key)["budget_action"] = "release"
+	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
+		t.Fatal("budget action without ownership accepted")
+	}
+}

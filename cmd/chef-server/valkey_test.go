@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -95,7 +96,8 @@ func TestMappedClusterDialerPreservesTLSIdentity(t *testing.T) {
 	announced := "example.com:6379" // httptest's certificate includes this DNS name.
 	untrusted := "other.invalid:6379"
 	target := server.Listener.Addr().String()
-	dial := mappedClusterDialer(map[string]string{announced: target, untrusted: target}, config)
+	timeout := 2 * time.Second
+	dial := mappedClusterDialer(map[string]string{announced: target, untrusted: target}, config, &timeout)
 
 	conn, err := dial(t.Context(), "tcp", announced)
 	if err != nil {
@@ -109,5 +111,29 @@ func TestMappedClusterDialerPreservesTLSIdentity(t *testing.T) {
 	if wrong, err := dial(t.Context(), "tcp", untrusted); err == nil {
 		_ = wrong.Close()
 		t.Fatal("accepted the certificate for a different announced address")
+	}
+}
+
+func TestMappedClusterDialerAppliesTLSHandshakeTimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+
+	timeout := 30 * time.Millisecond
+	announced := "stalled.example.com:6379"
+	target := listener.Addr().String()
+	dial := mappedClusterDialer(map[string]string{announced: target}, &tls.Config{MinVersion: tls.VersionTLS13}, &timeout)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	started := time.Now()
+	conn, err := dial(ctx, "tcp", announced)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("stalled TLS handshake unexpectedly succeeded")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("stalled TLS handshake took %s, dial timeout was not applied", elapsed)
 	}
 }

@@ -86,7 +86,6 @@ type OfferAttemptInput struct {
 	Resources            domain.Resources
 	RequiredCapabilities []string
 	AcceptTTL            time.Duration
-	AcceptDeadlineMs     int64 // Optional absolute deadline shared with budget admission.
 }
 
 // OfferedAttempt is the authoritative pool-slot placement returned by the atomic offer.
@@ -158,15 +157,8 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 		return zero, err
 	}
 	now := s.nowMs()
-	ttlMs := in.AcceptTTL.Milliseconds()
-	if in.AcceptDeadlineMs != 0 {
-		if in.AcceptDeadlineMs <= now {
-			return zero, ErrNoLease
-		}
-		ttlMs = in.AcceptDeadlineMs - now
-	}
 	args := make([]any, 0, 13+len(in.RequiredCapabilities))
-	args = append(args, now, ttlMs, in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
+	args = append(args, now, in.AcceptTTL.Milliseconds(), in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
 	for _, capability := range in.RequiredCapabilities {
 		args = append(args, capability)
 	}

@@ -13,10 +13,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// TestRealValkey runs the embedded Lua against a real server when a binary is
-// available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
-// lives in the fake tests; this run proves the Lua text itself is correct.
-
 func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
 	t.Helper()
 	key, err := PoolBudgetActionsKey(poolID)
@@ -25,6 +21,10 @@ func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
 	}
 	return key
 }
+
+// TestRealValkey runs the embedded Lua against a real server when a binary is
+// available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
+// lives in the fake tests; this run proves the Lua text itself is correct.
 
 func TestRealValkey(t *testing.T) {
 	bin := os.Getenv("CHEF_TEST_VALKEY_BIN")

@@ -283,17 +283,16 @@ func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, p
 			return zero, translateError(err)
 		}
 		offer, err := s.deps.Attempts.OfferAttempt(ctx, redisstore.OfferAttemptInput{
-			PoolID:           job.PoolID,
-			SystemID:         systemID,
-			AttemptID:        plan.attempt.ID,
-			JobID:            job.ID,
-			BudgetID:         budgetID,
-			HandoffMode:      job.HandoffMode,
-			Isolation:        plan.attempt.IsolationClass,
-			EstimatedUnits:   job.EstimatedUnits,
-			Resources:        resources,
-			AcceptTTL:        time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
-			AcceptDeadlineMs: plan.attempt.LeaseExpiresAtMs,
+			PoolID:         job.PoolID,
+			SystemID:       systemID,
+			AttemptID:      plan.attempt.ID,
+			JobID:          job.ID,
+			BudgetID:       budgetID,
+			HandoffMode:    job.HandoffMode,
+			Isolation:      plan.attempt.IsolationClass,
+			EstimatedUnits: job.EstimatedUnits,
+			Resources:      resources,
+			AcceptTTL:      time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
 		}, s.deps.AttemptPin)
 		if err == nil {
 			if !candidateSet[offer.SystemID] {
@@ -350,7 +349,10 @@ func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, pla
 	if job.BudgetID == nil || *job.BudgetID == "" {
 		return nil
 	}
-	expiresAt := plan.attempt.LeaseExpiresAtMs
+	// The reservation deadline is chosen at the accounting mutation, not during
+	// scoring or trace persistence. The pool lease itself starts only when the
+	// atomic offer mutation succeeds.
+	expiresAt := s.nowUTC().Add(time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond).UnixMilli()
 	_, _, err := s.deps.Aux.ReserveBudget(ctx, *job.BudgetID, plan.attempt.ID, job.EstimatedUnits, expiresAt)
 	if errors.Is(err, redisstore.ErrDupReservation) {
 		return nil

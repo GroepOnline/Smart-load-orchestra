@@ -687,7 +687,50 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	}
 }
 
-func TestLeaseBudgetFailuresPreserveFencingAndRejectExpiredReservations(t *testing.T) {
+func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := t.Context()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID, budgetID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
+	now := env.clock.Now().UTC()
+	job := domain.Job{
+		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID: "node-test", PoolID: poolID, SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile),
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+		IdempotencyKey: "legacy-budget-job", BudgetID: &budgetID, State: domain.JobQueued,
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.SyncBudgetLimit(ctx, budgetID, 10, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := env.entities.ReserveBudget(ctx, budgetID, attemptID, 1, now.Add(10*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	delete(env.fake.hash("{pool:"+poolID+"}:att:"+attemptID), "budget_id")
+
+	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "legacy-claim", []byte("{}"), attemptID)
+	if err != nil || status != 200 {
+		t.Fatalf("legacy claim status=%d err=%v", status, err)
+	}
+	if got := env.fake.zsets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]; got != claimed.LeaseExpiresAtMs {
+		t.Fatalf("legacy reservation expiry=%d, want lease deadline %d", got, claimed.LeaseExpiresAtMs)
+	}
+	if _, status, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, "legacy-complete", []byte("{}")); err != nil || status != 200 {
+		t.Fatalf("legacy completion status=%d err=%v", status, err)
+	}
+	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, attemptID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {
+		t.Fatalf("legacy settlement replay applied=%v spent=%d err=%v, want idempotent spent 1", applied, spent, err)
+	}
+}
+
+func TestLeaseBudgetFailuresPreserveFencingAndOwnedReservations(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := t.Context()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
@@ -715,13 +758,17 @@ func TestLeaseBudgetFailuresPreserveFencingAndRejectExpiredReservations(t *testi
 		t.Fatal(err)
 	}
 	env.clock.Advance(time.Second)
-	if _, _, _, err := env.svc.ClaimLease(ctx, sysID, "expired-budget-claim", []byte("{}"), expired); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expired budget claim error=%v, want conflict", err)
-	}
 	expiryKey := "{bud:" + budgetID + "}:resv_exp"
 	activeExpiryKey := "{bud:" + budgetID + "}:resv_active_exp"
-	if got := env.fake.zsets[expiryKey][expired]; got != expiresAt.UnixMilli() {
-		t.Fatalf("claim changed expired reservation to %d, want %d", got, expiresAt.UnixMilli())
+	expiredClaim, expiredStatus, _, err := env.svc.ClaimLease(ctx, sysID, "expired-budget-claim", []byte("{}"), expired)
+	if err != nil || expiredStatus != 200 {
+		t.Fatalf("claim of expired but unreleased reservation status=%d err=%v", expiredStatus, err)
+	}
+	if got := env.fake.zsets[activeExpiryKey][expired]; got != expiredClaim.LeaseExpiresAtMs {
+		t.Fatalf("expired owned reservation expiry=%d, want lease deadline %d", got, expiredClaim.LeaseExpiresAtMs)
+	}
+	if _, stillPending := env.fake.zsets[expiryKey][expired]; stillPending {
+		t.Fatalf("claimed reservation remained in pending expiry at %d", expiresAt.UnixMilli())
 	}
 
 	recoverable := offer()
@@ -787,5 +834,27 @@ func TestLeaseBudgetFailuresPreserveFencingAndRejectExpiredReservations(t *testi
 	}
 	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, live, claimed.FenceToken, 0, "missing-budget-complete", []byte("{}")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("missing budget completion error=%v, want conflict", err)
+	}
+}
+
+func TestValidateLogBatchBoundaries(t *testing.T) {
+	env := newNodeTestEnv(t)
+	if err := env.svc.validateLogBatch(-1, []string{"x"}); err == nil {
+		t.Fatal("negative log offset accepted")
+	}
+	if err := env.svc.validateLogBatch(0, nil); err == nil {
+		t.Fatal("empty log batch accepted")
+	}
+	if err := env.svc.validateLogBatch(0, make([]string, env.svc.cfg.MaxLogMessages+1)); err == nil {
+		t.Fatal("oversized log message count accepted")
+	}
+	if err := env.svc.validateLogBatch(0, []string{strings.Repeat("x", int(env.svc.cfg.MaxLogMessageBytes)+1)}); err == nil {
+		t.Fatal("oversized log message accepted")
+	}
+	if err := env.svc.validateLogBatch(9223372036854775807, []string{"x"}); err == nil {
+		t.Fatal("overflowing log offset accepted")
+	}
+	if err := env.svc.validateLogBatch(0, []string{"x"}); err != nil {
+		t.Fatalf("valid log batch rejected: %v", err)
 	}
 }

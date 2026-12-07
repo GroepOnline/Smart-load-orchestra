@@ -1,4 +1,6 @@
--- budget_extend_reservation.lua — monotonically extend a live reservation expiry.
+-- budget_extend_reservation.lua — monotonically extend a reservation that is
+-- still durably owned in the budget slot. Expiry only makes pending reservations
+-- reapable; ownership ends at the atomic release or settlement mutation.
 --
 -- Single slot: every key shares the {bud:<bid>} hash tag.
 -- KEYS[1] = {bud:<bid>}           hash: limit, spent, reserved
@@ -30,7 +32,7 @@ if estimate == false then
 end
 local active = tonumber(redis.call('ZSCORE', KEYS[5], rid))
 local current = active or tonumber(redis.call('ZSCORE', KEYS[3], rid))
-if not current or (not active and current <= now) then
+if not current then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
 local effective = math.max(current, expiry)
@@ -40,7 +42,8 @@ if active and active == effective then
 else
   redis.call('ZADD', KEYS[5], effective, rid)
 end
--- Pending offers still expire generically. Once the first claim succeeds,
--- the pool fence or terminal completion is the only accounting authority.
+-- Pending offers still expire generically until they are claimed. Once the
+-- first claim succeeds, the pool fence or terminal completion is the only
+-- accounting authority.
 redis.call('ZREM', KEYS[3], rid)
 return effective
