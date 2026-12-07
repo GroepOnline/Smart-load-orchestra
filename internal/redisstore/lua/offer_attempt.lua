@@ -7,7 +7,7 @@
 -- KEYS[3] = {pool:<pid>}:att:<aid>  hash: state, kind, sys, job, ...
 -- KEYS[4] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- ARGV[1] = now_ms         caller-supplied deterministic clock (no Lua TIME)
--- ARGV[2] = accept_ttl_ms  accept-lease TTL from policy
+-- ARGV[2] = lease_exp_ms   exact accept-lease deadline from the deadline owner
 -- ARGV[3] = sys_id         selected system
 -- ARGV[4] = attempt_id     new attempt id
 -- ARGV[5] = job_id         owning job id
@@ -27,8 +27,8 @@ local now_ms = tonumber(ARGV[1])
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local ttl_ms = tonumber(ARGV[2])
-if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 or now_ms + ttl_ms > 9007199254740991 then
+local input_lease_exp = tonumber(ARGV[2])
+if not input_lease_exp or input_lease_exp <= now_ms or input_lease_exp % 1 ~= 0 or input_lease_exp > 9007199254740991 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local sys_id = ARGV[3]
@@ -114,7 +114,7 @@ end
 
 redis.call('HINCRBY', KEYS[1], 'seq', 1)
 local fence = tonumber(redis.call('HGET', KEYS[1], 'seq'))
-local lease_exp = now_ms + ttl_ms
+local lease_exp = input_lease_exp
 redis.call('HSET', KEYS[3],
   'state', 'offered',
   'kind', kind,

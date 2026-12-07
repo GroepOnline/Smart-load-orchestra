@@ -177,3 +177,24 @@ func TestOfferAttemptRejectsMalformedKeyIDs(t *testing.T) {
 		t.Fatalf("bad attempt err=%v", err)
 	}
 }
+
+func TestOfferAttemptUsesCallerOwnedAcceptDeadline(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 2)
+	in := dispatchOfferInput("p1", "s1", "a1", "j1")
+	in.AcceptDeadlineMs = env.clock.Now().Add(7 * time.Second).UnixMilli()
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offer.LeaseExpiresAtMs != in.AcceptDeadlineMs {
+		t.Fatalf("lease expiry=%d, want caller deadline %d", offer.LeaseExpiresAtMs, in.AcceptDeadlineMs)
+	}
+	env.clock.Advance(8 * time.Second)
+	expired := dispatchOfferInput("p1", "s1", "a2", "j2")
+	expired.AcceptDeadlineMs = in.AcceptDeadlineMs
+	if _, err := env.store.OfferAttempt(ctx, expired, Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("expired caller deadline err=%v", err)
+	}
+}

@@ -39,6 +39,10 @@ func NewStore(pin DurabilityPin, clock domain.Clock) (*Store, error) {
 
 func (s *Store) nowMs() int64 { return s.clock.Now().UnixMilli() }
 
+// NowMs exposes the same store clock used inside every lease script so callers
+// can coordinate a deadline across pool and budget slots without a second clock.
+func (s *Store) NowMs() int64 { return s.nowMs() }
+
 func int64At(reply any, i int) (int64, error) {
 	items, ok := reply.([]interface{})
 	if !ok || i >= len(items) {
@@ -86,6 +90,7 @@ type OfferAttemptInput struct {
 	Resources            domain.Resources
 	RequiredCapabilities []string
 	AcceptTTL            time.Duration
+	AcceptDeadlineMs     int64
 }
 
 // OfferedAttempt is the authoritative pool-slot placement returned by the atomic offer.
@@ -108,7 +113,7 @@ func stringAt(reply any, i int) (string, error) {
 }
 
 func validateOfferAttemptInput(in OfferAttemptInput) (int64, error) {
-	if in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 {
+	if in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 || in.AcceptDeadlineMs < 0 {
 		return 0, ErrBadInput
 	}
 	disk := int64(0)
@@ -157,8 +162,12 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 		return zero, err
 	}
 	now := s.nowMs()
+	leaseExpiresAt := in.AcceptDeadlineMs
+	if leaseExpiresAt == 0 {
+		leaseExpiresAt = now + in.AcceptTTL.Milliseconds()
+	}
 	args := make([]any, 0, 13+len(in.RequiredCapabilities))
-	args = append(args, now, in.AcceptTTL.Milliseconds(), in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
+	args = append(args, now, leaseExpiresAt, in.SystemID, in.AttemptID, in.JobID, string(in.HandoffMode), in.Isolation, in.EstimatedUnits, in.Resources.CPUMillis, in.Resources.MemoryBytes, disk, len(in.RequiredCapabilities))
 	for _, capability := range in.RequiredCapabilities {
 		args = append(args, capability)
 	}
@@ -187,7 +196,31 @@ func (s *Store) ClaimAttemptWithRecovery(ctx context.Context, poolID, sysID, att
 }
 
 func (s *Store) claimAttempt(ctx context.Context, poolID, sysID, attemptID string, leaseTTL time.Duration, claimRequest string, pin Pin) (int64, int64, error) {
+	leaseExpiresAt, err := s.LeaseExpiryMs(leaseTTL)
+	if err != nil {
+		return 0, 0, err
+	}
+	return s.ClaimAttemptWithRecoveryAt(ctx, poolID, sysID, attemptID, leaseExpiresAt, claimRequest, pin)
+}
+
+// LeaseExpiryMs converts a policy TTL to the store clock deadline that a
+// coordinated cross-slot budget protection and pool mutation must share.
+func (s *Store) LeaseExpiryMs(leaseTTL time.Duration) (int64, error) {
 	if leaseTTL < time.Millisecond {
+		return 0, ErrBadInput
+	}
+	now := s.nowMs()
+	ttl := leaseTTL.Milliseconds()
+	if ttl > (1<<53-1)-now {
+		return 0, ErrBadInput
+	}
+	return now + ttl, nil
+}
+
+// ClaimAttemptWithRecoveryAt is ClaimAttemptWithRecovery at a caller-owned
+// exact deadline. The same deadline must first be installed in the budget slot.
+func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, attemptID string, leaseExpiresAt int64, claimRequest string, pin Pin) (int64, int64, error) {
+	if leaseExpiresAt < 1 {
 		return 0, 0, ErrBadInput
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
@@ -196,7 +229,7 @@ func (s *Store) claimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
 		[]string{ctr, sys, att, leases},
-		[]any{s.nowMs(), leaseTTL.Milliseconds(), sysID, attemptID, claimRequest},
+		[]any{s.nowMs(), leaseExpiresAt, sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
 		return 0, 0, err
@@ -215,7 +248,16 @@ func (s *Store) claimAttempt(ctx context.Context, poolID, sysID, attemptID strin
 // RenewLease extends a held lease (fence-checked, online system) and marks the
 // attempt running; returns the new lease expiry (ms).
 func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string, fence int64, leaseTTL time.Duration, pin Pin) (int64, error) {
-	if leaseTTL < time.Millisecond {
+	leaseExpiresAt, err := s.LeaseExpiryMs(leaseTTL)
+	if err != nil {
+		return 0, err
+	}
+	return s.RenewLeaseAt(ctx, poolID, sysID, attemptID, fence, leaseExpiresAt, pin)
+}
+
+// RenewLeaseAt renews at the exact deadline already protected in the budget slot.
+func (s *Store) RenewLeaseAt(ctx context.Context, poolID, sysID, attemptID string, fence int64, leaseExpiresAt int64, pin Pin) (int64, error) {
+	if leaseExpiresAt < 1 {
 		return 0, ErrBadInput
 	}
 	_, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
@@ -224,7 +266,7 @@ func (s *Store) RenewLease(ctx context.Context, poolID, sysID, attemptID string,
 	}
 	reply, err := s.pin.Run(ctx, RenewLease,
 		[]string{sys, att, leases},
-		[]any{s.nowMs(), leaseTTL.Milliseconds(), fence, sysID, attemptID},
+		[]any{s.nowMs(), leaseExpiresAt, fence, sysID, attemptID},
 		pin)
 	if err != nil {
 		return 0, err
@@ -386,6 +428,24 @@ func (s *Store) BudgetReserve(ctx context.Context, budgetID, resvID string, est 
 		return 0, 0, err
 	}
 	return reserved, remaining, nil
+}
+
+// ProtectBudgetReservation monotonically extends the authoritative pending or
+// active expiry without changing ownership state. A missing or settled
+// reservation fails closed before the corresponding pool mutation is attempted.
+func (s *Store) ProtectBudgetReservation(ctx context.Context, budgetID, resvID string, expiresAtMs int64, pin Pin) (int64, error) {
+	if resvID == "" || expiresAtMs < 1 {
+		return 0, ErrBadInput
+	}
+	keys, err := budgetKeys(budgetID)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, BudgetProtectReservation, keys[:], []any{resvID, expiresAtMs, s.nowMs()}, pin)
+	if err != nil {
+		return 0, err
+	}
+	return int64Reply(reply)
 }
 
 // ExtendBudgetReservation monotonically extends a live reservation expiry.

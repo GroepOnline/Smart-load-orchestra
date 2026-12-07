@@ -1,6 +1,9 @@
 package redisstore
 
-import "context"
+import (
+	"context"
+	"math"
+)
 
 // PendingBudgetActions returns a bounded batch of due pool accounting actions.
 func (s *Store) PendingBudgetActions(ctx context.Context, poolID string, batch int) ([]string, error) {
@@ -35,4 +38,29 @@ func (s *Store) DeferBudgetAction(ctx context.Context, poolID, attemptID string,
 	}
 	_, err = s.pin.Run(ctx, retryBudgetAction, []string{key}, []any{attemptID, retryAtMs}, pin)
 	return err
+}
+
+// HasPoolRuntimeState reports whether the pool still has lease or durable
+// accounting state that must be reconciled before its control entity can disappear.
+func (s *Store) HasPoolRuntimeState(ctx context.Context, poolID string) (bool, error) {
+	leases, err := PoolLeasesKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	members, err := s.pin.RangeByScore(ctx, leases, math.MaxInt64, 1)
+	if err != nil {
+		return false, err
+	}
+	if len(members) != 0 {
+		return true, nil
+	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	members, err = s.pin.RangeByScore(ctx, actions, math.MaxInt64, 1)
+	if err != nil {
+		return false, err
+	}
+	return len(members) != 0, nil
 }

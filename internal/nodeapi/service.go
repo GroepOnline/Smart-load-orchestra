@@ -624,6 +624,18 @@ func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresA
 	return nil
 }
 
+func (s *Service) protectAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
+	}
+	_, err = s.deps.Store.ProtectBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: protect attempt budget: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody []byte, attemptID string) (Attempt, int, []byte, error) {
 	if attemptID == "" {
 		return Attempt{}, 0, nil, fmt.Errorf("%w: attempt_id is required", ErrUnprocessable)
@@ -644,9 +656,35 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
 	}
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
+	if err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	if before.State == domain.AttemptOffered {
+		var preflightErr error
+		switch {
+		case before.SystemID != "" && before.SystemID != sysID:
+			preflightErr = redisstore.ErrNotHolder
+		case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():
+			preflightErr = redisstore.ErrNoLease
+		}
+		if preflightErr != nil {
+			return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, preflightErr)
+		}
+		if err := s.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
+			s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+			return Attempt{}, 0, nil, translateLeaseErr(err)
+		}
+	}
 	// Bind recovery to this exact request, not merely to the assigned system.
 	claimRequest := hashRequest([]byte(hashRequest([]byte(idemKey)) + hashRequest(rawBody)))
-	_, _, err = s.deps.Store.ClaimAttemptWithRecovery(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, claimRequest, s.cfg.WritePin)
+	_, _, err = s.deps.Store.ClaimAttemptWithRecoveryAt(ctx, sys.PoolID, sysID, attemptID, leaseExpiresAt, claimRequest, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}
@@ -684,7 +722,35 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	var preflightErr error
+	switch {
+	case before.SystemID != sysID:
+		preflightErr = redisstore.ErrNotHolder
+	case before.FenceToken != fence:
+		preflightErr = redisstore.ErrFenceMismatch
+	case before.State != domain.AttemptClaimed && before.State != domain.AttemptRunning:
+		preflightErr = redisstore.ErrAttemptState
+	case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():
+		preflightErr = redisstore.ErrNoLease
+	}
+	if preflightErr != nil {
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, preflightErr)
+	}
+	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
+	if err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	if err := s.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
+	}
+	_, err = s.deps.Store.RenewLeaseAt(ctx, sys.PoolID, sysID, attemptID, fence, leaseExpiresAt, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, err)
 	}

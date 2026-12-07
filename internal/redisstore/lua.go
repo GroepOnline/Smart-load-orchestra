@@ -47,6 +47,9 @@ var budgetReserveLua string
 //go:embed lua/budget_extend_reservation.lua
 var budgetExtendReservationLua string
 
+//go:embed lua/budget_protect_reservation.lua
+var budgetProtectReservationLua string
+
 //go:embed lua/budget_release.lua
 var budgetReleaseLua string
 
@@ -83,6 +86,9 @@ var BudgetReserve = newScript("budget_reserve", budgetReserveLua)
 // BudgetExtendReservation monotonically extends a live reservation expiry.
 var BudgetExtendReservation = newScript("budget_extend_reservation", budgetExtendReservationLua)
 
+// BudgetProtectReservation monotonically extends expiry without activating ownership.
+var BudgetProtectReservation = newScript("budget_protect_reservation", budgetProtectReservationLua)
+
 // BudgetRelease idempotently releases a held reservation.
 var BudgetRelease = newScript("budget_release", budgetReleaseLua)
 
@@ -114,6 +120,7 @@ var Scripts = []*Script{
 	ReapExpiredLeases,
 	BudgetReserve,
 	BudgetExtendReservation,
+	BudgetProtectReservation,
 	BudgetRelease,
 	BudgetSettle,
 	ReapExpiredReservations,

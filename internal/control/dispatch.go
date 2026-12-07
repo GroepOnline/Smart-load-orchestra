@@ -345,14 +345,17 @@ func (s *Service) dispatchResources(ctx context.Context, job domain.Job) (domain
 	return res, nil
 }
 
+func dispatchAcceptDeadlineMs(trace domain.DecisionTrace, policy domain.PlatformPolicy) int64 {
+	return trace.CreatedAt.Add(time.Duration(policy.AcceptTTLMs) * time.Millisecond).UnixMilli()
+}
+
 func (s *Service) reserveDispatchBudget(ctx context.Context, job domain.Job, plan dispatchPlan) error {
 	if job.BudgetID == nil || *job.BudgetID == "" {
 		return nil
 	}
-	// The reservation deadline is chosen at the accounting mutation, not during
-	// scoring or trace persistence. The pool lease itself starts only when the
-	// atomic offer mutation succeeds.
-	expiresAt := s.nowUTC().Add(time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond).UnixMilli()
+	// The durable trace timestamp owns the accept deadline. Budget accounting and
+	// every pool offer replay use that one deadline instead of independent clocks.
+	expiresAt := dispatchAcceptDeadlineMs(plan.trace, plan.policy)
 	_, _, err := s.deps.Aux.ReserveBudget(ctx, *job.BudgetID, plan.attempt.ID, job.EstimatedUnits, expiresAt)
 	if errors.Is(err, redisstore.ErrDupReservation) {
 		return nil

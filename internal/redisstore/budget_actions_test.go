@@ -1,6 +1,7 @@
 package redisstore
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -88,5 +89,64 @@ func TestExpiredOwnedReservationCanBePromotedBeforeReaper(t *testing.T) {
 	}
 	if _, pending := env.fake.zsets["{bud:b1}:resv_exp"]["a1"]; pending {
 		t.Fatal("promoted reservation remained pending")
+	}
+}
+
+func TestProtectBudgetReservationExtendsWithoutActivating(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedBudget(t, "b1", 10)
+	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 2, time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(2 * time.Second)
+	protectedUntil := env.clock.Now().Add(time.Minute).UnixMilli()
+	effective, err := env.store.ProtectBudgetReservation(ctx, "b1", "r1", protectedUntil, Pin{})
+	if err != nil || effective != protectedUntil {
+		t.Fatalf("protect effective=%d err=%v, want %d", effective, err, protectedUntil)
+	}
+	if got := env.fake.zsets["{bud:b1}:resv_exp"]["r1"]; got != protectedUntil {
+		t.Fatalf("pending expiry=%d, want %d", got, protectedUntil)
+	}
+	if _, active := env.fake.zsets["{bud:b1}:resv_active_exp"]["r1"]; active {
+		t.Fatal("protect activated lease ownership")
+	}
+	if _, err := env.store.ProtectBudgetReservation(ctx, "b1", "missing", protectedUntil, Pin{}); !errors.Is(err, ErrNoReservation) {
+		t.Fatalf("missing protect err=%v", err)
+	}
+}
+
+func TestHasPoolRuntimeStateTracksLeaseAndBudgetActions(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "jit_ephemeral")
+	active, err := env.store.HasPoolRuntimeState(ctx, "p1")
+	if err != nil || !active {
+		t.Fatalf("active lease state=%v err=%v", active, err)
+	}
+	env.clock.Advance(2 * time.Minute)
+	reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 10, Pin{})
+	if err != nil || len(reaped) != 1 {
+		t.Fatalf("reaped=%v err=%v", reaped, err)
+	}
+	active, err = env.store.HasPoolRuntimeState(ctx, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active {
+		t.Fatal("unbudgeted reaped lease remained runtime state")
+	}
+	env.fake.zset("{pool:p1}:budget_actions")["a1"] = env.clock.Now().UnixMilli()
+	active, err = env.store.HasPoolRuntimeState(ctx, "p1")
+	if err != nil || !active {
+		t.Fatalf("pending action state=%v err=%v", active, err)
+	}
+	if err := env.store.AckBudgetAction(ctx, "p1", "a1", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	active, err = env.store.HasPoolRuntimeState(ctx, "p1")
+	if err != nil || active {
+		t.Fatalf("acked action state=%v err=%v", active, err)
 	}
 }
