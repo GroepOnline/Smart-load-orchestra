@@ -156,7 +156,10 @@ func countOfferedAttempts(t *testing.T, base, operator, jobID string) int {
 // admission visibility, idempotent job admission, fenced execution, stale
 // fencing after lease expiry, and exactly-once budget settlement on retry.
 func TestM44ClusteredRuntimeEvidence(t *testing.T) {
+	// Build before the live cluster and server so a cold compile cannot overlap
+	// their runtime-critical windows or consume the acceptance lease TTL.
 	runnerBin := harness.BuildRunner(t)
+
 	cluster := startValkeyCluster(t)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
