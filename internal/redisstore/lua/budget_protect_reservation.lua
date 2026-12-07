@@ -32,6 +32,9 @@ local pending = tonumber(redis.call('ZSCORE', KEYS[3], rid))
 if not active and not pending then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
+if not active and pending <= now then
+  return redis.error_reply('ERR_NO_RESERVATION')
+end
 local effective = math.max(active or pending, expiry)
 if active then
   redis.call('ZADD', KEYS[5], effective, rid)

@@ -820,15 +820,18 @@ func TestLeaseBudgetFailuresPreserveFencingAndOwnedReservations(t *testing.T) {
 	env.clock.Advance(time.Second)
 	expiryKey := "{bud:" + budgetID + "}:resv_exp"
 	activeExpiryKey := "{bud:" + budgetID + "}:resv_active_exp"
-	expiredClaim, expiredStatus, _, err := env.svc.ClaimLease(ctx, sysID, "expired-budget-claim", []byte("{}"), expired)
-	if err != nil || expiredStatus != 200 {
-		t.Fatalf("claim of expired but unreleased reservation status=%d err=%v", expiredStatus, err)
+	if _, status, _, err := env.svc.ClaimLease(ctx, sysID, "expired-budget-claim", []byte("{}"), expired); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expired pending reservation claim status=%d err=%v, want conflict", status, err)
 	}
-	if got := env.fake.zsets[activeExpiryKey][expired]; got != expiredClaim.LeaseExpiresAtMs {
-		t.Fatalf("expired owned reservation expiry=%d, want lease deadline %d", got, expiredClaim.LeaseExpiresAtMs)
+	expiredAttempt, err := env.svc.readAttempt(ctx, poolID, expired)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, stillPending := env.fake.zsets[expiryKey][expired]; stillPending {
-		t.Fatalf("claimed reservation remained in pending expiry at %d", expiresAt.UnixMilli())
+	if expiredAttempt.State != domain.AttemptOffered {
+		t.Fatalf("expired pending claim mutated attempt to %+v", expiredAttempt)
+	}
+	if got := env.fake.zsets[expiryKey][expired]; got != expiresAt.UnixMilli() {
+		t.Fatalf("expired pending reservation expiry=%d, want unchanged %d", got, expiresAt.UnixMilli())
 	}
 
 	recoverable := offer()

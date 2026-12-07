@@ -1004,6 +1004,9 @@ func mirrorProtectReservation(f *fakeServer, keys, args []string) (any, *replyEr
 	if !ok {
 		return nil, errReply("ERR_NO_RESERVATION")
 	}
+	if !active && current <= now {
+		return nil, errReply("ERR_NO_RESERVATION")
+	}
 	effective := max(current, expiry)
 	if active {
 		f.zset(keys[4])[rid] = effective

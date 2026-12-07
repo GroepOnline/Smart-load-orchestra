@@ -283,16 +283,17 @@ func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, p
 			return zero, translateError(err)
 		}
 		offer, err := s.deps.Attempts.OfferAttempt(ctx, redisstore.OfferAttemptInput{
-			PoolID:         job.PoolID,
-			SystemID:       systemID,
-			AttemptID:      plan.attempt.ID,
-			JobID:          job.ID,
-			BudgetID:       budgetID,
-			HandoffMode:    job.HandoffMode,
-			Isolation:      plan.attempt.IsolationClass,
-			EstimatedUnits: job.EstimatedUnits,
-			Resources:      resources,
-			AcceptTTL:      time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
+			PoolID:           job.PoolID,
+			SystemID:         systemID,
+			AttemptID:        plan.attempt.ID,
+			JobID:            job.ID,
+			BudgetID:         budgetID,
+			HandoffMode:      job.HandoffMode,
+			Isolation:        plan.attempt.IsolationClass,
+			EstimatedUnits:   job.EstimatedUnits,
+			Resources:        resources,
+			AcceptTTL:        time.Duration(plan.policy.AcceptTTLMs) * time.Millisecond,
+			AcceptDeadlineMs: dispatchAcceptDeadlineMs(plan.trace, plan.policy),
 		}, s.deps.AttemptPin)
 		if err == nil {
 			if !candidateSet[offer.SystemID] {

@@ -1248,3 +1248,34 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		t.Fatalf("recovery budget reservation count=%d reserved=%d units=%d, want exactly one unit", reservations, reserved, reservationUnits)
 	}
 }
+
+type requireAcceptDeadlineStore struct {
+	*memStore
+	seen bool
+}
+
+func (m *requireAcceptDeadlineStore) OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
+	m.seen = in.AcceptDeadlineMs != 0
+	return m.memStore.OfferAttempt(ctx, in, pin)
+}
+
+func TestLiveDispatchPassesSharedAcceptDeadlineToPoolOffer(t *testing.T) {
+	var store *requireAcceptDeadlineStore
+	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
+		store = &requireAcceptDeadlineStore{memStore: deps.Attempts.(*memStore)}
+		deps.Attempts = store
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-shared-deadline", TenantID: "t-shared-deadline"}, domain.Job{
+		TenantID: "t-shared-deadline", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-shared-deadline",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !store.seen {
+		t.Fatal("pool offer did not receive the shared accept deadline")
+	}
+}

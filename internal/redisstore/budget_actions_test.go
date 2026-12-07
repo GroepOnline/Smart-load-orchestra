@@ -99,7 +99,6 @@ func TestProtectBudgetReservationExtendsWithoutActivating(t *testing.T) {
 	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 2, time.Second, Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	env.clock.Advance(2 * time.Second)
 	protectedUntil := env.clock.Now().Add(time.Minute).UnixMilli()
 	effective, err := env.store.ProtectBudgetReservation(ctx, "b1", "r1", protectedUntil, Pin{})
 	if err != nil || effective != protectedUntil {
@@ -148,5 +147,18 @@ func TestHasPoolRuntimeStateTracksLeaseAndBudgetActions(t *testing.T) {
 	active, err = env.store.HasPoolRuntimeState(ctx, "p1")
 	if err != nil || active {
 		t.Fatalf("acked action state=%v err=%v", active, err)
+	}
+}
+
+func TestProtectBudgetReservationRejectsExpiredPendingOwnership(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedBudget(t, "b1", 10)
+	if _, _, err := env.store.BudgetReserve(ctx, "b1", "r1", 2, time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(2 * time.Second)
+	if _, err := env.store.ProtectBudgetReservation(ctx, "b1", "r1", env.clock.Now().Add(time.Minute).UnixMilli(), Pin{}); !errors.Is(err, ErrNoReservation) {
+		t.Fatalf("expired pending protect err=%v, want ErrNoReservation", err)
 	}
 }
