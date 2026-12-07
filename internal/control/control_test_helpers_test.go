@@ -127,10 +127,11 @@ type memLeaseEntry struct {
 }
 
 type memPoolOffer struct {
-	jobID            string
-	systemID         string
-	fenceToken       int64
-	leaseExpiresAtMs int64
+	jobID                  string
+	systemID               string
+	fenceToken             int64
+	leaseExpiresAtMs       int64
+	acceptLeaseExpiresAtMs int64
 }
 
 type memBudgetReservation struct {
@@ -1045,7 +1046,14 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 		if existing.jobID != in.JobID {
 			return zero, redisstore.ErrAttemptConflict
 		}
-		return redisstore.OfferedAttempt{SystemID: existing.systemID, FenceToken: existing.fenceToken, LeaseExpiresAtMs: existing.leaseExpiresAtMs}, nil
+		expiresAt := existing.acceptLeaseExpiresAtMs
+		if expiresAt == 0 {
+			expiresAt = existing.leaseExpiresAtMs
+		}
+		if existing.systemID == "" || existing.fenceToken < 1 || expiresAt == 0 {
+			return zero, redisstore.ErrAttemptConflict
+		}
+		return redisstore.OfferedAttempt{SystemID: existing.systemID, FenceToken: existing.fenceToken, LeaseExpiresAtMs: expiresAt}, nil
 	}
 	key := in.PoolID + ":" + in.SystemID
 	leaseExpiresAt := in.AcceptDeadlineMs
@@ -1084,7 +1092,7 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 	m.poolReserved[key]++
 	m.poolSeq[in.PoolID]++
 	fence := m.poolSeq[in.PoolID]
-	m.poolOffers[offerKey] = memPoolOffer{jobID: in.JobID, systemID: in.SystemID, fenceToken: fence, leaseExpiresAtMs: leaseExpiresAt}
+	m.poolOffers[offerKey] = memPoolOffer{jobID: in.JobID, systemID: in.SystemID, fenceToken: fence, leaseExpiresAtMs: leaseExpiresAt, acceptLeaseExpiresAtMs: leaseExpiresAt}
 	m.writes++
 	return redisstore.OfferedAttempt{SystemID: in.SystemID, FenceToken: fence, LeaseExpiresAtMs: leaseExpiresAt}, nil
 }

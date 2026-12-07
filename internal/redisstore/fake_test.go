@@ -596,7 +596,14 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 		if att["job"] != jobID {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
 		}
-		return []any{att["sys"], atoi(att["fence"]), atoi(att["lease_exp"])}, nil
+		exp := atoi(att["lease_exp"])
+		if raw, ok := att["accept_lease_exp"]; ok {
+			exp = atoi(raw)
+		}
+		if att["sys"] == "" || atoi(att["fence"]) < 1 || exp == 0 {
+			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		}
+		return []any{att["sys"], atoi(att["fence"]), exp}, nil
 	}
 	if leaseExp <= now {
 		return nil, errReply("ERR_BAD_INPUT")
@@ -644,6 +651,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["updated_ms"] = strconv.FormatInt(now, 10)
 	att["fence"] = strconv.FormatInt(fence, 10)
 	att["lease_exp"] = strconv.FormatInt(leaseExp, 10)
+	att["accept_lease_exp"] = strconv.FormatInt(leaseExp, 10)
 	att["capacity_reserved"] = "1"
 	f.zset(keys[3])[aid] = leaseExp
 	ctr[reservedField] = strconv.FormatInt(reservedSlots+1, 10)

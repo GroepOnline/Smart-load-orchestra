@@ -20,6 +20,7 @@
 -- ARGV[12] = capability_count
 -- ARGV[13...(12 + capability_count)] = required capabilities
 -- ARGV[13 + capability_count] = original budget ID (empty for unbudgeted offers)
+-- accept_lease_exp is immutable recovery metadata; lease_exp is the mutable active lease.
 -- Returns {sys_id, fence_token, lease_exp_ms} or redis.error_reply. A replay
 -- of the same attempt/job returns the stored placement without a second mutation.
 
@@ -70,7 +71,13 @@ if att_state ~= false then
   end
   local assigned = redis.call('HGET', KEYS[3], 'sys')
   local existing_fence = tonumber(redis.call('HGET', KEYS[3], 'fence'))
-  local existing_exp = tonumber(redis.call('HGET', KEYS[3], 'lease_exp'))
+  local accept_exp_raw = redis.call('HGET', KEYS[3], 'accept_lease_exp')
+  local existing_exp
+  if accept_exp_raw ~= false then
+    existing_exp = tonumber(accept_exp_raw)
+  else
+    existing_exp = tonumber(redis.call('HGET', KEYS[3], 'lease_exp'))
+  end
   if not assigned or assigned == '' or not existing_fence or existing_fence < 1 or not existing_exp then
     return redis.error_reply('ERR_ATTEMPT_CONFLICT')
   end
@@ -132,6 +139,7 @@ redis.call('HSET', KEYS[3],
   'updated_ms', string.format('%.0f', now_ms),
   'fence', string.format('%.0f', fence),
   'lease_exp', string.format('%.0f', lease_exp),
+  'accept_lease_exp', string.format('%.0f', lease_exp),
   'capacity_reserved', '1')
 redis.call('ZADD', KEYS[4], lease_exp, aid)
 redis.call('HINCRBY', KEYS[1], 'reserved:' .. sys_id, 1)

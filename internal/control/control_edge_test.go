@@ -1294,7 +1294,7 @@ func (s *crashAttemptCreateStore) Create(ctx context.Context, kind domain.Entity
 	return s.EntityStore.Create(ctx, kind, payload)
 }
 
-func TestCreateJobRecoversPoolOfferAfterAcceptExpiry(t *testing.T) {
+func TestCreateJobRecoversReapedPoolOfferAfterAcceptExpiry(t *testing.T) {
 	crashErr := errors.New("injected crash before attempt entity")
 	var crashing *crashAttemptCreateStore
 	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
@@ -1319,6 +1319,12 @@ func TestCreateJobRecoversPoolOfferAfterAcceptExpiry(t *testing.T) {
 		t.Fatalf("pool offers after crash=%d, want 1", offerCount)
 	}
 	h.clock.Advance(31 * time.Second)
+	h.store.mu.Lock()
+	for key, offer := range h.store.poolOffers {
+		offer.leaseExpiresAtMs = 0
+		h.store.poolOffers[key] = offer
+	}
+	h.store.mu.Unlock()
 	recovered, _, err := h.svc.CreateJob(ctx, opts, job)
 	if err != nil {
 		t.Fatalf("recovery after accept expiry: %v", err)
@@ -1339,8 +1345,8 @@ func TestCreateJobRecoversPoolOfferAfterAcceptExpiry(t *testing.T) {
 	storedOffer := h.store.poolOffers[pool.ID+":"+attempt.ID]
 	offerCount = len(h.store.poolOffers)
 	h.store.mu.Unlock()
-	if storedOffer.leaseExpiresAtMs != attempt.LeaseExpiresAtMs || attempt.LeaseExpiresAtMs > nowMs {
-		t.Fatalf("attempt lease=%d stored offer lease=%d now=%d", attempt.LeaseExpiresAtMs, storedOffer.leaseExpiresAtMs, nowMs)
+	if storedOffer.leaseExpiresAtMs != 0 || storedOffer.acceptLeaseExpiresAtMs != attempt.LeaseExpiresAtMs || attempt.LeaseExpiresAtMs > nowMs {
+		t.Fatalf("attempt lease=%d stored offer=%+v now=%d", attempt.LeaseExpiresAtMs, storedOffer, nowMs)
 	}
 	if offerCount != 1 {
 		t.Fatalf("recovery duplicated pool offers: %d", offerCount)
