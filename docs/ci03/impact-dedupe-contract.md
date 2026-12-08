@@ -21,7 +21,7 @@ Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatib
 | `dependency_closure` | Benoemde, gepinde dependency-inputs met `sha256:` digest |
 | `unknown_changes` | Fail-closed signaal dat de scanner niet alle wijzigingen kan classificeren |
 
-`scanned_at` en `current_head_sha` zijn bewust geen identiteitsinputs. Het bepaalt alleen of reuse op dit moment vers genoeg is. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
+`scanned_at` bepaalt alleen of scan-evidence op dit moment vers genoeg is; `current_head_sha` is deployment-freshness-evidence voor CD-admission. Beide zijn bewust geen identiteitsinputs. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
 
 ## Reuse-semantiek
 

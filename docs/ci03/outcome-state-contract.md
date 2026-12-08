@@ -4,7 +4,7 @@ Schemaversie: `1.0` additive delta op Job, Attempt en Event. Er is geen nieuwe c
 
 ## Canonieke outcomeclass
 
-`outcome_class` is verplicht voor nieuwe terminalcompletions en blijft optioneel in het schema voor backwards-compatible legacy-inventaris. De class verfijnt de terminale `Attempt.state`; hij vervangt die state nooit.
+`outcome_class` wordt bij nieuwe terminalcompletions altijd vastgelegd en blijft optioneel in het schema voor backwards-compatible legacy-inventaris. Clients mogen het veld weglaten; de node-runtime leidt dan deterministisch `passed` bij exitcode `0` en anders `failed` af. De class verfijnt de terminale `Attempt.state`; hij vervangt die state nooit.
 
 | outcome_class | terminale Attempt.state | betekenis |
 | --- | --- | --- |
@@ -16,11 +16,11 @@ Schemaversie: `1.0` additive delta op Job, Attempt en Event. Er is geen nieuwe c
 | `infra_error` | `failed` | runner, lease, netwerk of platform faalde |
 | `missing_evidence` | `failed` | afwezigheid van bewijs is fail-closed |
 
-De atomic completion-script weigert onbekende classes en class/state-combinaties die success kunnen vervalsen. `passed` vereist exitcode `0`; elke niet-passed class mag nooit op `succeeded` landen.
+Het atomic completion-script weigert onbekende classes en class/state-combinaties die success kunnen vervalsen. `passed` vereist exitcode `0`; elke niet-passed class mag nooit op `succeeded` landen.
 
 ## Reconciliatie in plaats van blinde retry
 
-Een verlopen accept- of running-lease gaat niet terug naar `queued`. De lease-reaper zet de attempt naar `reconciling` met een verse fence; reconciling attempts kunnen niet opnieuw geclaimd worden. Daarmee is een retry na mogelijke side effects alleen mogelijk na expliciete reconciliatie.
+Een verlopen claimed- of running-lease gaat niet terug naar `queued`. De lease-reaper zet zo'n attempt naar `reconciling` met een verse fence; reconciling attempts kunnen niet opnieuw geclaimd worden. Daarmee is een retry na mogelijke side effects alleen mogelijk na expliciete reconciliatie.
 
 Terminalcompletion schrijft eerst atomisch de pool-projectie en settlement-intent. Dat geldt ook voor een verlopen accept-lease: die eindigt volgens de canonieke FSM als `cancelled`/`cancelled` met `measured_usage=0`, omdat er geen runner-side-effect heeft plaatsgevonden maar de budgetreservering wel fail-closed moet worden afgerekend. De settlement-worker reconcilieert daarna de canonieke Attempt- en Job-entities en publiceert een deterministisch `attempt.completed` Event in de event-store én outbox. Crashvensters herstellen via dezelfde settlement-intent: canonical writes zijn idempotent, event IDs zijn deterministisch en budgetsettlement wordt pas geackt als reconciliatie plus settlement geslaagd zijn.
 
