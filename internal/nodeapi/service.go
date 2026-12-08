@@ -358,9 +358,9 @@ func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error 
 	return nil
 }
 
-// OfferedAttempts reads the active pool lease projection for work assigned to
-// this system. The canonical entity record is dispatch evidence, not the live
-// lease state; using it here would re-offer terminal attempts forever.
+// OfferedAttempts reads the active unexpired pool lease projection for work
+// assigned to this system. The canonical entity record is dispatch evidence,
+// not the live lease state; using it here would re-offer terminal attempts forever.
 func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt, error) {
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
@@ -376,10 +376,11 @@ func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt,
 	}
 	out := make([]Attempt, 0)
 	offset := int64(0)
+	nowMs := s.deps.Clock.Now().UnixMilli()
 	for len(out) < s.cfg.ChannelPageLimit {
 		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
 			Key:     leasesKey,
-			Start:   "-inf",
+			Start:   "(" + strconv.FormatInt(nowMs, 10),
 			Stop:    "+inf",
 			ByScore: true,
 			Offset:  offset,

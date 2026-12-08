@@ -162,6 +162,25 @@ func offerBudgetedTestAttempt(t *testing.T, store *redisstore.Store, poolID, sys
 	}
 }
 
+func TestOfferedAttemptsOmitsExpiredOffer(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+
+	attempts, err := env.svc.OfferedAttempts(context.Background(), sysID)
+	if err != nil || len(attempts) != 1 || attempts[0].ID != attemptID {
+		t.Fatalf("live offer=%+v err=%v, want %s", attempts, err, attemptID)
+	}
+
+	env.clock.Advance(31 * time.Second)
+	attempts, err = env.svc.OfferedAttempts(context.Background(), sysID)
+	if err != nil || len(attempts) != 0 {
+		t.Fatalf("expired offer=%+v err=%v, want none", attempts, err)
+	}
+}
+
 func TestEnrollmentLifecycleAndReplay(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
