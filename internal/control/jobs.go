@@ -145,10 +145,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err != nil {
 		return out, err
 	}
-	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
-		return out, err
-	}
-	if err := validateCDFreshness(job); err != nil {
+	if err := s.validateCreatedJob(ctx, raw, job); err != nil {
 		return out, err
 	}
 	dispatchMode, dedupePolicy, err := s.activeDispatchAndDedupe(ctx)
@@ -190,6 +187,13 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+}
+
+func (s *Service) validateCreatedJob(ctx context.Context, raw json.RawMessage, job domain.Job) error {
+	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
+		return err
+	}
+	return validateCDFreshness(job)
 }
 
 func validateCDFreshness(job domain.Job) error {
