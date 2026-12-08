@@ -13,19 +13,20 @@ import (
 // ReconcileBudgetActions replays a bounded page of durable accounting
 // obligations. The original pool transaction selects release or settlement;
 // neither an expired budget deadline nor a changed Job may change that decision.
-func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time.Duration) error {
+func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time.Duration) (int, error) {
 	if retryInterval < time.Millisecond {
-		return fmt.Errorf("nodeapi: budget action retry interval must be positive")
+		return 0, fmt.Errorf("nodeapi: budget action retry interval must be positive")
 	}
 	s.budgetActionMu.Lock()
 	defer s.budgetActionMu.Unlock()
 	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.budgetActionCursor, s.cfg.ChannelPageLimit)
 	if err != nil {
-		return fmt.Errorf("nodeapi: scan pools for budget actions: %w", err)
+		return 0, fmt.Errorf("nodeapi: scan pools for budget actions: %w", err)
 	}
 	// Failed actions stay durable. Advance after a successful scan so a
 	// malformed record or unavailable pool cannot starve later pages.
 	s.budgetActionCursor = next
+	processed := 0
 	var passErr error
 	for _, raw := range items {
 		var pool domain.Pool
@@ -40,14 +41,16 @@ func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time
 		}
 		for _, id := range ids {
 			err := s.applyBudgetAction(ctx, pool.ID, id)
-			if err != nil {
-				retryAt := s.deps.Clock.Now().Add(retryInterval).UnixMilli()
-				deferErr := s.deps.Store.DeferBudgetAction(ctx, pool.ID, id, retryAt, s.cfg.WritePin)
-				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: reconcile budget action for %q: %w", id, err), deferErr)
+			if err == nil {
+				processed++
+				continue
 			}
+			retryAt := s.deps.Clock.Now().Add(retryInterval).UnixMilli()
+			deferErr := s.deps.Store.DeferBudgetAction(ctx, pool.ID, id, retryAt, s.cfg.WritePin)
+			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: reconcile budget action for %q: %w", id, err), deferErr)
 		}
 	}
-	return passErr
+	return processed, passErr
 }
 
 func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID string) error {

@@ -83,7 +83,7 @@ type OfferAttemptInput struct {
 	SystemID             string
 	AttemptID            string
 	JobID                string
-	BudgetID             string
+	BudgetID             string // Original reservation owner; empty means no reservation.
 	HandoffMode          domain.HandoffMode
 	Isolation            string
 	EstimatedUnits       int64
@@ -316,18 +316,27 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 	return translate(err)
 }
 
-// CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, nil, pin)
+// CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
+// and atomically records measured usage plus the same-slot settlement intent.
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, measuredUsage, nil, pin)
 }
 
 // CompleteAttemptWithLegacyBudget records the resolved Job budget only if the
 // attempt has no dispatch snapshot. An empty budget ID means no budget.
-func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, &budgetID, pin)
+func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, measuredUsage, &budgetID, pin)
 }
 
-func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, legacyBudgetID *string, pin Pin) error {
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, legacyBudgetID *string, pin Pin) error {
+	if measuredUsage < 0 || measuredUsage > 1<<53-1 {
+		return ErrBadInput
+	}
+	if legacyBudgetID != nil && *legacyBudgetID != "" {
+		if err := checkID("budget", *legacyBudgetID); err != nil {
+			return err
+		}
+	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return err
@@ -336,11 +345,14 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
-	args := []any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason}
+	legacyBudget := ""
 	if legacyBudgetID != nil {
-		args = append(args, *legacyBudgetID)
+		legacyBudget = *legacyBudgetID
 	}
-	_, err = s.pin.Run(ctx, CompleteAttempt, []string{ctr, att, leases, sys, actions}, args, pin)
+	_, err = s.pin.Run(ctx, CompleteAttempt,
+		[]string{ctr, att, leases, sys, actions},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, legacyBudget},
+		pin)
 	return err
 }
 

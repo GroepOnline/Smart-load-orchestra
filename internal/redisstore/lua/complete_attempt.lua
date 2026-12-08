@@ -8,16 +8,20 @@
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- KEYS[4] = {pool:<pid>}:sys:<sid>  hash: err_streak
--- KEYS[5] = {pool:<pid>}:budget_actions zset: durable settle/release work
+-- KEYS[5] = {pool:<pid>}:budget_actions zset: attempt_id -> due_ms for budget accounting
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence          fence token presented by the lease holder
 -- ARGV[3] = sys_id         expected holder system
 -- ARGV[4] = attempt_id     attempt completed (zset member)
 -- ARGV[5] = outcome        'succeeded' | 'failed' | 'cancelled'
 -- ARGV[6] = reason         free-form outcome detail (may be '')
--- ARGV[7] = legacy_budget_id (optional; '' means no budget)
+-- ARGV[7] = measured_usage integer units consumed by the attempt (>= 0)
+-- ARGV[8] = legacy_budget_id optional resolved Job budget ('' means none)
 -- Returns the outcome string or redis.error_reply.
 
+if #ARGV ~= 8 then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
 local now_ms = tonumber(ARGV[1])
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
@@ -26,6 +30,11 @@ local sys_id = ARGV[3]
 local aid = ARGV[4]
 local outcome = ARGV[5]
 local reason = ARGV[6]
+local measured_usage = tonumber(ARGV[7])
+if measured_usage == nil or measured_usage < 0 or measured_usage > 9007199254740991 or measured_usage % 1 ~= 0 then
+  return redis.error_reply('ERR_BAD_MEASURED_USAGE')
+end
+local measured_raw = string.format('%.0f', measured_usage)
 
 local function strip_suffix(key, suffix)
   if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
@@ -40,7 +49,7 @@ if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or n
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
@@ -55,23 +64,29 @@ if holder ~= sys_id then
 end
 
 local function snapshot_legacy_budget()
-  if not att[6] and ARGV[7] then
-    redis.call('HSET', KEYS[2], 'budget_id', ARGV[7])
-    return ARGV[7]
+  if not att[6] then
+    redis.call('HSET', KEYS[2], 'budget_id', ARGV[8])
+    return ARGV[8]
   end
+  return att[6]
 end
 
-local function queue_settlement(budget_id)
-  if budget_id and budget_id ~= '' then
+local function queue_settlement()
+  local budget_id = snapshot_legacy_budget()
+  if budget_id ~= '' then
     redis.call('HSET', KEYS[2], 'budget_action', 'settle')
     redis.call('ZADD', KEYS[5], now_ms, aid)
   end
 end
 
-if (state == 'succeeded' or state == 'failed' or state == 'cancelled') and state == outcome and att[5] == reason then
-  -- Backfill older completions once without requeuing acknowledged actions.
-  queue_settlement(snapshot_legacy_budget())
-  return outcome
+if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
+  if state == outcome and att[5] == reason and att[7] == measured_raw then
+    -- Exact terminal replays must converge on the first immutable completion
+    -- and may requeue the durable settlement intent after a lost ack.
+    queue_settlement()
+    return outcome
+  end
+  return redis.error_reply('ERR_ATTEMPT_STATE')
 end
 if state ~= 'claimed' and state ~= 'running' then
   return redis.error_reply('ERR_ATTEMPT_STATE')
@@ -86,11 +101,12 @@ end
 redis.call('HSET', KEYS[2],
   'state', outcome,
   'completed_ms', now_ms,
-  'outcome_reason', reason)
+  'outcome_reason', reason,
+  'measured_usage', measured_raw)
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
-queue_settlement(att[6] or snapshot_legacy_budget())
+queue_settlement()
 if redis.call('HGET', KEYS[2], 'capacity_reserved') == '1' then
   local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. sys_id)) or 0
   if reserved_slots > 0 then

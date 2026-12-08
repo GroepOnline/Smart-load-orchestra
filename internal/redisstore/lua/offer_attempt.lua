@@ -19,7 +19,7 @@
 -- ARGV[11] = disk_bytes    non-negative integer demand
 -- ARGV[12] = capability_count
 -- ARGV[13...(12 + capability_count)] = required capabilities
--- ARGV[13 + capability_count] = original budget ID (empty for unbudgeted offers)
+-- ARGV[13 + capability_count] = original budget ID (empty if unbudgeted)
 -- accept_lease_exp is immutable recovery metadata; lease_exp is the mutable active lease.
 -- Returns {sys_id, fence_token, lease_exp_ms} or redis.error_reply. A replay
 -- of the same attempt/job returns the stored placement without a second mutation.

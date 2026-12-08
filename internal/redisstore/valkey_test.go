@@ -25,7 +25,6 @@ func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
 // TestRealValkey runs the embedded Lua against a real server when a binary is
 // available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
 // lives in the fake tests; this run proves the Lua text itself is correct.
-
 func TestRealValkey(t *testing.T) {
 	bin := os.Getenv("CHEF_TEST_VALKEY_BIN")
 	if bin == "" {
@@ -117,7 +116,7 @@ func TestRealValkey(t *testing.T) {
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", Pin{}); err != nil {
+	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", 1, Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
@@ -196,7 +195,7 @@ func TestRealValkey(t *testing.T) {
 		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", ""}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, ""}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)
@@ -230,13 +229,13 @@ func TestRealValkey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, "0", budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, "0", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("stale completion = %v, want fence mismatch", err)
 		}
 		if err := client.HGet(ctx, att, "budget_id").Err(); !errors.Is(err, redis.Nil) {
 			t.Fatalf("stale completion wrote a budget snapshot: %v", err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
@@ -248,7 +247,7 @@ func TestRealValkey(t *testing.T) {
 		if err := store.AckBudgetAction(ctx, pool, attempt, Pin{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", "changed", Pin{}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", 1, "changed", Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
@@ -286,7 +285,7 @@ func TestRealValkey(t *testing.T) {
 				t.Fatalf("monotonic expiry=%d want=%d err=%v", got, expiry, err)
 			}
 			if id == completed {
-				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, "0", pin); err != nil {
+				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, "0", 1, pin); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -73,7 +73,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listeners.Close()
 
-	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient, contract)
+	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), observability.NewLogger(settings.level, os.Stderr), contract)
 	if err != nil {
 		return err
 	}
@@ -230,7 +230,7 @@ func parsePlaneList(flags *flag.FlagSet, raw string) ([]string, error) {
 	return planes, nil
 }
 
-func servingDependencies(configDirFlag string) (offlineContract, observability.Check, *valkeyBackend, error) {
+func servingDependencies(configDirFlag string) (offlineContract, observability.Check, valkeyConnection, error) {
 	configDir := envOr(configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
 	if configDir == "" {
 		configDir = "configs/bootstrap"
@@ -283,12 +283,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err != nil {
 		return err
 	}
-	metrics := observability.NewMetrics(observability.MetricsConfig{
-		Version:         version,
-		Planes:          cfg.planes,
-		DurationBuckets: cfg.buckets,
-		Readiness:       health.CheckAll,
-	})
+	metrics := newServeMetrics(cfg, health)
 
 	exporter, err := newOTLPExporter(cfg)
 	if err != nil {
@@ -372,6 +367,19 @@ func closeErrorTracker(ctx context.Context, tracker *observability.ErrorTracker,
 	_ = tracker.Flush(drain)
 	cancel()
 	tracker.Close()
+}
+
+func newServeMetrics(cfg serverConfig, health *observability.Health) *observability.Metrics {
+	metricsConfig := observability.MetricsConfig{
+		Version:         version,
+		Planes:          cfg.planes,
+		DurationBuckets: cfg.buckets,
+		Readiness:       health.CheckAll,
+	}
+	if cfg.handlers.nodeService != nil {
+		metricsConfig.BudgetSettlementCounts = cfg.handlers.nodeService.BudgetSettlementCounts
+	}
+	return observability.NewMetrics(metricsConfig)
 }
 
 func newServeHealth(cfg serverConfig) (*observability.Health, error) {

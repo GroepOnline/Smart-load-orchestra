@@ -28,10 +28,10 @@ func TestReconcileBudgetActionsAdvancesPastMalformedPool(t *testing.T) {
 	env := newNodeTestEnv(t)
 	pages := &budgetActionPoolPages{EntityStore: env.entities}
 	env.svc.deps.Entities = pages
-	if err := env.svc.ReconcileBudgetActions(t.Context(), time.Second); err == nil {
+	if _, err := env.svc.ReconcileBudgetActions(t.Context(), time.Second); err == nil {
 		t.Fatal("malformed pool was not reported")
 	}
-	if err := env.svc.ReconcileBudgetActions(t.Context(), time.Second); err != nil {
+	if _, err := env.svc.ReconcileBudgetActions(t.Context(), time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(pages.cursors, []string{"", "next-pool"}) {
@@ -85,7 +85,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	}
 	// Commit only the terminal pool transition, as if the node process crashed
 	// before making any budget-slot write or sending the HTTP response.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, "0", redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, "0", 1, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	// A crash after the pool claim but before promotion leaves an ordinary
@@ -121,10 +121,10 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	if reserved := env.fake.db[budgetKey]["reserved"]; reserved != "2" {
 		t.Fatalf("before recovery reserved=%q, want 2", reserved)
 	}
-	if err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
+	if _, err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
+	if _, err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if budget := env.fake.db[budgetKey]; budget["reserved"] != "0" || budget["spent"] != "1" {
@@ -140,7 +140,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 
 func TestReconcileBudgetActionsRejectsNonPositiveRetryInterval(t *testing.T) {
 	env := newNodeTestEnv(t)
-	if err := env.svc.ReconcileBudgetActions(t.Context(), 0); err == nil {
+	if _, err := env.svc.ReconcileBudgetActions(t.Context(), 0); err == nil {
 		t.Fatal("zero budget action retry interval accepted")
 	}
 }

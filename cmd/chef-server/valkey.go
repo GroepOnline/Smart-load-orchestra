@@ -15,51 +15,22 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// valkeyBackend is the serving-plane Valkey access boundary. Standalone and
-// cluster mode both expose one slot-routed DurabilityPin provider; cluster
-// address translation is explicit configuration for NAT/testcontainer
-// topologies, never a hardcoded rewrite.
-type valkeyBackend struct {
-	slots redisstore.SlotClientProvider
-	ping  func(context.Context) error
-	close func() error
+type valkeyConnection interface {
+	Ping(ctx context.Context) *redis.StatusCmd
+	Close() error
+	DurabilityPin() redisstore.SlotClientProvider
 }
 
-func (b *valkeyBackend) Close() error {
-	if b == nil || b.close == nil {
-		return nil
-	}
-	return b.close()
+type standaloneValkey struct{ *redis.Client }
+
+func (c standaloneValkey) DurabilityPin() redisstore.SlotClientProvider {
+	return redisstore.NewStandalonePin(c.Client)
 }
 
-func parseBoolEnv(name string) (bool, error) {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return false, nil
-	}
-	parsed, err := strconv.ParseBool(raw)
-	if err != nil {
-		return false, fmt.Errorf("invalid %s %q: expected boolean", name, raw)
-	}
-	return parsed, nil
-}
+type clusterValkey struct{ *redis.ClusterClient }
 
-func valkeyTLSConfig(enabled bool) *tls.Config {
-	if !enabled {
-		return nil
-	}
-	return &tls.Config{MinVersion: tls.VersionTLS13}
-}
-
-func splitEnvAddrs(raw string) []string {
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if addr := strings.TrimSpace(part); addr != "" {
-			out = append(out, addr)
-		}
-	}
-	return out
+func (c clusterValkey) DurabilityPin() redisstore.SlotClientProvider {
+	return redisstore.NewClusterPin(c.ClusterClient)
 }
 
 func parseClusterAddressMap(raw string) (map[string]string, error) {
@@ -112,22 +83,39 @@ func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config, 
 	}
 }
 
-func valkeyClient() (*valkeyBackend, error) {
-	tlsEnabled, err := parseBoolEnv("CHEF_REDIS_TLS_ENABLED")
-	if err != nil {
-		return nil, err
+func valkeyClient() (valkeyConnection, error) {
+	addr := strings.TrimSpace(os.Getenv("CHEF_REDIS_ADDR"))
+	clusterRaw := strings.TrimSpace(os.Getenv("CHEF_REDIS_CLUSTER_ADDRS"))
+	if addr != "" && clusterRaw != "" {
+		return nil, fmt.Errorf("choose either CHEF_REDIS_ADDR or CHEF_REDIS_CLUSTER_ADDRS, not both")
 	}
-	clusterEnabled, err := parseBoolEnv("CHEF_REDIS_CLUSTER_ENABLED")
-	if err != nil {
-		return nil, err
+	if addr == "" && clusterRaw == "" {
+		return nil, fmt.Errorf("CHEF_REDIS_ADDR or CHEF_REDIS_CLUSTER_ADDRS is required when chef-server listens")
+	}
+	tlsEnabled := false
+	if raw := os.Getenv("CHEF_REDIS_TLS_ENABLED"); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid CHEF_REDIS_TLS_ENABLED %q: expected boolean", raw)
+		}
+		tlsEnabled = parsed
+	}
+	var tlsConfig *tls.Config
+	if tlsEnabled {
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS13}
 	}
 	username := os.Getenv("CHEF_REDIS_ACL_USER")
 	password := os.Getenv("CHEF_REDIS_ACL_PASSWORD")
-	tlsConfig := valkeyTLSConfig(tlsEnabled)
-	if clusterEnabled {
-		addrs := splitEnvAddrs(os.Getenv("CHEF_REDIS_CLUSTER_ADDRS"))
+	if clusterRaw != "" {
+		addrs := make([]string, 0)
+		for _, part := range strings.Split(clusterRaw, ",") {
+			part = strings.TrimSpace(part)
+			if part != "" {
+				addrs = append(addrs, part)
+			}
+		}
 		if len(addrs) == 0 {
-			return nil, fmt.Errorf("CHEF_REDIS_CLUSTER_ADDRS is required when CHEF_REDIS_CLUSTER_ENABLED is true")
+			return nil, fmt.Errorf("CHEF_REDIS_CLUSTER_ADDRS must contain at least one address")
 		}
 		translations, err := parseClusterAddressMap(os.Getenv("CHEF_REDIS_CLUSTER_ADDR_MAP"))
 		if err != nil {
@@ -137,44 +125,28 @@ func valkeyClient() (*valkeyBackend, error) {
 			Addrs:           addrs,
 			Username:        username,
 			Password:        password,
-			TLSConfig:       tlsConfig,
 			DisableIdentity: true,
+			TLSConfig:       tlsConfig,
 		}
 		if len(translations) != 0 {
 			options.Dialer = mappedClusterDialer(translations, tlsConfig, &options.DialTimeout)
 		}
-		client := redis.NewClusterClient(options)
-		return &valkeyBackend{
-			slots: redisstore.NewClusterPin(client),
-			ping:  func(ctx context.Context) error { return client.Ping(ctx).Err() },
-			close: client.Close,
-		}, nil
+		return clusterValkey{redis.NewClusterClient(options)}, nil
 	}
-
-	addr := os.Getenv("CHEF_REDIS_ADDR")
-	if addr == "" {
-		return nil, fmt.Errorf("CHEF_REDIS_ADDR is required when chef-server listens")
-	}
-	options := &redis.Options{
+	return standaloneValkey{redis.NewClient(&redis.Options{
 		Addr:            addr,
 		Username:        username,
 		Password:        password,
-		TLSConfig:       tlsConfig,
 		DisableIdentity: true,
-	}
-	client := redis.NewClient(options)
-	return &valkeyBackend{
-		slots: redisstore.NewStandalonePin(client),
-		ping:  func(ctx context.Context) error { return client.Ping(ctx).Err() },
-		close: client.Close,
-	}, nil
+		TLSConfig:       tlsConfig,
+	})}, nil
 }
 
 // valkeyReadiness constructs the Class-B trust-root client shared by the
 // readiness probe and the plane stores. Connection state is intentionally
 // lazy: startup validates configuration, while /readyz performs the actual
 // PING; ownership stays with run(), which closes the client once on shutdown.
-func valkeyReadiness() (observability.Check, *valkeyBackend, error) {
+func valkeyReadiness() (observability.Check, valkeyConnection, error) {
 	client, err := valkeyClient()
 	if err != nil {
 		return observability.Check{}, nil, err
@@ -192,7 +164,7 @@ func valkeyReadiness() (observability.Check, *valkeyBackend, error) {
 				ctx, cancel = context.WithTimeout(ctx, readinessTimeout)
 				defer cancel()
 			}
-			return client.ping(ctx)
+			return client.Ping(ctx).Err()
 		},
 	}, client, nil
 }

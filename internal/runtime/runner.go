@@ -289,6 +289,11 @@ func retryableNodeErr(err error) bool {
 	return !errors.As(err, &apiErr)
 }
 
+func ptrZeroInt64() *int64 {
+	zero := int64(0)
+	return &zero
+}
+
 // flushAndComplete drains the buffered logs and completes the attempt once,
 // retrying transient failures once per heartbeat interval until the fence
 // epoch or the context ends. Completion is only attempted when the flush
@@ -299,6 +304,8 @@ func retryableNodeErr(err error) bool {
 func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int) (errFlush, errComplete error) {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
+	// This runner has no usage meter. The node API settles the estimate when
+	// measured_usage is omitted.
 	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"}
 	for {
 		if fenceFired(result.fenceEpoch) {
@@ -387,7 +394,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	if err := cmd.Start(); err != nil {
 		err = fmt.Errorf("runtime: start command: %w", err)
 		if !fenceFired(fenceEpoch) {
-			if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start"}); errComplete != nil {
+			if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, att.FenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start", MeasuredUsage: ptrZeroInt64()}); errComplete != nil {
 				err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 			}
 		}

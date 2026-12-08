@@ -1,10 +1,12 @@
 package conformance
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -18,13 +20,14 @@ import (
 // mockAttempt is the server-side lease record the reference implementation
 // mutates under the same fencing rules the Lua scripts enforce.
 type mockAttempt struct {
-	id          string
-	sysID       string
-	jobID       string
-	state       string
-	fence       int64
-	leaseExpiry int64 // unix ms
-	revision    int64
+	id            string
+	sysID         string
+	jobID         string
+	state         string
+	fence         int64
+	leaseExpiry   int64 // unix ms
+	revision      int64
+	measuredUsage *int64
 }
 
 type mockRegistration struct {
@@ -377,20 +380,26 @@ func (m *mockState) requireOnline(w http.ResponseWriter, sysID string) bool {
 }
 
 func (m *mockState) attemptJSON(a *mockAttempt) map[string]any {
-	return map[string]any{
+	body := map[string]any{
 		"id": a.id, "schema_version": "1.0", "revision": a.revision,
 		"created_at": MockEpoch.Format(time.RFC3339), "updated_at": MockEpoch.Format(time.RFC3339),
 		"job_id": a.jobID, "system_id": a.sysID, "fence_token": a.fence,
 		"lease_expires_at_ms": a.leaseExpiry, "handoff_mode": "jit_ephemeral",
 		"isolation_class": "container", "estimated_units": 100, "state": a.state,
 	}
+	if a.measuredUsage != nil {
+		body["measured_usage"] = *a.measuredUsage
+	}
+	return body
 }
 
 // ---- request body parsing helpers ----
 
 func jsonObject(raw []byte) (map[string]any, int) {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if !json.Valid(raw) || decoder.Decode(&v) != nil {
 		return nil, http.StatusBadRequest
 	}
 	obj, ok := v.(map[string]any)
@@ -422,12 +431,15 @@ func reqString(obj map[string]any, key string) (string, bool) {
 }
 
 func reqInt(obj map[string]any, key string) (int64, bool) {
-	switch v := obj[key].(type) {
-	case float64:
-		return int64(v), true
+	switch value := obj[key].(type) {
 	case json.Number:
-		n, err := v.Int64()
+		n, err := value.Int64()
 		return n, err == nil
+	case float64:
+		// Responses decoded by the conformance client use float64.
+		if math.Trunc(value) == value && value >= -1<<63 && value < 1<<63 {
+			return int64(value), true
+		}
 	}
 	return 0, false
 }
@@ -520,11 +532,17 @@ func validLogs(obj map[string]any) bool {
 }
 
 func validCompletion(obj map[string]any) bool {
-	if !allowedKeys(obj, "exit_code", "completion_id") {
+	if !allowedKeys(obj, "exit_code", "completion_id", "measured_usage") {
 		return false
 	}
 	if _, ok := reqInt(obj, "exit_code"); !ok {
 		return false
+	}
+	if raw, present := obj["measured_usage"]; present {
+		measured, ok := reqInt(map[string]any{"measured_usage": raw}, "measured_usage")
+		if !ok || measured < 0 || measured > 1<<53-1 {
+			return false
+		}
 	}
 	id, ok := reqString(obj, "completion_id")
 	return ok && id != ""
@@ -856,6 +874,11 @@ func (m *mockState) hLogs(w http.ResponseWriter, r *http.Request, params map[str
 func (m *mockState) hComplete(w http.ResponseWriter, r *http.Request, params map[string]string, sub string) {
 	m.attemptMutation(w, r, params, sub, "complete", false, validCompletion, func(a *mockAttempt, obj map[string]any) (int, func() any) {
 		code, _ := reqInt(obj, "exit_code")
+		measured, ok := reqInt(obj, "measured_usage")
+		if !ok {
+			measured = 100 // The reference attempt's estimated units.
+		}
+		a.measuredUsage = &measured
 		if code == 0 {
 			a.state = "succeeded"
 		} else {
