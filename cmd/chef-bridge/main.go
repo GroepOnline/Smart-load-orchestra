@@ -42,6 +42,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdRouteCheck(args[1:], stdin, stdout, stderr)
 	case "dispatch-dryrun":
 		return cmdDispatchDryRun(args[1:], stdin, stdout, stderr)
+	case "parity-report":
+		return cmdParityReport(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return 0
@@ -60,6 +62,7 @@ Usage:
   chef-bridge validate-canary --policy <path>
   chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id>)
   chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id>) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
+  chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n>
 `)
 }
 

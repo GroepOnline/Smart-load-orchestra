@@ -1,0 +1,61 @@
+# CI-03 shadow parity comparator contract
+
+Status: technische voorbereiding. GitHub blijft authoritative voor elke gate. Dit contract voert geen workload uit, verandert geen branch protection en is geen cutoverbewijs.
+
+## Doel
+
+`chef-bridge parity-report` vergelijkt incumbent-resultaten en orchestrator-resultaten voor identieke inputs. De comparator maakt false green expliciet en faalt de rapportage wanneer outcome, artifact- of logbewijs niet vergelijkbaar is.
+
+## Input
+
+Beide inputs zijn JSONL met één record per regel. De vergelijkingssleutel is:
+
+`event_id`, `repo`, `ref`, `head_sha`, `workflow`, `job`, `gate`, `event_type`, `injection`
+
+Elke regel bevat daarnaast:
+
+| Veld | Betekenis |
+| --- | --- |
+| `ref` | bijvoorbeeld `refs/pull/<n>/merge`, `refs/heads/main` of een merge-group ref |
+| `outcome` | `success`, `failure`, `cancelled` of `timed_out` |
+| `duration_ms` | gemeten werkduur in milliseconden |
+| `cost_micros` | budgetsignaal in micro-eenheden |
+| `cache_state` | `hit`, `miss` of `disabled` |
+| `artifact_hashes` | map van artifactnaam naar `sha256:<64 lowercase hex>` |
+| `log_complete` | verplichte boolean; afwezigheid is een inputfout |
+
+Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met timestamps of andere vluchtige metadata. Die vluchtige content wordt eerst genormaliseerd of uitgesloten; `log_complete` bewijst alleen of het logbewijs compleet is.
+
+`event_type` is `pull_request`, `push` of `merge_group`. `injection` is `none`, `error`, `timeout`, `tamper`, `cachemiss`, `cancel` of `supersede`. Onbekende velden, dubbele sleutels en lege records zijn inputfouten.
+
+## Vergelijking
+
+- Een ontbrekende incumbent- of orchestratorrecord is `uncomparable` en maakt het rapport `no-go`.
+- Orchestrator `success` terwijl incumbent niet `success` is, is `false_green`.
+- Anderszins verschillende outcomes zijn `outcome_mismatch`.
+- Een ontbrekende of afwijkende artifacthash is een parity failure. Extra artifacts tellen ook als mismatch omdat ze de vergelijking veranderen.
+- Een incomplete orchestratorlog is een parity failure. Een incomplete incumbentlog maakt de vergelijking `uncomparable`.
+- Duration en cost worden numeriek vergeleken. De toegestane stijging is geen hardcode: de caller geeft `--max-duration-increase-percent` en `--max-cost-increase-percent` expliciet mee.
+- Het rapport bevat de gebruikte regressiegrenzen, zodat de go/no-go zelf reproduceerbaar is.
+- Het rapport is alleen `go` als alle records vergelijkbaar zijn, geen issue hebben en `false_green=0` is.
+
+## Fixturecorpus
+
+`docs/ci03/shadow-fixture/` bevat een deterministische synthetische corpus van 20 gate-vergelijkingen uit `chefgroep-status` `.github/workflows/ci.yml`: tien gedeelde inputs worden zowel voor `test-build` als voor `migration-postgres-18` vergeleken. De inputs beslaan `pull_request`, `push` naar main en `merge_group`, alle zeven injectieklassen en outcomes voor success, failure, timeout en cancellation. De head-SHA's en artifacthashes zijn deterministisch uit de event-ID's afgeleid, zodat de corpus byte-voor-byte reproduceerbaar blijft. De artifactnamen zijn harnessvoorbeelden en claimen niet dat de huidige workflow die artifacts al publiceert.
+
+- `incumbent.jsonl` plus `orchestrator.jsonl` is de positieve harnessfixture: 20/20 vergelijkingen passen binnen de voorbeeldbudgetten.
+- `orchestrator-negative.jsonl` is opzettelijk corrupt: hij bevat één false green, artifacthash-tampering, een cachemiss duration/cost-regressie en een incomplete log. De comparator moet die fixture als `no-go` markeren.
+
+Deze fixtures bewijzen alleen dat de comparator de vereiste foutklassen detecteert. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
+
+## Commando
+
+```sh
+chef-bridge parity-report \
+  --incumbent docs/ci03/shadow-fixture/incumbent.jsonl \
+  --orchestrator docs/ci03/shadow-fixture/orchestrator.jsonl \
+  --max-duration-increase-percent 25 \
+  --max-cost-increase-percent 25
+```
+
+De voorbeeldwaarde 25 is alleen een fixturebudget. De echte cohort kiest zijn eigen gemeten drempels expliciet in het O4/O5-evidencepakket. Het commando schrijft het machineleesbare rapport op stdout en gebruikt exitcode 1 bij `no-go`.

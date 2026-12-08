@@ -5,5 +5,7 @@
 - [`workload-catalog.schema.json`](workload-catalog.schema.json): versioned schema voor de catalogusvorm.
 - [`workload-sample.json`](workload-sample.json): klein sample-manifest dat tegen hetzelfde schema valideert.
 - [`workload-fit-review.md`](workload-fit-review.md): O3 fitreview, go/no-go conclusie en beperkingen.
+- [`shadow-parity-contract.md`](shadow-parity-contract.md): comparatorcontract voor O4 shadow/parity-resultaten.
+- [`shadow-fixture/`](shadow-fixture/): deterministische 20-event harnessfixtures voor de comparator.
 
 Deze artifacten zijn shadow/parity-input. Ze voeren geen cutover uit en muteren geen productie, hosts, secrets, DNS of Cloudflare.

@@ -27,3 +27,16 @@ func TestAgentToolingSuite(t *testing.T) {
 		t.Fatalf("scripts/tests failed: %v\n%s", err, out)
 	}
 }
+
+func TestCI03ShadowFixtures(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("resolve repository root: %v", err)
+	}
+	cmd := exec.Command("python3", "tools/generate-ci03-shadow-fixtures.py")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ci03 shadow fixture validation failed: %v\n%s", err, out)
+	}
+}

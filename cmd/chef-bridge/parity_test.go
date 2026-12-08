@@ -1,0 +1,252 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func int64Pointer(value int64) *int64 {
+	return &value
+}
+
+func parityFixtureRecord(id, outcome string) parityRecord {
+	complete := true
+	duration := int64(1000)
+	cost := int64(2000)
+	return parityRecord{
+		EventID:        id,
+		Repo:           testRepo,
+		Ref:            "refs/pull/1/merge",
+		HeadSHA:        "0123456789abcdef0123456789abcdef01234567",
+		Workflow:       ".github/workflows/ci.yml",
+		Job:            "test-build",
+		Gate:           "test-build",
+		EventType:      "pull_request",
+		Injection:      "none",
+		Outcome:        outcome,
+		DurationMS:     &duration,
+		CostMicros:     &cost,
+		CacheState:     "hit",
+		ArtifactHashes: map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)},
+		LogComplete:    &complete,
+	}
+}
+
+func writeParityRecords(t *testing.T, name string, records ...parityRecord) string {
+	t.Helper()
+	var builder strings.Builder
+	for _, record := range records {
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		builder.Write(raw)
+		builder.WriteByte('\n')
+	}
+	return writeFile(t, name, builder.String())
+}
+
+func decodeParityReport(t *testing.T, stdout string) parityReport {
+	t.Helper()
+	var report parityReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("parity report is not JSON: %v\n%s", err, stdout)
+	}
+	return report
+}
+
+func TestParityReportMatchingRecords(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	orchestrator := incumbent
+	orchestrator.DurationMS = int64Pointer(1100)
+	orchestrator.CostMicros = int64Pointer(2200)
+	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
+	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
+
+	code, out, errOut := invoke(t, []string{
+		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
+		"--max-duration-increase-percent", "10", "--max-cost-increase-percent", "10",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%q", code, errOut)
+	}
+	report := decodeParityReport(t, out)
+	if report.Kind != parityKind || report.GoNoGo != "go" || !report.ZeroFalseGreen || report.Limits.MaxDurationIncreasePercent != 10 || report.Limits.MaxCostIncreasePercent != 10 {
+		t.Fatalf("report summary = %+v", report)
+	}
+	if report.Totals.Compared != 1 || report.Totals.Matches != 1 || report.Totals.Failures != 0 {
+		t.Fatalf("totals = %+v", report.Totals)
+	}
+	if report.Entries[0].DurationDeltaMS != 100 || report.Entries[0].CostDeltaMicros != 200 {
+		t.Fatalf("entry = %+v", report.Entries[0])
+	}
+}
+
+func TestParityReportFalseGreenIsNoGo(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "failure")
+	incumbent.Injection = "tamper"
+	orchestrator := incumbent
+	orchestrator.Outcome = "success"
+	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
+	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
+
+	code, out, _ := invoke(t, []string{
+		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
+		"--max-duration-increase-percent", "100", "--max-cost-increase-percent", "100",
+	}, nil)
+	if code == 0 {
+		t.Fatal("false green unexpectedly passed")
+	}
+	report := decodeParityReport(t, out)
+	if report.GoNoGo != "no-go" || report.ZeroFalseGreen || report.Totals.FalseGreen != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	if !slices.Contains(report.Entries[0].Issues, "false_green") {
+		t.Fatalf("issues = %v", report.Entries[0].Issues)
+	}
+}
+
+func TestCompareParityEvidenceFailures(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	orchestrator := incumbent
+	orchestrator.ArtifactHashes = map[string]string{}
+	complete := false
+	orchestrator.LogComplete = &complete
+	orchestrator.DurationMS = int64Pointer(1111)
+	orchestrator.CostMicros = int64Pointer(2223)
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{MaxDurationIncreasePercent: 10, MaxCostIncreasePercent: 10},
+	)
+	issues := report.Entries[0].Issues
+	for _, want := range []string{"artifact_missing", "log_incomplete", "duration_regression", "cost_regression"} {
+		if !slices.Contains(issues, want) {
+			t.Fatalf("issues %v missing %s", issues, want)
+		}
+	}
+	if report.GoNoGo != "no-go" || report.Totals.Failures != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestCompareParityMissingSidesAreUncomparable(t *testing.T) {
+	incumbent := parityFixtureRecord("incumbent-only", "success")
+	orchestrator := parityFixtureRecord("orchestrator-only", "success")
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{},
+	)
+	if report.Totals.Uncomparable != 2 || report.Totals.Compared != 0 || report.GoNoGo != "no-go" {
+		t.Fatalf("report = %+v", report)
+	}
+	got := []string{report.Entries[0].Issues[0], report.Entries[1].Issues[0]}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"missing_incumbent", "missing_orchestrator"}) {
+		t.Fatalf("missing-side issues = %v", got)
+	}
+}
+
+func TestLoadParityJSONLValidation(t *testing.T) {
+	valid := parityFixtureRecord("event-1", "success")
+	validRaw, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"blank line", "\n", "blank JSONL line"},
+		{"unknown field", strings.Replace(string(validRaw), `"event_id"`, `"unexpected":1,"event_id"`, 1), "unknown field"},
+		{"missing log complete", strings.Replace(string(validRaw), `,"log_complete":true`, "", 1), "log_complete is required"},
+		{"missing duration", strings.Replace(string(validRaw), `,"duration_ms":1000`, "", 1), "duration_ms is required"},
+		{"missing cost", strings.Replace(string(validRaw), `,"cost_micros":2000`, "", 1), "cost_micros is required"},
+		{"missing artifact hashes", strings.Replace(string(validRaw), `,"artifact_hashes":{"test-log":"sha256:`+strings.Repeat("a", 64)+`"}`, "", 1), "artifact_hashes is required"},
+		{"bad artifact hash", strings.Replace(string(validRaw), strings.Repeat("a", 64), "not-a-sha", 1), "sha256:<64 lowercase hex>"},
+		{"bad head sha", strings.Replace(string(validRaw), "0123456789abcdef0123456789abcdef01234567", "not-a-sha", 1), "40 lowercase hex"},
+		{"bad ref", strings.Replace(string(validRaw), "refs/pull/1/merge", "pull/1/merge", 1), "refs/ form"},
+		{"duplicate", string(validRaw) + "\n" + string(validRaw) + "\n", "duplicate parity key"},
+		{"trailing json", string(validRaw) + " {}\n", "trailing data"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeFile(t, "records.jsonl", tt.content)
+			if _, err := loadParityJSONL(path); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err=%v; want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestParityReportRequiresExplicitInputs(t *testing.T) {
+	for i, args := range [][]string{
+		{"parity-report"},
+		{"parity-report", "--incumbent", "x"},
+		{"parity-report", "--incumbent", "x", "--orchestrator", "y"},
+		{"parity-report", "--incumbent", "x", "--orchestrator", "y", "--max-duration-increase-percent", "-1", "--max-cost-increase-percent", "0"},
+	} {
+		t.Run(fmt.Sprintf("case-%d", i), func(t *testing.T) {
+			if code, _, _ := invoke(t, args, nil); code == 0 {
+				t.Fatal("parity-report unexpectedly succeeded")
+			}
+		})
+	}
+}
+
+func TestRegressionBeyondLimitDoesNotOverflow(t *testing.T) {
+	baseline := int64(1 << 62)
+	if !regressionBeyondLimit(baseline, baseline+1, 0) {
+		t.Fatal("zero-percent increase should fail")
+	}
+	if regressionBeyondLimit(baseline, baseline+1, int64(1<<62)) {
+		t.Fatal("large explicit allowance overflowed")
+	}
+}
+
+func TestParityReportFixtureCorpus(t *testing.T) {
+	fixtureDir := filepath.Join("..", "..", "docs", "ci03", "shadow-fixture")
+	argsFor := func(orchestrator string) []string {
+		return []string{
+			"parity-report",
+			"--incumbent", filepath.Join(fixtureDir, "incumbent.jsonl"),
+			"--orchestrator", filepath.Join(fixtureDir, orchestrator),
+			"--max-duration-increase-percent", "25",
+			"--max-cost-increase-percent", "25",
+		}
+	}
+	code, out, errOut := invoke(t, argsFor("orchestrator.jsonl"), nil)
+	if code != 0 {
+		t.Fatalf("positive fixture code=%d stderr=%q", code, errOut)
+	}
+	positive := decodeParityReport(t, out)
+	if positive.GoNoGo != "go" || positive.Totals.Compared != 20 || positive.Totals.Matches != 20 || !positive.ZeroFalseGreen {
+		t.Fatalf("positive fixture report = %+v", positive)
+	}
+
+	code, out, _ = invoke(t, argsFor("orchestrator-negative.jsonl"), nil)
+	if code == 0 {
+		t.Fatal("negative fixture unexpectedly passed")
+	}
+	negative := decodeParityReport(t, out)
+	if negative.GoNoGo != "no-go" || negative.Totals.FalseGreen != 1 || negative.Totals.Failures != 4 {
+		t.Fatalf("negative fixture report = %+v", negative)
+	}
+	for _, want := range []string{"artifact_mismatch", "cost_regression", "duration_regression", "false_green", "log_incomplete"} {
+		found := false
+		for _, entry := range negative.Entries {
+			if slices.Contains(entry.Issues, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("negative fixture does not detect %s", want)
+		}
+	}
+}
