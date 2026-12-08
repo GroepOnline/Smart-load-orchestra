@@ -1,0 +1,290 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-labelledby="title desc">
+  <title id="title">Smart-load-orchestra Architecture — Go 1.27 3-Plane Orchestrator &amp; Valkey 9.x Lua Engine</title>
+  <desc id="desc">Architectural blueprint of GroepOnline/Smart-load-orchestra showing Control, Node/Runner, Telemetry/Ops planes, Valkey 9.x single-slot Lua/lease engine, and 5-phase + M7 chaos verification gates.</desc>
+
+  <defs>
+    <!-- Blueprint dot-grid pattern -->
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#1e293b" opacity="0.85"/>
+    </pattern>
+
+    <!-- Subtle radial accent glows -->
+    <radialGradient id="glowSky" cx="20%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowAmber" cx="52%" cy="68%" r="44%">
+      <stop offset="0%" stop-color="#d97706" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="84%" cy="22%" r="40%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#0b1120" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Arrow markers -->
+    <marker id="arrowSky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arrowViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#a78bfa"/>
+    </marker>
+  </defs>
+
+  <style>
+    .font-sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    .panel { fill: #111827; stroke: #1f2937; stroke-width: 1.25; }
+    .card { fill: #0f172a; stroke: #1e293b; stroke-width: 1; }
+    .badge-bg { fill: #0f172a; stroke: #334155; stroke-width: 1; }
+    .h1 { fill: #f8fafc; font-size: 21px; font-weight: 700; letter-spacing: -0.2px; }
+    .subtitle { fill: #94a3b8; font-size: 12px; font-weight: 400; }
+    .panel-title { fill: #f1f5f9; font-size: 13px; font-weight: 700; letter-spacing: 0.4px; }
+    .panel-tag { fill: #94a3b8; font-size: 10.5px; font-weight: 500; }
+    .card-title { fill: #e2e8f0; font-size: 12px; font-weight: 600; }
+    .card-sub { fill: #94a3b8; font-size: 10px; font-weight: 400; }
+    .code { fill: #cbd5e1; font-size: 9.8px; }
+    .pill-txt { fill: #e2e8f0; font-size: 10px; font-weight: 600; }
+    .flow-lbl { fill: #cbd5e1; font-size: 10px; font-weight: 500; }
+    .legend-txt { fill: #94a3b8; font-size: 10.5px; }
+  </style>
+
+  <!-- Canvas background -->
+  <rect width="1200" height="760" fill="#0b1120"/>
+  <rect width="1200" height="760" fill="url(#dotGrid)"/>
+  <rect width="1200" height="760" fill="url(#glowSky)"/>
+  <rect width="1200" height="760" fill="url(#glowAmber)"/>
+  <rect width="1200" height="760" fill="url(#glowViolet)"/>
+
+  <!-- Header Bar -->
+  <rect x="24" y="18" width="1152" height="62" rx="10" class="panel"/>
+  <rect x="24" y="18" width="4" height="62" rx="2" fill="#0284c7"/>
+  <text x="44" y="44" class="font-sans h1">Smart-load-orchestra</text>
+  <text x="44" y="65" class="font-sans subtitle">Headless, API-First, Zero-Hardcode Ephemeral Workload Orchestrator  &#x2022;  SPEC-BUILD-EXEC-01 v2.4</text>
+
+  <!-- Header Tech Badges -->
+  <rect x="748" y="34" width="96" height="28" rx="6" class="badge-bg"/>
+  <circle cx="763" cy="48" r="4" fill="#0284c7"/>
+  <text x="774" y="52" class="font-mono pill-txt">Go 1.27.4</text>
+
+  <rect x="854" y="34" width="104" height="28" rx="6" class="badge-bg"/>
+  <circle cx="869" cy="48" r="4" fill="#d97706"/>
+  <text x="880" y="52" class="font-mono pill-txt">Valkey 9.1</text>
+
+  <rect x="968" y="34" width="94" height="28" rx="6" class="badge-bg"/>
+  <circle cx="983" cy="48" r="4" fill="#0d9488"/>
+  <text x="994" y="52" class="font-mono pill-txt">42 Lua Ops</text>
+
+  <rect x="1072" y="34" width="90" height="28" rx="6" class="badge-bg"/>
+  <circle cx="1087" cy="48" r="4" fill="#8b5cf6"/>
+  <text x="1098" y="52" class="font-mono pill-txt">Fail-Closed</text>
+
+  <!-- ==================== TOP ROW: THREE PLANES ==================== -->
+
+  <!-- PLANE 1: CONTROL PLANE (Sky #0284c7) -->
+  <rect x="24" y="98" width="368" height="284" rx="10" class="panel"/>
+  <rect x="24" y="98" width="368" height="4" rx="2" fill="#0284c7"/>
+  <text x="40" y="123" class="font-sans panel-title">PLANE 1 &#x2014; CONTROL</text>
+  <text x="376" y="123" text-anchor="end" class="font-mono panel-tag">/v1/control/*</text>
+
+  <!-- Card 1A: Auth & OpenAPI Surface -->
+  <rect x="38" y="136" width="340" height="68" rx="7" class="card"/>
+  <rect x="38" y="136" width="4" height="68" rx="2" fill="#0284c7"/>
+  <text x="52" y="156" class="font-sans card-title">cmd/chef-server &amp; Auth Gate</text>
+  <text x="52" y="174" class="font-mono code">internal/auth  &#x2022;  internal/httpapi</text>
+  <text x="52" y="191" class="font-sans card-sub">OIDC/JWKS JWT + introspect, fail-closed 503, OpenAPI</text>
+
+  <!-- Card 1B: Control Domain & Dispatch -->
+  <rect x="38" y="214" width="340" height="74" rx="7" class="card"/>
+  <rect x="38" y="214" width="4" height="74" rx="2" fill="#0284c7"/>
+  <text x="52" y="234" class="font-sans card-title">Dispatch, Budgets, Quotas &amp; Approvals</text>
+  <text x="52" y="252" class="font-mono code">internal/control  &#x2022;  internal/domain</text>
+  <text x="52" y="269" class="font-sans card-sub">Atomic placement, mutation_journal, rules, EXL locks</text>
+  <text x="52" y="282" class="font-sans card-sub">Class B trust roots (.env) vs Class C policy-as-data</text>
+
+  <!-- Card 1C: CLI, Bridge & Webhooks -->
+  <rect x="38" y="298" width="340" height="70" rx="7" class="card"/>
+  <rect x="38" y="298" width="4" height="70" rx="2" fill="#0284c7"/>
+  <text x="52" y="318" class="font-sans card-title">Operators, Webhooks &amp; Bridge</text>
+  <text x="52" y="336" class="font-mono code">cmd/chef-cli &#x2022; cmd/chef-bridge &#x2022; internal/webhook</text>
+  <text x="52" y="353" class="font-sans card-sub">apply/validate/migrate, standard-webhooks, internal/ilb</text>
+
+  <!-- PLANE 2: NODE & RUNNER PLANE (Teal #0d9488) -->
+  <rect x="416" y="98" width="368" height="284" rx="10" class="panel"/>
+  <rect x="416" y="98" width="368" height="4" rx="2" fill="#0d9488"/>
+  <text x="432" y="123" class="font-sans panel-title">PLANE 2 &#x2014; NODE &amp; RUNNER</text>
+  <text x="768" y="123" text-anchor="end" class="font-mono panel-tag">/v1/node/*</text>
+
+  <!-- Card 2A: Node API & WS Channel -->
+  <rect x="430" y="136" width="340" height="68" rx="7" class="card"/>
+  <rect x="430" y="136" width="4" height="68" rx="2" fill="#0d9488"/>
+  <text x="444" y="156" class="font-sans card-title">Node API &amp; WebSocket Ticket Channel</text>
+  <text x="444" y="174" class="font-mono code">internal/nodeapi  &#x2022;  internal/wsticket</text>
+  <text x="444" y="191" class="font-sans card-sub">Enroll, ws-ticket, heartbeat, lease claim/renew</text>
+
+  <!-- Card 2B: Runner Execution & Self-Fence -->
+  <rect x="430" y="214" width="340" height="74" rx="7" class="card"/>
+  <rect x="430" y="214" width="4" height="74" rx="2" fill="#0d9488"/>
+  <text x="444" y="234" class="font-sans card-title">cmd/chef-runner &amp; Runtime Isolation</text>
+  <text x="444" y="252" class="font-mono code">internal/runtime (runner, fence, psi, procgroup)</text>
+  <text x="444" y="269" class="font-sans card-sub">Self-fence on lease loss, cgroups v3 PSI, timer probes</text>
+  <text x="444" y="282" class="font-sans card-sub">Bounded logbuf ring, budget_actions ack/retry</text>
+
+  <!-- Card 2C: Credentials & Artifact Presign -->
+  <rect x="430" y="298" width="340" height="70" rx="7" class="card"/>
+  <rect x="430" y="298" width="4" height="70" rx="2" fill="#0d9488"/>
+  <text x="444" y="318" class="font-sans card-title">Secretless Credentials &amp; S3 Artifacts</text>
+  <text x="444" y="336" class="font-mono code">internal/storage  &#x2022;  internal/httpclient</text>
+  <text x="444" y="353" class="font-sans card-sub">Short-lived presigned S3 URLs, KEK-sealed envelopes</text>
+
+  <!-- PLANE 3: TELEMETRY & OPS PLANE (Violet #8b5cf6) -->
+  <rect x="808" y="98" width="368" height="284" rx="10" class="panel"/>
+  <rect x="808" y="98" width="368" height="4" rx="2" fill="#8b5cf6"/>
+  <text x="824" y="123" class="font-sans panel-title">PLANE 3 &#x2014; TELEMETRY &amp; OPS</text>
+  <text x="1160" y="123" text-anchor="end" class="font-mono panel-tag">/v1/telemetry/*</text>
+
+  <!-- Card 3A: Shards, K-Way Merge & SSE -->
+  <rect x="822" y="136" width="340" height="68" rx="7" class="card"/>
+  <rect x="822" y="136" width="4" height="68" rx="2" fill="#8b5cf6"/>
+  <text x="836" y="156" class="font-sans card-title">Telemetry Shards, K-Way Merge &amp; SSE</text>
+  <text x="836" y="174" class="font-mono code">internal/telemetry  &#x2022;  internal/telemetryapi</text>
+  <text x="836" y="191" class="font-sans card-sub">Deterministic log/event replay, overview &amp; SSE</text>
+
+  <!-- Card 3B: M0 Observability Surface -->
+  <rect x="822" y="214" width="340" height="74" rx="7" class="card"/>
+  <rect x="822" y="214" width="4" height="74" rx="2" fill="#8b5cf6"/>
+  <text x="836" y="234" class="font-sans card-title">M0 Observability &amp; Admin Probes</text>
+  <text x="836" y="252" class="font-mono code">internal/observability &#x2022; /healthz /readyz /metrics</text>
+  <text x="836" y="269" class="font-sans card-sub">Readiness gating on Valkey/auth, opt-in pprof</text>
+  <text x="836" y="282" class="font-sans card-sub">Structured error logs &amp; Sentry / Alertmanager hooks</text>
+
+  <!-- Card 3C: Error-to-Insight Pipeline -->
+  <rect x="822" y="298" width="340" height="70" rx="7" class="card"/>
+  <rect x="822" y="298" width="4" height="70" rx="2" fill="#8b5cf6"/>
+  <text x="836" y="318" class="font-sans card-title">Error-to-Insight Deduplication</text>
+  <text x="836" y="336" class="font-mono code">internal/insight  &#x2022;  internal/github</text>
+  <text x="836" y="353" class="font-sans card-sub">chef-cli insight deduplicates CI/Sentry -&gt; GH issues</text>
+
+  <!-- Horizontal Inter-Plane Connectors -->
+  <line x1="392" y1="248" x2="414" y2="248" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrowSky)"/>
+  <line x1="784" y1="248" x2="806" y2="248" stroke="#2dd4bf" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+
+  <!-- Vertical Connectors from Planes to Valkey Engine -->
+  <line x1="208" y1="382" x2="208" y2="418" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arrowSky)"/>
+  <rect x="130" y="390" width="156" height="19" rx="4" fill="#0b1120" stroke="#1e293b"/>
+  <text x="208" y="403" text-anchor="middle" class="font-mono flow-lbl">acl_control &#x2022; mutations</text>
+
+  <line x1="600" y1="382" x2="600" y2="418" stroke="#2dd4bf" stroke-width="1.8" marker-end="url(#arrowTeal)"/>
+  <rect x="506" y="390" width="188" height="19" rx="4" fill="#0b1120" stroke="#1e293b"/>
+  <text x="600" y="403" text-anchor="middle" class="font-mono flow-lbl">acl_exec &#x2022; offer/claim/renew</text>
+
+  <line x1="992" y1="382" x2="992" y2="418" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arrowViolet)"/>
+  <rect x="904" y="390" width="176" height="19" rx="4" fill="#0b1120" stroke="#1e293b"/>
+  <text x="992" y="403" text-anchor="middle" class="font-mono flow-lbl">acl_telemetry &#x2022; shard reads</text>
+
+  <!-- ==================== MIDDLE BAND: VALKEY 9.x LUA & LEASE ENGINE ==================== -->
+  <rect x="24" y="422" width="1152" height="148" rx="10" class="panel"/>
+  <rect x="24" y="422" width="1152" height="4" rx="2" fill="#d97706"/>
+  <text x="40" y="447" class="font-sans panel-title">AUTHORITATIVE STATE &#x2014; VALKEY 9.1 CLUSTER &amp; SINGLE-SLOT LUA ENGINE</text>
+  <text x="1160" y="447" text-anchor="end" class="font-mono panel-tag">internal/redisstore  &#x2022;  internal/bootstrap</text>
+
+  <!-- Valkey Card 1: Lease & Dispatch State Machine -->
+  <rect x="38" y="460" width="272" height="96" rx="7" class="card"/>
+  <rect x="38" y="460" width="4" height="96" rx="2" fill="#d97706"/>
+  <text x="52" y="480" class="font-sans card-title">Lease &amp; Attempt Lua Core</text>
+  <text x="52" y="498" class="font-mono code">offer_attempt &#x2022; claim_attempt</text>
+  <text x="52" y="514" class="font-mono code">renew_lease &#x2022; complete_attempt</text>
+  <text x="52" y="530" class="font-mono code">reap_expired_leases &#x2022; heartbeat</text>
+  <text x="52" y="546" class="font-sans card-sub">Fencing tokens + single-slot hash tags</text>
+
+  <!-- Valkey Card 2: Budget & Reservation Engine -->
+  <rect x="322" y="460" width="272" height="96" rx="7" class="card"/>
+  <rect x="322" y="460" width="4" height="96" rx="2" fill="#d97706"/>
+  <text x="336" y="480" class="font-sans card-title">Atomic Budget &amp; Reservations</text>
+  <text x="336" y="498" class="font-mono code">budget_reserve &#x2022; budget_settle</text>
+  <text x="336" y="514" class="font-mono code">budget_extend &#x2022; budget_protect</text>
+  <text x="336" y="530" class="font-mono code">budget_release &#x2022; ack/retry_action</text>
+  <text x="336" y="546" class="font-sans card-sub">Reaps expired reservations fail-closed</text>
+
+  <!-- Valkey Card 3: Control Entity, EXL, Idempotency & Outbox -->
+  <rect x="606" y="460" width="272" height="96" rx="7" class="card"/>
+  <rect x="606" y="460" width="4" height="96" rx="2" fill="#d97706"/>
+  <text x="620" y="480" class="font-sans card-title">Control Store, EXL &amp; Outbox</text>
+  <text x="620" y="498" class="font-mono code">control_exl_{acquire,renew,reap}</text>
+  <text x="620" y="514" class="font-mono code">control_idem_{begin,commit,abort}</text>
+  <text x="620" y="530" class="font-mono code">control_outbox &#x2022; entity_journal</text>
+  <text x="620" y="546" class="font-sans card-sub">AOF always durability + script SHA pin</text>
+
+  <!-- Valkey Card 4: A1.4 Least-Privilege ACL Matrix -->
+  <rect x="890" y="460" width="272" height="96" rx="7" class="card"/>
+  <rect x="890" y="460" width="4" height="96" rx="2" fill="#d97706"/>
+  <text x="904" y="480" class="font-sans card-title">A1.4 Least-Privilege ACL Matrix</text>
+  <text x="904" y="498" class="font-mono code">acl_control &#x2022; acl_exec &#x2022; acl_relay</text>
+  <text x="904" y="514" class="font-mono code">acl_telemetry &#x2022; acl_auth_sync</text>
+  <text x="904" y="530" class="font-mono code">default user: OFF (verified in CI)</text>
+  <text x="904" y="546" class="font-sans card-sub">configs/valkey-acl.json parity enforced</text>
+
+  <!-- ==================== BOTTOM BAND: VERIFICATION & M7 CHAOS ==================== -->
+  <rect x="24" y="588" width="1152" height="114" rx="10" class="panel"/>
+  <rect x="24" y="588" width="1152" height="4" rx="2" fill="#8b5cf6"/>
+  <text x="40" y="613" class="font-sans panel-title">FIVE-PHASE VERIFICATION &amp; M7 ACCEPTANCE / CHAOS GATES</text>
+  <text x="1160" y="613" text-anchor="end" class="font-mono panel-tag">make verify &#x2022; self-hosted arm64 / amd64 / cluster</text>
+
+  <!-- Gate 1 -->
+  <rect x="38" y="625" width="214" height="64" rx="7" class="card"/>
+  <rect x="38" y="625" width="4" height="64" rx="2" fill="#0284c7"/>
+  <text x="52" y="644" class="font-sans card-title">1. verify-openapi</text>
+  <text x="52" y="661" class="font-mono code">vacuum + oapi-codegen</text>
+  <text x="52" y="677" class="font-sans card-sub">Diff-clean generated stubs</text>
+
+  <!-- Gate 2 -->
+  <rect x="266" y="625" width="214" height="64" rx="7" class="card"/>
+  <rect x="266" y="625" width="4" height="64" rx="2" fill="#0284c7"/>
+  <text x="280" y="644" class="font-sans card-title">2. verify-lint</text>
+  <text x="280" y="661" class="font-mono code">golangci-lint + revive</text>
+  <text x="280" y="677" class="font-sans card-sub">CGO=1, integration tags</text>
+
+  <!-- Gate 3 -->
+  <rect x="494" y="625" width="214" height="64" rx="7" class="card"/>
+  <rect x="494" y="625" width="4" height="64" rx="2" fill="#0d9488"/>
+  <text x="508" y="644" class="font-sans card-title">3. verify-unit-pbt-cov</text>
+  <text x="508" y="661" class="font-mono code">go test -race + AST</text>
+  <text x="508" y="677" class="font-sans card-sub">&gt;=85% core / &gt;=80% pkgs</text>
+
+  <!-- Gate 4 -->
+  <rect x="722" y="625" width="228" height="64" rx="7" class="card"/>
+  <rect x="722" y="625" width="4" height="64" rx="2" fill="#d97706"/>
+  <text x="736" y="644" class="font-sans card-title">4. verify-cluster &amp; M7 Chaos</text>
+  <text x="736" y="661" class="font-mono code">testcontainers Valkey 9.1</text>
+  <text x="736" y="677" class="font-sans card-sub">Failover, SCRIPT FLUSH, fence</text>
+
+  <!-- Gate 5 -->
+  <rect x="964" y="625" width="198" height="64" rx="7" class="card"/>
+  <rect x="964" y="625" width="4" height="64" rx="2" fill="#8b5cf6"/>
+  <text x="978" y="644" class="font-sans card-title">5. verify-security</text>
+  <text x="978" y="661" class="font-mono code">govulncheck + gitleaks</text>
+  <text x="978" y="677" class="font-sans card-sub">Hygiene &amp; secret gates</text>
+
+  <!-- ==================== LEGEND FOOTER ==================== -->
+  <rect x="24" y="714" width="1152" height="32" rx="7" class="panel"/>
+  <rect x="40" y="725" width="10" height="10" rx="2" fill="#0284c7"/>
+  <text x="56" y="734" class="font-sans legend-txt">Control Plane &amp; OpenAPI</text>
+
+  <rect x="218" y="725" width="10" height="10" rx="2" fill="#0d9488"/>
+  <text x="234" y="734" class="font-sans legend-txt">Node API, Runner &amp; Self-Fence</text>
+
+  <rect x="436" y="725" width="10" height="10" rx="2" fill="#d97706"/>
+  <text x="452" y="734" class="font-sans legend-txt">Valkey 9.1 Cluster, Lua &amp; ACLs</text>
+
+  <rect x="656" y="725" width="10" height="10" rx="2" fill="#8b5cf6"/>
+  <text x="672" y="734" class="font-sans legend-txt">Telemetry, Insight &amp; Verification</text>
+
+  <text x="1160" y="734" text-anchor="end" class="font-mono legend-txt">GroepOnline/Smart-load-orchestra &#x2022; 2026-12-08</text>
+</svg>

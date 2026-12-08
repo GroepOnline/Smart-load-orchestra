@@ -5,7 +5,7 @@ orchestrator for **ephemeral workloads** (CI, build, test, controlled CD). This 
 Layer 1 of the ChefGroep platform, governed by `AGENTS.md` (SPEC-BUILD-EXEC-01
 v2.4; v2.4 wins on any conflict with older spec text).
 
-![Smart-load-orchestra 3-Plane Architecture](docs/diagrams/architecture-3-planes.svg)
+![Smart-load-orchestra Architecture](docs/diagrams/smart-load-orchestra-architecture.svg)
 
 Binaries:
 
