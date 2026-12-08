@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func resourceID(value, name string) (string, error) {
@@ -210,10 +209,8 @@ func loadOperatorBootstrap(dir, schemaDir string) ([]bootstrap.EntityRecord, err
 	if err != nil {
 		return nil, err
 	}
-	for _, record := range records {
-		if record.Stem == string(domain.KindPlatformPolicy) {
-			return records, nil
-		}
+	if err := bootstrap.ValidateDeploymentContract(records); err != nil {
+		return nil, err
 	}
-	return records, fmt.Errorf("bootstrap directory %q is missing %s.json", dir, domain.KindPlatformPolicy)
+	return records, nil
 }

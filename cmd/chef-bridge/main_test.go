@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testRepo = "org/repo"
@@ -567,6 +568,49 @@ func TestDispatchDryRunGating(t *testing.T) {
 				t.Fatalf("missing dispatch_reason in %+v", report)
 			}
 		})
+	}
+}
+
+func TestDispatchRollbackToShadowWithinFailoverBudget(t *testing.T) {
+	policyPath := filepath.Join(t.TempDir(), "canary.json")
+	if err := os.WriteFile(policyPath, []byte(policyWith("live", 100, defaultSelectors())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := &dispatchRecorder{status: http.StatusOK, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	args := []string{
+		"dispatch-dryrun", "--policy", policyPath, "--endpoint", server.URL,
+		"--repo", testRepo, "--labels", "ci", "--delivery-id", "rollback-delivery",
+	}
+	if code, out, _ := invoke(t, args, nil); code != 0 {
+		t.Fatalf("initial live dry-run code=%d out=%q", code, out)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("initial live dry-run requests=%d, want 1", len(rec.requests))
+	}
+
+	started := time.Now()
+	if err := os.WriteFile(policyPath, []byte(policyWith("shadow", 100, defaultSelectors())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := invoke(t, args, nil)
+	if code != 0 {
+		t.Fatalf("shadow rollback dry-run code=%d out=%q", code, out)
+	}
+	rollbackDuration := time.Since(started)
+	if rollbackDuration >= 15*time.Second {
+		t.Fatalf("rollback took %s, outside the 15s failover budget", rollbackDuration)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("rollback sent %d additional requests", len(rec.requests)-1)
+	}
+	var report dispatchReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatalf("rollback report not JSON: %v", err)
+	}
+	if report.Dispatched || report.DispatchReason != "shadow_mode" {
+		t.Fatalf("rollback report = %+v", report)
 	}
 }
 

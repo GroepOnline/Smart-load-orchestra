@@ -46,6 +46,9 @@ func TestImportCanonicalSources(t *testing.T) {
 	if len(result.Systems) != 4 {
 		t.Errorf("systems = %d, want 4", len(result.Systems))
 	}
+	if len(result.ExecutionProfiles) != 4 {
+		t.Errorf("execution profiles = %d, want 4", len(result.ExecutionProfiles))
+	}
 	if len(result.Rules) != 7 {
 		t.Errorf("rules = %d, want 7", len(result.Rules))
 	}
@@ -59,7 +62,18 @@ func TestImportCanonicalSources(t *testing.T) {
 			t.Errorf("system %s: %v", system.ID, err)
 		}
 	}
+	profileIDs := map[string]bool{}
+	for i := range result.ExecutionProfiles {
+		profile := &result.ExecutionProfiles[i]
+		profileIDs[profile.ID] = true
+		if err := profile.Validate(); err != nil {
+			t.Errorf("execution profile %s: %v", profile.ID, err)
+		}
+	}
 	for i := range result.Rules {
+		if !profileIDs[result.Rules[i].ApplyProfile] {
+			t.Errorf("rule %s references missing execution profile %s", result.Rules[i].ID, result.Rules[i].ApplyProfile)
+		}
 		if err := result.Rules[i].Validate(); err != nil {
 			t.Errorf("rule %s: %v", result.Rules[i].ID, err)
 		}

@@ -11,12 +11,13 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// Result is the lossless import output: the three imported entity kinds in
+// Result is the lossless import output: the imported entity kinds in
 // deterministic order plus the parsed sources for provenance.
 type Result struct {
-	Pools   []domain.Pool   `json:"pools"`
-	Systems []domain.System `json:"systems"`
-	Rules   []domain.Rule   `json:"rules"`
+	Pools             []domain.Pool             `json:"pools"`
+	Systems           []domain.System           `json:"systems"`
+	ExecutionProfiles []domain.ExecutionProfile `json:"execution_profiles"`
+	Rules             []domain.Rule             `json:"rules"`
 
 	Routing WorkflowRouting `json:"-"`
 	Policy  CapacityPolicy  `json:"-"`
@@ -28,6 +29,7 @@ type Result struct {
 func (r Result) Marshal() ([]byte, error) {
 	slices.SortFunc(r.Pools, func(a, b domain.Pool) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.Systems, func(a, b domain.System) int { return strcmp(a.ID, b.ID) })
+	slices.SortFunc(r.ExecutionProfiles, func(a, b domain.ExecutionProfile) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.Rules, func(a, b domain.Rule) int { return strcmp(a.ID, b.ID) })
 	return json.MarshalIndent(r, "", "  ")
 }
@@ -73,16 +75,21 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	profiles, err := buildExecutionProfiles(policy, cfg, ms)
+	if err != nil {
+		return Result{}, err
+	}
 	rules, err := buildRules(routing, policy, cfg, poolIDs, ms)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{
-		Pools:   pools,
-		Systems: systems,
-		Rules:   rules,
-		Routing: routing,
-		Policy:  policy,
+		Pools:             pools,
+		Systems:           systems,
+		ExecutionProfiles: profiles,
+		Rules:             rules,
+		Routing:           routing,
+		Policy:            policy,
 	}, nil
 }
 
@@ -170,6 +177,48 @@ func buildSystems(policy CapacityPolicy, cfg MappingConfig, poolIDs map[string]s
 		})
 	}
 	return systems, nil
+}
+
+// buildExecutionProfiles creates one ExecutionProfile per capacity profile so
+// every imported rule reference resolves to a real entity instead of only a
+// deterministic id.
+func buildExecutionProfiles(policy CapacityPolicy, cfg MappingConfig, ms int64) ([]domain.ExecutionProfile, error) {
+	names := make([]string, 0, len(policy.Profiles))
+	for name := range policy.Profiles {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	profiles := make([]domain.ExecutionProfile, 0, len(names))
+	for _, name := range names {
+		profile := policy.Profiles[name]
+		binding, ok := cfg.ProfileBindings[name]
+		if !ok {
+			return nil, importErr(filePolicy, fmt.Sprintf("profiles.%s", name), "",
+				"mapping config has no profile_bindings entry for profile %q", name)
+		}
+		resources, err := profileResources(name, profile)
+		if err != nil {
+			return nil, err
+		}
+		id, err := deterministicID(domain.KindExecutionProfile, name, ms)
+		if err != nil {
+			return nil, err
+		}
+		specs := make(map[string]map[string]any, len(binding.SupportedIsolation))
+		for _, isolation := range binding.SupportedIsolation {
+			specs[isolation] = map[string]any{}
+		}
+		profiles = append(profiles, domain.ExecutionProfile{
+			Envelope:                envelope(id, ms),
+			PreferredIsolationOrder: nonNil(binding.SupportedIsolation),
+			SpecsByIsolation:        specs,
+			DefaultResources:        resources,
+			TimeoutSec:              binding.TimeoutSec,
+			CachePolicy:             binding.CachePolicy,
+			AllowedSecretRefs:       nonNil(binding.AllowedSecretRefs),
+		})
+	}
+	return profiles, nil
 }
 
 // profileResources converts a source profile into domain Resources.

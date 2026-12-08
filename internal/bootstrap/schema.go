@@ -150,6 +150,9 @@ func (v *Validator) LoadBootstrapDir(dir string) ([]EntityRecord, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
+		if err := validateNoHardcodedSecrets(path, raw); err != nil {
+			return nil, err
+		}
 		if err := v.validateRaw(path, raw); err != nil {
 			return nil, err
 		}
@@ -183,6 +186,8 @@ func (v *Validator) validateRaw(path string, raw []byte) error {
 		return validateTyped[domain.System](path, raw)
 	case string(domain.KindRule):
 		return validateTyped[domain.Rule](path, raw)
+	case string(domain.KindExecutionProfile):
+		return validateTyped[domain.ExecutionProfile](path, raw)
 	default:
 		return nil
 	}
