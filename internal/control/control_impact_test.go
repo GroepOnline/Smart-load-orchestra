@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -297,5 +298,28 @@ func TestCDAdmissionBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
 				t.Fatalf("err=%v, want substring %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestCDAdmissionCannotBypassFreshnessThroughPut(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "cd-put-bypass", controlTestImpact(h.clock.Now().UTC()))
+	created, revision, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-cd-put-create", TenantID: "t-impact"}, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.HandoffMode = domain.HandoffCD
+	created.Impact.CurrentHeadSHA = testImpactGitSHA('f')
+	_, _, err = h.svc.PutJob(ctx, created.ID, MutateOptions{
+		IdempotencyKey: "http-cd-put-update",
+		TenantID:       "t-impact",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-` + strconv.FormatInt(revision, 10) + `"`)},
+	}, created)
+	if err == nil || !strings.Contains(err.Error(), "stale commit") {
+		t.Fatalf("stale cd put err=%v, want stale commit rejection", err)
 	}
 }
