@@ -901,3 +901,22 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 		t.Fatalf("conflicting retry overwrote canonical evidence: %#v", gotAttempt)
 	}
 }
+
+func TestReadAttemptRejectsInconsistentOutcomeEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID := env.id(t, domain.KindPool)
+	attemptID := env.id(t, domain.KindAttempt)
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.fake.mu.Lock()
+	env.fake.db[key] = map[string]string{
+		"job": env.id(t, domain.KindJob), "sys": env.id(t, domain.KindSystem), "state": "failed",
+		"outcome_class": "passed", "measured_usage": "1",
+	}
+	env.fake.mu.Unlock()
+	if _, err := env.svc.readAttempt(context.Background(), poolID, attemptID); err == nil || !strings.Contains(err.Error(), "inconsistent") {
+		t.Fatalf("read inconsistent outcome err=%v", err)
+	}
+}
