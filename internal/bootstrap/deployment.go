@@ -19,28 +19,16 @@ func ValidateDeploymentContract(records []EntityRecord) error {
 		}
 		byStem[record.Stem] = record.Raw
 	}
-	for _, stem := range []string{
-		string(domain.KindPlatformPolicy),
-		string(domain.KindPool),
-		string(domain.KindSystem),
-		string(domain.KindExecutionProfile),
-	} {
-		if _, ok := byStem[stem]; !ok {
-			return fmt.Errorf("deployment bootstrap is missing %s.json", stem)
-		}
+	if err := validateRequiredDeploymentStems(byStem); err != nil {
+		return err
 	}
 
 	policy, err := decodeEntity[domain.PlatformPolicy](byStem[string(domain.KindPlatformPolicy)])
 	if err != nil {
 		return fmt.Errorf("decode platform policy: %w", err)
 	}
-	if len(policy.ControlEndpoints) == 0 {
-		return fmt.Errorf("platform policy control_endpoints must contain at least one endpoint")
-	}
-	for i, endpoint := range policy.ControlEndpoints {
-		if _, err := controlendpoint.Validate(endpoint); err != nil {
-			return fmt.Errorf("platform policy control_endpoints[%d]: %w", i, err)
-		}
+	if err := validateControlEndpoints(policy.ControlEndpoints); err != nil {
+		return err
 	}
 
 	pool, err := decodeEntity[domain.Pool](byStem[string(domain.KindPool)])
@@ -62,22 +50,51 @@ func ValidateDeploymentContract(records []EntityRecord) error {
 		return fmt.Errorf("execution profile %s preferred_isolation_order must not be empty", profile.ID)
 	}
 
-	if raw, ok := byStem[string(domain.KindRule)]; ok {
-		rule, err := decodeEntity[domain.Rule](raw)
-		if err != nil {
-			return fmt.Errorf("decode rule: %w", err)
-		}
-		if rule.PoolID != pool.ID {
-			return fmt.Errorf("rule %s references missing pool %s", rule.ID, rule.PoolID)
-		}
-		if rule.ApplyProfile != profile.ID {
-			return fmt.Errorf("rule %s references missing execution profile %s", rule.ID, rule.ApplyProfile)
-		}
-		if err := validateRuleSystemFit(rule, system, profile); err != nil {
-			return err
+	raw, ok := byStem[string(domain.KindRule)]
+	if !ok {
+		return nil
+	}
+	return validateRuleContract(raw, pool, system, profile)
+}
+
+func validateRequiredDeploymentStems(byStem map[string]json.RawMessage) error {
+	for _, stem := range []string{
+		string(domain.KindPlatformPolicy),
+		string(domain.KindPool),
+		string(domain.KindSystem),
+		string(domain.KindExecutionProfile),
+	} {
+		if _, ok := byStem[stem]; !ok {
+			return fmt.Errorf("deployment bootstrap is missing %s.json", stem)
 		}
 	}
 	return nil
+}
+
+func validateControlEndpoints(endpoints []string) error {
+	if len(endpoints) == 0 {
+		return fmt.Errorf("platform policy control_endpoints must contain at least one endpoint")
+	}
+	for i, endpoint := range endpoints {
+		if _, err := controlendpoint.Validate(endpoint); err != nil {
+			return fmt.Errorf("platform policy control_endpoints[%d]: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func validateRuleContract(raw json.RawMessage, pool domain.Pool, system domain.System, profile domain.ExecutionProfile) error {
+	rule, err := decodeEntity[domain.Rule](raw)
+	if err != nil {
+		return fmt.Errorf("decode rule: %w", err)
+	}
+	if rule.PoolID != pool.ID {
+		return fmt.Errorf("rule %s references missing pool %s", rule.ID, rule.PoolID)
+	}
+	if rule.ApplyProfile != profile.ID {
+		return fmt.Errorf("rule %s references missing execution profile %s", rule.ID, rule.ApplyProfile)
+	}
+	return validateRuleSystemFit(rule, system, profile)
 }
 
 func decodeEntity[T any](raw json.RawMessage) (T, error) {
