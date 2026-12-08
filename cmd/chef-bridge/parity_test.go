@@ -93,7 +93,7 @@ func TestParityReportMatchingRecords(t *testing.T) {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 	report := decodeParityReport(t, out)
-	if report.Kind != parityKind || report.GoNoGo != "go" || !report.ZeroFalseGreen || report.OrchestratorRelease != "fixture-release" || report.Limits.MaxDurationIncreasePercent != 10 || report.Limits.MaxCostIncreasePercent != 10 {
+	if report.Kind != parityKind || report.SchemaVersion != paritySchemaVersion || report.GoNoGo != "go" || !report.ZeroFalseGreen || report.OrchestratorRelease != "fixture-release" || report.Limits.MaxDurationIncreasePercent != 10 || report.Limits.MaxCostIncreasePercent != 10 {
 		t.Fatalf("report summary = %+v", report)
 	}
 	if report.Totals.Compared != 1 || report.Totals.Matches != 1 || report.Totals.Failures != 0 {
@@ -359,8 +359,13 @@ func TestParityReportFixtureCorpus(t *testing.T) {
 		t.Fatalf("positive fixture code=%d stderr=%q", code, errOut)
 	}
 	positive := decodeParityReport(t, out)
-	if positive.GoNoGo != "go" || positive.Totals.Compared != 20 || positive.Totals.Matches != 20 || !positive.ZeroFalseGreen {
+	if positive.SchemaVersion != paritySchemaVersion || positive.GoNoGo != "go" || positive.Totals.Compared != 20 || positive.Totals.Matches != 20 || !positive.ZeroFalseGreen {
 		t.Fatalf("positive fixture report = %+v", positive)
+	}
+	for _, entry := range positive.Entries {
+		if entry.OrchestratorOutcomeClass == "" {
+			t.Fatalf("positive fixture entry misses outcome class: %+v", entry)
+		}
 	}
 
 	code, out, _ = invoke(t, argsFor("orchestrator-negative.jsonl"), nil)
