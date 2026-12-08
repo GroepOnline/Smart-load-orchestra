@@ -536,6 +536,7 @@ components:
           type: string
         revision:
           type: integer
+          format: int64
           minimum: 0
         created_at:
           type: string
@@ -557,9 +558,11 @@ components:
           pattern: ^sys_[0-7][0-9A-HJKMNP-TV-Z]{25}$
         fence_token:
           type: integer
+          format: int64
           minimum: 1
         lease_expires_at_ms:
           type: integer
+          format: int64
           minimum: 1
         handoff_mode:
           type: string
@@ -573,9 +576,11 @@ components:
           minLength: 1
         estimated_units:
           type: integer
+          format: int64
           minimum: 1
         measured_usage:
           type: integer
+          format: int64
           minimum: 0
         state:
           type: string

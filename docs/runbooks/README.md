@@ -20,7 +20,7 @@ only.
 | [dlq-503-replay.md](dlq-503-replay.md) | Downstream webhook endpoint 503 ≥ 60 s → DLQ growth | SEV2 |
 | [zombie-fence-takeover.md](zombie-fence-takeover.md) | Runner crash → lease expiry → `reconciling` → fence takeover | SEV2 |
 | [error-to-insight.md](error-to-insight.md) | CI failure, alert or Sentry error → deduplicated GitHub issue | SEV2 |
-| [operator-cli.md](operator-cli.md) | Operator CLI inspection and bootstrap validation smoke | routine |
+| [operator-cli.md](operator-cli.md) | Operator CLI inspection and bootstrap validation smoke | Routine |
 | [tier0-break-glass.md](tier0-break-glass.md) | Control-plane outage requiring emergency bootstrap override | SEV0 |
 
 ## Severity & escalation matrix
@@ -30,6 +30,7 @@ only.
 | **SEV0** | Control plane cannot serve mutations; workloads cannot be dispatched or reconciled | `chef-server` down, bootstrap trust roots lost, split-brain fencing | Page on-call + tech lead immediately; open incident bridge | Tech lead → platform owner within 15 min |
 | **SEV1** | Data-plane degradation with bounded blast radius | Valkey failover in progress, single pool offline, node plane unreachable | On-call engineer; declare incident if `failover_budget_ms` (15 000 ms) exceeded | On-call lead if not recovered in 30 min |
 | **SEV2** | Recoverable degradation, no immediate workload loss | `NOSCRIPT` bursts, DLQ accumulation, single zombie attempt | Business-hours on-call; track in Linear | Squad lead if recurring |
+| **Routine** | Planned operator check | CLI inspection or bootstrap validation | Run the documented checks and record failures | Escalate under the applicable severity if a check reveals degradation |
 
 ## Canonical timer reference (do not tune ad hoc)
 

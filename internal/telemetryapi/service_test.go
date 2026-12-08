@@ -336,6 +336,8 @@ func TestGetAttemptRuntimeValidation(t *testing.T) {
 		"invalid units":   func(fields map[string]string) { fields["estimated_units"] = "x" },
 		"missing created": func(fields map[string]string) { delete(fields, "created_ms") },
 		"missing updated": func(fields map[string]string) { delete(fields, "updated_ms") },
+		"zero created":    func(fields map[string]string) { fields["created_ms"] = "0" },
+		"invalid updated": func(fields map[string]string) { fields["updated_ms"] = "9223372036854775807" },
 		"job mismatch":    func(fields map[string]string) { fields["job"] = "job_other" },
 		"sys mismatch":    func(fields map[string]string) { fields["sys"] = "sys_other" },
 		"invalid state":   func(fields map[string]string) { fields["state"] = "bogus" },
@@ -392,16 +394,16 @@ func (f fakeSlots) RangeByScore(ctx context.Context, key string, maxScore int64,
 }
 
 func (f fakeSlots) Cmdable(ctx context.Context, key string) (redis.Cmdable, error) {
-	return fakeCmdable{values: f.values[key]}, nil
+	return fakeCmdable{values: f.values}, nil
 }
 
 type fakeCmdable struct {
 	redis.Cmdable
-	values map[string]string
+	values map[string]map[string]string
 }
 
 func (f fakeCmdable) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
-	return redis.NewMapStringStringResult(f.values, nil)
+	return redis.NewMapStringStringResult(f.values[key], nil)
 }
 
 func TestRedisReadModel(t *testing.T) {
@@ -417,8 +419,9 @@ func TestRedisReadModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	slots := fakeSlots{values: map[string]map[string]string{
-		key:        {"0": "hello"},
-		settledKey: {"att_1": "3"},
+		key:           {"state": "running"},
+		key + ":logs": {"0": "hello"},
+		settledKey:    {"att_1": "3"},
 	}}
 	logs, ledger, err := NewRedisReadModel(slots)
 	if err != nil {
@@ -429,7 +432,7 @@ func TestRedisReadModel(t *testing.T) {
 		t.Fatalf("logs %#v %v", got, err)
 	}
 	runtimeFields, err := logs.AttemptRuntime(context.Background(), "pool_1", "att_1")
-	if err != nil || runtimeFields["0"] != "hello" {
+	if err != nil || runtimeFields["state"] != "running" {
 		t.Fatalf("runtime %#v %v", runtimeFields, err)
 	}
 	settled, err := ledger.Settled(context.Background(), "bud_1")
