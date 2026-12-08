@@ -13,8 +13,8 @@
     },
     {
       "name": "acl_telemetry",
-      "key_patterns": "\"%R~{cfg}:*\" \"%R~{pool:*\" \"%R~{bud:*\" \"%R~{log:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+hget\" \"+hmget\" \"+zrange\" \"+zscore\" \"+exists\" \"+xadd\" \"+xack\" \"+xread\" \"+xreadgroup\" \"+xgroup\" \"+xrange\" \"+xlen\""
+      "key_patterns": "\"%R~{cfg}:*\" \"%R~{pool:*\" \"%R~{bud:*\" \"%R~{log:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\" \"%RW~{tenant:*}:ws-ticket:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+set\" \"+getdel\" \"+hget\" \"+hmget\" \"+zrange\" \"+zscore\" \"+exists\" \"+xadd\" \"+xack\" \"+xread\" \"+xreadgroup\" \"+xgroup\" \"+xrange\" \"+xlen\""
     },
     {
       "name": "acl_relay",

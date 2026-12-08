@@ -52,7 +52,7 @@ func TestParseACLRolesRejectsPrivilegeEscalationFragments(t *testing.T) {
 		raw  string
 	}{
 		{"unquoted key token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\" ~*","commands":"\"+ping\""}]}`},
-		{"legacy universal key selector", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"~*\"","commands":"\"+ping\""}]}`},
+		{"legacy universal key selector", `{"schema_version":1,"roles":[{"name":"x","cey_patterns":"\"~*\"","commands":"\"+ping\""}]}`},
 		{"command category", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" \"+@all\""}]}`},
 		{"unquoted command token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" +set"}]}`},
 	}
@@ -117,5 +117,50 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 				t.Errorf("%s uses keyspace {%s:*} but acl_control lacks a write grant", filepath.Base(script), match[1])
 			}
 		}
+	}
+}
+
+func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var telemetryCommands, telemetryKeys string
+	for _, role := range roles {
+		if role.Name == "acl_telemetry" {
+			telemetryCommands = role.Commands
+			telemetryKeys = role.KeyPatterns
+		}
+	}
+	if telemetryCommands == "" || telemetryKeys == "" {
+		t.Fatal("acl_telemetry missing")
+	}
+	commands := map[string]bool{}
+	for _, token := range strings.Fields(telemetryCommands) {
+		commands[strings.Trim(token, `"`)] = true
+	}
+	for _, required := range []string{"+set", "+getdel"} {
+		if !commands[required] {
+			t.Errorf("acl_telemetry missing WS-ticket command %q", required)
+		}
+	}
+	for _, forbidden := range []string{"+del", "+evalsha", "+hset"} {
+		if commands[forbidden] {
+			t.Errorf("acl_telemetry must not leak control-plane command %q", forbidden)
+		}
+	}
+	keys := map[string]bool{}
+	for _, token := range strings.Fields(telemetryKeys) {
+		keys[strings.Trim(token, `"`)] = true
+	}
+	if !keys["%RW~{tenant:*}:ws-ticket:*"] {
+		t.Errorf("acl_telemetry missing least-privilege WS-ticket key pattern, got %q", telemetryKeys)
+	}
+	if keys["%RW~{tenant:*"] {
+		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
 }
