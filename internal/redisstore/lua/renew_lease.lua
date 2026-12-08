@@ -17,7 +17,7 @@ if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local lease_exp = tonumber(ARGV[2])
-if not lease_exp or lease_exp <= now_ms or lease_exp % 1 ~= 0 or lease_exp > 9007199254740991 then
+if not lease_exp or lease_exp < 1 or lease_exp % 1 ~= 0 or lease_exp > 9007199254740991 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local sys_id = ARGV[4]
@@ -58,7 +58,7 @@ if state ~= 'claimed' and state ~= 'running' then
 end
 
 local prev = tonumber(att[4])
-if not prev or now_ms >= prev then
+if not prev or now_ms >= prev or now_ms >= lease_exp then
   return redis.error_reply('ERR_NO_LEASE')
 end
 redis.call('HSET', KEYS[2], 'state', 'running', 'lease_exp', lease_exp, 'renewed_ms', now_ms)

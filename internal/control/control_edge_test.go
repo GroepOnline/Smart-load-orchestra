@@ -1251,11 +1251,11 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 
 type requireAcceptDeadlineStore struct {
 	*memStore
-	seen bool
+	deadline int64
 }
 
 func (m *requireAcceptDeadlineStore) OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
-	m.seen = in.AcceptDeadlineMs != 0
+	m.deadline = in.AcceptDeadlineMs
 	return m.memStore.OfferAttempt(ctx, in, pin)
 }
 
@@ -1266,7 +1266,8 @@ func TestLiveDispatchPassesSharedAcceptDeadlineToPoolOffer(t *testing.T) {
 		deps.Attempts = store
 	})
 	ctx := context.Background()
-	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	policy := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	wantDeadline := h.clock.Now().UnixMilli() + policy.AcceptTTLMs
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-shared-deadline", TenantID: "t-shared-deadline"}, domain.Job{
 		TenantID: "t-shared-deadline", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
@@ -1275,21 +1276,21 @@ func TestLiveDispatchPassesSharedAcceptDeadlineToPoolOffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !store.seen {
-		t.Fatal("pool offer did not receive the shared accept deadline")
+	if store.deadline != wantDeadline {
+		t.Fatalf("pool offer deadline = %d, want %d", store.deadline, wantDeadline)
 	}
 }
 
 type crashAttemptCreateStore struct {
 	domain.EntityStore
-	fail bool
-	err  error
+	fail     bool
+	errCrash error
 }
 
 func (s *crashAttemptCreateStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	if s.fail && kind == domain.KindAttempt {
 		s.fail = false
-		return s.err
+		return s.errCrash
 	}
 	return s.EntityStore.Create(ctx, kind, payload)
 }
@@ -1298,7 +1299,7 @@ func TestCreateJobRecoversReapedPoolOfferAfterAcceptExpiry(t *testing.T) {
 	crashErr := errors.New("injected crash before attempt entity")
 	var crashing *crashAttemptCreateStore
 	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
-		crashing = &crashAttemptCreateStore{EntityStore: deps.Entities, fail: true, err: crashErr}
+		crashing = &crashAttemptCreateStore{EntityStore: deps.Entities, fail: true, errCrash: crashErr}
 		deps.Entities = crashing
 	})
 	ctx := context.Background()

@@ -1,6 +1,7 @@
 package nodeapi
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -9,6 +10,34 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
+
+type budgetActionPoolPages struct {
+	domain.EntityStore
+	cursors []string
+}
+
+func (p *budgetActionPoolPages) Scan(_ context.Context, _ domain.EntityKind, cursor string, _ int) ([]json.RawMessage, string, error) {
+	p.cursors = append(p.cursors, cursor)
+	if cursor == "" {
+		return []json.RawMessage{json.RawMessage(`{"id":42}`)}, "next-pool", nil
+	}
+	return nil, "", nil
+}
+
+func TestReconcileBudgetActionsAdvancesPastMalformedPool(t *testing.T) {
+	env := newNodeTestEnv(t)
+	pages := &budgetActionPoolPages{EntityStore: env.entities}
+	env.svc.deps.Entities = pages
+	if err := env.svc.ReconcileBudgetActions(t.Context(), time.Second); err == nil {
+		t.Fatal("malformed pool was not reported")
+	}
+	if err := env.svc.ReconcileBudgetActions(t.Context(), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pages.cursors, []string{"", "next-pool"}) {
+		t.Fatalf("scan cursors = %v", pages.cursors)
+	}
+}
 
 func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	env := newNodeTestEnv(t)

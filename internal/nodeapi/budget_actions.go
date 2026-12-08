@@ -23,18 +23,18 @@ func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time
 	if err != nil {
 		return fmt.Errorf("nodeapi: scan pools for budget actions: %w", err)
 	}
-	pageComplete := true
+	// Failed actions stay durable. Advance after a successful scan so a
+	// malformed record or unavailable pool cannot starve later pages.
+	s.budgetActionCursor = next
 	var passErr error
 	for _, raw := range items {
 		var pool domain.Pool
 		if err := json.Unmarshal(raw, &pool); err != nil {
-			pageComplete = false
 			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: decode pool for budget actions: %w", err))
 			continue
 		}
 		ids, err := s.deps.Store.PendingBudgetActions(ctx, pool.ID, s.cfg.ReaperBatchSize)
 		if err != nil {
-			pageComplete = false
 			passErr = errors.Join(passErr, fmt.Errorf("nodeapi: read budget actions for pool %q: %w", pool.ID, err))
 			continue
 		}
@@ -46,9 +46,6 @@ func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time
 				passErr = errors.Join(passErr, fmt.Errorf("nodeapi: reconcile budget action for %q: %w", id, err), deferErr)
 			}
 		}
-	}
-	if pageComplete {
-		s.budgetActionCursor = next
 	}
 	return passErr
 }

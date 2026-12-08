@@ -711,10 +711,10 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 	}
 	var preflightErr error
 	switch {
-	case before.SystemID != sysID:
-		preflightErr = redisstore.ErrNotHolder
 	case before.FenceToken != fence:
 		preflightErr = redisstore.ErrFenceMismatch
+	case before.SystemID != sysID:
+		preflightErr = redisstore.ErrNotHolder
 	case before.State != domain.AttemptClaimed && before.State != domain.AttemptRunning:
 		preflightErr = redisstore.ErrAttemptState
 	case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():

@@ -90,6 +90,12 @@ func TestExpiredOwnedReservationCanBePromotedBeforeReaper(t *testing.T) {
 	if _, pending := env.fake.zsets["{bud:b1}:resv_exp"]["a1"]; pending {
 		t.Fatal("promoted reservation remained pending")
 	}
+	if active := env.fake.zsets["{bud:b1}:resv_active_exp"]["a1"]; active != deadline {
+		t.Fatalf("active deadline = %d, want %d", active, deadline)
+	}
+	if reserved := env.fake.db["{bud:b1}"]["reserved"]; reserved != "1" {
+		t.Fatalf("reserved units = %q, want 1", reserved)
+	}
 }
 
 func TestProtectBudgetReservationExtendsWithoutActivating(t *testing.T) {

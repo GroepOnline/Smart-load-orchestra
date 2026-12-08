@@ -730,7 +730,7 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, exp := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
 	base, ok := poolShapeBase(keys[2], ":leases")
-	if !ok || exp <= now || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid {
+	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[0]) {
@@ -751,7 +751,7 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	if state != "claimed" && state != "running" {
 		return nil, errReply("ERR_ATTEMPT_STATE")
 	}
-	if now >= atoi(att["lease_exp"]) {
+	if now >= atoi(att["lease_exp"]) || now >= exp {
 		return nil, errReply("ERR_NO_LEASE")
 	}
 	att["state"] = "running"

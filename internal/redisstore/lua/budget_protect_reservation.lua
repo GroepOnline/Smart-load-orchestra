@@ -24,7 +24,8 @@ end
 if redis.call('HGET', KEYS[4], rid) ~= false then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
-if redis.call('HGET', KEYS[2], rid) == false then
+local estimate = redis.call('HGET', KEYS[2], rid)
+if estimate == false then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
 local active = tonumber(redis.call('ZSCORE', KEYS[5], rid))
@@ -36,7 +37,10 @@ if not active and pending <= now then
   return redis.error_reply('ERR_NO_RESERVATION')
 end
 local effective = math.max(active or pending, expiry)
-if active then
+if effective == (active or pending) then
+  -- Anchor an exact replay on this connection for WAITAOF.
+  redis.call('HSET', KEYS[2], rid, estimate)
+elseif active then
   redis.call('ZADD', KEYS[5], effective, rid)
 else
   redis.call('ZADD', KEYS[3], effective, rid)

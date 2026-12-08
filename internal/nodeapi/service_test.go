@@ -1010,7 +1010,7 @@ func TestRenewPreflightAndProtectionFailures(t *testing.T) {
 	}
 }
 
-func TestConsumeTicketRejectsWrongSubjectAndExpiredTicket(t *testing.T) {
+func TestConsumeTicketRejectsWrongSubject(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := t.Context()
 	ticket, err := env.svc.deps.Tickets.Issue(ctx, "sys-owner", time.Minute)
