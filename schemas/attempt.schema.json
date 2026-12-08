@@ -80,6 +80,19 @@
         "failed",
         "cancelled"
       ]
+    },
+    "outcome_class": {
+      "type": "string",
+      "enum": [
+        "passed",
+        "failed",
+        "skipped",
+        "cancelled",
+        "superseded",
+        "infra_error",
+        "missing_evidence"
+      ],
+      "description": "Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion."
     }
   },
   "required": [

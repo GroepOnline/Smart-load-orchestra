@@ -361,6 +361,29 @@ func TestEntityValidation(t *testing.T) {
 			a.MeasuredUsage = ptr(int64(3))
 			return a
 		}, true},
+		{"attempt terminal outcome", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.OutcomeClass = ptr(OutcomeClassPassed)
+			return a
+		}, true},
+		{"attempt outcome before terminal", func() validator {
+			a := validAttempt()
+			a.OutcomeClass = ptr(OutcomeClassPassed)
+			return a
+		}, false},
+		{"attempt outcome state mismatch", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.OutcomeClass = ptr(OutcomeClassMissingEvidence)
+			return a
+		}, false},
+		{"attempt invalid outcome class", func() validator {
+			a := validAttempt()
+			a.State = AttemptFailed
+			a.OutcomeClass = ptr(OutcomeClass("green"))
+			return a
+		}, false},
 		{"attempt bad fence", func() validator {
 			a := validAttempt()
 			a.FenceToken = 0

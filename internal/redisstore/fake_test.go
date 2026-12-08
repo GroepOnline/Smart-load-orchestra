@@ -787,10 +787,11 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 7 {
+	if len(keys) != 5 || len(args) != 8 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
+	outcomeClass := args[7]
 	measured, err := strconv.ParseInt(args[6], 10, 64)
 	if err != nil || measured < 0 || measured > 1<<53-1 {
 		return nil, errReply("ERR_BAD_MEASURED_USAGE")
@@ -821,9 +822,22 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if outcome != "succeeded" && outcome != "failed" && outcome != "cancelled" {
 		return nil, errReply("ERR_BAD_OUTCOME")
 	}
+	validClass := map[string]bool{
+		"passed": true, "failed": true, "skipped": true, "cancelled": true,
+		"superseded": true, "infra_error": true, "missing_evidence": true,
+	}
+	if !validClass[outcomeClass] {
+		return nil, errReply("ERR_BAD_OUTCOME_CLASS")
+	}
+	failedClass := outcomeClass == "failed" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
+	cancelledClass := outcomeClass == "skipped" || outcomeClass == "cancelled" || outcomeClass == "superseded"
+	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
+		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")
+	}
 	att["state"] = outcome
 	att["completed_ms"] = strconv.FormatInt(now, 10)
 	att["outcome_reason"] = reason
+	att["outcome_class"] = outcomeClass
 	att["measured_usage"] = strconv.FormatInt(measured, 10)
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
@@ -888,14 +902,14 @@ func mirrorRetrySettlement(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
-	n := len(keys) - 2
+	n := len(keys) - 3
 	base, ok := poolShapeBase(keys[1], ":leases")
-	if !ok || n < 0 || len(args) < n+1 || keys[0] != base+":ctr" {
+	if !ok || n < 0 || len(args) < n+1 || keys[0] != base+":ctr" || keys[2] != base+":settle" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, aids, unaddressable := atoi(args[0]), args[1:n+1], args[n+1:]
 	for i, aid := range aids {
-		if checkID("attempt", aid) != nil || keys[i+2] != base+":att:"+aid {
+		if checkID("attempt", aid) != nil || keys[i+3] != base+":att:"+aid {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 	}
@@ -910,11 +924,13 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 		if !ok || exp > now {
 			continue
 		}
-		att := f.hash(keys[i+2])
+		att := f.hash(keys[i+3])
 		if att["state"] == "offered" {
-			att["state"] = "failed"
+			att["state"] = "cancelled"
 			att["completed_ms"] = strconv.FormatInt(now, 10)
 			att["outcome_reason"] = "accept_lease_expired"
+			att["outcome_class"] = "cancelled"
+			att["measured_usage"] = "0"
 			att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 			delete(att, "lease_exp")
 			if att["capacity_reserved"] == "1" {
@@ -925,6 +941,7 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 				}
 				delete(att, "capacity_reserved")
 			}
+			f.zset(keys[2])[aid] = now
 			reaped = append(reaped, aid)
 		} else if state := att["state"]; state == "claimed" || state == "running" {
 			ctr := f.hash(keys[0])

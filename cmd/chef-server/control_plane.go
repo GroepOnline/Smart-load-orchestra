@@ -426,6 +426,10 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -443,10 +447,12 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		MaxLogMessageBytes:      cfg.Node.LogMessageMaxBytes,
 		MaxStoredLogLines:       cfg.Node.LogMaxStoredLines,
 		LogRetentionTTL:         time.Duration(cfg.Node.LogRetentionTTLMS) * time.Millisecond,
+		EventShardCount:         cfg.EventShardCount,
 		WritePin:                writePin,
 		Logger:                  logger,
 	}, nodeapi.Dependencies{
 		Entities:    entities,
+		Outbox:      outbox,
 		Store:       store,
 		Slots:       pin,
 		Idempotency: idem,

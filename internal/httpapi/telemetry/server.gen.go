@@ -18,6 +18,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for DecisionTraceImpactReuseDecision.
+const (
+	DropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
+	None            DecisionTraceImpactReuseDecision = "none"
+	SupersedeQueued DecisionTraceImpactReuseDecision = "supersede_queued"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactReuseDecision enum.
+func (e DecisionTraceImpactReuseDecision) Valid() bool {
+	switch e {
+	case DropIfQueued:
+		return true
+	case None:
+		return true
+	case SupersedeQueued:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceSchemaVersion.
 const (
 	DecisionTraceSchemaVersionN10 DecisionTraceSchemaVersion = "1.0"
@@ -301,9 +322,36 @@ type DecisionTrace struct {
 		Subscores        map[string]int `json:"subscores"`
 		SystemId         string         `json:"system_id"`
 	} `json:"candidates"`
-	CreatedAt      time.Time                  `json:"created_at"`
-	FromSystemId   *string                    `json:"from_system_id"`
-	Id             string                     `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	FromSystemId *string   `json:"from_system_id"`
+	Id           string    `json:"id"`
+	Impact       *struct {
+		IdentitySha256 string `json:"identity_sha256"`
+		Inputs         struct {
+			Command           string  `json:"command"`
+			CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
+			DependencyClosure []struct {
+				Digest string `json:"digest"`
+				Name   string `json:"name"`
+			} `json:"dependency_closure"`
+			HeadSha          string    `json:"head_sha"`
+			LockfileDigest   string    `json:"lockfile_digest"`
+			Platform         string    `json:"platform"`
+			PolicyDigest     string    `json:"policy_digest"`
+			Repo             string    `json:"repo"`
+			ScanFreshnessSec int       `json:"scan_freshness_sec"`
+			ScannedAt        time.Time `json:"scanned_at"`
+			TreeSha          string    `json:"tree_sha"`
+			UnknownChanges   bool      `json:"unknown_changes"`
+			WorkloadId       string    `json:"workload_id"`
+			WorkloadVersion  string    `json:"workload_version"`
+		} `json:"inputs"`
+		Reason           string                           `json:"reason"`
+		ReuseDecision    DecisionTraceImpactReuseDecision `json:"reuse_decision"`
+		ReusedJobId      *string                          `json:"reused_job_id"`
+		ScanFresh        bool                             `json:"scan_fresh"`
+		SupersededJobIds []string                         `json:"superseded_job_ids"`
+	} `json:"impact,omitempty"`
 	JobId          string                     `json:"job_id"`
 	Revision       int                        `json:"revision"`
 	SchemaVersion  DecisionTraceSchemaVersion `json:"schema_version"`
@@ -311,6 +359,9 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
+type DecisionTraceImpactReuseDecision string
 
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string

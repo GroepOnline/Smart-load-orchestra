@@ -4094,6 +4094,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !CacheStoreSchemaVersionN10.Valid() {
 		t.Errorf("CacheStoreSchemaVersionN10 should be valid")
 	}
+	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
+	}
+	if !DecisionTraceImpactReuseDecisionDropIfQueued.Valid() {
+		t.Errorf("DecisionTraceImpactReuseDecisionDropIfQueued should be valid")
+	}
+	if !DecisionTraceImpactReuseDecisionNone.Valid() {
+		t.Errorf("DecisionTraceImpactReuseDecisionNone should be valid")
+	}
+	if !DecisionTraceImpactReuseDecisionSupersedeQueued.Valid() {
+		t.Errorf("DecisionTraceImpactReuseDecisionSupersedeQueued should be valid")
+	}
 	if DecisionTraceSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceSchemaVersion should be rejected")
 	}
@@ -4160,14 +4172,14 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")
 	}
-	if !DropIfQueued.Valid() {
-		t.Errorf("DropIfQueued should be valid")
+	if !PlatformPolicyDedupePolicyDropIfQueued.Valid() {
+		t.Errorf("PlatformPolicyDedupePolicyDropIfQueued should be valid")
 	}
-	if !None.Valid() {
-		t.Errorf("None should be valid")
+	if !PlatformPolicyDedupePolicyNone.Valid() {
+		t.Errorf("PlatformPolicyDedupePolicyNone should be valid")
 	}
-	if !SupersedeQueued.Valid() {
-		t.Errorf("SupersedeQueued should be valid")
+	if !PlatformPolicyDedupePolicySupersedeQueued.Valid() {
+		t.Errorf("PlatformPolicyDedupePolicySupersedeQueued should be valid")
 	}
 	if PlatformPolicyDispatchMode("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDispatchMode should be rejected")

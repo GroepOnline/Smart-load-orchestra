@@ -261,9 +261,12 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
 // and atomically records measured usage plus the same-slot settlement intent.
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, pin Pin) error {
-	if measuredUsage < 0 || measuredUsage > 1<<53-1 {
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, pin Pin) error {
+	if measuredUsage < 0 || measuredUsage > 1<<53-1 || !outcomeClass.Valid() {
 		return ErrBadInput
+	}
+	if (outcome == OutcomeSucceeded || outcome == OutcomeFailed || outcome == OutcomeCancelled) && string(outcomeClass.TerminalAttemptState()) != string(outcome) {
+		return ErrOutcomeClassMismatch
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
@@ -275,9 +278,9 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, settle},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass)},
 		pin)
-	return err
+	return translate(err)
 }
 
 // PendingAttemptSettlements reads up to batch due completion-settlement intents in
@@ -344,6 +347,10 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if err != nil {
 		return nil, err
 	}
+	settle, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return nil, err
+	}
 	now := s.nowMs()
 	expired, err := s.pin.RangeByScore(ctx, leases, now, batch)
 	if err != nil {
@@ -352,8 +359,8 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if len(expired) == 0 {
 		return []string{}, nil
 	}
-	keys := make([]string, 0, len(expired)+2)
-	keys = append(keys, ctr, leases)
+	keys := make([]string, 0, len(expired)+3)
+	keys = append(keys, ctr, leases, settle)
 	args := make([]any, 0, len(expired)+1)
 	args = append(args, now)
 	var unaddressable []any

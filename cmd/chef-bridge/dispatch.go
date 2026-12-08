@@ -29,12 +29,14 @@ const (
 // decision so the control plane can validate exactly what live traffic
 // would have done.
 type dispatchBody struct {
-	Kind          string        `json:"kind"`
-	SchemaVersion string        `json:"schema_version"`
-	Repo          string        `json:"repo"`
-	Labels        []string      `json:"labels"`
-	DeliveryID    string        `json:"delivery_id"`
-	Decision      routeDecision `json:"decision"`
+	Kind           string        `json:"kind"`
+	SchemaVersion  string        `json:"schema_version"`
+	Repo           string        `json:"repo"`
+	Labels         []string      `json:"labels"`
+	DeliveryID     string        `json:"delivery_id"`
+	HeadSHA        string        `json:"head_sha,omitempty"`
+	CurrentHeadSHA string        `json:"current_head_sha,omitempty"`
+	Decision       routeDecision `json:"decision"`
 }
 
 // dispatchReport is the JSON result of dispatch-dryrun. Dispatched means
@@ -95,7 +97,7 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
 	}
-	job, err := resolveJob(opts.fs, opts.payloadPath, &opts.repo, &opts.labels, &opts.deliveryID, stdin)
+	job, err := resolveJob(opts.fs, opts.payloadPath, &opts.repo, &opts.labels, &opts.deliveryID, &opts.headSHA, &opts.currentHeadSHA, stdin)
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
@@ -119,14 +121,16 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 
 // dispatchOptions holds the parsed dispatch-dryrun flags.
 type dispatchOptions struct {
-	fs          *flag.FlagSet
-	policyPath  string
-	target      string
-	payloadPath string
-	repo        string
-	labels      string
-	deliveryID  string
-	timeout     time.Duration
+	fs             *flag.FlagSet
+	policyPath     string
+	target         string
+	payloadPath    string
+	repo           string
+	labels         string
+	deliveryID     string
+	headSHA        string
+	currentHeadSHA string
+	timeout        time.Duration
 }
 
 // parseDispatchOptions parses flags and enforces the required ones. A non-negative
@@ -140,6 +144,8 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 	repo := fs.String("repo", "", "repository full name (overrides payload)")
 	labels := fs.String("labels", "", "comma-separated label names (overrides payload)")
 	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
+	headSHA := fs.String("head-sha", "", "commit SHA the webhook job ran for (overrides payload)")
+	currentHeadSHA := fs.String("current-head-sha", "", "current branch head SHA used for stale-commit admission (overrides payload)")
 	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout for the dry-run request")
 	if code := parseFlags(fs, args); code >= 0 {
 		return opts, code
@@ -171,6 +177,8 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 	opts.repo = *repo
 	opts.labels = *labels
 	opts.deliveryID = *deliveryID
+	opts.headSHA = *headSHA
+	opts.currentHeadSHA = *currentHeadSHA
 	opts.timeout = *timeout
 	return opts, -1
 }
@@ -178,12 +186,14 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 // sendDispatch posts the dry-run body and fills the response fields of report.
 func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, report *dispatchReport, stderr io.Writer) (int, error) {
 	payload, err := json.Marshal(dispatchBody{
-		Kind:          dispatchKind,
-		SchemaVersion: dispatchSchemaVersion,
-		Repo:          job.Repo,
-		Labels:        job.Labels,
-		DeliveryID:    job.DeliveryID,
-		Decision:      decision,
+		Kind:           dispatchKind,
+		SchemaVersion:  dispatchSchemaVersion,
+		Repo:           job.Repo,
+		Labels:         job.Labels,
+		DeliveryID:     job.DeliveryID,
+		HeadSHA:        job.HeadSHA,
+		CurrentHeadSHA: job.CurrentHeadSHA,
+		Decision:       decision,
 	})
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-dryrun: encode dispatch body: %v\n", err)

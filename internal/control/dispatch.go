@@ -25,11 +25,11 @@ type dispatchPlan struct {
 // deterministic ILB placement, durable DecisionTrace, Attempt entity creation,
 // pool-slot offered-attempt projection and budget reservation. Shadow/canary
 // modes intentionally do not create runtime capacity mutations.
-func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, dispatchMode domain.DispatchMode) error {
+func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {
 	if dispatchMode != domain.DispatchLive {
 		return nil
 	}
-	plan, err := s.prepareDispatch(ctx, job)
+	plan, err := s.prepareDispatch(ctx, job, impactDecision)
 	if err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func dispatchAttemptID(jobID string) string {
 	return deterministicEntityID(domain.KindAttempt, "dispatch", "attempt", jobID)
 }
 
-func (s *Service) prepareDispatch(ctx context.Context, job domain.Job) (dispatchPlan, error) {
+func (s *Service) prepareDispatch(ctx context.Context, job domain.Job, impactDecision *impactDedupeDecision) (dispatchPlan, error) {
 	var zero dispatchPlan
 	policy, _, err := s.loadActivePolicy(ctx)
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *Service) prepareDispatch(ctx context.Context, job domain.Job) (dispatch
 		recovered.policy = policy
 		return recovered, err
 	}
-	trace, traceRaw, systemID, err := s.prepareDispatchTrace(ctx, job, traceID)
+	trace, traceRaw, systemID, err := s.prepareDispatchTrace(ctx, job, traceID, impactDecision)
 	if err != nil {
 		return zero, err
 	}
@@ -104,7 +104,7 @@ func (s *Service) recoverDispatchPlan(ctx context.Context, jobID, traceID, attem
 	return dispatchPlan{trace: trace, traceRaw: traceRaw, attempt: attempt, attemptRaw: attemptRaw, systemID: attempt.SystemID}, true, nil
 }
 
-func (s *Service) prepareDispatchTrace(ctx context.Context, job domain.Job, traceID string) (domain.DecisionTrace, json.RawMessage, string, error) {
+func (s *Service) prepareDispatchTrace(ctx context.Context, job domain.Job, traceID string, impactDecision *impactDedupeDecision) (domain.DecisionTrace, json.RawMessage, string, error) {
 	if raw, _, err := s.deps.Entities.Load(ctx, domain.KindDecisionTrace, traceID); err == nil {
 		var trace domain.DecisionTrace
 		if err := json.Unmarshal(raw, &trace); err != nil {
@@ -122,6 +122,7 @@ func (s *Service) prepareDispatchTrace(ctx context.Context, job domain.Job, trac
 		return domain.DecisionTrace{}, nil, "", err
 	}
 	trace := toDomainTrace(traceID, job.ID, dec.Trace, s.nowUTC())
+	trace.Impact = impactDecision.traceImpact(job)
 	traceRaw, err := json.Marshal(trace)
 	if err != nil {
 		return domain.DecisionTrace{}, nil, "", err

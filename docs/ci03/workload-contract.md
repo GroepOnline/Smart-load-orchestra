@@ -64,7 +64,7 @@ De catalog voegt geen 21e canonieke entity toe. Ze gebruikt alleen bestaande sch
 - `CacheStore` voor namespaced artifact/cacheopslag.
 - `RateCard`, `Budget` en `TenantQuota` voor estimate/reserve/settle-evidence.
 - `AdapterType` alleen wanneer een ondersteunde handoffadapter extra config nodig heeft.
-- `DecisionTrace`, `Attempt` en `Event` als bewijs voor placement, execution en reconciliation.
+- `DecisionTrace`, `Attempt` en `Event` als bewijs voor placement, execution en reconciliation. De additive impact/dedupe-uitbreiding staat in [`impact-dedupe-contract.md`](impact-dedupe-contract.md).
 
 ## Go/no-go betekenis
 

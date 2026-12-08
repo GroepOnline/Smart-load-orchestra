@@ -203,7 +203,7 @@ func TestCompleteAttempt(t *testing.T) {
 	}
 
 	t.Run("succeeded clears lease and streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestCompleteAttempt(t *testing.T) {
 	})
 
 	t.Run("failed bumps streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, "oom", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, domain.OutcomeClassFailed, "oom", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -247,7 +247,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("nil fence", func(t *testing.T) {
 		env.seedAttempt(t, "p1", "a4", "offered", "cd")
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -259,14 +259,14 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrBadOutcome) {
 			t.Fatalf("err=%v, want ErrBadOutcome", err)
 		}
 	})
 
 	t.Run("second complete rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}
@@ -363,9 +363,10 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	}
 	ctr, _ := PoolCtrKey("p1")
 	leases, _ := PoolLeasesKey("p1")
+	settle, _ := PoolSettlementKey("p1")
 	att1, _ := PoolAttemptKey("p1", "a1")
 	att2, _ := PoolAttemptKey("p1", "a2")
-	want := []string{ReapExpiredLeases.SHA, "4", ctr, leases, att1, att2,
+	want := []string{ReapExpiredLeases.SHA, "5", ctr, leases, settle, att1, att2,
 		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
 	env.fake.mu.Lock()
 	defer env.fake.mu.Unlock()
@@ -465,7 +466,8 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 
 	t.Run("unexpired member is re-checked and kept", func(t *testing.T) {
 		now := env.clock.Now().UnixMilli()
-		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases}, []any{now, "late}"}, Pin{})
+		settle, _ := PoolSettlementKey("p1")
+		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, settle}, []any{now, "late}"}, Pin{})
 		if items, ok := reply.([]interface{}); err != nil || !ok || len(items) != 0 {
 			t.Fatalf("reply=%v err=%v, want none", reply, err)
 		}
@@ -507,13 +509,13 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
 		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, settle}, []any{now, 1, "s1", "a2", "succeeded", "", 1}},
 		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, settle}, []any{now, 1, "s2", "a1", "succeeded", "", 1}},
-		{"reap aid", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a2"}},
-		{"reap arity", ReapExpiredLeases, []string{ctr, leases, att}, []any{now}},
-		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
-		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a1", "a2"}},
-		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases}, []any{now, "a1"}},
-		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
-		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:"}, []any{now, ""}},
+		{"reap aid", ReapExpiredLeases, []string{ctr, leases, settle, att}, []any{now, "a2"}},
+		{"reap arity", ReapExpiredLeases, []string{ctr, leases, settle, att}, []any{now}},
+		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, settle, att}, []any{now, "a1"}},
+		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, settle, att}, []any{now, "a1", "a2"}},
+		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases, settle}, []any{now, "a1"}},
+		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, settle, "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
+		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, settle, "{pool:p1}:att:"}, []any{now, ""}},
 	} {
 		if _, err := env.store.pin.Run(ctx, tc.script, tc.keys, tc.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Errorf("%s: err=%v, want ErrBadInput", tc.name, err)
