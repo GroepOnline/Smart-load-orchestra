@@ -202,6 +202,7 @@ type JobImpact struct {
 	WorkloadVersion   string             `json:"workload_version"`
 	Repo              string             `json:"repo"`
 	HeadSHA           string             `json:"head_sha"`
+	CurrentHeadSHA    string             `json:"current_head_sha,omitempty"`
 	TreeSHA           string             `json:"tree_sha"`
 	Command           string             `json:"command"`
 	LockfileDigest    string             `json:"lockfile_digest"`

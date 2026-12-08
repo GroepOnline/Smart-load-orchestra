@@ -28,6 +28,8 @@ Als canonieke terminal-evidence al bestaat en exact overeenkomt, is retry een no
 
 ## Stale-commit admission voor deployment-achtige dispatch
 
+De control plane handhaaft dezelfde grens voor echte `cd` jobs: zonder `impact`, zonder `current_head_sha` of bij `head_sha != current_head_sha` wordt admission fail-closed geweigerd. `current_head_sha` is freshness-evidence en verandert de O2 impactidentity niet.
+
 De bridge accepteert `head_sha` en `current_head_sha` via payload of flags. In `canary`- en `live`-modus is dispatch alleen toegestaan als beide aanwezig en gelijk zijn. Afwijking geeft `stale_commit`; ontbrekende metadata geeft `head_metadata_missing`; in beide gevallen is er geen dispatch. `shadow` vereist deze metadata niet omdat shadow geen deployment-side-effect heeft.
 
-De bridge voert zelf geen GitHub-write uit en leest geen secrets uit payloads. De dry-run body voert de freshness-evidence mee zodat de control plane dezelfde admissionbeslissing kan auditen.
+De bridge voert zelf geen GitHub-write uit en leest geen secrets uit payloads. De dry-run body voert de freshness-evidence mee zodat de control plane dezelfde admissionbeslissing kan auditen. De brug is daarmee een vroege UX/operator-fail-closed laag; de control-plane admission hierboven is de autoritatieve grens.

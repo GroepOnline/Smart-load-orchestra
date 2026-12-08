@@ -148,6 +148,9 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return out, err
 	}
+	if err := validateCDFreshness(job); err != nil {
+		return out, err
+	}
 	dispatchMode, dedupePolicy, err := s.activeDispatchAndDedupe(ctx)
 	if err != nil {
 		return out, err
@@ -187,6 +190,22 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+}
+
+func validateCDFreshness(job domain.Job) error {
+	if job.HandoffMode != domain.HandoffCD {
+		return nil
+	}
+	if job.Impact == nil {
+		return unprocessable(ErrCodeUnprocessable, "cd jobs require impact freshness evidence", nil)
+	}
+	if job.Impact.CurrentHeadSHA == "" {
+		return unprocessable(ErrCodeUnprocessable, "cd jobs require current_head_sha freshness evidence", nil)
+	}
+	if job.Impact.HeadSHA != job.Impact.CurrentHeadSHA {
+		return unprocessable(ErrCodeUnprocessable, "stale commit does not match current deployment head", nil)
+	}
+	return nil
 }
 
 func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID string, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {

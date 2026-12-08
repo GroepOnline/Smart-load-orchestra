@@ -4,13 +4,14 @@ Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatib
 
 ## Contract
 
-`Job.impact` is optioneel voor legacy jobs. Als het object aanwezig is, zijn alle velden verplicht:
+`Job.impact` is optioneel voor legacy jobs. Als het object aanwezig is, zijn de velden hieronder verplicht, behalve waar expliciet anders vermeld:
 
 | Veld | Rol in identiteit of reuse |
 | --- | --- |
 | `workload_id` + `workload_version` | Welke gecatalogiseerde workload dit is |
 | `repo` + `source_id` | Repository en interne sourcebinding |
 | `head_sha` + `tree_sha` | Exacte commit/tree waarop de scan en run betrekking hebben |
+| `current_head_sha` | Optionele freshness-evidence van de huidige branchhead; verplicht voor CD-admission, geen identiteitsinput |
 | `command` | Portable commando dat de workload uitvoert |
 | `lockfile_digest` | Lockfile-input van de dependencyresolutie |
 | `platform` | OS/architectuur van de gewenste execution identity |
@@ -20,7 +21,7 @@ Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatib
 | `dependency_closure` | Benoemde, gepinde dependency-inputs met `sha256:` digest |
 | `unknown_changes` | Fail-closed signaal dat de scanner niet alle wijzigingen kan classificeren |
 
-`scanned_at` is bewust geen identiteitsinput. Het bepaalt alleen of reuse op dit moment vers genoeg is. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
+`scanned_at` en `current_head_sha` zijn bewust geen identiteitsinputs. Het bepaalt alleen of reuse op dit moment vers genoeg is. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
 
 ## Reuse-semantiek
 

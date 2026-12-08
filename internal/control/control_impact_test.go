@@ -255,3 +255,47 @@ func TestShadowSupersedeWritesImpactAdmissionTrace(t *testing.T) {
 		t.Fatalf("unexpected shadow supersede trace %+v", trace)
 	}
 }
+
+func TestCDAdmissionBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	fresh := controlTestImpact(h.clock.Now().UTC())
+	fresh.CurrentHeadSHA = fresh.HeadSHA
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "cd-fresh", fresh)
+	job.HandoffMode = domain.HandoffCD
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-cd-fresh", TenantID: "t-impact"}, job)
+	if err != nil {
+		t.Fatalf("fresh cd admission: %v", err)
+	}
+	if created.Impact == nil || created.Impact.CurrentHeadSHA != created.Impact.HeadSHA {
+		t.Fatalf("fresh cd impact not preserved: %+v", created.Impact)
+	}
+
+	changedCurrent := copyJobImpact(fresh)
+	changedCurrent.CurrentHeadSHA = testImpactGitSHA('f')
+	if controlImpactJob(pool.ID, src.ID, prf.ID, "identity", fresh).ImpactIdentitySHA256() != controlImpactJob(pool.ID, src.ID, prf.ID, "identity", changedCurrent).ImpactIdentitySHA256() {
+		t.Fatal("current_head_sha must be freshness evidence, not workload identity")
+	}
+
+	for _, tt := range []struct {
+		name   string
+		impact *domain.JobImpact
+		want   string
+	}{
+		{name: "stale", impact: changedCurrent, want: "stale commit"},
+		{name: "missing current head", impact: controlTestImpact(h.clock.Now().UTC()), want: "current_head_sha"},
+		{name: "missing impact", impact: nil, want: "impact freshness evidence"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate := controlImpactJob(pool.ID, src.ID, prf.ID, "cd-"+tt.name, tt.impact)
+			candidate.HandoffMode = domain.HandoffCD
+			_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-" + tt.name, TenantID: "t-impact"}, candidate)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err=%v, want substring %q", err, tt.want)
+			}
+		})
+	}
+}

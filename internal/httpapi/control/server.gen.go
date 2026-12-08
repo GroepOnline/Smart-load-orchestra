@@ -948,7 +948,8 @@ type DecisionTrace struct {
 	Impact       *struct {
 		IdentitySha256 string `json:"identity_sha256"`
 		Inputs         struct {
-			Command           string `json:"command"`
+			Command           string  `json:"command"`
+			CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
 			DependencyClosure []struct {
 				Digest string `json:"digest"`
 				Name   string `json:"name"`
@@ -1038,7 +1039,8 @@ type Job struct {
 	Id             string         `json:"id"`
 	IdempotencyKey string         `json:"idempotency_key"`
 	Impact         *struct {
-		Command           string `json:"command"`
+		Command           string  `json:"command"`
+		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
 		DependencyClosure []struct {
 			Digest string `json:"digest"`
 			Name   string `json:"name"`
