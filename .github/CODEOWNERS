@@ -12,7 +12,10 @@
 /tests/bootstrap_test.go        @MisterWanted @ChefGroep
 /internal/ilb/*sim*             @MisterWanted @ChefGroep
 /tools/check-coverage*          @MisterWanted @ChefGroep
+/tools/verify-cluster-profile.sh @MisterWanted @ChefGroep
+/api/openapi/                   @MisterWanted @ChefGroep
 /api/vacuum-ruleset.yaml        @MisterWanted @ChefGroep
+/schemas/                       @MisterWanted @ChefGroep
 /configs/bootstrap/             @MisterWanted @ChefGroep
 /configs/valkey-acl.json       @MisterWanted @ChefGroep
 /.githooks/                     @MisterWanted @ChefGroep

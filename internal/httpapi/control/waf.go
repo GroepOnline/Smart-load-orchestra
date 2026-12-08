@@ -11,12 +11,15 @@ import (
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
 )
 
+const defaultWAFMaxEntries = 10000
+
 // WAFConfig carries Class-C HTTP protection policy. There are no built-in
 // thresholds: production must inject body and rate limits explicitly.
 type WAFConfig struct {
 	MaxBodyBytes      int64
 	RateLimitRequests int
 	RateLimitWindow   time.Duration
+	MaxEntries        int
 	Now               func() time.Time
 }
 
@@ -30,6 +33,9 @@ func (c WAFConfig) validate() error {
 	if c.RateLimitWindow < time.Millisecond {
 		return errors.New("httpapi control: WAF rate limit window must be at least 1ms")
 	}
+	if c.MaxEntries < 0 {
+		return errors.New("httpapi control: WAF max entries must not be negative")
+	}
 	return nil
 }
 
@@ -39,12 +45,13 @@ type wafWindow struct {
 }
 
 type wafRateLimiter struct {
-	mu       sync.Mutex
-	requests int
-	window   time.Duration
-	now      func() time.Time
-	entries  map[string]wafWindow
-	sweptAt  time.Time
+	mu         sync.Mutex
+	requests   int
+	window     time.Duration
+	maxEntries int
+	now        func() time.Time
+	entries    map[string]wafWindow
+	sweptAt    time.Time
 }
 
 func newWAFRateLimiter(cfg WAFConfig) *wafRateLimiter {
@@ -52,13 +59,53 @@ func newWAFRateLimiter(cfg WAFConfig) *wafRateLimiter {
 	if now == nil {
 		now = time.Now
 	}
+	maxEntries := cfg.MaxEntries
+	if maxEntries == 0 {
+		maxEntries = defaultWAFMaxEntries
+	}
 	start := now()
 	return &wafRateLimiter{
-		requests: cfg.RateLimitRequests,
-		window:   cfg.RateLimitWindow,
-		now:      now,
-		entries:  make(map[string]wafWindow),
-		sweptAt:  start,
+		requests:   cfg.RateLimitRequests,
+		window:     cfg.RateLimitWindow,
+		maxEntries: maxEntries,
+		now:        now,
+		entries:    make(map[string]wafWindow),
+		sweptAt:    start,
+	}
+}
+
+func (l *wafRateLimiter) sweepExpired(now time.Time) {
+	for entryKey, entry := range l.entries {
+		if now.Sub(entry.start) >= l.window {
+			delete(l.entries, entryKey)
+		}
+	}
+	l.sweptAt = now
+}
+
+func (l *wafRateLimiter) evictOldest() {
+	var oldestKey string
+	var oldest wafWindow
+	first := true
+	for entryKey, entry := range l.entries {
+		if first || entry.start.Before(oldest.start) || (entry.start.Equal(oldest.start) && entryKey < oldestKey) {
+			oldestKey = entryKey
+			oldest = entry
+			first = false
+		}
+	}
+	if !first {
+		delete(l.entries, oldestKey)
+	}
+}
+
+func (l *wafRateLimiter) ensureCapacity(now time.Time) {
+	if len(l.entries) < l.maxEntries {
+		return
+	}
+	l.sweepExpired(now)
+	for len(l.entries) >= l.maxEntries {
+		l.evictOldest()
 	}
 }
 
@@ -67,14 +114,12 @@ func (l *wafRateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now.Sub(l.sweptAt) >= l.window {
-		for entryKey, entry := range l.entries {
-			if now.Sub(entry.start) >= l.window {
-				delete(l.entries, entryKey)
-			}
-		}
-		l.sweptAt = now
+		l.sweepExpired(now)
 	}
-	entry := l.entries[key]
+	entry, exists := l.entries[key]
+	if !exists {
+		l.ensureCapacity(now)
+	}
 	if entry.start.IsZero() || now.Sub(entry.start) >= l.window {
 		entry = wafWindow{start: now}
 	}
