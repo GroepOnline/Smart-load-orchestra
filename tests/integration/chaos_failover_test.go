@@ -26,9 +26,9 @@ func TestM7ValkeyReplicaTakeover(t *testing.T) {
 	)
 	if c != nil {
 		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			if err := c.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+			if err := c.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 				t.Errorf("terminate disposable Valkey takeover fixture: %v", err)
 			}
 		})
