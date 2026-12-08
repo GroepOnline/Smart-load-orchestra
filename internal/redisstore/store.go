@@ -274,14 +274,13 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	}
 	settle, err := PoolSettlementKey(poolID)
 	if err != nil {
-		println("settle key err", err.Error())
 		return err
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, settle},
 		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass)},
 		pin)
-	return err
+	return translate(err)
 }
 
 // PendingAttemptSettlements reads up to batch due completion-settlement intents in
