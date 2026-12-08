@@ -46,8 +46,6 @@ verify-lint: $(GOLANGCI_BIN)
 verify-unit-pbt-cov: coverage-profile
 	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
 
-coverage.out: coverage-profile
-
 coverage-profile:
 	CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
 
