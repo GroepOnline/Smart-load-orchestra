@@ -8,16 +8,22 @@ case "$start" in ''|*[!0-9]*) echo "invalid fixture base port" >&2; exit 1;; esa
 test "$start" -ge 20000
 test "$start" -le 29990
 tmp=$(mktemp -d)
-pids=''
-active=''
 cleanup() {
-  for pid in $active; do kill -TERM "$pid" 2>/dev/null || :; done
-  for pid in $pids; do wait "$pid" 2>/dev/null || :; done
+  for pid_file in "$tmp"/*.pid; do
+    [ -f "$pid_file" ] || continue
+    pid=$(cat "$pid_file")
+    kill -TERM "$pid" 2>/dev/null || :
+  done
+  for pid_file in "$tmp"/*.pid; do
+    [ -f "$pid_file" ] || continue
+    pid=$(cat "$pid_file")
+    wait "$pid" 2>/dev/null || :
+  done
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 125' INT TERM
-ends=''
+set --
 i=0
 while [ "$i" -lt 6 ]; do
   port=$((start + i))
@@ -26,10 +32,8 @@ while [ "$i" -lt 6 ]; do
     --cluster-config-file nodes.conf --cluster-node-timeout 1000 --cluster-announce-ip 127.0.0.1 \
     --cluster-announce-port "$port" --save '' --appendonly no --daemonize no >"$tmp/$port.log" 2>&1 &
   pid=$!
-  pids="$pids $pid"
-  active="$active $pid"
   printf '%s\n' "$pid" > "$tmp/$port.pid"
-  ends="$ends 127.0.0.1:$port"
+  set -- "$@" "127.0.0.1:$port"
   i=$((i + 1))
 done
 
@@ -45,8 +49,7 @@ for pid_file in "$tmp"/*.pid; do
     sleep 0.1
   done
 done
-# shellcheck disable=SC2086 # space-delimited fixture endpoints validated above
-"$cli" --cluster create $ends --cluster-replicas 1 --cluster-yes >"$tmp/create.log" 2>&1
+"$cli" --cluster create "$@" --cluster-replicas 1 --cluster-yes >"$tmp/create.log" 2>&1
 
 c() { port=$1; shift; "$cli" --raw -h 127.0.0.1 -p "$port" "$@"; }
 key='{m7-takeover}:receipt'
@@ -82,9 +85,7 @@ test "$result" = "$(printf 'OK\n1')"
 victim=$(cat "$tmp/$master_port.pid")
 kill -KILL "$victim"
 wait "$victim" 2>/dev/null || :
-others=''
-for pid in $active; do [ "$pid" = "$victim" ] || others="$others $pid"; done
-active=$others
+rm -- "$tmp/$master_port.pid"
 
 i=0
 until [ "$(c "$replica_port" ROLE | head -n1)" = master ] &&
