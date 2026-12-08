@@ -31,7 +31,7 @@ def classify(workflow_name, job_id, job_name, evidence_text=""):
 
 class WorkloadClassificationTest(unittest.TestCase):
     def test_schema_migration_with_local_ephemeral_evidence_is_not_control_plane_mutation(self):
-        evidence = "STATUS_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/status_preview bash scripts/ci/pg18-rootless.sh"
+        evidence = "STATUS_TEST_DATABASE_URL points at 127.0.0.1 and bash scripts/ci/pg18-rootless.sh"
         fit, gap = classify("ChefStatus CI", "migration-postgres", "migration-postgres-18", evidence)
         self.assertEqual(fit, "go-candidate")
         self.assertIsNone(gap)
