@@ -369,15 +369,15 @@ type ProblemCode string
 // RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
 type RuntimeAttempt struct {
 	CreatedAt        time.Time                   `json:"created_at"`
-	EstimatedUnits   int                         `json:"estimated_units"`
-	FenceToken       int                         `json:"fence_token"`
+	EstimatedUnits   int64                       `json:"estimated_units"`
+	FenceToken       int64                       `json:"fence_token"`
 	HandoffMode      RuntimeAttemptHandoffMode   `json:"handoff_mode"`
 	Id               string                      `json:"id"`
 	IsolationClass   string                      `json:"isolation_class"`
 	JobId            string                      `json:"job_id"`
-	LeaseExpiresAtMs *int                        `json:"lease_expires_at_ms,omitempty"`
-	MeasuredUsage    *int                        `json:"measured_usage,omitempty"`
-	Revision         int                         `json:"revision"`
+	LeaseExpiresAtMs *int64                      `json:"lease_expires_at_ms,omitempty"`
+	MeasuredUsage    *int64                      `json:"measured_usage,omitempty"`
+	Revision         int64                       `json:"revision"`
 	SchemaVersion    RuntimeAttemptSchemaVersion `json:"schema_version"`
 	State            RuntimeAttemptState         `json:"state"`
 	SystemId         string                      `json:"system_id"`

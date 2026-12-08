@@ -11,6 +11,7 @@ import (
 	"math"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -113,6 +114,8 @@ type Service struct {
 
 	settlementMu     sync.Mutex
 	settlementCursor string
+	settlementOK     atomic.Uint64
+	settlementErrors atomic.Uint64
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -668,11 +671,13 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	if att.MeasuredUsage != nil {
-		// Terminal replays must settle the amount stored by the first completion.
-		if err := s.settleAttemptBudget(ctx, att); err != nil {
-			s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "error", err)
+	// Terminal replays must settle the amount stored by the first completion.
+	if err := s.settleAttemptBudget(ctx, att); err != nil {
+		budgetID := ""
+		if att.budgetID != nil {
+			budgetID = *att.budgetID
 		}
+		s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "budget_id", budgetID, "error", err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
@@ -688,19 +693,34 @@ type attemptBudgetSettler interface {
 	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error)
 }
 
-func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) error {
+// BudgetSettlementCounts reports settlement calls by result, including retries.
+func (s *Service) BudgetSettlementCounts() (settled, failed uint64) {
+	return s.settlementOK.Load(), s.settlementErrors.Load()
+}
+
+func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) (err error) {
+	if att.budgetID != nil && *att.budgetID == "" {
+		return nil
+	}
+	defer func() {
+		if err != nil {
+			s.settlementErrors.Add(1)
+			return
+		}
+		s.settlementOK.Add(1)
+	}()
 	if att.budgetID == nil {
 		// The current Job is not proof of which account owns an old reservation.
 		return fmt.Errorf("nodeapi: attempt %q is missing its reservation budget snapshot", att.ID)
 	}
-	if *att.budgetID == "" {
-		return nil
+	if att.MeasuredUsage == nil {
+		return fmt.Errorf("nodeapi: attempt %q is missing terminal usage", att.ID)
 	}
 	settler, ok := s.deps.Entities.(attemptBudgetSettler)
 	if !ok {
 		return ErrNotImplemented
 	}
-	_, _, err := settler.SettleBudget(ctx, *att.budgetID, att.ID, *att.MeasuredUsage)
+	_, _, err = settler.SettleBudget(ctx, *att.budgetID, att.ID, *att.MeasuredUsage)
 	return err
 }
 

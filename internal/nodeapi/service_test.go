@@ -47,6 +47,21 @@ type nodeTestEnv struct {
 	entities *redisstore.EntityStore
 }
 
+func TestBudgetSettlementRejectsMissingUsage(t *testing.T) {
+	svc := new(Service)
+	budgetID := "budget"
+	if err := svc.settleAttemptBudget(t.Context(), Attempt{ID: "attempt", budgetID: &budgetID}); err == nil || !strings.Contains(err.Error(), "missing terminal usage") {
+		t.Fatalf("missing terminal usage error = %v", err)
+	}
+	noBudget := ""
+	if err := svc.settleAttemptBudget(t.Context(), Attempt{ID: "unbudgeted", budgetID: &noBudget}); err != nil {
+		t.Fatalf("settle unbudgeted attempt: %v", err)
+	}
+	if settled, failed := svc.BudgetSettlementCounts(); settled != 0 || failed != 1 {
+		t.Fatalf("settlement counts = (%d, %d), want (0, 1)", settled, failed)
+	}
+}
+
 func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 	t.Helper()
 	base := newControlTestEnv(t, 16)

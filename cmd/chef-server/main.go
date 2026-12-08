@@ -283,12 +283,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	if err != nil {
 		return err
 	}
-	metrics := observability.NewMetrics(observability.MetricsConfig{
-		Version:         version,
-		Planes:          cfg.planes,
-		DurationBuckets: cfg.buckets,
-		Readiness:       health.CheckAll,
-	})
+	metrics := newServeMetrics(cfg, health)
 
 	exporter, err := newOTLPExporter(cfg)
 	if err != nil {
@@ -372,6 +367,19 @@ func closeErrorTracker(ctx context.Context, tracker *observability.ErrorTracker,
 	_ = tracker.Flush(drain)
 	cancel()
 	tracker.Close()
+}
+
+func newServeMetrics(cfg serverConfig, health *observability.Health) *observability.Metrics {
+	metricsConfig := observability.MetricsConfig{
+		Version:         version,
+		Planes:          cfg.planes,
+		DurationBuckets: cfg.buckets,
+		Readiness:       health.CheckAll,
+	}
+	if cfg.handlers.nodeService != nil {
+		metricsConfig.BudgetSettlementCounts = cfg.handlers.nodeService.BudgetSettlementCounts
+	}
+	return observability.NewMetrics(metricsConfig)
 }
 
 func newServeHealth(cfg serverConfig) (*observability.Health, error) {

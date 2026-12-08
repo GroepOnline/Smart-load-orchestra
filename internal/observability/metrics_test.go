@@ -73,6 +73,20 @@ func TestMetricsReadinessGauge(t *testing.T) {
 	}
 }
 
+func TestMetricsBudgetSettlementCounts(t *testing.T) {
+	m := NewMetrics(MetricsConfig{BudgetSettlementCounts: func() (uint64, uint64) { return 3, 1 }})
+	out := scrape(t, m)
+	for _, want := range []string{
+		`# TYPE chef_orchestrator_budget_settlement_calls_total counter`,
+		`chef_orchestrator_budget_settlement_calls_total{result="settled"} 3`,
+		`chef_orchestrator_budget_settlement_calls_total{result="failed"} 1`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("exposition missing %q\n%s", want, out)
+		}
+	}
+}
+
 func TestMetricsCustomBuckets(t *testing.T) {
 	m := NewMetrics(MetricsConfig{Version: "dev", DurationBuckets: []float64{1, 0.5, 1, 0.1}})
 	m.ObserveRequest(http.MethodGet, "/x", http.StatusOK, 700*time.Millisecond)

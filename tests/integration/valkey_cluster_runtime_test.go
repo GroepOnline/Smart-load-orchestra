@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -140,23 +141,29 @@ func clusterAttemptID(t *testing.T, base, operator string) string {
 }
 
 func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	cluster := startSharedValkeyCluster(t)
 	requireProvisionedACLRoles(t, cluster)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID, budgetID := seedClusterRuntimeEntities(t, cluster)
+	addrs := cluster.addrs()
+	translations := make([]string, 0, len(addrs))
+	for i, addr := range addrs {
+		translations = append(translations, addr+"="+cluster.published[i])
+	}
 	base := harness.StartControlPlanesWithEnv(t, "", jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
-		"CHEF_REDIS_ADDR":            "",
-		"CHEF_REDIS_CLUSTER_ADDRS":   strings.Join(cluster.addrs(), ","),
-		"CHEF_REDIS_ACL_USER":        "acl_control",
-		"CHEF_REDIS_ACL_PASSWORD":    cluster.password(t, "acl_control"),
-		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "5000",
-		"CHEF_REAPER_INTERVAL_MS":    "100",
-		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
-		"CHEF_FAILOVER_BUDGET_MS":    "100",
-		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+		"CHEF_REDIS_ADDR":             "",
+		"CHEF_REDIS_CLUSTER_ADDRS":    strings.Join(addrs, ","),
+		"CHEF_REDIS_CLUSTER_ADDR_MAP": strings.Join(translations, ","),
+		"CHEF_REDIS_ACL_USER":         "acl_control",
+		"CHEF_REDIS_ACL_PASSWORD":     cluster.password(t, "acl_control"),
+		"CHEF_ACCEPT_TTL_MS":          "5000",
+		"CHEF_RUNNING_LEASE_TTL_MS":   "5000",
+		"CHEF_REAPER_INTERVAL_MS":     "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS":  "100",
+		"CHEF_FAILOVER_BUDGET_MS":     "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":   "20",
 	})
-	runnerBin := harness.BuildRunner(t)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-cluster","pool_id":%q,"source_id":%q,"profile_id":%q,"budget_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-cluster-job","state":"queued"}`, poolID, sourceID, profileID, budgetID)
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, http.Header{"Idempotency-Key": {"create-m4-cluster-job"}})
@@ -203,7 +210,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	budgetKey := mk(redisstore.BudgetKey(budgetID))
 	reservationsKey := mk(redisstore.BudgetReservationsKey(budgetID))
 	settledKey := mk(redisstore.BudgetSettledKey(budgetID))
-	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, attemptID)
+	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, attemptID, "1")
 	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), &integrationClock{now: time.Now().UTC()}, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +219,68 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	if err != nil || applied || spent != 1 {
 		t.Fatalf("settle retry double-charged applied=%v spent=%d err=%v", applied, spent, err)
 	}
+
+	// Commit the pool-slot completion directly to model a crash before any
+	// inline settlement runs. Only the server maintenance loop can charge it.
+	recoveryAttempt := completeWithoutInlineSettlement(t, client, poolID, systemID, budgetID)
+	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, recoveryAttempt, "2")
+	actionKey := mk(redisstore.PoolSettlementKey(poolID))
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := client.ZScore(t.Context(), actionKey, recoveryAttempt).Result()
+		if errors.Is(err, redis.Nil) {
+			break
+		}
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("durable settlement intent was not acknowledged: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	applied, spent, err = entities.SettleBudget(t.Context(), budgetID, recoveryAttempt, 1)
+	if err != nil || applied || spent != 2 {
+		t.Fatalf("recovered settlement charged twice: applied=%v spent=%d err=%v", applied, spent, err)
+	}
+}
+
+func completeWithoutInlineSettlement(t *testing.T, client *redis.ClusterClient, poolID, systemID, budgetID string) string {
+	t.Helper()
+	ctx := t.Context()
+	clock := &integrationClock{now: time.Now().UTC()}
+	store, err := redisstore.NewStore(redisstore.NewClusterPin(client), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attemptID, err := ids.NewEntityID(domain.KindAttempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := redisstore.Pin{}
+	if _, _, err := store.BudgetReserve(ctx, budgetID, attemptID, 1, time.Minute, pin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+		PoolID: poolID, SystemID: systemID, AttemptID: attemptID, JobID: jobID, BudgetID: budgetID,
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20}, AcceptTTL: 5 * time.Second,
+	}, pin); err != nil {
+		t.Fatal(err)
+	}
+	fence, _, err := store.ClaimAttempt(ctx, poolID, systemID, attemptID, 5*time.Second, pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteAttempt(ctx, poolID, systemID, attemptID, fence, redisstore.OutcomeSucceeded, "0", 1, pin); err != nil {
+		t.Fatal(err)
+	}
+	return attemptID
 }
 
 type clusterHashReader interface {
@@ -219,7 +288,7 @@ type clusterHashReader interface {
 	HGet(ctx context.Context, key, field string) *redis.StringCmd
 }
 
-func waitForAutomaticBudgetSettlement(t *testing.T, client clusterHashReader, budgetKey, reservationsKey, settledKey, attemptID string) {
+func waitForAutomaticBudgetSettlement(t *testing.T, client clusterHashReader, budgetKey, reservationsKey, settledKey, attemptID, wantSpent string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -227,7 +296,7 @@ func waitForAutomaticBudgetSettlement(t *testing.T, client clusterHashReader, bu
 		reservations, reservationErr := client.HGetAll(t.Context(), reservationsKey).Result()
 		settled, settledErr := client.HGet(t.Context(), settledKey, attemptID).Result()
 		if budgetErr == nil && reservationErr == nil && settledErr == nil &&
-			budget["spent"] == "1" && budget["reserved"] == "0" && reservations[attemptID] == "" && settled == "1" {
+			budget["spent"] == wantSpent && budget["reserved"] == "0" && reservations[attemptID] == "" && settled == "1" {
 			return
 		}
 		if time.Now().After(deadline) {
