@@ -19,7 +19,7 @@ func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time
 	}
 	s.budgetActionMu.Lock()
 	defer s.budgetActionMu.Unlock()
-	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.budgetActionCursor, s.cfg.ChannelPageLimit)
+	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.budgetActionCursor, s.cfg.SettlementScanPageSize)
 	if err != nil {
 		return 0, fmt.Errorf("nodeapi: scan pools for budget actions: %w", err)
 	}
