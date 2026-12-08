@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -186,6 +187,14 @@ func (s *canarySelector) matchesLabels(labels []string) bool {
 	return true
 }
 
+func validBridgeGitSHA(v string) bool {
+	if len(v) != 40 || v != strings.ToLower(v) {
+		return false
+	}
+	_, err := hex.DecodeString(v)
+	return err == nil
+}
+
 func (p *canaryPolicy) matchSelector(job webhookJob) *canarySelector {
 	for i := range p.Selectors {
 		s := &p.Selectors[i]
@@ -215,6 +224,10 @@ func (p *canaryPolicy) decide(job webhookJob) routeDecision {
 	if p.DispatchMode != modeShadow {
 		if job.HeadSHA == "" || job.CurrentHeadSHA == "" {
 			d.Reason = "head_metadata_missing"
+			return d
+		}
+		if !validBridgeGitSHA(job.HeadSHA) || !validBridgeGitSHA(job.CurrentHeadSHA) {
+			d.Reason = "head_metadata_invalid"
 			return d
 		}
 		if job.HeadSHA != job.CurrentHeadSHA {

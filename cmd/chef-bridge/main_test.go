@@ -292,6 +292,7 @@ func TestDecideBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
 		want string
 	}{
 		{name: "missing metadata", job: webhookJob{Repo: testRepo, DeliveryID: "d1"}, want: "head_metadata_missing"},
+		{name: "invalid metadata", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: "main", CurrentHeadSHA: "main"}, want: "head_metadata_invalid"},
 		{name: "stale commit", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: strings.Repeat("a", 40), CurrentHeadSHA: strings.Repeat("b", 40)}, want: "stale_commit"},
 		{name: "current head", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA}, want: "live_mode"},
 	} {
