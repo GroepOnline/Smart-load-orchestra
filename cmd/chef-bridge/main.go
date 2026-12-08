@@ -60,8 +60,8 @@ func usage(w io.Writer) {
 Usage:
   chef-bridge version [--json]
   chef-bridge validate-canary --policy <path>
-  chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id>)
-  chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id>) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
+  chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha>)
+  chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha>) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)
 }
@@ -189,6 +189,8 @@ func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	repo := fs.String("repo", "", "repository full name (overrides payload)")
 	labels := fs.String("labels", "", "comma-separated label names (overrides payload)")
 	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
+	headSHA := fs.String("head-sha", "", "commit SHA the webhook job ran for (overrides payload)")
+	currentHeadSHA := fs.String("current-head-sha", "", "current branch head SHA used for stale-commit admission (overrides payload)")
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
@@ -205,7 +207,7 @@ func cmdRouteCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1
 	}
-	job, err := resolveJob(fs, *payloadPath, repo, labels, deliveryID, stdin)
+	job, err := resolveJob(fs, *payloadPath, repo, labels, deliveryID, headSHA, currentHeadSHA, stdin)
 	if err != nil {
 		warn(stderr, "chef-bridge route-check: %v\n", err)
 		return 1

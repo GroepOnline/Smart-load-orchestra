@@ -186,20 +186,47 @@ type Job struct {
 	IdempotencyKey    string      `json:"idempotency_key"`
 	BudgetID          *string     `json:"budget_id,omitempty"`
 	State             JobState    `json:"state"`
+	Impact            *JobImpact  `json:"impact,omitempty"`
+}
+
+// ImpactDependency is one pinned input in a workload dependency closure.
+type ImpactDependency struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+}
+
+// JobImpact carries the verifiable workload identity inputs used for CI
+// impact selection and queued-work reuse. It is optional for legacy jobs.
+type JobImpact struct {
+	WorkloadID        string             `json:"workload_id"`
+	WorkloadVersion   string             `json:"workload_version"`
+	Repo              string             `json:"repo"`
+	HeadSHA           string             `json:"head_sha"`
+	CurrentHeadSHA    string             `json:"current_head_sha,omitempty"`
+	TreeSHA           string             `json:"tree_sha"`
+	Command           string             `json:"command"`
+	LockfileDigest    string             `json:"lockfile_digest"`
+	Platform          string             `json:"platform"`
+	PolicyDigest      string             `json:"policy_digest"`
+	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
+	ScannedAt         time.Time          `json:"scanned_at"`
+	DependencyClosure []ImpactDependency `json:"dependency_closure"`
+	UnknownChanges    bool               `json:"unknown_changes"`
 }
 
 // Attempt is one dispatch try of a Job on a System (att_).
 type Attempt struct {
 	Envelope
-	JobID            string       `json:"job_id"`
-	SystemID         string       `json:"system_id"`
-	FenceToken       int64        `json:"fence_token"`
-	LeaseExpiresAtMs int64        `json:"lease_expires_at_ms"`
-	HandoffMode      HandoffMode  `json:"handoff_mode"`
-	IsolationClass   string       `json:"isolation_class"`
-	EstimatedUnits   int64        `json:"estimated_units"`
-	MeasuredUsage    *int64       `json:"measured_usage,omitempty"`
-	State            AttemptState `json:"state"`
+	JobID            string        `json:"job_id"`
+	SystemID         string        `json:"system_id"`
+	FenceToken       int64         `json:"fence_token"`
+	LeaseExpiresAtMs int64         `json:"lease_expires_at_ms"`
+	HandoffMode      HandoffMode   `json:"handoff_mode"`
+	IsolationClass   string        `json:"isolation_class"`
+	EstimatedUnits   int64         `json:"estimated_units"`
+	MeasuredUsage    *int64        `json:"measured_usage,omitempty"`
+	State            AttemptState  `json:"state"`
+	OutcomeClass     *OutcomeClass `json:"outcome_class,omitempty"`
 }
 
 // TraceCandidate records one scored candidate in a DecisionTrace.
@@ -218,6 +245,20 @@ type DecisionTrace struct {
 	ToSystemID     *string          `json:"to_system_id"`   // required, nullable
 	Candidates     []TraceCandidate `json:"candidates"`
 	TierEscalation bool             `json:"tier_escalation"`
+	Impact         *TraceImpact     `json:"impact,omitempty"`
+}
+
+// TraceImpact records why impact-based execution selected a full run or
+// reused/superseded queued work. Inputs are copied so later Job mutation cannot
+// rewrite the audit explanation.
+type TraceImpact struct {
+	IdentitySHA256   string              `json:"identity_sha256"`
+	Inputs           JobImpact           `json:"inputs"`
+	ScanFresh        bool                `json:"scan_fresh"`
+	ReuseDecision    ImpactReuseDecision `json:"reuse_decision"`
+	ReusedJobID      *string             `json:"reused_job_id"`
+	SupersededJobIDs []string            `json:"superseded_job_ids"`
+	Reason           string              `json:"reason"`
 }
 
 // Budget is a spend envelope (bud_).

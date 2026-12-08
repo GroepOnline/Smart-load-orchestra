@@ -10,28 +10,30 @@ import (
 // Store call failures. Script-side error replies (ERR_*) map onto these
 // sentinels so callers can branch with errors.Is.
 var (
-	ErrBadInput            = errors.New("redisstore: invalid script input")
-	ErrKey                 = errors.New("redisstore: bad key identifier")
-	ErrPinConfig           = errors.New("redisstore: invalid durability pin")
-	ErrDurabilityNotMet    = errors.New("redisstore: durability target not met")
-	ErrSystemNotOnline     = errors.New("redisstore: system not online")
-	ErrSystemNotEligible   = errors.New("redisstore: system does not satisfy dispatch admission")
-	ErrSystemAtCapacity    = errors.New("redisstore: system at capacity")
-	ErrNoAttempt           = errors.New("redisstore: attempt not found")
-	ErrAttemptNotClaimable = errors.New("redisstore: attempt not claimable")
-	ErrAttemptExists       = errors.New("redisstore: attempt already exists")
-	ErrAttemptConflict     = errors.New("redisstore: attempt conflicts with stored dispatch")
-	ErrAttemptState        = errors.New("redisstore: attempt in unexpected state")
-	ErrNoLease             = errors.New("redisstore: attempt has no active lease")
-	ErrFenceMismatch       = errors.New("redisstore: fence token mismatch")
-	ErrNotHolder           = errors.New("redisstore: not the lease holder")
-	ErrBadOutcome          = errors.New("redisstore: unknown attempt outcome")
-	ErrBadEstimate         = errors.New("redisstore: estimate must be a positive integer")
-	ErrDupReservation      = errors.New("redisstore: reservation already exists")
-	ErrNoReservation       = errors.New("redisstore: reservation not found")
-	ErrBudgetExceeded      = errors.New("redisstore: budget exceeded")
-	ErrBadActual           = errors.New("redisstore: actual must be a non-negative integer")
-	ErrBadMeasuredUsage    = errors.New("redisstore: measured usage must be a non-negative integer")
+	ErrBadInput             = errors.New("redisstore: invalid script input")
+	ErrKey                  = errors.New("redisstore: bad key identifier")
+	ErrPinConfig            = errors.New("redisstore: invalid durability pin")
+	ErrDurabilityNotMet     = errors.New("redisstore: durability target not met")
+	ErrSystemNotOnline      = errors.New("redisstore: system not online")
+	ErrSystemNotEligible    = errors.New("redisstore: system does not satisfy dispatch admission")
+	ErrSystemAtCapacity     = errors.New("redisstore: system at capacity")
+	ErrNoAttempt            = errors.New("redisstore: attempt not found")
+	ErrAttemptNotClaimable  = errors.New("redisstore: attempt not claimable")
+	ErrAttemptExists        = errors.New("redisstore: attempt already exists")
+	ErrAttemptConflict      = errors.New("redisstore: attempt conflicts with stored dispatch")
+	ErrAttemptState         = errors.New("redisstore: attempt in unexpected state")
+	ErrNoLease              = errors.New("redisstore: attempt has no active lease")
+	ErrFenceMismatch        = errors.New("redisstore: fence token mismatch")
+	ErrNotHolder            = errors.New("redisstore: not the lease holder")
+	ErrBadOutcome           = errors.New("redisstore: unknown attempt outcome")
+	ErrBadOutcomeClass      = errors.New("redisstore: unknown attempt outcome class")
+	ErrOutcomeClassMismatch = errors.New("redisstore: outcome class does not match terminal outcome")
+	ErrBadEstimate          = errors.New("redisstore: estimate must be a positive integer")
+	ErrDupReservation       = errors.New("redisstore: reservation already exists")
+	ErrNoReservation        = errors.New("redisstore: reservation not found")
+	ErrBudgetExceeded       = errors.New("redisstore: budget exceeded")
+	ErrBadActual            = errors.New("redisstore: actual must be a non-negative integer")
+	ErrBadMeasuredUsage     = errors.New("redisstore: measured usage must be a non-negative integer")
 )
 
 var scriptErrorSentinels = []struct {
@@ -51,6 +53,8 @@ var scriptErrorSentinels = []struct {
 	{"ERR_FENCE_MISMATCH", ErrFenceMismatch},
 	{"ERR_NOT_HOLDER", ErrNotHolder},
 	{"ERR_BAD_OUTCOME", ErrBadOutcome},
+	{"ERR_BAD_OUTCOME_CLASS", ErrBadOutcomeClass},
+	{"ERR_OUTCOME_CLASS_MISMATCH", ErrOutcomeClassMismatch},
 	{"ERR_BAD_EST", ErrBadEstimate},
 	{"ERR_DUP_RESERVATION", ErrDupReservation},
 	{"ERR_NO_RESERVATION", ErrNoReservation},

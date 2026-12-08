@@ -1,0 +1,325 @@
+package control
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func testImpactDigest(ch byte) string {
+	return "sha256:" + strings.Repeat(string(ch), 64)
+}
+
+func testImpactGitSHA(ch byte) string {
+	return strings.Repeat(string(ch), 40)
+}
+
+func controlTestImpact(scannedAt time.Time) *domain.JobImpact {
+	return &domain.JobImpact{
+		WorkloadID:       "chefgroep-status:test-build",
+		WorkloadVersion:  "1",
+		Repo:             "GroepOnline/chefgroep-status",
+		HeadSHA:          testImpactGitSHA('a'),
+		TreeSHA:          testImpactGitSHA('b'),
+		Command:          "npm test",
+		LockfileDigest:   testImpactDigest('c'),
+		Platform:         "linux/amd64",
+		PolicyDigest:     testImpactDigest('d'),
+		ScanFreshnessSec: 300,
+		ScannedAt:        scannedAt,
+		DependencyClosure: []domain.ImpactDependency{
+			{Name: "node", Digest: testImpactDigest('e')},
+		},
+	}
+}
+
+func copyJobImpact(in *domain.JobImpact) *domain.JobImpact {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.DependencyClosure = append([]domain.ImpactDependency(nil), in.DependencyClosure...)
+	return &out
+}
+
+func controlImpactJob(poolID, sourceID, profileID, key string, impact *domain.JobImpact) domain.Job {
+	return domain.Job{
+		TenantID: "t-impact", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: key, Impact: impact,
+	}
+}
+
+func listImpactTraces(t *testing.T, h *testControlHarness) []domain.DecisionTrace {
+	t.Helper()
+	page, err := listEntities[domain.DecisionTrace](context.Background(), h.svc, domain.KindDecisionTrace, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Items
+}
+
+func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-first", impact)
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-1", TenantID: "t-impact"}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	duplicate := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-second", copyJobImpact(impact))
+	initialTraces := listImpactTraces(t, h)
+	if len(initialTraces) != 1 || initialTraces[0].Impact == nil || initialTraces[0].Impact.Reason != "no_queued_match" {
+		t.Fatalf("initial admission traces=%+v want one full-impact explanation", initialTraces)
+	}
+	dryRun, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-dry", TenantID: "t-impact", DryRun: true}, duplicate)
+	if err != nil || dryRun.ID != created.ID {
+		t.Fatalf("dry-run dedupe=%+v want existing %s err=%v", dryRun, created.ID, err)
+	}
+	if traces := listImpactTraces(t, h); len(traces) != len(initialTraces) {
+		t.Fatalf("dry-run wrote decision traces: before=%d after=%d", len(initialTraces), len(traces))
+	}
+
+	deduped, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-2", TenantID: "t-impact"}, duplicate)
+	if err != nil || deduped.ID != created.ID {
+		t.Fatalf("dedupe=%+v want existing %s err=%v", deduped, created.ID, err)
+	}
+	traces := listImpactTraces(t, h)
+	var trace *domain.DecisionTrace
+	for i := range traces {
+		if traces[i].Impact != nil && traces[i].Impact.ReuseDecision == domain.ImpactReuseDropQueued {
+			trace = &traces[i]
+		}
+	}
+	if trace == nil {
+		t.Fatalf("no drop reuse trace in %+v", traces)
+	}
+	if trace.Impact == nil {
+		t.Fatal("dedupe trace misses impact explanation")
+	}
+	if trace.JobID != created.ID {
+		t.Fatalf("trace job=%s want reusable existing job %s", trace.JobID, created.ID)
+	}
+	if trace.Impact.ReuseDecision != domain.ImpactReuseDropQueued || trace.Impact.ReusedJobID == nil || *trace.Impact.ReusedJobID != created.ID {
+		t.Fatalf("impact reuse=%+v want drop into %s", trace.Impact, created.ID)
+	}
+	if trace.Impact.IdentitySHA256 != created.ImpactIdentitySHA256() || !trace.Impact.ScanFresh {
+		t.Fatalf("unexpected identity/freshness in %+v", trace.Impact)
+	}
+	if len(trace.Impact.Inputs.DependencyClosure) != 1 || trace.Impact.Inputs.DependencyClosure[0].Name != "node" {
+		t.Fatalf("dependency closure not explained: %+v", trace.Impact.Inputs.DependencyClosure)
+	}
+	if len(trace.Candidates) != 0 || trace.ToSystemID != nil {
+		t.Fatalf("dedupe trace unexpectedly placed work: %+v", trace)
+	}
+}
+
+func TestImpactIdentityInputsPreventQueuedReuse(t *testing.T) {
+	cases := map[string]func(*domain.Job){
+		"head_sha":           func(j *domain.Job) { j.Impact.HeadSHA = testImpactGitSHA('1') },
+		"tree_sha":           func(j *domain.Job) { j.Impact.TreeSHA = testImpactGitSHA('2') },
+		"command":            func(j *domain.Job) { j.Impact.Command = "npm run build" },
+		"lockfile":           func(j *domain.Job) { j.Impact.LockfileDigest = testImpactDigest('3') },
+		"platform":           func(j *domain.Job) { j.Impact.Platform = "linux/arm64" },
+		"trust":              func(j *domain.Job) { j.TrustTier = "untrusted" },
+		"policy":             func(j *domain.Job) { j.Impact.PolicyDigest = testImpactDigest('4') },
+		"scan freshness":     func(j *domain.Job) { j.Impact.ScanFreshnessSec++ },
+		"dependency closure": func(j *domain.Job) { j.Impact.DependencyClosure[0].Digest = testImpactDigest('5') },
+		"unknown changes":    func(j *domain.Job) { j.Impact.UnknownChanges = true },
+		"stale scan":         func(j *domain.Job) { j.Impact.ScannedAt = j.Impact.ScannedAt.Add(-time.Hour) },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+			pool, _, prf, src, _ := seedBasicInfra(t, h)
+			impact := controlTestImpact(h.clock.Now().UTC())
+			first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-first", impact)
+			created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-first", TenantID: "t-impact"}, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-second", copyJobImpact(impact))
+			mutate(&second)
+			got, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-second", TenantID: "t-impact"}, second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID == created.ID {
+				t.Fatalf("changed impact input %s reused queued job", name)
+			}
+		})
+	}
+}
+
+func TestLiveDispatchTraceExplainsFullImpactSelection(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-live", controlTestImpact(h.clock.Now().UTC()))
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-live", TenantID: "t-impact"}, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace, _, err := getEntity[domain.DecisionTrace](ctx, h.svc, domain.KindDecisionTrace, dispatchTraceID(created.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.Impact == nil {
+		t.Fatal("live dispatch trace misses impact explanation")
+	}
+	if trace.Impact.ReuseDecision != domain.ImpactReuseNone || trace.Impact.Reason != "no_queued_match" {
+		t.Fatalf("impact decision=%s/%s want none/no_queued_match", trace.Impact.ReuseDecision, trace.Impact.Reason)
+	}
+	if trace.Impact.IdentitySHA256 != created.ImpactIdentitySHA256() || len(trace.Impact.Inputs.DependencyClosure) != 1 {
+		t.Fatalf("unexpected impact trace inputs: %+v", trace.Impact)
+	}
+}
+
+func TestImpactSupersedeIsExplainedInDispatchTrace(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeSupersedeQueue)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-first", impact)
+	createdFirst, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-first", TenantID: "t-impact"}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-second", copyJobImpact(impact))
+	createdSecond, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-second", TenantID: "t-impact"}, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createdSecond.ID == createdFirst.ID {
+		t.Fatal("supersede unexpectedly reused first job")
+	}
+	trace, _, err := getEntity[domain.DecisionTrace](ctx, h.svc, domain.KindDecisionTrace, dispatchTraceID(createdSecond.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.Impact == nil || trace.Impact.ReuseDecision != domain.ImpactReuseSupersede {
+		t.Fatalf("impact=%+v want supersede", trace.Impact)
+	}
+	if len(trace.Impact.SupersededJobIDs) != 1 || trace.Impact.SupersededJobIDs[0] != createdFirst.ID {
+		t.Fatalf("superseded ids=%v want %s", trace.Impact.SupersededJobIDs, createdFirst.ID)
+	}
+}
+
+func TestShadowSupersedeWritesImpactAdmissionTrace(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeSupersedeQueue)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-first", impact)
+	createdFirst, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-shadow-first", TenantID: "t-impact"}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-second", copyJobImpact(impact))
+	createdSecond, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-shadow-second", TenantID: "t-impact"}, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _, err := h.svc.GetJob(ctx, createdFirst.ID)
+	if err != nil || old.State != domain.JobCancelled {
+		t.Fatalf("superseded first=%+v err=%v", old, err)
+	}
+	traces := listImpactTraces(t, h)
+	var trace *domain.DecisionTrace
+	for i := range traces {
+		item := traces[i]
+		if item.JobID == createdSecond.ID && item.Impact != nil && item.Impact.ReuseDecision == domain.ImpactReuseSupersede {
+			trace = &traces[i]
+		}
+	}
+	if trace == nil {
+		t.Fatal("shadow supersede has no impact admission trace")
+	}
+	if len(trace.Candidates) != 0 || len(trace.Impact.SupersededJobIDs) != 1 || trace.Impact.SupersededJobIDs[0] != createdFirst.ID {
+		t.Fatalf("unexpected shadow supersede trace %+v", trace)
+	}
+}
+
+func TestCDAdmissionBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	fresh := controlTestImpact(h.clock.Now().UTC())
+	fresh.CurrentHeadSHA = fresh.HeadSHA
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "cd-fresh", fresh)
+	job.HandoffMode = domain.HandoffCD
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-cd-fresh", TenantID: "t-impact"}, job)
+	if err != nil {
+		t.Fatalf("fresh cd admission: %v", err)
+	}
+	if created.Impact == nil || created.Impact.CurrentHeadSHA != created.Impact.HeadSHA {
+		t.Fatalf("fresh cd impact not preserved: %+v", created.Impact)
+	}
+
+	changedCurrent := copyJobImpact(fresh)
+	changedCurrent.CurrentHeadSHA = testImpactGitSHA('f')
+	if controlImpactJob(pool.ID, src.ID, prf.ID, "identity", fresh).ImpactIdentitySHA256() != controlImpactJob(pool.ID, src.ID, prf.ID, "identity", changedCurrent).ImpactIdentitySHA256() {
+		t.Fatal("current_head_sha must be freshness evidence, not workload identity")
+	}
+
+	for _, tt := range []struct {
+		name   string
+		impact *domain.JobImpact
+		want   string
+	}{
+		{name: "stale", impact: changedCurrent, want: "stale commit"},
+		{name: "missing current head", impact: controlTestImpact(h.clock.Now().UTC()), want: "current_head_sha"},
+		{name: "missing impact", impact: nil, want: "impact freshness evidence"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			candidate := controlImpactJob(pool.ID, src.ID, prf.ID, "cd-"+tt.name, tt.impact)
+			candidate.HandoffMode = domain.HandoffCD
+			_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-" + tt.name, TenantID: "t-impact"}, candidate)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err=%v, want substring %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCDAdmissionCannotBypassFreshnessThroughPut(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "cd-put-bypass", controlTestImpact(h.clock.Now().UTC()))
+	created, revision, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-cd-put-create", TenantID: "t-impact"}, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.HandoffMode = domain.HandoffCD
+	created.Impact.CurrentHeadSHA = testImpactGitSHA('f')
+	_, _, err = h.svc.PutJob(ctx, created.ID, MutateOptions{
+		IdempotencyKey: "http-cd-put-update",
+		TenantID:       "t-impact",
+		Precondition:   Precondition{IfMatch: ptrStr(`"rev-` + strconv.FormatInt(revision, 10) + `"`)},
+	}, created)
+	if err == nil || !strings.Contains(err.Error(), "stale commit") {
+		t.Fatalf("stale cd put err=%v, want stale commit rejection", err)
+	}
+}

@@ -504,6 +504,18 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
+	}
+	if !DropIfQueued.Valid() {
+		t.Errorf("DropIfQueued should be valid")
+	}
+	if !None.Valid() {
+		t.Errorf("None should be valid")
+	}
+	if !SupersedeQueued.Valid() {
+		t.Errorf("SupersedeQueued should be valid")
+	}
 	if DecisionTraceSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceSchemaVersion should be rejected")
 	}
