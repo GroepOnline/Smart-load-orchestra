@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -291,7 +290,12 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 		})
 	}
 	hb := Heartbeat{Capacity: cap, AvailableSlots: 1}
-	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, fenceEpoch)
+	pipes, err := newCommandOutputPipes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipes.closeFiles()
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch)
 	if !res.cancelledByFence {
 		t.Fatalf("expected cancelledByFence=true, got %+v", res)
 	}
@@ -572,12 +576,6 @@ func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
 	}
 	if elapsed > time.Second {
 		t.Fatalf("fenced command wait took %s", elapsed)
-	}
-}
-
-func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
-	if got := commandExitCode(exec.ErrWaitDelay, false); got != 0 {
-		t.Fatalf("exit code %d; want 0", got)
 	}
 }
 
