@@ -1,6 +1,7 @@
 package nodeapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,29 @@ func sameOutcomeClass(a, b *domain.OutcomeClass) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+func sameStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameJSONMap(a, b map[string]any) bool {
+	araw, aerr := json.Marshal(a)
+	braw, berr := json.Marshal(b)
+	return aerr == nil && berr == nil && bytes.Equal(araw, braw)
+}
+
+func sameCompletionEvent(a, b domain.Event) bool {
+	return a.ID == b.ID &&
+		a.SchemaVersion == b.SchemaVersion &&
+		a.Type == b.Type &&
+		a.Shard == b.Shard &&
+		sameStringPtr(a.FromSystemID, b.FromSystemID) &&
+		sameStringPtr(a.ToSystemID, b.ToSystemID) &&
+		sameJSONMap(a.Data, b.Data)
 }
 
 func (s *Service) reconcileTerminalAttempt(ctx context.Context, att Attempt) error {
@@ -151,8 +175,22 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 	if err != nil {
 		return err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
-		return fmt.Errorf("nodeapi: persist completion event for attempt %q: %w", att.ID, err)
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
+		if !errors.Is(err, redisstore.ErrAlreadyExists) {
+			return fmt.Errorf("nodeapi: persist completion event for attempt %q: %w", att.ID, err)
+		}
+		existingRaw, _, loadErr := s.deps.Entities.Load(ctx, domain.KindEvent, event.ID)
+		if loadErr != nil {
+			return fmt.Errorf("nodeapi: load existing completion event for attempt %q: %w", att.ID, loadErr)
+		}
+		var existing domain.Event
+		if err := json.Unmarshal(existingRaw, &existing); err != nil {
+			return fmt.Errorf("nodeapi: decode existing completion event for attempt %q: %w", att.ID, err)
+		}
+		if !sameCompletionEvent(existing, event) {
+			return fmt.Errorf("nodeapi: existing completion event for attempt %q has conflicting evidence", att.ID)
+		}
+		event = existing
 	}
 	if err := s.deps.Outbox.Append(ctx, event); err != nil {
 		return fmt.Errorf("nodeapi: append completion event for attempt %q: %w", att.ID, err)

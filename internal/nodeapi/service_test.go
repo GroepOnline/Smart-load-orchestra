@@ -858,10 +858,11 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	}
 
 	eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
-	raw, _, err = env.entities.Load(ctx, domain.KindEvent, eventID)
+	raw, eventRevision, err := env.entities.Load(ctx, domain.KindEvent, eventID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	firstEventRaw := string(raw)
 	var event domain.Event
 	if err := json.Unmarshal(raw, &event); err != nil {
 		t.Fatal(err)
@@ -873,14 +874,55 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, pendingEvent := range pending {
-		if pendingEvent.ID == eventID {
-			found = true
+	var pendingCompleted *domain.Event
+	for i := range pending {
+		if pending[i].ID == eventID {
+			pendingCompleted = &pending[i]
 		}
 	}
-	if !found {
+	if pendingCompleted == nil {
 		t.Fatalf("completion event %q missing from outbox shard %d", eventID, event.Shard)
+	}
+	if !pendingCompleted.CreatedAt.Equal(event.CreatedAt) {
+		t.Fatalf("outbox completion event created_at=%s, want canonical %s", pendingCompleted.CreatedAt, event.CreatedAt)
+	}
+
+	env.clock.Advance(time.Second)
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err != nil {
+		t.Fatalf("later duplicate reconciliation is not idempotent: %v", err)
+	}
+	raw, _, err = env.entities.Load(ctx, domain.KindEvent, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != firstEventRaw {
+		t.Fatal("duplicate reconciliation rewrote the canonical completion event")
+	}
+	pending, err = env.svc.deps.Outbox.Pending(ctx, event.Shard, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingCompleted = nil
+	for i := range pending {
+		if pending[i].ID == eventID {
+			pendingCompleted = &pending[i]
+		}
+	}
+	if pendingCompleted == nil || !pendingCompleted.CreatedAt.Equal(event.CreatedAt) {
+		t.Fatalf("duplicate reconciliation rewrote outbox event=%#v, want canonical created_at %s", pendingCompleted, event.CreatedAt)
+	}
+
+	conflictingEvent := event
+	conflictingEvent.Data["outcome_class"] = string(domain.OutcomeClassPassed)
+	conflictingRaw, err := json.Marshal(conflictingEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindEvent, conflictingRaw, eventRevision); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err == nil || !strings.Contains(err.Error(), "conflicting evidence") {
+		t.Fatalf("conflicting event err=%v, want completion-event conflict", err)
 	}
 
 	passed := domain.OutcomeClassPassed
