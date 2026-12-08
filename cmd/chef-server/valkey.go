@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -29,6 +31,56 @@ type clusterValkey struct{ *redis.ClusterClient }
 
 func (c clusterValkey) DurabilityPin() redisstore.SlotClientProvider {
 	return redisstore.NewClusterPin(c.ClusterClient)
+}
+
+func parseClusterAddressMap(raw string) (map[string]string, error) {
+	out := make(map[string]string)
+	if strings.TrimSpace(raw) == "" {
+		return out, nil
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		from, to, ok := strings.Cut(entry, "=")
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+		if !ok || from == "" || to == "" {
+			return nil, fmt.Errorf("invalid CHEF_REDIS_CLUSTER_ADDR_MAP entry %q: expected announced-host:port=dial-host:port", entry)
+		}
+		for _, addr := range []string{from, to} {
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				return nil, fmt.Errorf("invalid CHEF_REDIS_CLUSTER_ADDR_MAP address %q: %w", addr, err)
+			}
+		}
+		out[from] = to
+	}
+	return out, nil
+}
+
+// mappedClusterDialer preserves the announced node's TLS identity even when
+// the TCP connection must use a translated address.
+func mappedClusterDialer(translations map[string]string, tlsConfig *tls.Config, timeout *time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, announced string) (net.Conn, error) {
+		addr := announced
+		if mapped, ok := translations[announced]; ok {
+			addr = mapped
+		}
+		netDialer := &net.Dialer{}
+		if timeout != nil && *timeout > 0 {
+			netDialer.Timeout = *timeout
+		}
+		if tlsConfig == nil {
+			return netDialer.DialContext(ctx, network, addr)
+		}
+		config := tlsConfig
+		if config.ServerName == "" {
+			host, _, err := net.SplitHostPort(announced)
+			if err != nil {
+				return nil, fmt.Errorf("invalid announced Valkey node address %q: %w", announced, err)
+			}
+			config = tlsConfig.Clone()
+			config.ServerName = host
+		}
+		dialer := tls.Dialer{NetDialer: netDialer, Config: config}
+		return dialer.DialContext(ctx, network, addr)
+	}
 }
 
 func valkeyClient() (valkeyConnection, error) {
@@ -65,13 +117,21 @@ func valkeyClient() (valkeyConnection, error) {
 		if len(addrs) == 0 {
 			return nil, fmt.Errorf("CHEF_REDIS_CLUSTER_ADDRS must contain at least one address")
 		}
-		return clusterValkey{redis.NewClusterClient(&redis.ClusterOptions{
+		translations, err := parseClusterAddressMap(os.Getenv("CHEF_REDIS_CLUSTER_ADDR_MAP"))
+		if err != nil {
+			return nil, err
+		}
+		options := &redis.ClusterOptions{
 			Addrs:           addrs,
 			Username:        username,
 			Password:        password,
 			DisableIdentity: true,
 			TLSConfig:       tlsConfig,
-		})}, nil
+		}
+		if len(translations) != 0 {
+			options.Dialer = mappedClusterDialer(translations, tlsConfig, &options.DialTimeout)
+		}
+		return clusterValkey{redis.NewClusterClient(options)}, nil
 	}
 	return standaloneValkey{redis.NewClient(&redis.Options{
 		Addr:            addr,

@@ -5,12 +5,14 @@ orchestrator for **ephemeral workloads** (CI, build, test, controlled CD). This 
 Layer 1 of the ChefGroep platform, governed by `AGENTS.md` (SPEC-BUILD-EXEC-01
 v2.4; v2.4 wins on any conflict with older spec text).
 
+![Smart-load-orchestra 3-Plane Architecture](docs/diagrams/architecture-3-planes.svg)
+
 Binaries:
 
 | Binary | Role |
 | --- | --- |
-| `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry`, serves the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) and wired Plane 1 (`/v1/control/*`) handlers; Plane 2 (`node`) and Plane 3 (`telemetry`) remain fail-closed `503` until M4/M5 runtime integration lands |
-| `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (the live dispatch loop lands in M4 / `1GR-1249`) |
+| `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry`, serves the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) and wired Plane 1 (`/v1/control/*`) handlers; M4 runtime, telemetry, recovery evidence (`#93`, `#105`) and atomic live dispatch placement (`#106`) are wired; unconfigured planes remain fail-closed `503` |
+| `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (with M4 runtime, telemetry, and atomic dispatch placement wired via `#93`/`#106`) |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary commands; not an authoritative live dispatcher yet |
 | `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `migrate-config`, `import-ci-runners` and `insight` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 

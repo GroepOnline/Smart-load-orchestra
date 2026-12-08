@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" role="img" aria-labelledby="st1 sd1">
+  <title id="st1">Smart-load-orchestra — 3-Plane Architecture (SPEC-BUILD-EXEC-01 v2.4)</title>
+  <desc id="sd1">Single-binary Go orchestrator with Control, Node, and Telemetry planes backed by single-slot Valkey 9.x Lua atomicity and ephemeral runners.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .card { fill: #161b22; stroke: #30363d; stroke-width: 1.5; rx: 10; }
+      .p1 { fill: #121d2b; stroke: #388bfd; stroke-width: 1.6; rx: 10; }
+      .p2 { fill: #13221c; stroke: #3fb950; stroke-width: 1.6; rx: 10; }
+      .p3 { fill: #1f162b; stroke: #a371f7; stroke-width: 1.6; rx: 10; }
+      .vk { fill: #261d10; stroke: #d29922; stroke-width: 1.6; rx: 10; }
+      .title { font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f0f6fc; }
+      .sub { font: 400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #8b949e; }
+      .h2 { font: 700 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #f0f6fc; }
+      .txt { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #c9d1d9; }
+      .mono { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #79c0ff; }
+      .mono-g { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #7ee787; }
+      .mono-p { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #d2a8ff; }
+      .mono-a { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #e3b341; }
+      .arrow { stroke: #8b949e; stroke-width: 1.7; fill: none; marker-end: url(#sah); }
+    </style>
+    <marker id="sah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8b949e"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="520" class="bg" rx="14"/>
+  <text x="32" y="40" class="title">Smart-load-orchestra — 3-Plane Architecture (SPEC-BUILD-EXEC-01 v2.4)</text>
+  <text x="32" y="60" class="sub">Headless, 100% API-first, zero-hardcode Go 1.27 orchestrator for ephemeral workloads (CI, build, test, controlled CD)</text>
+
+  <!-- Plane 1 -->
+  <rect x="32" y="88" width="332" height="196" class="p1"/>
+  <text x="48" y="114" class="h2">Plane 1 — Control (/v1/control/*)</text>
+  <text x="48" y="136" class="txt">• oapi-codegen StrictServer + RFC 9457 errors</text>
+  <text x="48" y="156" class="txt">• If-Match ETag &amp; Idempotency-Key middleware</text>
+  <text x="48" y="176" class="txt">• JWKS / introspection auth boundary</text>
+  <text x="48" y="196" class="txt">• Atomic live dispatch placement (#106)</text>
+  <text x="48" y="216" class="txt">• Pure-stdlib domain FSMs + ULIDs</text>
+  <text x="48" y="250" class="mono">cmd/chef-server --planes=control,node,telemetry</text>
+  <text x="48" y="268" class="sub">internal/control/* · internal/domain/*</text>
+
+  <!-- Plane 2 -->
+  <rect x="394" y="88" width="332" height="196" class="p2"/>
+  <text x="410" y="114" class="h2">Plane 2 — Node &amp; Runner</text>
+  <text x="410" y="136" class="txt">• Ephemeral job execution &amp; lease fencing</text>
+  <text x="410" y="156" class="txt">• PSI pressure probes (--check-psi)</text>
+  <text x="410" y="176" class="txt">• Monotonic timer validation (--validate-timers)</text>
+  <text x="410" y="196" class="txt">• Atomic placement recovery &amp; drain</text>
+  <text x="410" y="216" class="txt">• Bridge adapter (cmd/chef-bridge)</text>
+  <text x="410" y="250" class="mono-g">cmd/chef-runner · cmd/chef-bridge</text>
+  <text x="410" y="268" class="sub">M4 runtime + recovery evidence (#93, #105)</text>
+
+  <!-- Plane 3 -->
+  <rect x="756" y="88" width="332" height="196" class="p3"/>
+  <text x="772" y="114" class="h2">Plane 3 — Telemetry &amp; Operator CLI</text>
+  <text x="772" y="136" class="txt">• /healthz · /readyz · /metrics · opt-in pprof</text>
+  <text x="772" y="156" class="txt">• Headless CLI: apply, validate, migrate-config</text>
+  <text x="772" y="176" class="txt">• import-ci-runners &amp; error-to-insight pipeline</text>
+  <text x="772" y="196" class="txt">• Deduplicated GitHub issues from CI/Sentry</text>
+  <text x="772" y="216" class="txt">• Class A/B/C zero-hardcode config split</text>
+  <text x="772" y="250" class="mono-p">cmd/chef-cli · error-to-insight.yml</text>
+  <text x="772" y="268" class="sub">internal/telemetry/* · docs/runbooks/</text>
+
+  <!-- Arrows down to Valkey -->
+  <path d="M 198 284 L 198 326" class="arrow"/>
+  <path d="M 560 284 L 560 326" class="arrow"/>
+  <path d="M 922 284 L 922 326" class="arrow"/>
+
+  <!-- Valkey Band -->
+  <rect x="32" y="330" width="1056" height="156" class="vk"/>
+  <text x="48" y="358" class="h2">Primary State Store — Valkey 9.x Cluster (Single-Slot Hash-Tag Lua Atomicity)</text>
+  <text x="48" y="382" class="txt">• All keys within an atomic transition share a single CRC16 hash-tag (CROSSSLOT-safe across 5-node Valkey Cluster ACLs).</text>
+  <text x="48" y="402" class="txt">• Lua scripts enforce monotonic fencing tokens, lease expiry, atomic dispatch placement, and idempotency without split-brain.</text>
+  <text x="48" y="422" class="txt">• Verified by make verify: vacuum OpenAPI 3.1.2 lint, golangci-lint + revive, -race unit/PBT (&gt;=85% domain/ilb/redisstore), testcontainers Valkey Cluster, govulncheck.</text>
+  <text x="48" y="456" class="mono-a">internal/redisstore/*.lua · tests/integration/ (Valkey 9.1 AOF) · tests/architecture_test.go (zero-external-import AST guard)</text>
+</svg>
