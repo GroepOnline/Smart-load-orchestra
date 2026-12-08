@@ -1091,8 +1091,8 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 		}
 	case <-time.After(1500 * time.Millisecond):
 		cancel()
-		<-waited
-		t.Fatalf("runner did not self-fence within lease+margin budget after partition; out=%s", output.String())
+		waitErr := <-waited
+		t.Fatalf("runner did not self-fence within lease+margin budget after partition; waitErr=%v out=%s", waitErr, output.String())
 	}
 	if elapsed := time.Since(partitionedAt); elapsed > 1500*time.Millisecond {
 		t.Fatalf("self-fence elapsed=%s after partition", elapsed)
