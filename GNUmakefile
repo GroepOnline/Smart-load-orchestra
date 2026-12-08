@@ -39,8 +39,11 @@ $(GOLANGCI_BIN):
 
 verify-lint: $(GOLANGCI_BIN)
 	tools/check-agent-skills.sh
-	CGO_ENABLED=1 $(GOLANGCI_BIN) run ./...
-	CGO_ENABLED=1 $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
+	@set -eu; \
+	  lint_tmp="$$(mktemp -d)"; trap 'rm -rf "$$lint_tmp"' EXIT; \
+	  export TMPDIR="$$lint_tmp" GOLANGCI_LINT_CACHE="$(CURDIR)/.bin/golangci-lint-cache" CGO_ENABLED=1; \
+	  $(GOLANGCI_BIN) run ./...; \
+	  $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...
 
 verify-unit-pbt-cov: coverage-profile
