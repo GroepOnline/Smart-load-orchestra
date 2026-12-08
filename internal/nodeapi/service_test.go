@@ -932,3 +932,84 @@ func TestReadAttemptRejectsInconsistentOutcomeEvidence(t *testing.T) {
 		t.Fatalf("read inconsistent outcome err=%v", err)
 	}
 }
+
+func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "offer-reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	rawPool, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
+		t.Fatal(err)
+	}
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	job := domain.Job{
+		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: "tenant-a", PoolID: poolID,
+		SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: "expired-offer-job", State: domain.JobRunning,
+	}
+	rawJob, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, rawJob); err != nil {
+		t.Fatal(err)
+	}
+	canonicalAttempt := domain.Attempt{
+		Envelope: domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, JobID: jobID, SystemID: sysID,
+		FenceToken: 1, LeaseExpiresAtMs: now.Add(time.Second).UnixMilli(), HandoffMode: domain.HandoffJITEphemeral, IsolationClass: "moby-rootless", EstimatedUnits: 1, State: domain.AttemptOffered,
+	}
+	rawAttempt, err := json.Marshal(canonicalAttempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindAttempt, rawAttempt); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	env.clock.Advance(31 * time.Second)
+	reaped, err := env.svc.ReapExpiredLeases(ctx)
+	if err != nil || reaped != 1 {
+		t.Fatalf("reaped=%d err=%v, want 1", reaped, err)
+	}
+	runtimeAttempt, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeAttempt.State != domain.AttemptFailed || runtimeAttempt.OutcomeClass == nil || *runtimeAttempt.OutcomeClass != domain.OutcomeClassInfraError || runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
+		t.Fatalf("reaped offered attempt=%#v", runtimeAttempt)
+	}
+	if _, err := env.svc.SettleCompletedAttemptBudgets(ctx); err != nil {
+		t.Fatalf("settle/reconcile expired offer: %v", err)
+	}
+	raw, _, err := env.entities.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotAttempt domain.Attempt
+	if err := json.Unmarshal(raw, &gotAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if gotAttempt.State != domain.AttemptFailed || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassInfraError || gotAttempt.MeasuredUsage == nil || *gotAttempt.MeasuredUsage != 0 {
+		t.Fatalf("canonical reaped attempt=%#v", gotAttempt)
+	}
+	raw, _, err = env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotJob domain.Job
+	if err := json.Unmarshal(raw, &gotJob); err != nil {
+		t.Fatal(err)
+	}
+	if gotJob.State != domain.JobFailed {
+		t.Fatalf("canonical job state=%s, want failed", gotJob.State)
+	}
+	eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
+	if _, _, err := env.entities.Load(ctx, domain.KindEvent, eventID); err != nil {
+		t.Fatalf("expired-offer completion event missing: %v", err)
+	}
+}

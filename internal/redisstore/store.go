@@ -347,6 +347,10 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if err != nil {
 		return nil, err
 	}
+	settle, err := PoolSettlementKey(poolID)
+	if err != nil {
+		return nil, err
+	}
 	now := s.nowMs()
 	expired, err := s.pin.RangeByScore(ctx, leases, now, batch)
 	if err != nil {
@@ -355,8 +359,8 @@ func (s *Store) ReapExpiredLeases(ctx context.Context, poolID string, batch int,
 	if len(expired) == 0 {
 		return []string{}, nil
 	}
-	keys := make([]string, 0, len(expired)+2)
-	keys = append(keys, ctr, leases)
+	keys := make([]string, 0, len(expired)+3)
+	keys = append(keys, ctr, leases, settle)
 	args := make([]any, 0, len(expired)+1)
 	args = append(args, now)
 	var unaddressable []any

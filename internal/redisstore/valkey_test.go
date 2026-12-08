@@ -171,8 +171,9 @@ func TestRealValkey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settle := mustPoolSettlementKey(t, "rv")
 	now := clock.Now().UnixMilli()
-	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3"}, Pin{})
+	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, settle, att3}, []any{now, "a3"}, Pin{})
 	if items, ok := live.([]interface{}); err != nil || !ok || len(items) != 0 {
 		t.Fatalf("reap of a live lease=%v err=%v, want none", live, err)
 	}
@@ -196,8 +197,8 @@ func TestRealValkey(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		"reap":     {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a9"}},
-		"strays":   {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3", "a9"}},
+		"reap":     {ReapExpiredLeases, []string{ctr, leases, settle, att3}, []any{now, "a9"}},
+		"strays":   {ReapExpiredLeases, []string{ctr, leases, settle, att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
 		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolSettlementKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1}},
