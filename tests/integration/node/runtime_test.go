@@ -286,12 +286,15 @@ func isFenceMismatch(err error) bool {
 // reconciling with a new fence generation, after which the stale holder can
 // neither renew nor complete it. It must never blindly requeue the attempt.
 func TestM4LeaseReaperFenceMismatch(t *testing.T) {
+	const requestTimeout = 2 * time.Second
+	// Budget for the claim response, both live renewals, and scheduling.
+	const runningLeaseTTL = 3*requestTimeout + time.Second
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  fmt.Sprint(runningLeaseTTL.Milliseconds()),
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -355,7 +358,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 
 	client, err := runtimeclient.NewNodeClient(runtimeclient.NodeClientConfig{
 		Endpoints: []string{base}, SystemID: systemID, Token: nodeToken, Version: "integration",
-		MaxResponseBytes: 65536, RequestTimeout: 2 * time.Second,
+		MaxResponseBytes: 65536, RequestTimeout: requestTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -382,12 +385,11 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 
 	// Let the renewed lease expire while this holder stays silent. First prove
 	// the server-side reaper actually changed the pool projection; only then
-	// exercise the stale holder once, so an early completion cannot consume the
-	// lease before the failover boundary is observed.
+	// exercise stale renewal and completion across the failover boundary.
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.UnixMilli(att.LeaseExpiresAtMs).Add(5 * time.Second)
 	for {
 		fields, err := redisClient.HGetAll(t.Context(), attemptKey).Result()
 		if err != nil {
@@ -403,6 +405,9 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 			t.Fatalf("attempt was not reconciled by server reaper: %+v", fields)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := client.RenewLease(t.Context(), attemptID, att.FenceToken); !isFenceMismatch(err) {
+		t.Fatalf("stale holder renewal err=%v, want ERR_FENCE_MISMATCH", err)
 	}
 	if _, err := client.CompleteAttempt(t.Context(), attemptID, att.FenceToken, runtimeclient.Completion{ExitCode: 0, CompletionID: "stale-holder"}); !isFenceMismatch(err) {
 		t.Fatalf("stale holder completion err=%v, want ERR_FENCE_MISMATCH", err)
