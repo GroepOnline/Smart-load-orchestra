@@ -96,7 +96,7 @@ func TestRealValkey(t *testing.T) {
 	if err := client.HSet(ctx, sysKey, "status", "online").Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.HSet(ctx, attKey, "state", "offered", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, attKey, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.HSet(ctx, budKey, "limit", 100).Err(); err != nil {
@@ -143,7 +143,7 @@ func TestRealValkey(t *testing.T) {
 		t.Fatal(err)
 	}
 	att2, _ := PoolAttemptKey("rv", "a2")
-	if err := client.HSet(ctx, att2, "state", "offered", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, att2, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a2", time.Second, Pin{}); err != nil {
@@ -157,7 +157,7 @@ func TestRealValkey(t *testing.T) {
 
 	// Lease re-check and key/ARGV shape checks in the real Lua text.
 	att3, _ := PoolAttemptKey("rv", "a3")
-	if err := client.HSet(ctx, att3, "state", "offered", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, att3, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a3", time.Minute, Pin{}); err != nil {
@@ -216,6 +216,49 @@ func TestRealValkey(t *testing.T) {
 		t.Fatalf("reap %d: %v", count, err)
 	}
 
+	t.Run("legacy completion snapshots and queues budget once", func(t *testing.T) {
+		const pool, attempt, budget = "legacy", "a1", "rb"
+		sys, _ := PoolSystemKey(pool, "s1")
+		att, _ := PoolAttemptKey(pool, attempt)
+		if err := client.HSet(ctx, sys, "status", "online").Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.HSet(ctx, att, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
+			t.Fatal(err)
+		}
+		fence, _, err := store.ClaimAttempt(ctx, pool, "s1", attempt, time.Minute, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, "0", budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("stale completion = %v, want fence mismatch", err)
+		}
+		if err := client.HGet(ctx, att, "budget_id").Err(); !errors.Is(err, redis.Nil) {
+			t.Fatalf("stale completion wrote a budget snapshot: %v", err)
+		}
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
+			t.Fatalf("budget snapshot = %q, err = %v, want %q", got, err, budget)
+		}
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 1 || pending[0] != attempt {
+			t.Fatalf("pending actions = %v, err = %v, want %q", pending, err, attempt)
+		}
+		if err := store.AckBudgetAction(ctx, pool, attempt, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", "changed", Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
+			t.Fatalf("replayed completion queued actions: %v, err = %v", pending, err)
+		}
+		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
+			t.Fatalf("replay changed budget snapshot to %q, err = %v", got, err)
+		}
+	})
+
 	t.Run("claimed budget survives generic expiry and replays", func(t *testing.T) {
 		const pool = "rv-budget"
 		sysKey, _ := PoolSystemKey(pool, "s1")
@@ -226,7 +269,7 @@ func TestRealValkey(t *testing.T) {
 		pin := Pin{Local: 1, Timeout: time.Second}
 		for _, id := range []string{completed, interrupted} {
 			key, _ := PoolAttemptKey(pool, id)
-			if err := client.HSet(ctx, key, "state", "offered", "kind", "cd", "budget_id", "rb").Err(); err != nil {
+			if err := client.HSet(ctx, key, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli(), "budget_id", "rb").Err(); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, err := store.BudgetReserve(ctx, "rb", id, 1, time.Second, pin); err != nil {

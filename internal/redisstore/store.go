@@ -318,6 +318,16 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked).
 func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, nil, pin)
+}
+
+// CompleteAttemptWithLegacyBudget records the resolved Job budget only if the
+// attempt has no dispatch snapshot. An empty budget ID means no budget.
+func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, &budgetID, pin)
+}
+
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, legacyBudgetID *string, pin Pin) error {
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
 		return err
@@ -326,10 +336,11 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
-	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys, actions},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason},
-		pin)
+	args := []any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason}
+	if legacyBudgetID != nil {
+		args = append(args, *legacyBudgetID)
+	}
+	_, err = s.pin.Run(ctx, CompleteAttempt, []string{ctr, att, leases, sys, actions}, args, pin)
 	return err
 }
 

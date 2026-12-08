@@ -842,7 +842,23 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if att["sys"] != sysID {
 		return nil, errReply("ERR_NOT_HOLDER")
 	}
+	snapshotLegacyBudget := func() bool {
+		if _, exists := att["budget_id"]; exists || len(args) < 7 {
+			return false
+		}
+		att["budget_id"] = args[6]
+		return true
+	}
+	queueSettlement := func() {
+		if att["budget_id"] != "" {
+			att["budget_action"] = "settle"
+			f.zset(keys[4])[aid] = now
+		}
+	}
 	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason {
+		if snapshotLegacyBudget() {
+			queueSettlement()
+		}
 		return outcome, nil
 	}
 	if state != "claimed" && state != "running" {
@@ -860,10 +876,8 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
 	delete(f.zset(keys[2]), aid)
-	if att["budget_id"] != "" {
-		att["budget_action"] = "settle"
-		f.zset(keys[4])[aid] = now
-	}
+	snapshotLegacyBudget()
+	queueSettlement()
 	ctr := f.hash(keys[0])
 	if att["capacity_reserved"] == "1" {
 		reservedField := "reserved:" + sysID

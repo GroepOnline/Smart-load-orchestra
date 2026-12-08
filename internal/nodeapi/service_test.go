@@ -704,12 +704,36 @@ func TestCompletionSettlesBudgetAndReaperExpiresReservation(t *testing.T) {
 	}
 }
 
+type failingSettlementPin struct {
+	redisstore.DurabilityPin
+	errSettlement error
+}
+
+func (p failingSettlementPin) Run(ctx context.Context, script *redisstore.Script, keys []string, args []any, pin redisstore.Pin) (any, error) {
+	if script == redisstore.BudgetSettle {
+		return nil, p.errSettlement
+	}
+	return p.DurabilityPin.Run(ctx, script, keys, args, pin)
+}
+
 func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := t.Context()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	attemptID, jobID, budgetID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob), env.id(t, domain.KindBudget)
 	now := env.clock.Now().UTC()
+	pool := domain.Pool{
+		Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Name:     "legacy settlement",
+		Tiers:    []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	}
+	poolRaw, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, poolRaw); err != nil {
+		t.Fatal(err)
+	}
 	job := domain.Job{
 		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		TenantID: "node-test", PoolID: poolID, SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile),
@@ -739,7 +763,49 @@ func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T)
 	if got := env.fake.zsets["{bud:"+budgetID+"}:resv_active_exp"][attemptID]; got != claimed.LeaseExpiresAtMs {
 		t.Fatalf("legacy reservation expiry=%d, want lease deadline %d", got, claimed.LeaseExpiresAtMs)
 	}
-	if _, status, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, "legacy-complete", []byte("{}")); err != nil || status != 200 {
+
+	errSettlementUnavailable := errors.New("injected settlement failure")
+	deps := env.svc.deps
+	deps.Store, err = redisstore.NewStore(failingSettlementPin{
+		DurabilityPin: env.svc.deps.Slots,
+		errSettlement: errSettlementUnavailable,
+	}, env.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failingService, err := NewService(env.svc.cfg, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := failingService.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, "legacy-complete", []byte("{}")); !errors.Is(err, errSettlementUnavailable) {
+		t.Fatalf("legacy completion error = %v, want settlement failure", err)
+	}
+	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 1 || pending[0] != attemptID {
+		t.Fatalf("pending legacy settlements = %v, err = %v, want %s", pending, err, attemptID)
+	}
+
+	// A fresh service recovers from Valkey before any completion retry. A
+	// later Job change must not redirect the queued settlement.
+	job.BudgetID = nil
+	job.Revision++
+	raw, err = json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindJob, raw, 1); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewService(env.svc.cfg, env.svc.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.ReconcileBudgetActions(ctx, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending settlements after recovery = %v, err = %v, want none", pending, err)
+	}
+	if _, status, _, err := restarted.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, "legacy-complete", []byte("{}")); err != nil || status != 200 {
 		t.Fatalf("legacy completion status=%d err=%v", status, err)
 	}
 	if applied, spent, err := env.store.BudgetSettle(ctx, budgetID, attemptID, 1, redisstore.Pin{}); err != nil || applied || spent != 1 {

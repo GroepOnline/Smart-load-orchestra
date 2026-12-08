@@ -15,6 +15,7 @@
 -- ARGV[4] = attempt_id     attempt completed (zset member)
 -- ARGV[5] = outcome        'succeeded' | 'failed' | 'cancelled'
 -- ARGV[6] = reason         free-form outcome detail (may be '')
+-- ARGV[7] = legacy_budget_id (optional; '' means no budget)
 -- Returns the outcome string or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
@@ -39,7 +40,7 @@ if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or n
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
@@ -52,7 +53,24 @@ end
 if holder ~= sys_id then
   return redis.error_reply('ERR_NOT_HOLDER')
 end
+
+local function snapshot_legacy_budget()
+  if not att[6] and ARGV[7] then
+    redis.call('HSET', KEYS[2], 'budget_id', ARGV[7])
+    return ARGV[7]
+  end
+end
+
+local function queue_settlement(budget_id)
+  if budget_id and budget_id ~= '' then
+    redis.call('HSET', KEYS[2], 'budget_action', 'settle')
+    redis.call('ZADD', KEYS[5], now_ms, aid)
+  end
+end
+
 if (state == 'succeeded' or state == 'failed' or state == 'cancelled') and state == outcome and att[5] == reason then
+  -- Backfill older completions once without requeuing acknowledged actions.
+  queue_settlement(snapshot_legacy_budget())
   return outcome
 end
 if state ~= 'claimed' and state ~= 'running' then
@@ -72,11 +90,7 @@ redis.call('HSET', KEYS[2],
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)
-local budget_id = redis.call('HGET', KEYS[2], 'budget_id')
-if budget_id and budget_id ~= '' then
-  redis.call('HSET', KEYS[2], 'budget_action', 'settle')
-  redis.call('ZADD', KEYS[5], now_ms, aid)
-end
+queue_settlement(att[6] or snapshot_legacy_budget())
 if redis.call('HGET', KEYS[2], 'capacity_reserved') == '1' then
   local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. sys_id)) or 0
   if reserved_slots > 0 then

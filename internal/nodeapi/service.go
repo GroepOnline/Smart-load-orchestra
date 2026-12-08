@@ -769,7 +769,8 @@ func outcomeForExit(exitCode int64) redisstore.Outcome {
 }
 
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	rec, err := s.beginIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+	scope := "complete/" + attemptID
+	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
@@ -778,27 +779,42 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
-		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), s.cfg.WritePin); err != nil {
-		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	// Legacy ownership lives in a different slot. Resolve it before the
+	// fenced completion records both the snapshot and the settlement action.
+	var legacyBudgetID string
+	if before.budgetID == nil && before.FenceToken == fence && before.SystemID == sysID {
+		legacyBudgetID, err = s.attemptBudgetID(ctx, before)
+		if err != nil {
+			s.abortIdem(ctx, scope, idemKey, rawBody)
+			return Attempt{}, 0, nil, err
+		}
+	}
+	if err := s.deps.Store.CompleteAttemptWithLegacyBudget(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), legacyBudgetID, s.cfg.WritePin); err != nil {
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, scope, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
-		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	if err := s.settleAttemptBudget(ctx, att); err != nil {
-		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, "complete/"+attemptID, idemKey, rawBody, 200, body); err != nil {
-		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
