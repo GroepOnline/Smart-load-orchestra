@@ -317,7 +317,9 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 	if regressionBeyondLimit(*incumbent.CostMicros, *orchestrator.CostMicros, limits.MaxCostIncreasePercent) {
 		entry.Issues = append(entry.Issues, "cost_regression")
 	}
-	if len(entry.Issues) > 0 {
+	if slices.Contains(entry.Issues, "uncomparable_incumbent_log") {
+		entry.Status = "uncomparable"
+	} else if len(entry.Issues) > 0 {
 		entry.Status = "fail"
 	}
 	return entry

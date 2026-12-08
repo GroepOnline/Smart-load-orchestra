@@ -152,6 +152,25 @@ func TestCompareParityMissingSidesAreUncomparable(t *testing.T) {
 	}
 }
 
+func TestCompareParityIncumbentLogIsUncomparable(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	incomplete := false
+	incumbent.LogComplete = &incomplete
+	orchestrator := parityFixtureRecord("event-1", "success")
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{},
+	)
+	entry := report.Entries[0]
+	if entry.Status != "uncomparable" || !slices.Contains(entry.Issues, "uncomparable_incumbent_log") {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if report.Totals.Uncomparable != 1 || report.Totals.Failures != 0 || report.GoNoGo != "no-go" {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
 func TestLoadParityJSONLValidation(t *testing.T) {
 	valid := parityFixtureRecord("event-1", "success")
 	validRaw, err := json.Marshal(valid)
