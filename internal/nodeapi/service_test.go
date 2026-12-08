@@ -890,6 +890,18 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if err := env.svc.reconcileTerminalAttempt(ctx, conflicting); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
 		t.Fatalf("conflicting retry err=%v, want terminal-evidence conflict", err)
 	}
+	failedClass := domain.OutcomeClassFailed
+	conflictingClass := completed
+	conflictingClass.OutcomeClass = &failedClass
+	if err := env.svc.reconcileTerminalAttempt(ctx, conflictingClass); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
+		t.Fatalf("conflicting class err=%v, want terminal-evidence conflict", err)
+	}
+	otherUsage := int64(4)
+	conflictingUsage := completed
+	conflictingUsage.MeasuredUsage = &otherUsage
+	if err := env.svc.reconcileTerminalAttempt(ctx, conflictingUsage); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
+		t.Fatalf("conflicting usage err=%v, want terminal-evidence conflict", err)
+	}
 	raw, _, err = env.entities.Load(ctx, domain.KindAttempt, attemptID)
 	if err != nil {
 		t.Fatal(err)
