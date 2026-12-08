@@ -768,6 +768,17 @@ components:
             - succeeded
             - failed
             - cancelled
+        outcome_class:
+          description: Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion.
+          type: string
+          enum:
+            - passed
+            - failed
+            - skipped
+            - cancelled
+            - superseded
+            - infra_error
+            - missing_evidence
       required:
         - id
         - schema_version
@@ -887,6 +898,17 @@ components:
           type: integer
           minimum: 0
           maximum: 9007199254740991
+        outcome_class:
+          description: Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
+          type: string
+          enum:
+            - passed
+            - failed
+            - skipped
+            - cancelled
+            - superseded
+            - infra_error
+            - missing_evidence
       required:
         - exit_code
         - completion_id

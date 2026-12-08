@@ -230,6 +230,7 @@ type Attempt struct {
 	EstimatedUnits   int64  `json:"estimated_units"`
 	MeasuredUsage    int64  `json:"measured_usage"`
 	State            string `json:"state"`
+	OutcomeClass     string `json:"outcome_class,omitempty"`
 }
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
@@ -237,6 +238,7 @@ type Completion struct {
 	ExitCode      int64  `json:"exit_code"`
 	CompletionID  string `json:"completion_id"`
 	MeasuredUsage *int64 `json:"measured_usage,omitempty"`
+	OutcomeClass  string `json:"outcome_class,omitempty"`
 }
 
 type claimRequest struct {

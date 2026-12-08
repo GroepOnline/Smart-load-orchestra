@@ -41,6 +41,40 @@ func (v ImpactReuseDecision) Valid() bool {
 	return slices.Contains([]ImpactReuseDecision{ImpactReuseNone, ImpactReuseDropQueued, ImpactReuseSupersede}, v)
 }
 
+// OutcomeClass is the semantic result classification of a terminal Attempt.
+// It refines, but never replaces, the terminal FSM state.
+type OutcomeClass string
+
+const (
+	OutcomeClassPassed          OutcomeClass = "passed"
+	OutcomeClassFailed          OutcomeClass = "failed"
+	OutcomeClassSkipped         OutcomeClass = "skipped"
+	OutcomeClassCancelled       OutcomeClass = "cancelled"
+	OutcomeClassSuperseded      OutcomeClass = "superseded"
+	OutcomeClassInfraError      OutcomeClass = "infra_error"
+	OutcomeClassMissingEvidence OutcomeClass = "missing_evidence"
+)
+
+func (v OutcomeClass) Valid() bool {
+	return slices.Contains([]OutcomeClass{
+		OutcomeClassPassed, OutcomeClassFailed, OutcomeClassSkipped, OutcomeClassCancelled,
+		OutcomeClassSuperseded, OutcomeClassInfraError, OutcomeClassMissingEvidence,
+	}, v)
+}
+
+// TerminalAttemptState maps the semantic outcome class onto the existing
+// terminal FSM. Non-passed outcomes never become succeeded.
+func (v OutcomeClass) TerminalAttemptState() AttemptState {
+	switch v {
+	case OutcomeClassPassed:
+		return AttemptSucceeded
+	case OutcomeClassSkipped, OutcomeClassCancelled, OutcomeClassSuperseded:
+		return AttemptCancelled
+	default:
+		return AttemptFailed
+	}
+}
+
 // AdapterName enumerates the supported runner adapters.
 type AdapterName string
 

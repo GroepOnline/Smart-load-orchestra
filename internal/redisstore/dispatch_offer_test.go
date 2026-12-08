@@ -112,6 +112,12 @@ func TestOfferAttemptLeaseExpiryAndCompletionReleaseCapacity(t *testing.T) {
 	if len(reaped) != 1 || reaped[0] != "a1" {
 		t.Fatalf("reaped=%v", reaped)
 	}
+	if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "failed" {
+		t.Fatalf("expired offered state=%q, want failed", state)
+	}
+	if class, _ := env.attemptField(t, "p1", "a1", "outcome_class"); class != "infra_error" {
+		t.Fatalf("expired offered outcome_class=%q, want infra_error", class)
+	}
 	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a2", "j2"), Pin{}); err != nil {
 		t.Fatalf("capacity was not released after accept-lease reap: %v", err)
 	}
@@ -120,7 +126,7 @@ func TestOfferAttemptLeaseExpiryAndCompletionReleaseCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, "done", 1, Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", 1, Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a3", "j3"), Pin{}); err != nil {

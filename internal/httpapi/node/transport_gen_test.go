@@ -607,6 +607,30 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JitEphemeral.Valid() {
 		t.Errorf("JitEphemeral should be valid")
 	}
+	if AttemptOutcomeClass("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptOutcomeClass should be rejected")
+	}
+	if !AttemptOutcomeClassCancelled.Valid() {
+		t.Errorf("AttemptOutcomeClassCancelled should be valid")
+	}
+	if !AttemptOutcomeClassFailed.Valid() {
+		t.Errorf("AttemptOutcomeClassFailed should be valid")
+	}
+	if !AttemptOutcomeClassInfraError.Valid() {
+		t.Errorf("AttemptOutcomeClassInfraError should be valid")
+	}
+	if !AttemptOutcomeClassMissingEvidence.Valid() {
+		t.Errorf("AttemptOutcomeClassMissingEvidence should be valid")
+	}
+	if !AttemptOutcomeClassPassed.Valid() {
+		t.Errorf("AttemptOutcomeClassPassed should be valid")
+	}
+	if !AttemptOutcomeClassSkipped.Valid() {
+		t.Errorf("AttemptOutcomeClassSkipped should be valid")
+	}
+	if !AttemptOutcomeClassSuperseded.Valid() {
+		t.Errorf("AttemptOutcomeClassSuperseded should be valid")
+	}
 	if AttemptSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptSchemaVersion should be rejected")
 	}
@@ -616,26 +640,50 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if AttemptState("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptState should be rejected")
 	}
-	if !Cancelled.Valid() {
-		t.Errorf("Cancelled should be valid")
+	if !AttemptStateCancelled.Valid() {
+		t.Errorf("AttemptStateCancelled should be valid")
 	}
-	if !Claimed.Valid() {
-		t.Errorf("Claimed should be valid")
+	if !AttemptStateClaimed.Valid() {
+		t.Errorf("AttemptStateClaimed should be valid")
 	}
-	if !Failed.Valid() {
-		t.Errorf("Failed should be valid")
+	if !AttemptStateFailed.Valid() {
+		t.Errorf("AttemptStateFailed should be valid")
 	}
-	if !Offered.Valid() {
-		t.Errorf("Offered should be valid")
+	if !AttemptStateOffered.Valid() {
+		t.Errorf("AttemptStateOffered should be valid")
 	}
-	if !Reconciling.Valid() {
-		t.Errorf("Reconciling should be valid")
+	if !AttemptStateReconciling.Valid() {
+		t.Errorf("AttemptStateReconciling should be valid")
 	}
-	if !Running.Valid() {
-		t.Errorf("Running should be valid")
+	if !AttemptStateRunning.Valid() {
+		t.Errorf("AttemptStateRunning should be valid")
 	}
-	if !Succeeded.Valid() {
-		t.Errorf("Succeeded should be valid")
+	if !AttemptStateSucceeded.Valid() {
+		t.Errorf("AttemptStateSucceeded should be valid")
+	}
+	if CompletionOutcomeClass("m0-invalid").Valid() {
+		t.Errorf("invalid CompletionOutcomeClass should be rejected")
+	}
+	if !CompletionOutcomeClassCancelled.Valid() {
+		t.Errorf("CompletionOutcomeClassCancelled should be valid")
+	}
+	if !CompletionOutcomeClassFailed.Valid() {
+		t.Errorf("CompletionOutcomeClassFailed should be valid")
+	}
+	if !CompletionOutcomeClassInfraError.Valid() {
+		t.Errorf("CompletionOutcomeClassInfraError should be valid")
+	}
+	if !CompletionOutcomeClassMissingEvidence.Valid() {
+		t.Errorf("CompletionOutcomeClassMissingEvidence should be valid")
+	}
+	if !CompletionOutcomeClassPassed.Valid() {
+		t.Errorf("CompletionOutcomeClassPassed should be valid")
+	}
+	if !CompletionOutcomeClassSkipped.Valid() {
+		t.Errorf("CompletionOutcomeClassSkipped should be valid")
+	}
+	if !CompletionOutcomeClassSuperseded.Valid() {
+		t.Errorf("CompletionOutcomeClassSuperseded should be valid")
 	}
 	if PresignRequestMethod("m0-invalid").Valid() {
 		t.Errorf("invalid PresignRequestMethod should be rejected")

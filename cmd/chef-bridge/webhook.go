@@ -13,9 +13,11 @@ import (
 // webhookJob is the normalized view of a GitHub webhook job delivery the
 // bridge routes on. Flags take precedence over payload fields.
 type webhookJob struct {
-	Repo       string
-	Labels     []string
-	DeliveryID string
+	Repo           string
+	Labels         []string
+	DeliveryID     string
+	HeadSHA        string
+	CurrentHeadSHA string
 }
 
 // UnmarshalJSON accepts the canonical bridge payload
@@ -28,9 +30,18 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 		Repository *struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
-		Labels       json.RawMessage `json:"labels"`
-		DeliveryID   string          `json:"delivery_id"`
-		DeliveryIDV2 string          `json:"deliveryId"`
+		Labels         json.RawMessage `json:"labels"`
+		DeliveryID     string          `json:"delivery_id"`
+		DeliveryIDV2   string          `json:"deliveryId"`
+		HeadSHA        string          `json:"head_sha"`
+		HeadSHAV2      string          `json:"headSha"`
+		CurrentHeadSHA string          `json:"current_head_sha"`
+		WorkflowJob    *struct {
+			HeadSHA string `json:"head_sha"`
+		} `json:"workflow_job"`
+		CheckRun *struct {
+			HeadSHA string `json:"head_sha"`
+		} `json:"check_run"`
 	}
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
@@ -49,6 +60,17 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 	if j.DeliveryID == "" {
 		j.DeliveryID = probe.DeliveryIDV2
 	}
+	j.HeadSHA = probe.HeadSHA
+	if j.HeadSHA == "" {
+		j.HeadSHA = probe.HeadSHAV2
+	}
+	if j.HeadSHA == "" && probe.WorkflowJob != nil {
+		j.HeadSHA = probe.WorkflowJob.HeadSHA
+	}
+	if j.HeadSHA == "" && probe.CheckRun != nil {
+		j.HeadSHA = probe.CheckRun.HeadSHA
+	}
+	j.CurrentHeadSHA = probe.CurrentHeadSHA
 	return nil
 }
 
@@ -108,7 +130,7 @@ func decodeLabels(raw json.RawMessage) ([]string, error) {
 // resolveJob merges --payload input (a file path, or "-" for stdin) with
 // explicit flag overrides, then enforces the fields routing requires.
 // fs.Visit detects which override flags were actually set.
-func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deliveryFlag *string, stdin io.Reader) (webhookJob, error) {
+func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deliveryFlag, headSHAFlag, currentHeadSHAFlag *string, stdin io.Reader) (webhookJob, error) {
 	var job webhookJob
 	if payloadPath != "" {
 		var (
@@ -137,6 +159,12 @@ func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deli
 	}
 	if set["labels"] {
 		job.Labels = splitLabels(*labelsFlag)
+	}
+	if set["head-sha"] {
+		job.HeadSHA = strings.TrimSpace(*headSHAFlag)
+	}
+	if set["current-head-sha"] {
+		job.CurrentHeadSHA = strings.TrimSpace(*currentHeadSHAFlag)
 	}
 	if job.DeliveryID == "" {
 		return job, errors.New("delivery_id is required (use --delivery-id or include it in --payload)")

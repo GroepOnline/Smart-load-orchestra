@@ -733,7 +733,21 @@ func (a *Attempt) Validate() error {
 	if !a.State.Valid() {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
 	}
+	return validateAttemptOutcome(kind, a)
+}
+
+func validateAttemptOutcome(kind EntityKind, a *Attempt) error {
+	if a.OutcomeClass != nil && !a.OutcomeClass.Valid() {
+		return invalid(kind, "outcome_class", fmt.Sprintf("invalid value %q", *a.OutcomeClass))
+	}
+	if !terminalAttemptState(a.State) && a.OutcomeClass != nil {
+		return invalid(kind, "outcome_class", "must be absent before a terminal outcome")
+	}
 	return nil
+}
+
+func terminalAttemptState(state AttemptState) bool {
+	return state == AttemptSucceeded || state == AttemptFailed || state == AttemptCancelled
 }
 
 func (t *DecisionTrace) Validate() error {

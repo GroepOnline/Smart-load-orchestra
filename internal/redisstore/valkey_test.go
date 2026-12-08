@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // TestRealValkey runs the embedded Lua against a real server when a binary is
@@ -116,11 +118,14 @@ func TestRealValkey(t *testing.T) {
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", 1, Pin{}); err != nil {
+	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "boom", 1, Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
 		t.Fatalf("state=%q", got)
+	}
+	if got := client.HGet(ctx, attKey, "outcome_class").Val(); got != "failed" {
+		t.Fatalf("outcome_class=%q", got)
 	}
 	if got := client.HGet(ctx, sysKey, "err_streak").Val(); got != "1" {
 		t.Fatalf("err_streak=%q", got)

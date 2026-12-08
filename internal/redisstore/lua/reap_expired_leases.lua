@@ -68,7 +68,8 @@ for i = 1, n do
       redis.call('HSET', KEYS[i + 2],
         'state', 'failed',
         'completed_ms', now_ms,
-        'outcome_reason', 'accept_lease_expired')
+        'outcome_reason', 'accept_lease_expired',
+        'outcome_class', 'infra_error')
       redis.call('HINCRBY', KEYS[i + 2], 'revision', 1)
       redis.call('HDEL', KEYS[i + 2], 'lease_exp')
       if redis.call('HGET', KEYS[i + 2], 'capacity_reserved') == '1' then

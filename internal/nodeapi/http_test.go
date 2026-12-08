@@ -103,9 +103,16 @@ func TestHTTPNodeLifecycle(t *testing.T) {
 	if rec.Code != 202 {
 		t.Fatalf("logs status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/complete", map[string]any{"exit_code": 0}, map[string]string{"Idempotency-Key": "http-complete", "X-Fence-Token": fence})
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/"+attemptID+"/complete", map[string]any{"exit_code": 0, "completion_id": attemptID + ":completion", "outcome_class": "missing_evidence"}, map[string]string{"Idempotency-Key": "http-complete", "X-Fence-Token": fence})
 	if rec.Code != 200 {
 		t.Fatalf("complete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var done Attempt
+	if err := json.Unmarshal(rec.Body.Bytes(), &done); err != nil {
+		t.Fatal(err)
+	}
+	if done.State != domain.AttemptFailed || done.OutcomeClass == nil || *done.OutcomeClass != domain.OutcomeClassMissingEvidence {
+		t.Fatalf("complete response=%#v", done)
 	}
 }
 

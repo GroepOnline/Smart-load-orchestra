@@ -39,6 +39,7 @@ type Config struct {
 	MaxLogMessageBytes      int64
 	MaxStoredLogLines       int64
 	LogRetentionTTL         time.Duration
+	EventShardCount         int
 	WritePin                redisstore.Pin
 	Logger                  *slog.Logger
 }
@@ -64,6 +65,7 @@ func (c Config) validate() error {
 		{c.MaxLogMessageBytes < 1, "nodeapi: max log message bytes must be positive"},
 		{c.MaxStoredLogLines < 1, "nodeapi: max stored log lines must be positive"},
 		{c.LogRetentionTTL < time.Millisecond, "nodeapi: log retention TTL must be positive"},
+		{c.EventShardCount < 1, "nodeapi: event shard count must be positive"},
 	}
 	for _, check := range checks {
 		if check.invalid {
@@ -78,6 +80,7 @@ func (c Config) validate() error {
 // the control-plane entity store.
 type Dependencies struct {
 	Entities    domain.EntityStore
+	Outbox      domain.EventOutbox
 	Store       *redisstore.Store
 	Slots       redisstore.SlotClientProvider
 	Idempotency *redisstore.IdempotencyStore
@@ -90,6 +93,8 @@ func (d Dependencies) validate() error {
 	switch {
 	case d.Entities == nil:
 		return errors.New("nodeapi: nil entity store")
+	case d.Outbox == nil:
+		return errors.New("nodeapi: nil event outbox")
 	case d.Store == nil:
 		return errors.New("nodeapi: nil redis store")
 	case d.Slots == nil:
@@ -153,22 +158,23 @@ type Enrollment struct {
 }
 
 type Attempt struct {
-	budgetID         *string             // Nil denotes a legacy attempt without reservation ownership.
-	ID               string              `json:"id"`
-	JobID            string              `json:"job_id"`
-	SystemID         string              `json:"system_id"`
-	PoolID           string              `json:"-"`
-	FenceToken       int64               `json:"fence_token"`
-	LeaseExpiresAtMs int64               `json:"lease_expires_at_ms"`
-	HandoffMode      domain.HandoffMode  `json:"handoff_mode"`
-	IsolationClass   string              `json:"isolation_class"`
-	EstimatedUnits   int64               `json:"estimated_units"`
-	MeasuredUsage    *int64              `json:"measured_usage,omitempty"`
-	State            domain.AttemptState `json:"state"`
-	Revision         int64               `json:"revision"`
-	CreatedAt        time.Time           `json:"created_at"`
-	UpdatedAt        time.Time           `json:"updated_at"`
-	SchemaVersion    string              `json:"schema_version"`
+	budgetID         *string              // Nil denotes a legacy attempt without reservation ownership.
+	ID               string               `json:"id"`
+	JobID            string               `json:"job_id"`
+	SystemID         string               `json:"system_id"`
+	PoolID           string               `json:"-"`
+	FenceToken       int64                `json:"fence_token"`
+	LeaseExpiresAtMs int64                `json:"lease_expires_at_ms"`
+	HandoffMode      domain.HandoffMode   `json:"handoff_mode"`
+	IsolationClass   string               `json:"isolation_class"`
+	EstimatedUnits   int64                `json:"estimated_units"`
+	MeasuredUsage    *int64               `json:"measured_usage,omitempty"`
+	State            domain.AttemptState  `json:"state"`
+	OutcomeClass     *domain.OutcomeClass `json:"outcome_class,omitempty"`
+	Revision         int64                `json:"revision"`
+	CreatedAt        time.Time            `json:"created_at"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+	SchemaVersion    string               `json:"schema_version"`
 }
 
 func hashRequest(raw []byte) string {
@@ -264,6 +270,13 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	if v := fields["measured_usage"]; v != "" {
 		n := parseInt(v)
 		out.MeasuredUsage = &n
+	}
+	if v := fields["outcome_class"]; v != "" {
+		class := domain.OutcomeClass(v)
+		if !class.Valid() {
+			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has invalid outcome class %q", attemptID, v)
+		}
+		out.OutcomeClass = &class
 	}
 	return out, nil
 }
@@ -631,14 +644,36 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 	return att, 200, body, nil
 }
 
+func normalizeOutcomeClass(exitCode int64, raw string) (domain.OutcomeClass, error) {
+	if raw == "" {
+		if exitCode == 0 {
+			return domain.OutcomeClassPassed, nil
+		}
+		return domain.OutcomeClassFailed, nil
+	}
+	class := domain.OutcomeClass(raw)
+	if !class.Valid() {
+		return "", fmt.Errorf("%w: outcome_class must be passed, failed, skipped, cancelled, superseded, infra_error or missing_evidence", ErrUnprocessable)
+	}
+	if class == domain.OutcomeClassPassed && exitCode != 0 {
+		return "", fmt.Errorf("%w: outcome_class passed requires exit_code 0", ErrUnprocessable)
+	}
+	return class, nil
+}
+
 func outcomeForExit(exitCode int64) redisstore.Outcome {
-	if exitCode == 0 {
+	class, err := normalizeOutcomeClass(exitCode, "")
+	if err != nil || class == domain.OutcomeClassPassed {
 		return redisstore.OutcomeSucceeded
 	}
 	return redisstore.OutcomeFailed
 }
 
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", measuredUsage, idemKey, rawBody)
+}
+
+func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	rec, err := s.beginIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 	if err != nil {
 		return Attempt{}, 0, nil, err
@@ -656,6 +691,11 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
+	outcomeClass, err := normalizeOutcomeClass(exitCode, outcomeClassRaw)
+	if err != nil {
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
 	measured := before.EstimatedUnits
 	if measuredUsage != nil {
 		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
@@ -664,7 +704,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		}
 		measured = *measuredUsage
 	}
-	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, s.cfg.WritePin); err != nil {
+	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), measured, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
@@ -793,6 +833,9 @@ func (s *Service) settleQueuedAttempt(ctx context.Context, poolID, attemptID str
 	}
 	if att.MeasuredUsage == nil || (att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed && att.State != domain.AttemptCancelled) {
 		return false, fmt.Errorf("nodeapi: pending settlement has no terminal usage for attempt %q", attemptID)
+	}
+	if err := s.reconcileTerminalAttempt(ctx, att); err != nil {
+		return false, fmt.Errorf("nodeapi: reconcile attempt %q: %w", attemptID, err)
 	}
 	if err := s.settleAttemptBudget(ctx, att); err != nil {
 		return false, fmt.Errorf("nodeapi: settle attempt %q: %w", attemptID, err)

@@ -787,10 +787,11 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 7 {
+	if len(keys) != 5 || len(args) != 8 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
+	outcomeClass := args[7]
 	measured, err := strconv.ParseInt(args[6], 10, 64)
 	if err != nil || measured < 0 || measured > 1<<53-1 {
 		return nil, errReply("ERR_BAD_MEASURED_USAGE")
@@ -821,9 +822,22 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if outcome != "succeeded" && outcome != "failed" && outcome != "cancelled" {
 		return nil, errReply("ERR_BAD_OUTCOME")
 	}
+	validClass := map[string]bool{
+		"passed": true, "failed": true, "skipped": true, "cancelled": true,
+		"superseded": true, "infra_error": true, "missing_evidence": true,
+	}
+	if !validClass[outcomeClass] {
+		return nil, errReply("ERR_BAD_OUTCOME_CLASS")
+	}
+	failedClass := outcomeClass == "failed" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
+	cancelledClass := outcomeClass == "skipped" || outcomeClass == "cancelled" || outcomeClass == "superseded"
+	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
+		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")
+	}
 	att["state"] = outcome
 	att["completed_ms"] = strconv.FormatInt(now, 10)
 	att["outcome_reason"] = reason
+	att["outcome_class"] = outcomeClass
 	att["measured_usage"] = strconv.FormatInt(measured, 10)
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
@@ -915,6 +929,7 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 			att["state"] = "failed"
 			att["completed_ms"] = strconv.FormatInt(now, 10)
 			att["outcome_reason"] = "accept_lease_expired"
+			att["outcome_class"] = "infra_error"
 			att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 			delete(att, "lease_exp")
 			if att["capacity_reserved"] == "1" {

@@ -261,8 +261,11 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
 // and atomically records measured usage plus the same-slot settlement intent.
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, pin Pin) error {
-	if measuredUsage < 0 || measuredUsage > 1<<53-1 {
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, pin Pin) error {
+	if measuredUsage < 0 || measuredUsage > 1<<53-1 || !outcomeClass.Valid() {
+		return ErrBadInput
+	}
+	if (outcome == OutcomeSucceeded || outcome == OutcomeFailed || outcome == OutcomeCancelled) && string(outcomeClass.TerminalAttemptState()) != string(outcome) {
 		return ErrBadInput
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
@@ -271,11 +274,12 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 	}
 	settle, err := PoolSettlementKey(poolID)
 	if err != nil {
+		println("settle key err", err.Error())
 		return err
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, settle},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass)},
 		pin)
 	return err
 }

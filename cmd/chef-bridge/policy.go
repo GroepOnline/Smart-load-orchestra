@@ -212,6 +212,16 @@ func (p *canaryPolicy) decide(job webhookJob) routeDecision {
 		return d
 	}
 	d.Selector = sel.Name
+	if p.DispatchMode != modeShadow {
+		if job.HeadSHA == "" || job.CurrentHeadSHA == "" {
+			d.Reason = "head_metadata_missing"
+			return d
+		}
+		if job.HeadSHA != job.CurrentHeadSHA {
+			d.Reason = "stale_commit"
+			return d
+		}
+	}
 	inSlice := d.Bucket < p.CanaryPercent
 	switch p.DispatchMode {
 	case modeLive:

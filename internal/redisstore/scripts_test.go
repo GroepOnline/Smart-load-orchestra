@@ -203,7 +203,7 @@ func TestCompleteAttempt(t *testing.T) {
 	}
 
 	t.Run("succeeded clears lease and streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestCompleteAttempt(t *testing.T) {
 	})
 
 	t.Run("failed bumps streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, "oom", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, domain.OutcomeClassFailed, "oom", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -247,7 +247,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("nil fence", func(t *testing.T) {
 		env.seedAttempt(t, "p1", "a4", "offered", "cd")
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -259,14 +259,14 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrBadOutcome) {
 			t.Fatalf("err=%v, want ErrBadOutcome", err)
 		}
 	})
 
 	t.Run("second complete rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}

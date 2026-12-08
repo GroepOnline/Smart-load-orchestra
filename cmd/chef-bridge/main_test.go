@@ -13,7 +13,10 @@ import (
 	"testing"
 )
 
-const testRepo = "org/repo"
+const (
+	testRepo    = "org/repo"
+	testHeadSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
 
 func invoke(t *testing.T, args []string, stdin io.Reader) (int, string, string) {
 	t.Helper()
@@ -261,7 +264,7 @@ func TestDecide(t *testing.T) {
 		{"shadow 100 percent", modeShadow, 100, outID, true, "shadow_observe_selected"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := mk(tt.mode, tt.percent).decide(webhookJob{Repo: testRepo, DeliveryID: tt.delivery})
+			d := mk(tt.mode, tt.percent).decide(webhookJob{Repo: testRepo, DeliveryID: tt.delivery, HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA})
 			if d.Selected != tt.wantSel || d.Reason != tt.wantName || d.Selector != "ci" {
 				t.Fatalf("decision = %+v; want selected=%v reason=%s", d, tt.wantSel, tt.wantName)
 			}
@@ -277,6 +280,38 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestDecideBlocksStaleOrUnknownDeploymentHead(t *testing.T) {
+	policy := &canaryPolicy{
+		DispatchMode:  modeLive,
+		CanaryPercent: 100,
+		Selectors:     []canarySelector{{Name: "ci", Repos: []string{testRepo}}},
+	}
+	for _, tt := range []struct {
+		name string
+		job  webhookJob
+		want string
+	}{
+		{name: "missing metadata", job: webhookJob{Repo: testRepo, DeliveryID: "d1"}, want: "head_metadata_missing"},
+		{name: "stale commit", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: strings.Repeat("a", 40), CurrentHeadSHA: strings.Repeat("b", 40)}, want: "stale_commit"},
+		{name: "current head", job: webhookJob{Repo: testRepo, DeliveryID: "d1", HeadSHA: testHeadSHA, CurrentHeadSHA: testHeadSHA}, want: "live_mode"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := policy.decide(tt.job)
+			if d.Reason != tt.want {
+				t.Fatalf("decision = %+v, want reason %q", d, tt.want)
+			}
+			if tt.want != "live_mode" && d.Selected {
+				t.Fatalf("unsafe decision selected: %+v", d)
+			}
+		})
+	}
+
+	shadow := &canaryPolicy{DispatchMode: modeShadow, CanaryPercent: 100, Selectors: []canarySelector{{Name: "ci", Repos: []string{testRepo}}}}
+	if d := shadow.decide(webhookJob{Repo: testRepo, DeliveryID: "d1"}); !d.Selected {
+		t.Fatalf("shadow observation must not require deployment freshness metadata: %+v", d)
+	}
+}
+
 func TestRouteCheck(t *testing.T) {
 	policy := canaryPolicyPath(t, "canary", 50)
 	inID := deliveryWithBucket(t, 50, true)
@@ -285,6 +320,7 @@ func TestRouteCheck(t *testing.T) {
 	code, out, _ := invoke(t, []string{
 		"route-check", "--policy", policy,
 		"--repo", testRepo, "--labels", "ci,build", "--delivery-id", inID,
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -297,6 +333,7 @@ func TestRouteCheck(t *testing.T) {
 	code, out, _ = invoke(t, []string{
 		"route-check", "--policy", policy,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", outID,
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -309,6 +346,7 @@ func TestRouteCheck(t *testing.T) {
 	code, out, _ = invoke(t, []string{
 		"route-check", "--policy", policy,
 		"--repo", "other/repo", "--delivery-id", inID,
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -334,7 +372,7 @@ func TestRouteCheck(t *testing.T) {
 
 func TestRouteCheckPayload(t *testing.T) {
 	policy := canaryPolicyPath(t, "live", 100)
-	payload := writeFile(t, "payload.json", `{"repo":"org/repo","labels":["ci"],"delivery_id":"pay-1"}`)
+	payload := writeFile(t, "payload.json", `{"repo":"org/repo","labels":["ci"],"delivery_id":"pay-1","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
 
 	code, out, _ := invoke(t, []string{"route-check", "--policy", policy, "--payload", payload}, nil)
 	if code != 0 {
@@ -345,10 +383,11 @@ func TestRouteCheckPayload(t *testing.T) {
 	}
 
 	// Stdin payload plus flag overrides.
-	stdin := strings.NewReader(`{"repository":{"full_name":"Org/Repo"},"labels":[{"name":"ci"}],"deliveryId":"gh-9"}`)
+	stdin := strings.NewReader(`{"repository":{"full_name":"Org/Repo"},"labels":[{"name":"ci"}],"deliveryId":"gh-9","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
 	code, out, _ = invoke(t, []string{
 		"route-check", "--policy", policy, "--payload", "-",
 		"--repo", "other/repo", "--labels", "", "--delivery-id", "override-1",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, stdin)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -431,6 +470,7 @@ func TestDispatchDryRunSelected(t *testing.T) {
 	code, out, _ := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", inID,
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d out=%q", code, out)
@@ -464,6 +504,9 @@ func TestDispatchDryRunSelected(t *testing.T) {
 	if body.Kind != dispatchKind || body.Repo != testRepo || body.DeliveryID != inID || body.Decision.Mode != "live" {
 		t.Fatalf("dispatch body = %+v", body)
 	}
+	if body.HeadSHA != testHeadSHA || body.CurrentHeadSHA != testHeadSHA {
+		t.Fatalf("dispatch body missing freshness evidence: %+v", body)
+	}
 
 	var report dispatchReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
@@ -485,6 +528,7 @@ func TestDispatchDryRunEndpointQueryMerge(t *testing.T) {
 		"dispatch-dryrun", "--policy", policy,
 		"--endpoint", server.URL + "/v1/control/jobs?existing=1",
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", "q-1",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -512,6 +556,7 @@ func TestDispatchDryRunEnvEndpoint(t *testing.T) {
 	code, _, _ := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", "env-1",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -549,6 +594,7 @@ func TestDispatchDryRunGating(t *testing.T) {
 			code, out, _ := invoke(t, []string{
 				"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
 				"--repo", testRepo, "--labels", "ci", "--delivery-id", delivery,
+				"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 			}, nil)
 			if code != 0 {
 				t.Fatalf("code=%d out=%q", code, out)
@@ -579,6 +625,7 @@ func TestDispatchDryRunUnmatched(t *testing.T) {
 	code, out, _ := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
 		"--repo", "other/repo", "--delivery-id", "u-1",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -606,6 +653,7 @@ func TestDispatchDryRunHTTPError(t *testing.T) {
 	code, out, errb := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", "err-1",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code == 0 {
 		t.Fatal("expected non-zero exit on HTTP 500")
@@ -632,6 +680,7 @@ func TestDispatchDryRunTruncatedResponse(t *testing.T) {
 	code, out, _ := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", "big-1",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
@@ -654,6 +703,7 @@ func TestDispatchDryRunTransportError(t *testing.T) {
 	code, _, errb := invoke(t, []string{
 		"dispatch-dryrun", "--policy", policy, "--endpoint", "http://127.0.0.1:1",
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", "net-1", "--timeout", "2s",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}, nil)
 	if code == 0 {
 		t.Fatal("expected transport failure")
