@@ -345,7 +345,7 @@ func runtimeInts(fields map[string]string, names ...string) (map[string]int64, e
 	return out, nil
 }
 
-func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*int, error) {
+func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*int64, error) {
 	raw := fields[name]
 	if raw == "" {
 		return nil, nil
@@ -354,8 +354,7 @@ func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*
 	if err != nil || v < minimum {
 		return nil, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
 	}
-	out := int(v)
-	return &out, nil
+	return &v, nil
 }
 
 func runtimeTime(ms int64) time.Time {
@@ -395,6 +394,11 @@ func runtimeAttemptBaseline(fields map[string]string) (map[string]int64, time.Ti
 	if ints["estimated_units"] < 1 {
 		return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid estimated_units")
 	}
+	for _, name := range []string{"created_ms", "updated_ms"} {
+		if ints[name] == 0 || time.UnixMilli(ints[name]).Year() > 9999 {
+			return nil, time.Time{}, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
+		}
+	}
 	updatedAt, err := runtimeUpdatedAt(fields, ints["updated_ms"])
 	if err != nil {
 		return nil, time.Time{}, err
@@ -428,15 +432,15 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	out := telemetryhttp.RuntimeAttempt{
 		Id:             attemptID,
 		SchemaVersion:  telemetryhttp.RuntimeAttemptSchemaVersionN10,
-		Revision:       int(ints["revision"]),
+		Revision:       ints["revision"],
 		CreatedAt:      runtimeTime(ints["created_ms"]),
 		UpdatedAt:      updatedAt,
 		JobId:          fields["job"],
 		SystemId:       fields["sys"],
-		FenceToken:     int(ints["fence"]),
+		FenceToken:     ints["fence"],
 		HandoffMode:    telemetryhttp.RuntimeAttemptHandoffMode(fields["kind"]),
 		IsolationClass: fields["isolation"],
-		EstimatedUnits: int(ints["estimated_units"]),
+		EstimatedUnits: ints["estimated_units"],
 		State:          telemetryhttp.RuntimeAttemptState(fields["state"]),
 	}
 	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {
