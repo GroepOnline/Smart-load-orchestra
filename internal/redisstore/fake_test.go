@@ -580,7 +580,7 @@ func poolShapeBase(key, suffix string) (string, bool) {
 }
 
 func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) < 12 {
+	if len(keys) != 4 || len(args) < 13 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, ttl := atoi(args[0]), atoi(args[1])
@@ -588,7 +588,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	estimated, cpuNeed, memNeed, diskNeed := atoi(args[7]), atoi(args[8]), atoi(args[9]), atoi(args[10])
 	capCount := int(atoi(args[11]))
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || ttl < 1 || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 12+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+	if !ok || ttl < 1 || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
@@ -634,6 +634,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["kind"] = kind
 	att["sys"] = sysID
 	att["job"] = jobID
+	att["budget_id"] = args[12+capCount]
 	att["isolation"] = isolation
 	att["estimated_units"] = strconv.FormatInt(estimated, 10)
 	att["revision"] = "0"
@@ -786,10 +787,17 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 5 || len(args) != 7 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
+	measured, err := strconv.ParseInt(args[6], 10, 64)
+	if err != nil || measured < 0 || measured > 1<<53-1 {
+		return nil, errReply("ERR_BAD_MEASURED_USAGE")
+	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
-		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID {
+		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":settle" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
@@ -816,9 +824,11 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["state"] = outcome
 	att["completed_ms"] = strconv.FormatInt(now, 10)
 	att["outcome_reason"] = reason
+	att["measured_usage"] = strconv.FormatInt(measured, 10)
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
 	delete(f.zset(keys[2]), aid)
+	f.zset(keys[4])[aid] = now
 	ctr := f.hash(keys[0])
 	if att["capacity_reserved"] == "1" {
 		reservedField := "reserved:" + sysID
@@ -838,6 +848,43 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		sys["err_streak"] = strconv.FormatInt(atoi(sys["err_streak"])+1, 10)
 	}
 	return outcome, nil
+}
+
+func mirrorAckSettlement(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 1 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := poolShapeBase(keys[0], ":settle"); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	removed := int64(0)
+	if _, ok := f.zset(keys[0])[args[0]]; ok {
+		removed = 1
+	}
+	delete(f.zset(keys[0]), args[0])
+	return removed, nil
+}
+
+func mirrorRetrySettlement(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 2 || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := poolShapeBase(keys[0], ":settle"); !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	retryAt, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || retryAt < 0 || retryAt > 1<<53-1 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	z, exists := f.zsets[keys[0]]
+	if !exists {
+		return int64(0), nil
+	}
+	if _, ok := z[args[0]]; !ok {
+		return int64(0), nil
+	}
+	z[args[0]] = retryAt
+	return int64(1), nil
 }
 
 func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -1018,6 +1065,8 @@ var scriptImpls = map[string]scriptImpl{
 	"heartbeat_system":          mirrorHeartbeatSystem,
 	"append_attempt_logs":       mirrorAppendAttemptLogs,
 	"reap_expired_leases":       mirrorReapLeases,
+	"ack_attempt_settlement":    mirrorAckSettlement,
+	"retry_attempt_settlement":  mirrorRetrySettlement,
 	"budget_reserve":            mirrorReserve,
 	"budget_release":            mirrorRelease,
 	"budget_settle":             mirrorSettle,

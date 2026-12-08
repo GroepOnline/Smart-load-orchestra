@@ -260,6 +260,10 @@ func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, p
 		candidateSet[systemID] = true
 	}
 	var lastErr error
+	var budgetID string
+	if job.BudgetID != nil {
+		budgetID = *job.BudgetID
+	}
 	for _, systemID := range candidates {
 		sys, sysRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, systemID)
 		if err != nil {
@@ -273,6 +277,7 @@ func (s *Service) offerDispatchCandidates(ctx context.Context, job domain.Job, p
 			SystemID:       systemID,
 			AttemptID:      plan.attempt.ID,
 			JobID:          job.ID,
+			BudgetID:       budgetID,
 			HandoffMode:    job.HandoffMode,
 			Isolation:      plan.attempt.IsolationClass,
 			EstimatedUnits: job.EstimatedUnits,

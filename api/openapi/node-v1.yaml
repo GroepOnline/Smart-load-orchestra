@@ -876,13 +876,17 @@ components:
         - payload
       additionalProperties: false
     Completion:
-      description: Attempt completion payload reporting process exit code and idempotency completion ID.
+      description: Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
       type: object
       properties:
         exit_code:
           type: integer
         completion_id:
           type: string
+        measured_usage:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
       required:
         - exit_code
         - completion_id

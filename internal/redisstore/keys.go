@@ -73,6 +73,16 @@ func PoolLeasesKey(poolID string) (string, error) {
 	return base + ":leases", nil
 }
 
+// PoolSettlementKey is the {pool:<pid>}:settle zset of completed attempts
+// awaiting idempotent budget settlement.
+func PoolSettlementKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":settle", nil
+}
+
 // BudgetBase returns the slot base "{bud:<bid>}" every budget key derives from.
 func BudgetBase(budgetID string) (string, error) { return tagged("bud", budgetID) }
 

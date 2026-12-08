@@ -27,6 +27,7 @@ const (
 	metricReadiness     = "chef_orchestrator_readiness"
 	metricRequestsTotal = "chef_orchestrator_http_requests_total"
 	metricDuration      = "chef_orchestrator_http_request_duration_seconds"
+	metricSettlement    = "chef_orchestrator_budget_settlement_calls_total"
 	unmatchedPathLabel  = "_unmatched"
 	otherMethodLabel    = "OTHER"
 )
@@ -35,10 +36,11 @@ const (
 // Readiness, when set, is evaluated at scrape time and exported as the
 // chef_orchestrator_readiness gauge per check name (1 = ready, 0 = failing).
 type MetricsConfig struct {
-	Version         string
-	Planes          []string
-	DurationBuckets []float64
-	Readiness       func(ctx context.Context) map[string]error
+	Version                string
+	Planes                 []string
+	DurationBuckets        []float64
+	Readiness              func(ctx context.Context) map[string]error
+	BudgetSettlementCounts func() (settled, failed uint64)
 }
 
 type seriesKey struct {
@@ -182,6 +184,12 @@ func (m *Metrics) writeExposition(ctx context.Context, out *strings.Builder) {
 			}
 			fmt.Fprintf(out, "%s{check=%s} %d\n", metricReadiness, quote(name), ready)
 		}
+	}
+	if m.cfg.BudgetSettlementCounts != nil {
+		settled, failed := m.cfg.BudgetSettlementCounts()
+		writeMetricHead(out, metricSettlement, "Budget settlement calls by result, including retries.", "counter")
+		fmt.Fprintf(out, "%s{result=\"settled\"} %d\n", metricSettlement, settled)
+		fmt.Fprintf(out, "%s{result=\"failed\"} %d\n", metricSettlement, failed)
 	}
 
 	m.mu.Lock()

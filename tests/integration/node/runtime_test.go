@@ -158,6 +158,7 @@ func seedAdditionalSystem(t *testing.T, valkeyAddr, poolID, templateSystemID str
 // telemetry reads back the attempt log. Failover and restart chaos are separate
 // M7 evidence and are not claimed here.
 func TestM4RuntimeProcessEvidence(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -208,7 +209,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "2000",
@@ -285,12 +286,15 @@ func isFenceMismatch(err error) bool {
 // reconciling with a new fence generation, after which the stale holder can
 // neither renew nor complete it. It must never blindly requeue the attempt.
 func TestM4LeaseReaperFenceMismatch(t *testing.T) {
+	const requestTimeout = 2 * time.Second
+	// Budget for the claim response, both live renewals, and scheduling.
+	const runningLeaseTTL = 3*requestTimeout + time.Second
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "1000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  fmt.Sprint(runningLeaseTTL.Milliseconds()),
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -354,7 +358,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 
 	client, err := runtimeclient.NewNodeClient(runtimeclient.NodeClientConfig{
 		Endpoints: []string{base}, SystemID: systemID, Token: nodeToken, Version: "integration",
-		MaxResponseBytes: 65536, RequestTimeout: 2 * time.Second,
+		MaxResponseBytes: 65536, RequestTimeout: requestTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -381,12 +385,11 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 
 	// Let the renewed lease expire while this holder stays silent. First prove
 	// the server-side reaper actually changed the pool projection; only then
-	// exercise the stale holder once, so an early completion cannot consume the
-	// lease before the failover boundary is observed.
+	// exercise stale renewal and completion across the failover boundary.
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.UnixMilli(att.LeaseExpiresAtMs).Add(5 * time.Second)
 	for {
 		fields, err := redisClient.HGetAll(t.Context(), attemptKey).Result()
 		if err != nil {
@@ -403,6 +406,9 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if _, err := client.RenewLease(t.Context(), attemptID, att.FenceToken); !isFenceMismatch(err) {
+		t.Fatalf("stale holder renewal err=%v, want ERR_FENCE_MISMATCH", err)
+	}
 	if _, err := client.CompleteAttempt(t.Context(), attemptID, att.FenceToken, runtimeclient.Completion{ExitCode: 0, CompletionID: "stale-holder"}); !isFenceMismatch(err) {
 		t.Fatalf("stale holder completion err=%v, want ERR_FENCE_MISMATCH", err)
 	}
@@ -414,6 +420,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 // keeps running within its fenced lease, log lines remain bounded offline, and
 // the first successful post-recovery flush drains them before completion.
 func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -464,7 +471,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
@@ -501,6 +508,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 // logs survive, renewal/log failure does not kill the workload, and post-restart
 // drain plus completion use the same attempt and fence.
 func TestM7ValkeyRestartRecovery(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkey := harness.StartValkeyInstance(t)
 	valkeyAddr := valkey.Endpoint
 	jwks, key, _ := harness.StartJWKS(t)
@@ -551,7 +559,7 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
@@ -695,6 +703,7 @@ func TestM7DeterministicPlacementTieBreak(t *testing.T) {
 // reaper advances the fence and the attempt is reconciled rather than blindly
 // requeued or completed.
 func TestM7RunnerCrashReconcilesLease(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -717,7 +726,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "1000",
@@ -759,6 +768,7 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 // runner drops oldest lines instead of growing unbounded, while the newest
 // lines still drain after recovery.
 func TestM7OfflineLogLossIsBounded(t *testing.T) {
+	runnerBin := harness.BuildRunner(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -782,7 +792,7 @@ func TestM7OfflineLogLossIsBounded(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, harness.BuildRunner(t),
+	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",

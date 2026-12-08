@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -20,21 +23,24 @@ import (
 // Config carries Class-C node-plane policy. No operational timer or limit is
 // defaulted here; chef-server injects bootstrap/policy values explicitly.
 type Config struct {
-	AcceptLeaseTTL      time.Duration
-	RunningLeaseTTL     time.Duration
-	IdempotencyTTL      time.Duration
-	IdempotencyTenant   string
-	TicketTTL           time.Duration
-	TicketTenant        string
-	ChannelPollInterval time.Duration
-	ChannelPageLimit    int
-	ReaperBatchSize     int
-	MaxBodyBytes        int64
-	MaxLogMessages      int
-	MaxLogMessageBytes  int64
-	MaxStoredLogLines   int64
-	LogRetentionTTL     time.Duration
-	WritePin            redisstore.Pin
+	AcceptLeaseTTL          time.Duration
+	RunningLeaseTTL         time.Duration
+	IdempotencyTTL          time.Duration
+	IdempotencyTenant       string
+	TicketTTL               time.Duration
+	TicketTenant            string
+	ChannelPollInterval     time.Duration
+	SettlementRetryInterval time.Duration
+	SettlementScanPageSize  int
+	ChannelPageLimit        int
+	ReaperBatchSize         int
+	MaxBodyBytes            int64
+	MaxLogMessages          int
+	MaxLogMessageBytes      int64
+	MaxStoredLogLines       int64
+	LogRetentionTTL         time.Duration
+	WritePin                redisstore.Pin
+	Logger                  *slog.Logger
 }
 
 func (c Config) validate() error {
@@ -49,6 +55,8 @@ func (c Config) validate() error {
 		{c.TicketTTL < time.Millisecond, "nodeapi: ticket TTL must be positive"},
 		{c.TicketTenant == "", "nodeapi: ticket tenant is required"},
 		{c.ChannelPollInterval < time.Millisecond, "nodeapi: channel poll interval must be positive"},
+		{c.SettlementRetryInterval < time.Millisecond, "nodeapi: settlement retry interval must be positive"},
+		{c.SettlementScanPageSize < 1, "nodeapi: settlement scan page size must be positive"},
 		{c.ChannelPageLimit < 1, "nodeapi: channel page limit must be positive"},
 		{c.ReaperBatchSize < 1, "nodeapi: reaper batch size must be positive"},
 		{c.MaxBodyBytes < 1, "nodeapi: max body bytes must be positive"},
@@ -103,6 +111,11 @@ func (d Dependencies) validate() error {
 type Service struct {
 	cfg  Config
 	deps Dependencies
+
+	settlementMu     sync.Mutex
+	settlementCursor string
+	settlementOK     atomic.Uint64
+	settlementErrors atomic.Uint64
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -111,6 +124,9 @@ func NewService(cfg Config, deps Dependencies) (*Service, error) {
 	}
 	if err := deps.validate(); err != nil {
 		return nil, err
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
 	}
 	return &Service{cfg: cfg, deps: deps}, nil
 }
@@ -137,6 +153,7 @@ type Enrollment struct {
 }
 
 type Attempt struct {
+	budgetID         *string             // Nil denotes a legacy attempt without reservation ownership.
 	ID               string              `json:"id"`
 	JobID            string              `json:"job_id"`
 	SystemID         string              `json:"system_id"`
@@ -240,6 +257,9 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		Revision:         parseInt(fields["revision"]),
 		CreatedAt:        msTime(parseInt(fields["created_ms"])),
 		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
+	}
+	if value, ok := fields["budget_id"]; ok {
+		out.budgetID = &value
 	}
 	if v := fields["measured_usage"]; v != "" {
 		n := parseInt(v)
@@ -592,7 +612,7 @@ func outcomeForExit(exitCode int64) redisstore.Outcome {
 	return redisstore.OutcomeFailed
 }
 
-func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	rec, err := s.beginIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 	if err != nil {
 		return Attempt{}, 0, nil, err
@@ -605,12 +625,33 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), s.cfg.WritePin); err != nil {
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	measured := before.EstimatedUnits
+	if measuredUsage != nil {
+		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
+			s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
+		}
+		measured = *measuredUsage
+	}
+	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
 		return Attempt{}, 0, nil, err
+	}
+	// Terminal replays must settle the amount stored by the first completion.
+	if err := s.settleAttemptBudget(ctx, att); err != nil {
+		budgetID := ""
+		if att.budgetID != nil {
+			budgetID = *att.budgetID
+		}
+		s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "budget_id", budgetID, "error", err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
@@ -620,6 +661,117 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
+}
+
+type attemptBudgetSettler interface {
+	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (bool, int64, error)
+}
+
+// BudgetSettlementCounts reports settlement calls by result, including retries.
+func (s *Service) BudgetSettlementCounts() (settled, failed uint64) {
+	return s.settlementOK.Load(), s.settlementErrors.Load()
+}
+
+func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) (err error) {
+	if att.budgetID != nil && *att.budgetID == "" {
+		return nil
+	}
+	defer func() {
+		if err != nil {
+			s.settlementErrors.Add(1)
+			return
+		}
+		s.settlementOK.Add(1)
+	}()
+	if att.budgetID == nil {
+		// The current Job is not proof of which account owns an old reservation.
+		return fmt.Errorf("nodeapi: attempt %q is missing its reservation budget snapshot", att.ID)
+	}
+	if att.MeasuredUsage == nil {
+		return fmt.Errorf("nodeapi: attempt %q is missing terminal usage", att.ID)
+	}
+	settler, ok := s.deps.Entities.(attemptBudgetSettler)
+	if !ok {
+		return ErrNotImplemented
+	}
+	_, _, err = settler.SettleBudget(ctx, *att.budgetID, att.ID, *att.MeasuredUsage)
+	return err
+}
+
+// SettleCompletedAttemptBudgets replays durable completion-settlement intents.
+// Completion writes the intent atomically in the pool slot; settlement itself
+// remains idempotent in the budget slot, so a crash or lost ack never charges twice.
+func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error) {
+	s.settlementMu.Lock()
+	defer s.settlementMu.Unlock()
+
+	// Process one page per pass. Retaining the cursor lets busy pools near
+	// the start of the scan coexist with settlement in later pools.
+	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.settlementCursor, s.cfg.SettlementScanPageSize)
+	if err != nil {
+		return 0, fmt.Errorf("nodeapi: scan pools for settlement: %w", err)
+	}
+	s.settlementCursor = next
+
+	total := 0
+	var firstErr error
+	for _, rawPool := range items {
+		var pool domain.Pool
+		if err := json.Unmarshal(rawPool, &pool); err != nil {
+			err = fmt.Errorf("nodeapi: decode pool for settlement: %w", err)
+			s.cfg.Logger.WarnContext(ctx, "skip undecodable pool during settlement", "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		done, err := s.settlePoolAttempts(ctx, pool.ID)
+		total += done
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return total, firstErr
+}
+
+func (s *Service) settlePoolAttempts(ctx context.Context, poolID string) (int, error) {
+	ids, err := s.deps.Store.PendingAttemptSettlements(ctx, poolID, s.cfg.ReaperBatchSize)
+	if err != nil {
+		return 0, fmt.Errorf("nodeapi: read settlement intents for pool %q: %w", poolID, err)
+	}
+	total := 0
+	var firstErr error
+	for _, attemptID := range ids {
+		done, err := s.settleQueuedAttempt(ctx, poolID, attemptID)
+		if err != nil {
+			retryAt := s.deps.Clock.Now().Add(s.cfg.SettlementRetryInterval).UnixMilli()
+			if retryErr := s.deps.Store.RetryAttemptSettlement(ctx, poolID, attemptID, retryAt, s.cfg.WritePin); retryErr != nil {
+				return total, fmt.Errorf("nodeapi: defer settlement intent for attempt %q: %w", attemptID, retryErr)
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if done {
+			total++
+		}
+	}
+	return total, firstErr
+}
+
+func (s *Service) settleQueuedAttempt(ctx context.Context, poolID, attemptID string) (bool, error) {
+	att, err := s.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		return false, err
+	}
+	if att.MeasuredUsage == nil || (att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed && att.State != domain.AttemptCancelled) {
+		return false, fmt.Errorf("nodeapi: pending settlement has no terminal usage for attempt %q", attemptID)
+	}
+	if err := s.settleAttemptBudget(ctx, att); err != nil {
+		return false, fmt.Errorf("nodeapi: settle attempt %q: %w", attemptID, err)
+	}
+	return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
 }
 
 // AppendAttemptLogs validates the live lease and appends the bounded log
