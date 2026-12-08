@@ -286,9 +286,9 @@ func isFenceMismatch(err error) bool {
 // reconciling with a new fence generation, after which the stale holder can
 // neither renew nor complete it. It must never blindly requeue the attempt.
 func TestM4LeaseReaperFenceMismatch(t *testing.T) {
-	// Leave time for both live renewals on shared CI runners. The reaper
-	// check below waits for the deadline returned by the successful renewal.
-	const runningLeaseTTL = 5 * time.Second
+	const requestTimeout = 2 * time.Second
+	// Budget for the claim response, both live renewals, and scheduling.
+	const runningLeaseTTL = 3*requestTimeout + time.Second
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
@@ -358,7 +358,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 
 	client, err := runtimeclient.NewNodeClient(runtimeclient.NodeClientConfig{
 		Endpoints: []string{base}, SystemID: systemID, Token: nodeToken, Version: "integration",
-		MaxResponseBytes: 65536, RequestTimeout: 2 * time.Second,
+		MaxResponseBytes: 65536, RequestTimeout: requestTimeout,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -385,8 +385,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 
 	// Let the renewed lease expire while this holder stays silent. First prove
 	// the server-side reaper actually changed the pool projection; only then
-	// exercise the stale holder once, so an early completion cannot consume the
-	// lease before the failover boundary is observed.
+	// exercise stale renewal and completion across the failover boundary.
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
