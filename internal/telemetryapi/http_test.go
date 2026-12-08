@@ -241,6 +241,14 @@ func TestTelemetryScopeAuthorizationFailClosed(t *testing.T) {
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_FORBIDDEN") {
 		t.Fatalf("write-only read status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	req = httptest.NewRequest("POST", "/v1/telemetry/ws-tickets", nil)
+	req.Header.Set("Authorization", "Bearer ok")
+	req.Header.Set("Idempotency-Key", "write-only-ticket")
+	rec = httptest.NewRecorder()
+	writeOnly.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "ERR_FORBIDDEN") {
+		t.Fatalf("write-only ticket status=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestReplayRequiresConfiguredApprovalScope(t *testing.T) {

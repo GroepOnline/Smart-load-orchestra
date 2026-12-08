@@ -47,9 +47,15 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	// Replay can redeliver to external systems. Use the configured operator
 	// approval scope instead of granting replay to ordinary control writers.
 	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Approve}, core))
-	scoped.Handle("/", controlhttp.RequireScopeAuthorization(scopes, core))
+	authorized := controlhttp.RequireScopeAuthorization(scopes, core)
+	// A ticket grants read access to the stream. Issuing it also requires
+	// the write scope used for telemetry mutations.
+	scoped.Handle("POST /v1/telemetry/ws-tickets", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Read}, authorized))
+	scoped.Handle("/", authorized)
 	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
+	// Browser WebSocket clients authenticate with the single-use ticket
+	// issued by the scoped endpoint above.
 	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
 	root.Handle("/", authed)
 	return root, nil
