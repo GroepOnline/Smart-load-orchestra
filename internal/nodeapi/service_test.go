@@ -882,4 +882,22 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if !found {
 		t.Fatalf("completion event %q missing from outbox shard %d", eventID, event.Shard)
 	}
+
+	passed := domain.OutcomeClassPassed
+	conflicting := completed
+	conflicting.State = domain.AttemptSucceeded
+	conflicting.OutcomeClass = &passed
+	if err := env.svc.reconcileTerminalAttempt(ctx, conflicting); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
+		t.Fatalf("conflicting retry err=%v, want terminal-evidence conflict", err)
+	}
+	raw, _, err = env.entities.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &gotAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if gotAttempt.State != domain.AttemptFailed || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassMissingEvidence {
+		t.Fatalf("conflicting retry overwrote canonical evidence: %#v", gotAttempt)
+	}
 }
