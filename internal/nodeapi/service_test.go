@@ -805,6 +805,9 @@ func TestLegacyBudgetedAttemptExtendsAndSettlesFallbackReservation(t *testing.T)
 	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("pending settlements after recovery = %v, err = %v, want none", pending, err)
 	}
+	if budget := env.fake.db["{bud:"+budgetID+"}"]; budget["reserved"] != "0" || budget["spent"] != "1" {
+		t.Fatalf("budget after reconciliation = %v, want one spent and none reserved before HTTP replay", budget)
+	}
 	if _, status, _, err := restarted.CompleteAttempt(ctx, sysID, attemptID, claimed.FenceToken, 0, "legacy-complete", []byte("{}")); err != nil || status != 200 {
 		t.Fatalf("legacy completion status=%d err=%v", status, err)
 	}
