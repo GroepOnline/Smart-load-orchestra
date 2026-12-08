@@ -6,7 +6,7 @@
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- ARGV[1] = now_ms
--- ARGV[2] = lease_ttl_ms   running-lease TTL from policy
+-- ARGV[2] = lease_exp_ms   exact running-lease deadline protected in the budget slot
 -- ARGV[3] = fence          fence token presented by the lease holder
 -- ARGV[4] = sys_id         expected holder system
 -- ARGV[5] = attempt_id     attempt renewed (zset member)
@@ -16,8 +16,8 @@ local now_ms = tonumber(ARGV[1])
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local ttl_ms = tonumber(ARGV[2])
-if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 or now_ms + ttl_ms > 9007199254740991 then
+local lease_exp = tonumber(ARGV[2])
+if not lease_exp or lease_exp < 1 or lease_exp % 1 ~= 0 or lease_exp > 9007199254740991 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local sys_id = ARGV[4]
@@ -58,10 +58,9 @@ if state ~= 'claimed' and state ~= 'running' then
 end
 
 local prev = tonumber(att[4])
-if not prev or now_ms >= prev then
+if not prev or now_ms >= prev or now_ms >= lease_exp then
   return redis.error_reply('ERR_NO_LEASE')
 end
-local lease_exp = now_ms + ttl_ms
 redis.call('HSET', KEYS[2], 'state', 'running', 'lease_exp', lease_exp, 'renewed_ms', now_ms)
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('ZADD', KEYS[3], lease_exp, aid)

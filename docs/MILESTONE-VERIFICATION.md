@@ -10,7 +10,7 @@ De huidige source-of-truth in CI is:
 VERIFY_PROFILE=m4 make verify
 ```
 
-`m4` is actief omdat de M0–M3-bewijslagen cumulatief aanwezig zijn en `tests/integration/node` nu echte Valkey/server/runner-dispatch, lease-renewal, enrollment/auth, failover/reaper en fence-mismatch evidence bevat.
+`m4` is actief omdat de M0–M3-bewijslagen cumulatief aanwezig zijn en `tests/integration/node` echte Valkey/server/runner-dispatch, lease-renewal, enrollment/auth, failover/reaper en fence-mismatch evidence bevat. PR #112 voegt aan de node-suite `TestM44ClusteredRuntimeEvidence` toe: live dispatch en runner-executie tegen een echte clustered Valkey met canoniek ACL-beleid, budget-settlement en lease-expiry/fencing; de proef controleert de vijf canonieke ACL-configuraties. De server gebruikt `acl_control` voor de workload. Geïntegreerd verkeer onder de overige vier rollen en een groene CI-run voor de kandidaat zijn vereist voor M4.4-acceptatie.
 
 ## Cumulatieve profielen
 
@@ -55,4 +55,4 @@ Een profielverhoging mag alleen in dezelfde PR als het nieuwe bewijs landen:
 3. Bewijs alle vijf bestaande verificatiefasen en beide native architecturen op exact-head CI.
 4. Werk dit document, `docs/RELEASE.md` en `docs/READINESS.md` in dezelfde PR bij.
 
-Voor `m4` moet `tests/integration/node` echte live dispatch/runner-evidence bevatten. De aanwezigheid van alleen mock conformance is niet voldoende.
+Voor `m4` moet `tests/integration/node` echte live dispatch/runner-evidence bevatten. De aanwezigheid van alleen mock conformance is niet voldoende. De M4.4-clusterproef verandert het profielnummer niet; ze maakt de bestaande `m4`-integratielaag strenger.
