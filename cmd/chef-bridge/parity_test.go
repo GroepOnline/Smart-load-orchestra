@@ -70,12 +70,13 @@ func TestParityReportMatchingRecords(t *testing.T) {
 	code, out, errOut := invoke(t, []string{
 		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
 		"--max-duration-increase-percent", "10", "--max-cost-increase-percent", "10",
+		"--orchestrator-release", "fixture-release",
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 	report := decodeParityReport(t, out)
-	if report.Kind != parityKind || report.GoNoGo != "go" || !report.ZeroFalseGreen || report.Limits.MaxDurationIncreasePercent != 10 || report.Limits.MaxCostIncreasePercent != 10 {
+	if report.Kind != parityKind || report.GoNoGo != "go" || !report.ZeroFalseGreen || report.OrchestratorRelease != "fixture-release" || report.Limits.MaxDurationIncreasePercent != 10 || report.Limits.MaxCostIncreasePercent != 10 {
 		t.Fatalf("report summary = %+v", report)
 	}
 	if report.Totals.Compared != 1 || report.Totals.Matches != 1 || report.Totals.Failures != 0 {
@@ -97,6 +98,7 @@ func TestParityReportFalseGreenIsNoGo(t *testing.T) {
 	code, out, _ := invoke(t, []string{
 		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
 		"--max-duration-increase-percent", "100", "--max-cost-increase-percent", "100",
+		"--orchestrator-release", "fixture-release",
 	}, nil)
 	if code == 0 {
 		t.Fatal("false green unexpectedly passed")
@@ -208,13 +210,26 @@ func TestParityReportRequiresExplicitInputs(t *testing.T) {
 		{"parity-report"},
 		{"parity-report", "--incumbent", "x"},
 		{"parity-report", "--incumbent", "x", "--orchestrator", "y"},
-		{"parity-report", "--incumbent", "x", "--orchestrator", "y", "--max-duration-increase-percent", "-1", "--max-cost-increase-percent", "0"},
+		{"parity-report", "--incumbent", "x", "--orchestrator", "y", "--max-duration-increase-percent", "0", "--max-cost-increase-percent", "0"},
+		{"parity-report", "--incumbent", "x", "--orchestrator", "y", "--max-duration-increase-percent", "-1", "--max-cost-increase-percent", "0", "--orchestrator-release", "fixture-release"},
 	} {
 		t.Run(fmt.Sprintf("case-%d", i), func(t *testing.T) {
 			if code, _, _ := invoke(t, args, nil); code == 0 {
 				t.Fatal("parity-report unexpectedly succeeded")
 			}
 		})
+	}
+}
+
+func TestParityReportRequiresOrchestratorRelease(t *testing.T) {
+	record := parityFixtureRecord("event-1", "success")
+	path := writeParityRecords(t, "records.jsonl", record)
+	code, _, errOut := invoke(t, []string{
+		"parity-report", "--incumbent", path, "--orchestrator", path,
+		"--max-duration-increase-percent", "0", "--max-cost-increase-percent", "0",
+	}, nil)
+	if code == 0 || !strings.Contains(errOut, "--orchestrator-release is required") {
+		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 }
 
@@ -237,6 +252,7 @@ func TestParityReportFixtureCorpus(t *testing.T) {
 			"--orchestrator", filepath.Join(fixtureDir, orchestrator),
 			"--max-duration-increase-percent", "25",
 			"--max-cost-increase-percent", "25",
+			"--orchestrator-release", "fixture-release",
 		}
 	}
 	code, out, errOut := invoke(t, argsFor("orchestrator.jsonl"), nil)

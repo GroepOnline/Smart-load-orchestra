@@ -98,13 +98,14 @@ type parityTotals struct {
 }
 
 type parityReport struct {
-	Kind           string        `json:"kind"`
-	SchemaVersion  string        `json:"schema_version"`
-	Limits         parityLimits  `json:"limits"`
-	Totals         parityTotals  `json:"totals"`
-	ZeroFalseGreen bool          `json:"zero_false_green"`
-	GoNoGo         string        `json:"go_no_go"`
-	Entries        []parityEntry `json:"entries"`
+	Kind                string        `json:"kind"`
+	SchemaVersion       string        `json:"schema_version"`
+	OrchestratorRelease string        `json:"orchestrator_release"`
+	Limits              parityLimits  `json:"limits"`
+	Totals              parityTotals  `json:"totals"`
+	ZeroFalseGreen      bool          `json:"zero_false_green"`
+	GoNoGo              string        `json:"go_no_go"`
+	Entries             []parityEntry `json:"entries"`
 }
 
 func loadParityJSONL(path string) (map[parityKey]parityRecord, error) {
@@ -386,6 +387,7 @@ func cmdParityReport(args []string, stdout, stderr io.Writer) int {
 	orchestratorPath := fs.String("orchestrator", "", "path to orchestrator JSONL results (required)")
 	durationLimit := fs.Int64("max-duration-increase-percent", -1, "maximum allowed orchestrator duration increase percent (required)")
 	costLimit := fs.Int64("max-cost-increase-percent", -1, "maximum allowed orchestrator cost increase percent (required)")
+	orchestratorRelease := fs.String("orchestrator-release", "", "exact orchestrator release or build identifier (required)")
 	if code := parseFlags(fs, args); code >= 0 {
 		return code
 	}
@@ -399,6 +401,10 @@ func cmdParityReport(args []string, stdout, stderr io.Writer) int {
 	}
 	if *durationLimit < 0 || *costLimit < 0 {
 		warn(stderr, "chef-bridge parity-report: increase limits must be >= 0\n")
+		return 1
+	}
+	if strings.TrimSpace(*orchestratorRelease) == "" {
+		warn(stderr, "chef-bridge parity-report: --orchestrator-release is required\n")
 		return 1
 	}
 	incumbent, err := loadParityJSONL(*incumbentPath)
@@ -415,6 +421,7 @@ func cmdParityReport(args []string, stdout, stderr io.Writer) int {
 		MaxDurationIncreasePercent: *durationLimit,
 		MaxCostIncreasePercent:     *costLimit,
 	})
+	report.OrchestratorRelease = *orchestratorRelease
 	if err := printJSON(stdout, report); err != nil {
 		warn(stderr, "chef-bridge parity-report: %v\n", err)
 		return 1

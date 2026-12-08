@@ -36,7 +36,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 - Een ontbrekende of afwijkende artifacthash is een parity failure. Extra artifacts tellen ook als mismatch omdat ze de vergelijking veranderen.
 - Een incomplete orchestratorlog is een parity failure. Een incomplete incumbentlog maakt de vergelijking `uncomparable`.
 - Duration en cost worden numeriek vergeleken. De toegestane stijging is geen hardcode: de caller geeft `--max-duration-increase-percent` en `--max-cost-increase-percent` expliciet mee.
-- Het rapport bevat de gebruikte regressiegrenzen, zodat de go/no-go zelf reproduceerbaar is.
+- Het rapport bevat de gebruikte regressiegrenzen en de exacte orchestrator-release, zodat de go/no-go zelf reproduceerbaar is.
 - Het rapport is alleen `go` als alle records vergelijkbaar zijn, geen issue hebben en `false_green=0` is.
 
 ## Fixturecorpus
@@ -55,7 +55,8 @@ chef-bridge parity-report \
   --incumbent docs/ci03/shadow-fixture/incumbent.jsonl \
   --orchestrator docs/ci03/shadow-fixture/orchestrator.jsonl \
   --max-duration-increase-percent 25 \
-  --max-cost-increase-percent 25
+  --max-cost-increase-percent 25 \
+  --orchestrator-release <exact-release-of-build-id>
 ```
 
 De voorbeeldwaarde 25 is alleen een fixturebudget. De echte cohort kiest zijn eigen gemeten drempels expliciet in het O4/O5-evidencepakket. Het commando schrijft het machineleesbare rapport op stdout en gebruikt exitcode 1 bij `no-go`.
