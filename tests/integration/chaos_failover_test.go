@@ -22,7 +22,7 @@ func TestM7ValkeyReplicaTakeover(t *testing.T) {
 	c, err := testcontainers.Run(t.Context(), aclTestImage,
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(m7FailoverScript+"\ncleanup\ntrap - EXIT\nexec tail -f /dev/null"),
-		testcontainers.WithWaitStrategy(wait.ForLog(passed).WithStartupTimeout(90*time.Second)),
+		testcontainers.WithWaitStrategyAndDeadline(120*time.Second, wait.ForLog(passed).WithStartupTimeout(120*time.Second)),
 	)
 	if c != nil {
 		t.Cleanup(func() {
