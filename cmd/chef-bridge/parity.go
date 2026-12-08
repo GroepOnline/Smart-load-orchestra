@@ -15,7 +15,7 @@ import (
 
 const (
 	parityKind          = "chef.bridge.parity_report"
-	paritySchemaVersion = "1.0"
+	paritySchemaVersion = "1.1"
 )
 
 var (
@@ -55,6 +55,7 @@ type parityRecord struct {
 	DurationMS     *int64            `json:"duration_ms"`
 	CostMicros     *int64            `json:"cost_micros"`
 	CacheState     string            `json:"cache_state"`
+	Stability      string            `json:"stability"`
 	ArtifactHashes map[string]string `json:"artifact_hashes"`
 	LogComplete    *bool             `json:"log_complete"`
 }
@@ -88,13 +89,17 @@ type parityEntry struct {
 }
 
 type parityTotals struct {
-	IncumbentRecords    int `json:"incumbent_records"`
-	OrchestratorRecords int `json:"orchestrator_records"`
-	Compared            int `json:"compared"`
-	Matches             int `json:"matches"`
-	Failures            int `json:"failures"`
-	Uncomparable        int `json:"uncomparable"`
-	FalseGreen          int `json:"false_green"`
+	IncumbentRecords      int `json:"incumbent_records"`
+	OrchestratorRecords   int `json:"orchestrator_records"`
+	Compared              int `json:"compared"`
+	Matches               int `json:"matches"`
+	Failures              int `json:"failures"`
+	Uncomparable          int `json:"uncomparable"`
+	FalseGreen            int `json:"false_green"`
+	FlakyIncumbent        int `json:"flaky_incumbent"`
+	FlakyOrchestrator     int `json:"flaky_orchestrator"`
+	FlakyBoth             int `json:"flaky_both"`
+	StabilityUnclassified int `json:"stability_unclassified"`
 }
 
 type parityReport struct {
@@ -170,6 +175,7 @@ func validateParityRecord(record parityRecord) error {
 		"injection":   record.Injection,
 		"outcome":     record.Outcome,
 		"cache_state": record.CacheState,
+		"stability":   record.Stability,
 	} {
 		if value == "" {
 			return fmt.Errorf("%s must not be empty", field)
@@ -195,6 +201,9 @@ func validateParityRecord(record parityRecord) error {
 	}
 	if !oneOf(record.CacheState, "hit", "miss", "disabled") {
 		return fmt.Errorf("cache_state %q is unsupported", record.CacheState)
+	}
+	if !oneOf(record.Stability, "stable", "flaky", "unknown") {
+		return fmt.Errorf("stability %q is unsupported", record.Stability)
 	}
 	if err := validateParityMeasurements(record); err != nil {
 		return err
@@ -301,9 +310,13 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 	entry.OrchestratorOutcome = orchestrator.Outcome
 	entry.DurationDeltaMS = *orchestrator.DurationMS - *incumbent.DurationMS
 	entry.CostDeltaMicros = *orchestrator.CostMicros - *incumbent.CostMicros
+	stabilityIssue := compareParityStability(incumbent.Stability, orchestrator.Stability)
+	if stabilityIssue != "" {
+		entry.Issues = append(entry.Issues, stabilityIssue)
+	}
 	if incumbent.Outcome != "success" && orchestrator.Outcome == "success" {
 		entry.Issues = append(entry.Issues, "false_green")
-	} else if incumbent.Outcome != orchestrator.Outcome {
+	} else if incumbent.Outcome != orchestrator.Outcome && stabilityIssue == "" {
 		entry.Issues = append(entry.Issues, "outcome_mismatch")
 	}
 	if !*incumbent.LogComplete {
@@ -318,12 +331,38 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 	if regressionBeyondLimit(*incumbent.CostMicros, *orchestrator.CostMicros, limits.MaxCostIncreasePercent) {
 		entry.Issues = append(entry.Issues, "cost_regression")
 	}
-	if slices.Contains(entry.Issues, "uncomparable_incumbent_log") {
+	if hasUncomparableParityIssue(entry.Issues) {
 		entry.Status = "uncomparable"
 	} else if len(entry.Issues) > 0 {
 		entry.Status = "fail"
 	}
 	return entry
+}
+
+func compareParityStability(incumbent, orchestrator string) string {
+	if incumbent == "unknown" || orchestrator == "unknown" {
+		return "stability_unclassified"
+	}
+	if incumbent == "flaky" && orchestrator == "flaky" {
+		return "flaky_both"
+	}
+	if incumbent == "flaky" {
+		return "flaky_incumbent"
+	}
+	if orchestrator == "flaky" {
+		return "flaky_orchestrator"
+	}
+	return ""
+}
+
+func hasUncomparableParityIssue(issues []string) bool {
+	for _, issue := range issues {
+		switch issue {
+		case "uncomparable_incumbent_log", "stability_unclassified", "flaky_incumbent", "flaky_orchestrator", "flaky_both":
+			return true
+		}
+	}
+	return false
 }
 
 func compareArtifactHashes(incumbent, orchestrator map[string]string) []string {
@@ -371,7 +410,19 @@ func accumulateParityEntry(report *parityReport, entry parityEntry, compared boo
 	if slices.Contains(entry.Issues, "false_green") {
 		report.Totals.FalseGreen++
 	}
-	if entry.Status == "uncomparable" || slices.Contains(entry.Issues, "uncomparable_incumbent_log") {
+	if slices.Contains(entry.Issues, "flaky_incumbent") {
+		report.Totals.FlakyIncumbent++
+	}
+	if slices.Contains(entry.Issues, "flaky_orchestrator") {
+		report.Totals.FlakyOrchestrator++
+	}
+	if slices.Contains(entry.Issues, "flaky_both") {
+		report.Totals.FlakyBoth++
+	}
+	if slices.Contains(entry.Issues, "stability_unclassified") {
+		report.Totals.StabilityUnclassified++
+	}
+	if entry.Status == "uncomparable" {
 		report.Totals.Uncomparable++
 	} else if len(entry.Issues) > 0 {
 		report.Totals.Failures++

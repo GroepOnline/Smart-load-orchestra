@@ -31,6 +31,7 @@ func parityFixtureRecord(id, outcome string) parityRecord {
 		DurationMS:     &duration,
 		CostMicros:     &cost,
 		CacheState:     "hit",
+		Stability:      "stable",
 		ArtifactHashes: map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)},
 		LogComplete:    &complete,
 	}
@@ -136,6 +137,39 @@ func TestCompareParityEvidenceFailures(t *testing.T) {
 	}
 }
 
+func TestCompareParityStabilityIsUncomparable(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		incumbent    string
+		orchestrator string
+		want         string
+	}{
+		{"flaky incumbent", "flaky", "stable", "flaky_incumbent"},
+		{"flaky orchestrator", "stable", "flaky", "flaky_orchestrator"},
+		{"flaky both", "flaky", "flaky", "flaky_both"},
+		{"unclassified", "unknown", "stable", "stability_unclassified"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			incumbent := parityFixtureRecord("event-1", "success")
+			incumbent.Stability = tt.incumbent
+			orchestrator := parityFixtureRecord("event-1", "success")
+			orchestrator.Stability = tt.orchestrator
+			report := compareParity(
+				map[parityKey]parityRecord{incumbent.key(): incumbent},
+				map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+				parityLimits{},
+			)
+			entry := report.Entries[0]
+			if entry.Status != "uncomparable" || !slices.Contains(entry.Issues, tt.want) {
+				t.Fatalf("entry = %+v", entry)
+			}
+			if report.Totals.Uncomparable != 1 || report.Totals.Matches != 0 || report.GoNoGo != "no-go" {
+				t.Fatalf("report = %+v", report)
+			}
+		})
+	}
+}
+
 func TestCompareParityMissingSidesAreUncomparable(t *testing.T) {
 	incumbent := parityFixtureRecord("incumbent-only", "success")
 	orchestrator := parityFixtureRecord("orchestrator-only", "success")
@@ -190,6 +224,8 @@ func TestLoadParityJSONLValidation(t *testing.T) {
 		{"missing duration", strings.Replace(string(validRaw), `,"duration_ms":1000`, "", 1), "duration_ms is required"},
 		{"missing cost", strings.Replace(string(validRaw), `,"cost_micros":2000`, "", 1), "cost_micros is required"},
 		{"missing artifact hashes", strings.Replace(string(validRaw), `,"artifact_hashes":{"test-log":"sha256:`+strings.Repeat("a", 64)+`"}`, "", 1), "artifact_hashes is required"},
+		{"missing stability", strings.Replace(string(validRaw), `,"stability":"stable"`, "", 1), "stability must not be empty"},
+		{"bad stability", strings.Replace(string(validRaw), `"stability":"stable"`, `"stability":"sometimes"`, 1), "stability"},
 		{"bad artifact hash", strings.Replace(string(validRaw), strings.Repeat("a", 64), "not-a-sha", 1), "sha256:<64 lowercase hex>"},
 		{"bad head sha", strings.Replace(string(validRaw), "0123456789abcdef0123456789abcdef01234567", "not-a-sha", 1), "40 lowercase hex"},
 		{"bad ref", strings.Replace(string(validRaw), "refs/pull/1/merge", "pull/1/merge", 1), "refs/ form"},
@@ -269,10 +305,10 @@ func TestParityReportFixtureCorpus(t *testing.T) {
 		t.Fatal("negative fixture unexpectedly passed")
 	}
 	negative := decodeParityReport(t, out)
-	if negative.GoNoGo != "no-go" || negative.Totals.FalseGreen != 1 || negative.Totals.Failures != 4 {
+	if negative.GoNoGo != "no-go" || negative.Totals.FalseGreen != 1 || negative.Totals.Failures != 4 || negative.Totals.Uncomparable != 2 {
 		t.Fatalf("negative fixture report = %+v", negative)
 	}
-	for _, want := range []string{"artifact_mismatch", "cost_regression", "duration_regression", "false_green", "log_incomplete"} {
+	for _, want := range []string{"artifact_mismatch", "cost_regression", "duration_regression", "false_green", "log_incomplete", "flaky_orchestrator", "stability_unclassified"} {
 		found := false
 		for _, entry := range negative.Entries {
 			if slices.Contains(entry.Issues, want) {

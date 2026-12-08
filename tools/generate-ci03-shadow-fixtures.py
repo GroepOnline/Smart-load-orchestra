@@ -69,6 +69,7 @@ def record(index: int, event: tuple[str, str, str, str, int, str], gate_spec: tu
         "duration_ms": duration_ms,
         "cost_micros": cost_micros,
         "cache_state": cache_state,
+        "stability": "stable",
         "artifact_hashes": artifact_hashes(event_id, gate),
         "log_complete": True,
     }
@@ -104,6 +105,8 @@ def negative_records() -> list[dict[str, object]]:
     cachemiss["duration_ms"] = int(cachemiss["duration_ms"]) * 2
     cachemiss["cost_micros"] = int(cachemiss["cost_micros"]) * 2
     row("mg-timeout-1", "migration-postgres-18")["log_complete"] = False
+    row("pr-cancel-1", "migration-postgres-18")["stability"] = "flaky"
+    row("main-success-1", "test-build")["stability"] = "unknown"
     return negative
 
 
