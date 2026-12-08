@@ -1064,11 +1064,106 @@ func TestExecuteIdempotentInitialApprovalStillAborts(t *testing.T) {
 	}
 }
 
+func TestLiveDispatchFallsBackWhenAtomicCapacityRejectsWinner(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, first, prf, src, prc := seedBasicInfra(t, h)
+
+	adtID, err := h.ids.NewEntityID(domain.KindAdapterType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := h.svc.CreateSystem(ctx, MutateOptions{IdempotencyKey: "seed-sys-fallback"}, domain.System{
+		AdapterTypeID: adtID, PoolID: pool.ID, Tier: 1,
+		Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+		SupportedIsolation: []string{"moby-rootless"},
+		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
+		Capabilities:       []string{"linux"}, Labels: []string{"amd64"},
+		TrustPolicy: "trusted", RateCardRef: &prc.ID, MaxConcurrency: 4, Status: domain.SystemOnline,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	winner, fallback := first, second
+	if second.ID < first.ID {
+		winner, fallback = second, first
+	}
+	h.store.mu.Lock()
+	h.store.poolReserved[pool.ID+":"+winner.ID] = winner.MaxConcurrency
+	h.store.mu.Unlock()
+
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-capacity-fallback", TenantID: "t-fallback"}, domain.Job{
+		TenantID: "t-fallback", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-capacity-fallback",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(job.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt.SystemID != fallback.ID {
+		t.Fatalf("attempt system=%q, want fallback %q (winner %q)", attempt.SystemID, fallback.ID, winner.ID)
+	}
+	traceRaw, _, err := h.store.Load(ctx, domain.KindDecisionTrace, dispatchTraceID(job.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace domain.DecisionTrace
+	if err := json.Unmarshal(traceRaw, &trace); err != nil {
+		t.Fatal(err)
+	}
+	if trace.ToSystemID == nil || *trace.ToSystemID != fallback.ID || trace.Revision != 2 {
+		t.Fatalf("trace did not retarget to atomic winner: %+v", trace)
+	}
+}
+
+func TestLiveDispatchAtomicAdmissionFailureReleasesBudgetReservation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+	bud, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "bud-dispatch-compensate"}, domain.Budget{Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store.mu.Lock()
+	h.store.poolReserved[pool.ID+":"+sys.ID] = sys.MaxConcurrency
+	h.store.mu.Unlock()
+
+	_, _, err = h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-dispatch-compensate", TenantID: "t-compensate"}, domain.Job{
+		TenantID: "t-compensate", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, BudgetID: &bud.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-dispatch-compensate",
+	})
+	if err == nil {
+		t.Fatal("dispatch unexpectedly succeeded with exhausted atomic capacity")
+	}
+	h.store.mu.Lock()
+	account := h.store.budAccounts[bud.ID]
+	reservations := 0
+	reserved := int64(0)
+	if account != nil {
+		reservations = len(account.reservations)
+		reserved = account.reserved
+	}
+	offerCount := len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if reservations != 0 || reserved != 0 || offerCount != 0 {
+		t.Fatalf("half reservation left behind: reservations=%d reserved=%d offers=%d", reservations, reserved, offerCount)
+	}
+}
+
 func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
-	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	pool, sys, prf, src, _ := seedBasicInfra(t, h)
 
 	jobID, err := h.ids.NewEntityID(domain.KindJob)
 	if err != nil {
@@ -1124,5 +1219,12 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	}
 	if got := len(h.store.outboxEvents("attempt.offered")); got != 1 {
 		t.Fatalf("attempt.offered events=%d, want exactly 1", got)
+	}
+	h.store.mu.Lock()
+	reservedSlots := h.store.poolReserved[pool.ID+":"+sys.ID]
+	offerCount := len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if reservedSlots != 1 || offerCount != 1 {
+		t.Fatalf("recovery duplicated capacity reservation: slots=%d offers=%d", reservedSlots, offerCount)
 	}
 }

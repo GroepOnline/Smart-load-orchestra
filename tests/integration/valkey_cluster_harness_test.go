@@ -180,8 +180,8 @@ exec tail -f /dev/null
 			if ready {
 				return
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(0))
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_ = cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second))
 			cancel()
 		}()
 	}
@@ -240,8 +240,8 @@ var sharedA14Cluster struct {
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if sharedA14Cluster.cluster != nil && sharedA14Cluster.cluster.container != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		if err := sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := sharedA14Cluster.cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "terminate shared A14 cluster: %v\n", err)
 			if code == 0 {
 				code = 1

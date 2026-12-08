@@ -1015,16 +1015,47 @@ func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64, imp
 
 // --- Pool & Budget Projections ---
 
-// SyncPoolSystemStatus projects a System's status into {pool:<pid>}:sys:<sid>.
-func (s *EntityStore) SyncPoolSystemStatus(ctx context.Context, poolID, sysID, status string, entityRev int64) error {
-	key, err := PoolSystemKey(poolID, sysID)
+// SyncPoolSystem atomically projects the dispatch-admission view of a System
+// into its pool slot. The control plane uses this complete projection so offer_attempt can compare and act
+// against the same admission facts the scheduler used.
+func (s *EntityStore) SyncPoolSystem(ctx context.Context, sys domain.System, entityRev int64) error {
+	key, err := PoolSystemKey(sys.PoolID, sys.ID)
 	if err != nil {
 		return err
 	}
-	if status == "" || entityRev < 1 {
+	if sys.Status == "" || entityRev < 1 || sys.MaxConcurrency < 1 || sys.Resources.CPUMillis < 1 || sys.Resources.MemoryBytes < 1 {
 		return ErrBadInput
 	}
-	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, []any{status, entityRev}, s.writePin)
+	disk := int64(0)
+	if sys.Resources.DiskBytes != nil {
+		if *sys.Resources.DiskBytes < 0 {
+			return ErrBadInput
+		}
+		disk = *sys.Resources.DiskBytes
+	}
+	args := make([]any, 0, 10+len(sys.HandoffModes)+len(sys.SupportedIsolation)+len(sys.Capabilities))
+	args = append(args, string(sys.Status), entityRev, sys.MaxConcurrency, sys.Resources.CPUMillis, sys.Resources.MemoryBytes, disk, len(sys.HandoffModes))
+	for _, mode := range sys.HandoffModes {
+		if mode == "" {
+			return ErrBadInput
+		}
+		args = append(args, string(mode))
+	}
+	args = append(args, len(sys.SupportedIsolation))
+	for _, isolation := range sys.SupportedIsolation {
+		if isolation == "" {
+			return ErrBadInput
+		}
+		args = append(args, isolation)
+	}
+	args = append(args, len(sys.Capabilities))
+	for _, capability := range sys.Capabilities {
+		if capability == "" {
+			return ErrBadInput
+		}
+		args = append(args, capability)
+	}
+	_, err = s.pin.Run(ctx, ControlPoolSyncSys, []string{key}, args, s.writePin)
 	return translateControl(err)
 }
 

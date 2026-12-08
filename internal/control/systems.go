@@ -13,11 +13,12 @@ import (
 // Post-commit projections are kept as named methods so the inline recovery
 // path and maintenance journal replay apply the exact same side effect.
 func (s *Service) syncSystemProjection(ctx context.Context, sys domain.System) error {
-	return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status), sys.Revision))
+	return translateError(s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision))
 }
 
 func (s *Service) syncDeletedSystemProjection(ctx context.Context, sys domain.System) error {
-	return translateError(s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(domain.SystemDecommissioned), sys.Revision))
+	sys.Status = domain.SystemDecommissioned
+	return translateError(s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision))
 }
 
 func (s *Service) syncBudgetProjection(ctx context.Context, b domain.Budget) error {
@@ -118,7 +119,7 @@ func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id s
 				if _, err := s.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
 					return out, translateError(err)
 				}
-				if err := s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status), sys.Revision); err != nil {
+				if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 					return out, translateError(err)
 				}
 				if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
@@ -178,7 +179,7 @@ func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOption
 		return out, false, nil
 	}
 	if !opts.DryRun {
-		if err := s.deps.Aux.SyncPoolSystemStatus(ctx, sys.PoolID, sys.ID, string(sys.Status), sys.Revision); err != nil {
+		if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, false, translateError(err)
 		}
 		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {

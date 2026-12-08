@@ -64,7 +64,25 @@ for i = 1, n do
   local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], aid))
   if lease_exp and lease_exp <= now_ms then
     local state = redis.call('HGET', KEYS[i + 2], 'state')
-    if state == 'claimed' or state == 'running' then
+    if state == 'offered' then
+      redis.call('HSET', KEYS[i + 2],
+        'state', 'failed',
+        'completed_ms', now_ms,
+        'outcome_reason', 'accept_lease_expired')
+      redis.call('HINCRBY', KEYS[i + 2], 'revision', 1)
+      redis.call('HDEL', KEYS[i + 2], 'lease_exp')
+      if redis.call('HGET', KEYS[i + 2], 'capacity_reserved') == '1' then
+        local holder = redis.call('HGET', KEYS[i + 2], 'sys')
+        if holder and holder ~= '' then
+          local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. holder)) or 0
+          if reserved_slots > 0 then
+            redis.call('HINCRBY', KEYS[1], 'reserved:' .. holder, -1)
+          end
+        end
+        redis.call('HDEL', KEYS[i + 2], 'capacity_reserved')
+      end
+      reaped[#reaped + 1] = aid
+    elseif state == 'claimed' or state == 'running' then
       redis.call('HINCRBY', KEYS[1], 'seq', 1)
       local fence = redis.call('HGET', KEYS[1], 'seq')
       redis.call('HSET', KEYS[i + 2],
