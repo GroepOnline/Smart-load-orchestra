@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -153,13 +154,13 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}
 
 	eventID := sagaEventID(opts, "create:job", "")
-	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, dispatchMode); err != nil {
+	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, dispatchMode, dedupePolicy); err != nil {
 		return out, err
 	} else if ok {
 		return recovered, nil
 	}
 
-	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, dedupePolicy)
+	existing, drop, superseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, dedupePolicy)
 	if err != nil {
 		return out, err
 	}
@@ -179,6 +180,9 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
 		return out, err
 	}
+	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
+		return out, err
+	}
 	if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
 		"job_id":        assignedID,
 		"pool_id":       job.PoolID,
@@ -186,7 +190,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	}); err != nil {
 		return out, err
 	}
-	if err := s.dispatchAcceptedJob(ctx, job, dispatchMode); err != nil {
+	if err := s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision); err != nil {
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
@@ -205,7 +209,7 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 	return nil
 }
 
-func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode) (idemOutcome[domain.Job], bool, error) {
+func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode, dedupePolicy domain.DedupePolicy) (idemOutcome[domain.Job], bool, error) {
 	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {
 		return idemOutcome[domain.Job]{}, false, err
@@ -217,7 +221,14 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 	}); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
-	if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode); err != nil {
+	impactDecision := newImpactDedupeDecision(recovered, s.nowUTC(), dedupePolicy)
+	if impactDecision != nil && impactDecision.reason == "no_queued_match" {
+		impactDecision.reason = "recovered_without_dedupe_context"
+	}
+	if err := s.persistImpactAdmissionTrace(ctx, recovered, impactDecision); err != nil {
+		return idemOutcome[domain.Job]{}, false, err
+	}
+	if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode, impactDecision); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
@@ -264,8 +275,45 @@ func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (dom
 	return recovered, true, nil
 }
 
-func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, error) {
+func (s *Service) applyJobDedupe(ctx context.Context, opts MutateOptions, job domain.Job, now time.Time, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, *impactDedupeDecision, error) {
+	impactDecision := newImpactDedupeDecision(job, now, policy)
+	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, policy, impactDecision)
+	if err != nil {
+		return existing, drop, superseded, impactDecision, err
+	}
+	if !drop {
+		if impactDecision != nil {
+			impactDecision.markSuperseded(superseded)
+		}
+		return existing, false, superseded, impactDecision, nil
+	}
+	if impactDecision == nil {
+		return existing, true, nil, nil, nil
+	}
+	impactDecision.markDrop(existing.ID)
+	if !opts.DryRun {
+		if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
+			return domain.Job{}, false, nil, impactDecision, err
+		}
+	}
+	return existing, true, nil, impactDecision, nil
+}
+
+func jobDedupeCandidateMatches(job, existing domain.Job, impactDecision *impactDedupeDecision) bool {
+	if existing.TenantID != job.TenantID || existing.State != domain.JobQueued || existing.ID == job.ID {
+		return false
+	}
+	if impactDecision != nil {
+		return impactDecision.matches(job, existing)
+	}
+	return existing.Impact == nil && existing.IdempotencyKey == job.IdempotencyKey
+}
+
+func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (domain.Job, bool, []domain.Job, error) {
 	if policy == domain.DedupeNone {
+		return domain.Job{}, false, nil, nil
+	}
+	if job.Impact != nil && (impactDecision == nil || !impactDecision.reusable()) {
 		return domain.Job{}, false, nil, nil
 	}
 	var superseded []domain.Job
@@ -276,7 +324,7 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 			return domain.Job{}, false, nil, err
 		}
 		for _, existing := range page.Items {
-			if existing.TenantID != job.TenantID || existing.IdempotencyKey != job.IdempotencyKey || existing.State != domain.JobQueued || existing.ID == job.ID {
+			if !jobDedupeCandidateMatches(job, existing, impactDecision) {
 				continue
 			}
 			if policy == domain.DedupeDropIfQueued {

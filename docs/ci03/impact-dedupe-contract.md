@@ -1,0 +1,50 @@
+# CI-03 impact- en dedupecontract O2
+
+Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatible uitbreiding op schemaversie `1.0`; er komt geen 21e canonieke entity bij. Het autoriseert geen cutover, deployment, hostmutatie, secretmutatie, DNS- of Cloudflare-mutatie.
+
+## Contract
+
+`Job.impact` is optioneel voor legacy jobs. Als het object aanwezig is, zijn alle velden verplicht:
+
+| Veld | Rol in identiteit of reuse |
+| --- | --- |
+| `workload_id` + `workload_version` | Welke gecatalogiseerde workload dit is |
+| `repo` + `source_id` | Repository en interne sourcebinding |
+| `head_sha` + `tree_sha` | Exacte commit/tree waarop de scan en run betrekking hebben |
+| `command` | Portable commando dat de workload uitvoert |
+| `lockfile_digest` | Lockfile-input van de dependencyresolutie |
+| `platform` | OS/architectuur van de gewenste execution identity |
+| `trust_tier` | Trustcontext van de job; zit al op `Job` en wordt in de hash meegenomen |
+| `policy_digest` | Exacte impact/dedupepolicy-input die de scanner gebruikte |
+| `scan_freshness_sec` | Maximale leeftijd waarop scan-evidence reuse mag autoriseren |
+| `dependency_closure` | Benoemde, gepinde dependency-inputs met `sha256:` digest |
+| `unknown_changes` | Fail-closed signaal dat de scanner niet alle wijzigingen kan classificeren |
+
+`scanned_at` is bewust geen identiteitsinput. Het bepaalt alleen of reuse op dit moment vers genoeg is. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
+
+## Reuse-semantiek
+
+- Zonder `impact` blijft het bestaande legacy-gedrag exact bestaan: dedupe op tenant + `idempotency_key` + queued state.
+- Met `impact` gebruikt dedupe de canonieke impactidentity in plaats van alleen de idempotency key. Twee verschillende leveringen van dezelfde bewezen workload kunnen daardoor dezelfde queued run delen.
+- `unknown_changes=true` of een stale scan betekent altijd een volledige nieuwe run; er wordt nooit gereused.
+- `dedupe_policy` blijft bestaande Class-C data: `none`, `drop_if_queued` of `supersede_queued`.
+- `scan_freshness_sec=0` staat geen reuse toe.
+
+## DecisionTrace
+
+`DecisionTrace.impact` legt bij impact-aware jobs vast:
+
+- de canonieke `identity_sha256`;
+- de gebruikte inputs inclusief dependency closure;
+- of de scan fresh was;
+- `reuse_decision`: `none`, `drop_if_queued` of `supersede_queued`;
+- de reused of superseded job ids;
+- de reden (`no_queued_match`, `reused_queued_match`, `superseded_queued_matches`, `unknown_changes`, `stale_scan`, `dedupe_policy_none`).
+
+Elke impact-aware admission schrijft een eigen impact-DecisionTrace, ook in `shadow`/`canary`, zodat CI-03 shadowbewijs niet afhangt van live placement. Die admissiontrace heeft bewust geen placement-candidates. Bij `drop_if_queued` verwijst `trace.job_id` naar de bestaande queued job die wordt hergebruikt; bij een nieuwe full/superseding run naar de nieuwe job. In `live` krijgt de normale dispatch-DecisionTrace daarnaast dezelfde impactverklaring bij de placement-candidates.
+
+## Grenzen
+
+- De control plane maakt het contract deterministisch en fail-closed, maar bewijst nog niet dat een externe scanner de inputs waarachtig heeft berekend. Een vertrouwde scanner/producerkoppeling is aparte O2/O4-scope.
+- Legacy jobs zonder `impact` krijgen geen impactverklaring; ze blijven expliciet legacy en mogen niet als CI-03 paritybewijs tellen.
+- Als recovery na een crash de oorspronkelijke dedupecontext niet meer kan reconstructureren, gebruikt de trace de eerlijke reden `recovered_without_dedupe_context` in plaats van een verzonnen reuseverklaring.

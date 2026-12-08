@@ -28,6 +28,19 @@ func (v DedupePolicy) Valid() bool {
 	return slices.Contains([]DedupePolicy{DedupeNone, DedupeSupersedeQueue, DedupeDropIfQueued}, v)
 }
 
+// ImpactReuseDecision records how impact-aware queued-work reuse was applied.
+type ImpactReuseDecision string
+
+const (
+	ImpactReuseNone       ImpactReuseDecision = "none"
+	ImpactReuseDropQueued ImpactReuseDecision = "drop_if_queued"
+	ImpactReuseSupersede  ImpactReuseDecision = "supersede_queued"
+)
+
+func (v ImpactReuseDecision) Valid() bool {
+	return slices.Contains([]ImpactReuseDecision{ImpactReuseNone, ImpactReuseDropQueued, ImpactReuseSupersede}, v)
+}
+
 // AdapterName enumerates the supported runner adapters.
 type AdapterName string
 

@@ -541,6 +541,118 @@ func (r *Rule) Validate() error {
 	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
 }
 
+func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
+	if impact == nil {
+		return nil
+	}
+	for _, item := range []struct {
+		name  string
+		value string
+	}{
+		{"workload_id", impact.WorkloadID},
+		{"workload_version", impact.WorkloadVersion},
+		{"repo", impact.Repo},
+		{"command", impact.Command},
+		{"platform", impact.Platform},
+	} {
+		if err := checkNonEmpty(kind, field+"."+item.name, item.value); err != nil {
+			return err
+		}
+	}
+	parts := strings.Split(impact.Repo, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return invalid(kind, field+".repo", "must use owner/repo")
+	}
+	if !validGitSHA(impact.HeadSHA) {
+		return invalid(kind, field+".head_sha", "must be a lowercase 40-character hex SHA")
+	}
+	if !validGitSHA(impact.TreeSHA) {
+		return invalid(kind, field+".tree_sha", "must be a lowercase 40-character hex SHA")
+	}
+	if !validSHA256Digest(impact.LockfileDigest) {
+		return invalid(kind, field+".lockfile_digest", "must use sha256:<64 lowercase hex>")
+	}
+	if !validSHA256Digest(impact.PolicyDigest) {
+		return invalid(kind, field+".policy_digest", "must use sha256:<64 lowercase hex>")
+	}
+	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
+		return err
+	}
+	if err := checkUTC(impact.ScannedAt); err != nil {
+		return invalid(kind, field+".scanned_at", err.Error())
+	}
+	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)
+}
+
+func validateImpactDependencyClosure(kind EntityKind, field string, closure []ImpactDependency) error {
+	if closure == nil {
+		return invalid(kind, field, "must be present (array, possibly empty)")
+	}
+	seen := map[string]struct{}{}
+	for i, dep := range closure {
+		depField := fmt.Sprintf("%s[%d]", field, i)
+		if err := checkNonEmpty(kind, depField+".name", dep.Name); err != nil {
+			return err
+		}
+		if !validSHA256Digest(dep.Digest) {
+			return invalid(kind, depField+".digest", "must use sha256:<64 lowercase hex>")
+		}
+		if _, ok := seen[dep.Name]; ok {
+			return invalid(kind, depField+".name", "must be unique within dependency_closure")
+		}
+		seen[dep.Name] = struct{}{}
+	}
+	return nil
+}
+
+func validateTraceImpact(kind EntityKind, field string, impact *TraceImpact) error {
+	if impact == nil {
+		return nil
+	}
+	if !validSHA256Digest(impact.IdentitySHA256) {
+		return invalid(kind, field+".identity_sha256", "must use sha256:<64 lowercase hex>")
+	}
+	if err := validateJobImpact(kind, field+".inputs", &impact.Inputs); err != nil {
+		return err
+	}
+	if !impact.ReuseDecision.Valid() {
+		return invalid(kind, field+".reuse_decision", fmt.Sprintf("invalid value %q", impact.ReuseDecision))
+	}
+	if err := checkOptRef(kind, field+".reused_job_id", impact.ReusedJobID, KindJob); err != nil {
+		return err
+	}
+	if impact.SupersededJobIDs == nil {
+		return invalid(kind, field+".superseded_job_ids", "must be present (array, possibly empty)")
+	}
+	for i, id := range impact.SupersededJobIDs {
+		if err := checkRef(kind, fmt.Sprintf("%s.superseded_job_ids[%d]", field, i), id, KindJob); err != nil {
+			return err
+		}
+	}
+	if err := checkNonEmpty(kind, field+".reason", impact.Reason); err != nil {
+		return err
+	}
+	return validateTraceImpactConsistency(kind, field, impact)
+}
+
+func validateTraceImpactConsistency(kind EntityKind, field string, impact *TraceImpact) error {
+	switch impact.ReuseDecision {
+	case ImpactReuseDropQueued:
+		if impact.ReusedJobID == nil || len(impact.SupersededJobIDs) != 0 {
+			return invalid(kind, field, "drop_if_queued requires reused_job_id and no superseded_job_ids")
+		}
+	case ImpactReuseSupersede:
+		if impact.ReusedJobID != nil || len(impact.SupersededJobIDs) == 0 {
+			return invalid(kind, field, "supersede_queued requires superseded_job_ids and no reused_job_id")
+		}
+	case ImpactReuseNone:
+		if impact.ReusedJobID != nil || len(impact.SupersededJobIDs) != 0 {
+			return invalid(kind, field, "none requires no reused or superseded job ids")
+		}
+	}
+	return nil
+}
+
 func (j *Job) Validate() error {
 	const kind = KindJob
 	if err := j.validateKind(kind); err != nil {
@@ -576,6 +688,9 @@ func (j *Job) Validate() error {
 		return err
 	}
 	if err := checkOptRef(kind, "budget_id", j.BudgetID, KindBudget); err != nil {
+		return err
+	}
+	if err := validateJobImpact(kind, "impact", j.Impact); err != nil {
 		return err
 	}
 	if !j.State.Valid() {
@@ -650,7 +765,7 @@ func (t *DecisionTrace) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return validateTraceImpact(kind, "impact", t.Impact)
 }
 
 func (b *Budget) Validate() error {
