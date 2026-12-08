@@ -743,8 +743,14 @@ func validateAttemptOutcome(kind EntityKind, a *Attempt) error {
 	if a.OutcomeClass != nil && !a.OutcomeClass.Valid() {
 		return invalid(kind, "outcome_class", fmt.Sprintf("invalid value %q", *a.OutcomeClass))
 	}
-	if !terminalAttemptState(a.State) && a.OutcomeClass != nil {
+	if a.OutcomeClass == nil {
+		return nil
+	}
+	if !terminalAttemptState(a.State) {
 		return invalid(kind, "outcome_class", "must be absent before a terminal outcome")
+	}
+	if a.OutcomeClass.TerminalAttemptState() != a.State {
+		return invalid(kind, "outcome_class", "does not match terminal state")
 	}
 	return nil
 }
