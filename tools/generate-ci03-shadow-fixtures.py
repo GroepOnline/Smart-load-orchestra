@@ -12,12 +12,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = ROOT / "docs" / "ci03" / "shadow-fixture"
 
-WORKFLOW = ".github/workflows/ci.yml"
-REPO = "GroepOnline/chefgroep-status"
-GATES = (
-    ("test-build", "test-build", 100),
-    ("migration-postgres", "migration-postgres-18", 60),
-)
+COHORT_PATH = FIXTURE_DIR.parent / "shadow-cohort.json"
+
+
+def load_cohort() -> tuple[dict[str, object], tuple[tuple[str, str, int], ...]]:
+    cohort = json.loads(COHORT_PATH.read_text())
+    if cohort.get("schema_version") != "ci03-shadow-cohort/v1":
+        raise ValueError("shadow cohort schema_version must be ci03-shadow-cohort/v1")
+    if not isinstance(cohort.get("repo"), str) or not isinstance(cohort.get("workflow"), str):
+        raise ValueError("shadow cohort must define repo and workflow")
+    for name in ("required_event_types", "required_injections"):
+        if not isinstance(cohort.get(name), list) or not all(isinstance(item, str) and item for item in cohort[name]):
+            raise ValueError(f"shadow cohort {name} must be a string list")
+    gates = []
+    seen = set()
+    for item in cohort.get("required_gates", []):
+        key = (item.get("job"), item.get("gate"))
+        if not all(key) or key in seen:
+            raise ValueError("shadow cohort required_gates must contain unique job/gate pairs")
+        scale = item.get("fixture_duration_scale")
+        if not isinstance(scale, int) or scale <= 0:
+            raise ValueError("shadow cohort fixture_duration_scale must be a positive integer")
+        seen.add(key)
+        gates.append((key[0], key[1], scale))
+    if not gates:
+        raise ValueError("shadow cohort must define required gates")
+    return cohort, tuple(gates)
+
+
+COHORT, GATES = load_cohort()
+WORKFLOW = str(COHORT["workflow"])
+REPO = str(COHORT["repo"])
 
 # event_id, event_type, injection, incumbent outcome, base duration ms, cache
 EVENTS = [
@@ -158,10 +183,10 @@ def validate(files: dict[str, bytes]) -> list[str]:
     outcomes = {row["outcome"] for row in incumbent}
     classes = {row.get("outcome_class") for row in orchestrator}
     gates = {(row["job"], row["gate"]) for row in incumbent}
-    for required in ("pull_request", "push", "merge_group"):
+    for required in COHORT["required_event_types"]:
         if required not in event_types:
             problems.append(f"missing event type {required}")
-    for required in ("none", "error", "timeout", "tamper", "cachemiss", "cancel", "supersede"):
+    for required in COHORT["required_injections"]:
         if required not in injections:
             problems.append(f"missing injection {required}")
     for required in ("success", "failure", "timed_out", "cancelled"):

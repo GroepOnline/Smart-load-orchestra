@@ -46,12 +46,22 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 
 ## Fixturecorpus
 
-`docs/ci03/shadow-fixture/` bevat een deterministische synthetische corpus van 20 gate-vergelijkingen uit `chefgroep-status` `.github/workflows/ci.yml`: tien gedeelde inputs worden zowel voor `test-build` als voor `migration-postgres-18` vergeleken. De inputs beslaan `pull_request`, `push` naar main en `merge_group`, alle zeven injectieklassen en outcomes voor success, failure, timeout en cancellation. De head-SHA's en artifacthashes zijn deterministisch uit de event-ID's afgeleid, zodat de corpus byte-voor-byte reproduceerbaar blijft. De artifactnamen zijn harnessvoorbeelden en claimen niet dat de huidige workflow die artifacts al publiceert.
+`docs/ci03/shadow-cohort.json` legt de eerste cohort vast: `chefgroep-status` `.github/workflows/ci.yml` met vereiste gates `test-build` en `migration-postgres-18`. De manifestwaarden komen uit gedocumenteerd required-checkbewijs op source SHA `5142227aee6d37d1dcd349ecfa1684aff152b67f`; live branch protection is in deze evidence-laag bewust als `not-verified` gemarkeerd.
+
+`docs/ci03/shadow-fixture/` bevat een deterministische synthetische corpus van 20 gate-vergelijkingen voor die cohort: tien gedeelde inputs worden voor beide vereiste gates vergeleken. De inputs beslaan `pull_request`, `push` naar main en `merge_group`, alle zeven injectieklassen en outcomes voor success, failure, timeout en cancellation. De head-SHA's en artifacthashes zijn deterministisch uit de event-ID's afgeleid, zodat de corpus byte-voor-byte reproduceerbaar blijft. De artifactnamen zijn harnessvoorbeelden en claimen niet dat de huidige workflow die artifacts al publiceert.
 
 - `incumbent.jsonl` plus `orchestrator.jsonl` is de positieve harnessfixture: 20/20 vergelijkingen passen binnen de voorbeeldbudgetten.
 - `orchestrator-negative.jsonl` is opzettelijk corrupt: hij bevat één false green, artifacthash-tampering, een cachemiss duration/cost-regressie, een incomplete log, een flaky-orchestratorclassificatie en een ongeclassificeerde stability. De comparator moet die fixture als `no-go` markeren. De positieve orchestratorfixture dekt `passed`, `failed`, `missing_evidence`, `infra_error`, `cancelled` en `superseded`; `skipped` heeft geen eigen injectieklassen in deze harness maar valt onder dezelfde nooit-groene cancelled-mapping.
 
-Deze fixtures bewijzen alleen dat de comparator de vereiste foutklassen detecteert. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
+De coverage-validator controleert fail-closed dat elke gedeelde input exact alle vereiste cohortgates dekt en dat incumbent/orchestrator identieke inputs bevatten:
+
+```sh
+python3 tools/check-ci03-shadow-coverage.py
+```
+
+Verwacht resultaat: `coverage=100%` met `live_branch_protection=not-verified`. Die tweede waarde is opzettelijk geen claim dat de actuele GitHub-branchbescherming al live is bewezen.
+
+Deze fixtures bewijzen alleen dat de comparator de vereiste foutklassen detecteert en dat de harnesscohort volledig gemapt is. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
 
 ## Commando
 

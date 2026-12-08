@@ -1,0 +1,40 @@
+{
+  "schema_version": "ci03-shadow-cohort/v1",
+  "repo": "GroepOnline/chefgroep-status",
+  "workflow": ".github/workflows/ci.yml",
+  "minimum_events": 10,
+  "minimum_comparisons": 20,
+  "required_event_types": [
+    "pull_request",
+    "push",
+    "merge_group"
+  ],
+  "required_injections": [
+    "none",
+    "error",
+    "timeout",
+    "tamper",
+    "cachemiss",
+    "cancel",
+    "supersede"
+  ],
+  "required_gates": [
+    {
+      "job": "test-build",
+      "gate": "test-build",
+      "fixture_duration_scale": 100
+    },
+    {
+      "job": "migration-postgres",
+      "gate": "migration-postgres-18",
+      "fixture_duration_scale": 60
+    }
+  ],
+  "required_checks_evidence": {
+    "type": "documented-required-checks",
+    "source_repository": "chefgroep-status",
+    "source_sha": "5142227aee6d37d1dcd349ecfa1684aff152b67f",
+    "path": "docs/evidence/2026-11-20-d0-baseline-reconcile.md",
+    "live_branch_protection": "not-verified"
+  }
+}

@@ -10,11 +10,12 @@ from pathlib import Path
 import yaml
 
 SECRET_RE = re.compile(r"\$\{\{\s*secrets\.([A-Za-z0-9_]+)")
-MUTATION_RE = re.compile(
+CONTROL_MUTATION_RE = re.compile(
     r"\b(deploy|deployment|release|publish|publication|rollout|reconcile|sync|apply|purge|configure|"
-    r"backup|automerge|notify|label|report|ledger|deliver|record|propose|diagnose|repair|dora|promote|delete|cleanup|migrate|migration)\b",
+    r"backup|automerge|notify|label|report|ledger|deliver|record|propose|diagnose|repair|dora|promote|delete|cleanup)\b",
     re.IGNORECASE,
 )
+MIGRATION_RE = re.compile(r"\b(migrate|migration)\b", re.IGNORECASE)
 VERIFY_RE = re.compile(r"\b(ci|test|lint|validate|verify|scan|codeql|coverage|smoke|contract|quality|compat|proof|check)\b", re.IGNORECASE)
 
 REPOS = {
@@ -103,12 +104,13 @@ def secret_class(name):
 
 def classify(repo, workflow_name, job_id, job_name, runs_on, secrets, services, container, uses, runs):
     subject = f"{workflow_name} {job_id} {job_name}"
-    workflow_mutating = bool(MUTATION_RE.search(workflow_name))
-    job_mutating = bool(MUTATION_RE.search(f"{job_id} {job_name}"))
+    workflow_mutating = bool(CONTROL_MUTATION_RE.search(workflow_name) or MIGRATION_RE.search(workflow_name))
+    job_mutating = bool(CONTROL_MUTATION_RE.search(f"{job_id} {job_name}"))
+    job_schema_migration = bool(MIGRATION_RE.search(f"{job_id} {job_name}"))
     dynamic_runner = "${{" in runs_on or not runs_on
     explicit_verify = bool(VERIFY_RE.search(subject))
 
-    if job_mutating:
+    if job_mutating or (job_schema_migration and not explicit_verify):
         return "no-go-excluded", "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it"
     if workflow_mutating and explicit_verify:
         return "conditional", "verification job is coupled to a mutation pipeline; extract artifact/input contract before shadow execution"
