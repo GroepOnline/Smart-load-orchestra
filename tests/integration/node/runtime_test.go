@@ -531,7 +531,6 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
-	runnerBin := harness.BuildRunner(t)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
 	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-offline-job","state":"queued"}`, poolID, sourceID, profileID)
@@ -815,7 +814,6 @@ func TestM7RunnerCrashReconcilesLease(t *testing.T) {
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
-	runnerBin := harness.BuildRunner(t)
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 	createRuntimeJob(t, base, operator, poolID, sourceID, profileID, "m7-runner-crash-job", "create-m7-runner-crash-job")
 	attemptID := offeredAttemptID(t, base, operator)
