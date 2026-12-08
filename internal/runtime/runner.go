@@ -176,11 +176,10 @@ func (r *AttemptRunner) flushLogs(ctx context.Context, attemptID string, fenceTo
 }
 
 type attemptWaitResult struct {
-	waitErr            error
-	cancelledByFence   bool
-	cancelledByContext bool
-	logOffset          int64
-	fenceEpoch         <-chan struct{}
+	waitErr          error
+	cancelledByFence bool
+	logOffset        int64
+	fenceEpoch       <-chan struct{}
 }
 
 type commandOutputPipes struct {
@@ -243,26 +242,11 @@ func (p *commandOutputPipes) startCopies(stdout, stderr io.Writer) {
 	go copyCommandOutput(stderr, p.stderrReader, p.done)
 }
 
-func (p *commandOutputPipes) waitForCopies(fenceEpoch <-chan struct{}, bounded bool, bound time.Duration) error {
-	var timeout <-chan time.Time
-	if bounded {
-		timer := time.NewTimer(bound)
-		defer timer.Stop()
-		timeout = timer.C
-	}
+func (p *commandOutputPipes) waitForCopies() error {
 	errs := make([]error, 0, 2)
-	for remaining := 2; remaining > 0; remaining-- {
-		select {
-		case err := <-p.done:
-			if err != nil {
-				errs = append(errs, err)
-			}
-		case <-timeout:
-			p.closeReaders()
-			return errors.Join(append(errs, exec.ErrWaitDelay)...)
-		case <-fenceEpoch:
-			p.closeReaders()
-			return errors.Join(append(errs, exec.ErrWaitDelay)...)
+	for range 2 {
+		if err := <-p.done; err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
@@ -328,7 +312,7 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	return fenceEpoch, nextOffset, false
 }
 
-func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan error, fenceEpoch <-chan struct{}) attemptWaitResult {
+func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.CancelFunc, attemptID string, fenceToken int64, hb Heartbeat, done <-chan error, pipes *commandOutputPipes, fenceEpoch <-chan struct{}) attemptWaitResult {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -341,12 +325,13 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 		case <-fenceEpoch:
 			out.cancelledByFence = true
 			cancel()
+			pipes.closeReaders()
 			out.waitErr = <-done
 			out.fenceEpoch = fenceEpoch
 			return out
 		case <-ctx.Done():
-			out.cancelledByContext = true
 			cancel()
+			pipes.closeReaders()
 			out.waitErr = <-done
 			out.fenceEpoch = fenceEpoch
 			return out
@@ -356,6 +341,7 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 			if fenced {
 				out.cancelledByFence = true
 				cancel()
+				pipes.closeReaders()
 				out.waitErr = <-done
 				out.fenceEpoch = fenceEpoch
 				return out
@@ -514,13 +500,16 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 		return 1, fmt.Errorf("runtime: close command output pipes: %w", err)
 	}
 	pipes.startCopies(stdout, stderr)
+	processDone := make(chan error, 1)
+	go func() { processDone <- cmd.Wait() }()
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, fenceEpoch)
-	copyErr := pipes.waitForCopies(result.fenceEpoch, result.cancelledByContext, msDuration(r.cfg.Policy.SelfFenceMarginMs))
+	go func() {
+		waitErr := <-processDone
+		done <- joinCommandErrors(waitErr, pipes.waitForCopies())
+	}()
+	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, pipes, fenceEpoch)
 	stdout.Flush()
 	stderr.Flush()
-	result.waitErr = joinCommandErrors(result.waitErr, copyErr)
 	if result.cancelledByFence || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}
@@ -542,7 +531,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 }
 
 func exitCodeFor(err error) int {
-	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
+	if err == nil {
 		return 0
 	}
 	var exitErr *exec.ExitError
