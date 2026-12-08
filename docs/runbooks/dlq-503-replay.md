@@ -40,7 +40,11 @@ Replay is authorized only when **all** hold:
 1. Use `POST /v1/telemetry/dlq/{subId}/replay` with an operator credential
    that has a configured `scopes.approve` permission. The normal write scope
    is not enough. The API scope check does not replace the incident approval
-   above. Never hand-craft signed payloads; use the Standard Webhooks signer.
+   above. Send `Content-Type: application/json`, a unique
+   `Idempotency-Key` for this replay request, and the body
+   `{"event_id":"<event-id>"}`. If the result is uncertain, retry the same
+   request with the same key and identical body. Use the Standard Webhooks
+   signer for delivery.
 2. Replay oldest-first in small batches; watch downstream `2xx` rate and
    DLQ drain counters.
 3. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;
