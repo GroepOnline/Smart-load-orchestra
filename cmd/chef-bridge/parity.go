@@ -11,11 +11,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 const (
 	parityKind          = "chef.bridge.parity_report"
-	paritySchemaVersion = "1.1"
+	paritySchemaVersion = "1.2"
 )
 
 var (
@@ -42,22 +44,23 @@ type parityKey struct {
 }
 
 type parityRecord struct {
-	EventID        string            `json:"event_id"`
-	Repo           string            `json:"repo"`
-	Ref            string            `json:"ref"`
-	HeadSHA        string            `json:"head_sha"`
-	Workflow       string            `json:"workflow"`
-	Job            string            `json:"job"`
-	Gate           string            `json:"gate"`
-	EventType      string            `json:"event_type"`
-	Injection      string            `json:"injection"`
-	Outcome        string            `json:"outcome"`
-	DurationMS     *int64            `json:"duration_ms"`
-	CostMicros     *int64            `json:"cost_micros"`
-	CacheState     string            `json:"cache_state"`
-	Stability      string            `json:"stability"`
-	ArtifactHashes map[string]string `json:"artifact_hashes"`
-	LogComplete    *bool             `json:"log_complete"`
+	EventID        string              `json:"event_id"`
+	Repo           string              `json:"repo"`
+	Ref            string              `json:"ref"`
+	HeadSHA        string              `json:"head_sha"`
+	Workflow       string              `json:"workflow"`
+	Job            string              `json:"job"`
+	Gate           string              `json:"gate"`
+	EventType      string              `json:"event_type"`
+	Injection      string              `json:"injection"`
+	Outcome        string              `json:"outcome"`
+	OutcomeClass   domain.OutcomeClass `json:"outcome_class,omitempty"`
+	DurationMS     *int64              `json:"duration_ms"`
+	CostMicros     *int64              `json:"cost_micros"`
+	CacheState     string              `json:"cache_state"`
+	Stability      string              `json:"stability"`
+	ArtifactHashes map[string]string   `json:"artifact_hashes"`
+	LogComplete    *bool               `json:"log_complete"`
 }
 
 func (r parityRecord) key() parityKey {
@@ -79,13 +82,14 @@ func (k parityKey) sortString() string {
 }
 
 type parityEntry struct {
-	Key                 parityKey `json:"key"`
-	IncumbentOutcome    string    `json:"incumbent_outcome,omitempty"`
-	OrchestratorOutcome string    `json:"orchestrator_outcome,omitempty"`
-	DurationDeltaMS     int64     `json:"duration_delta_ms,omitempty"`
-	CostDeltaMicros     int64     `json:"cost_delta_micros,omitempty"`
-	Status              string    `json:"status"`
-	Issues              []string  `json:"issues"`
+	Key                      parityKey `json:"key"`
+	IncumbentOutcome         string    `json:"incumbent_outcome,omitempty"`
+	OrchestratorOutcome      string    `json:"orchestrator_outcome,omitempty"`
+	OrchestratorOutcomeClass string    `json:"orchestrator_outcome_class,omitempty"`
+	DurationDeltaMS          int64     `json:"duration_delta_ms,omitempty"`
+	CostDeltaMicros          int64     `json:"cost_delta_micros,omitempty"`
+	Status                   string    `json:"status"`
+	Issues                   []string  `json:"issues"`
 }
 
 type parityTotals struct {
@@ -199,6 +203,14 @@ func validateParityRecord(record parityRecord) error {
 	if !oneOf(record.Outcome, "success", "failure", "cancelled", "timed_out") {
 		return fmt.Errorf("outcome %q is unsupported", record.Outcome)
 	}
+	if record.OutcomeClass != "" {
+		if !record.OutcomeClass.Valid() {
+			return fmt.Errorf("outcome_class %q is unsupported", record.OutcomeClass)
+		}
+		if err := validateParityOutcomeMapping(record); err != nil {
+			return err
+		}
+	}
 	if !oneOf(record.CacheState, "hit", "miss", "disabled") {
 		return fmt.Errorf("cache_state %q is unsupported", record.CacheState)
 	}
@@ -240,6 +252,40 @@ func validateParityArtifacts(artifacts map[string]string) error {
 		}
 		if !artifactHashRe.MatchString(hash) {
 			return fmt.Errorf("artifact %q hash must use sha256:<64 lowercase hex>", name)
+		}
+	}
+	return nil
+}
+
+func validateParityOutcomeMapping(record parityRecord) error {
+	switch record.OutcomeClass {
+	case domain.OutcomeClassPassed:
+		if record.Outcome != "success" {
+			return fmt.Errorf("outcome_class passed requires outcome success")
+		}
+	case domain.OutcomeClassFailed, domain.OutcomeClassInfraError, domain.OutcomeClassMissingEvidence:
+		if record.Outcome != "failure" && record.Outcome != "timed_out" {
+			return fmt.Errorf("outcome_class %q requires outcome failure or timed_out", record.OutcomeClass)
+		}
+	case domain.OutcomeClassSkipped, domain.OutcomeClassCancelled, domain.OutcomeClassSuperseded:
+		if record.Outcome != "cancelled" {
+			return fmt.Errorf("outcome_class %q requires outcome cancelled", record.OutcomeClass)
+		}
+	}
+	return nil
+}
+
+func requireOrchestratorOutcomeClasses(records map[parityKey]parityRecord) error {
+	keys := make([]parityKey, 0, len(records))
+	for key := range records {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, func(a, b parityKey) int {
+		return strings.Compare(a.sortString(), b.sortString())
+	})
+	for _, key := range keys {
+		if records[key].OutcomeClass == "" {
+			return fmt.Errorf("orchestrator record %q missing outcome_class", key.EventID)
 		}
 	}
 	return nil
@@ -308,6 +354,7 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 	}
 	entry.IncumbentOutcome = incumbent.Outcome
 	entry.OrchestratorOutcome = orchestrator.Outcome
+	entry.OrchestratorOutcomeClass = string(orchestrator.OutcomeClass)
 	entry.DurationDeltaMS = *orchestrator.DurationMS - *incumbent.DurationMS
 	entry.CostDeltaMicros = *orchestrator.CostMicros - *incumbent.CostMicros
 	stabilityIssue := compareParityStability(incumbent.Stability, orchestrator.Stability)
@@ -465,6 +512,10 @@ func cmdParityReport(args []string, stdout, stderr io.Writer) int {
 	}
 	orchestrator, err := loadParityJSONL(*orchestratorPath)
 	if err != nil {
+		warn(stderr, "chef-bridge parity-report: orchestrator: %v\n", err)
+		return 1
+	}
+	if err := requireOrchestratorOutcomeClasses(orchestrator); err != nil {
 		warn(stderr, "chef-bridge parity-report: orchestrator: %v\n", err)
 		return 1
 	}

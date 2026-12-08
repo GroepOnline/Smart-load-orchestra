@@ -17,7 +17,8 @@ Elke regel bevat daarnaast:
 | Veld | Betekenis |
 | --- | --- |
 | `ref` | bijvoorbeeld `refs/pull/<n>/merge`, `refs/heads/main` of een merge-group ref |
-| `outcome` | `success`, `failure`, `cancelled` of `timed_out` |
+| `outcome` | genormaliseerde gate-uitkomst: `success`, `failure`, `cancelled` of `timed_out` |
+| `outcome_class` | canonieke orchestratorclassificatie uit O3; verplicht in orchestrator-input, optioneel/afwezig in incumbent-input |
 | `duration_ms` | gemeten werkduur in milliseconden |
 | `cost_micros` | budgetsignaal in micro-eenheden |
 | `cache_state` | `hit`, `miss` of `disabled` |
@@ -32,6 +33,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 ## Vergelijking
 
 - Een ontbrekende incumbent- of orchestratorrecord is `uncomparable` en maakt het rapport `no-go`.
+- Orchestrator-input zonder `outcome_class` is een inputfout. `passed` vereist `success`; `failed`, `infra_error` en `missing_evidence` vereisen `failure` of `timed_out`; `skipped`, `cancelled` en `superseded` vereisen `cancelled`. Inconsistente classificatie wordt dus nooit als groen bewijs gelezen.
 - Orchestrator `success` terwijl incumbent niet `success` is, is `false_green`.
 - Een record met `stability=unknown` is `uncomparable`; zonder classificatiebewijs mag een enkele run geen parity claim dragen.
 - Flaky inputs zijn eveneens `uncomparable` in deze per-run comparator en worden apart geclassificeerd als `flaky_incumbent`, `flaky_orchestrator` of `flaky_both`. Ze tellen nooit als parity match.
@@ -39,7 +41,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 - Een ontbrekende of afwijkende artifacthash is een parity failure. Extra artifacts tellen ook als mismatch omdat ze de vergelijking veranderen.
 - Een incomplete orchestratorlog is een parity failure. Een incomplete incumbentlog maakt de vergelijking `uncomparable`.
 - Duration en cost worden numeriek vergeleken. De toegestane stijging is geen hardcode: de caller geeft `--max-duration-increase-percent` en `--max-cost-increase-percent` expliciet mee.
-- Het rapport gebruikt schemaversie `1.1` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
+- Het rapport gebruikt schemaversie `1.2` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
 - Het rapport is alleen `go` als alle records vergelijkbaar zijn, geen issue hebben en `false_green=0` is.
 
 ## Fixturecorpus
@@ -47,7 +49,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 `docs/ci03/shadow-fixture/` bevat een deterministische synthetische corpus van 20 gate-vergelijkingen uit `chefgroep-status` `.github/workflows/ci.yml`: tien gedeelde inputs worden zowel voor `test-build` als voor `migration-postgres-18` vergeleken. De inputs beslaan `pull_request`, `push` naar main en `merge_group`, alle zeven injectieklassen en outcomes voor success, failure, timeout en cancellation. De head-SHA's en artifacthashes zijn deterministisch uit de event-ID's afgeleid, zodat de corpus byte-voor-byte reproduceerbaar blijft. De artifactnamen zijn harnessvoorbeelden en claimen niet dat de huidige workflow die artifacts al publiceert.
 
 - `incumbent.jsonl` plus `orchestrator.jsonl` is de positieve harnessfixture: 20/20 vergelijkingen passen binnen de voorbeeldbudgetten.
-- `orchestrator-negative.jsonl` is opzettelijk corrupt: hij bevat één false green, artifacthash-tampering, een cachemiss duration/cost-regressie, een incomplete log, een flaky-orchestratorclassificatie en een ongeclassificeerde stability. De comparator moet die fixture als `no-go` markeren.
+- `orchestrator-negative.jsonl` is opzettelijk corrupt: hij bevat één false green, artifacthash-tampering, een cachemiss duration/cost-regressie, een incomplete log, een flaky-orchestratorclassificatie en een ongeclassificeerde stability. De comparator moet die fixture als `no-go` markeren. De positieve orchestratorfixture dekt `passed`, `failed`, `missing_evidence`, `infra_error`, `cancelled` en `superseded`; `skipped` heeft geen eigen injectieklassen in deze harness maar valt onder dezelfde nooit-groene cancelled-mapping.
 
 Deze fixtures bewijzen alleen dat de comparator de vereiste foutklassen detecteert. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
 

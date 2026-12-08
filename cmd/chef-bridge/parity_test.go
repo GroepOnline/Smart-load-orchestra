@@ -7,10 +7,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func int64Pointer(value int64) *int64 {
 	return &value
+}
+
+func parityOutcomeClass(outcome string) domain.OutcomeClass {
+	switch outcome {
+	case "success":
+		return domain.OutcomeClassPassed
+	case "timed_out":
+		return domain.OutcomeClassInfraError
+	case "cancelled":
+		return domain.OutcomeClassCancelled
+	default:
+		return domain.OutcomeClassFailed
+	}
 }
 
 func parityFixtureRecord(id, outcome string) parityRecord {
@@ -28,6 +43,7 @@ func parityFixtureRecord(id, outcome string) parityRecord {
 		EventType:      "pull_request",
 		Injection:      "none",
 		Outcome:        outcome,
+		OutcomeClass:   parityOutcomeClass(outcome),
 		DurationMS:     &duration,
 		CostMicros:     &cost,
 		CacheState:     "hit",
@@ -93,6 +109,7 @@ func TestParityReportFalseGreenIsNoGo(t *testing.T) {
 	incumbent.Injection = "tamper"
 	orchestrator := incumbent
 	orchestrator.Outcome = "success"
+	orchestrator.OutcomeClass = domain.OutcomeClassPassed
 	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
 	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
 
@@ -207,6 +224,34 @@ func TestCompareParityIncumbentLogIsUncomparable(t *testing.T) {
 	}
 }
 
+func TestParityOutcomeClassMapping(t *testing.T) {
+	for _, tt := range []struct {
+		class   domain.OutcomeClass
+		outcome string
+		valid   bool
+	}{
+		{domain.OutcomeClassPassed, "success", true},
+		{domain.OutcomeClassPassed, "failure", false},
+		{domain.OutcomeClassFailed, "failure", true},
+		{domain.OutcomeClassMissingEvidence, "failure", true},
+		{domain.OutcomeClassInfraError, "timed_out", true},
+		{domain.OutcomeClassInfraError, "failure", true},
+		{domain.OutcomeClassMissingEvidence, "timed_out", true},
+		{domain.OutcomeClassSkipped, "cancelled", true},
+		{domain.OutcomeClassCancelled, "cancelled", true},
+		{domain.OutcomeClassSuperseded, "cancelled", true},
+		{domain.OutcomeClassSuperseded, "success", false},
+	} {
+		record := parityFixtureRecord("event-1", "success")
+		record.OutcomeClass = tt.class
+		record.Outcome = tt.outcome
+		err := validateParityOutcomeMapping(record)
+		if (err == nil) != tt.valid {
+			t.Fatalf("class=%s outcome=%s err=%v, want valid=%v", tt.class, tt.outcome, err, tt.valid)
+		}
+	}
+}
+
 func TestLoadParityJSONLValidation(t *testing.T) {
 	valid := parityFixtureRecord("event-1", "success")
 	validRaw, err := json.Marshal(valid)
@@ -226,6 +271,8 @@ func TestLoadParityJSONLValidation(t *testing.T) {
 		{"missing artifact hashes", strings.Replace(string(validRaw), `,"artifact_hashes":{"test-log":"sha256:`+strings.Repeat("a", 64)+`"}`, "", 1), "artifact_hashes is required"},
 		{"missing stability", strings.Replace(string(validRaw), `,"stability":"stable"`, "", 1), "stability must not be empty"},
 		{"bad stability", strings.Replace(string(validRaw), `"stability":"stable"`, `"stability":"sometimes"`, 1), "stability"},
+		{"bad outcome class", strings.Replace(string(validRaw), `"outcome_class":"passed"`, `"outcome_class":"green"`, 1), "outcome_class"},
+		{"inconsistent outcome class", strings.Replace(string(validRaw), `"outcome":"success"`, `"outcome":"failure"`, 1), "passed requires outcome success"},
 		{"bad artifact hash", strings.Replace(string(validRaw), strings.Repeat("a", 64), "not-a-sha", 1), "sha256:<64 lowercase hex>"},
 		{"bad head sha", strings.Replace(string(validRaw), "0123456789abcdef0123456789abcdef01234567", "not-a-sha", 1), "40 lowercase hex"},
 		{"bad ref", strings.Replace(string(validRaw), "refs/pull/1/merge", "pull/1/merge", 1), "refs/ form"},
@@ -254,6 +301,22 @@ func TestParityReportRequiresExplicitInputs(t *testing.T) {
 				t.Fatal("parity-report unexpectedly succeeded")
 			}
 		})
+	}
+}
+
+func TestParityReportRequiresOrchestratorOutcomeClass(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	orchestrator := incumbent
+	orchestrator.OutcomeClass = ""
+	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
+	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
+	code, _, errOut := invoke(t, []string{
+		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
+		"--max-duration-increase-percent", "0", "--max-cost-increase-percent", "0",
+		"--orchestrator-release", "fixture-release",
+	}, nil)
+	if code == 0 || !strings.Contains(errOut, "missing outcome_class") {
+		t.Fatalf("code=%d stderr=%q", code, errOut)
 	}
 }
 

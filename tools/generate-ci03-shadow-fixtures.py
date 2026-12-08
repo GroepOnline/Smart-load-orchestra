@@ -34,6 +34,18 @@ EVENTS = [
 ]
 
 
+def outcome_class(outcome: str, injection: str) -> str:
+    if outcome == "success":
+        return "passed"
+    if outcome == "timed_out":
+        return "infra_error"
+    if outcome == "cancelled":
+        return "superseded" if injection == "supersede" else "cancelled"
+    if injection == "tamper":
+        return "missing_evidence"
+    return "failed"
+
+
 def artifact_hashes(event_id: str, gate: str) -> dict[str, str]:
     return {
         name: "sha256:" + hashlib.sha256(f"{event_id}:{gate}:{name}".encode()).hexdigest()
@@ -55,7 +67,7 @@ def record(index: int, event: tuple[str, str, str, str, int, str], gate_spec: tu
         ref = "refs/heads/main"
     else:
         ref = f"refs/heads/gh-readonly-queue/main/pr-{index}-{head_sha}"
-    return {
+    result = {
         "event_id": event_id,
         "repo": REPO,
         "ref": ref,
@@ -73,6 +85,9 @@ def record(index: int, event: tuple[str, str, str, str, int, str], gate_spec: tu
         "artifact_hashes": artifact_hashes(event_id, gate),
         "log_complete": True,
     }
+    if side == "orchestrator":
+        result["outcome_class"] = outcome_class(outcome, injection)
+    return result
 
 
 def jsonl(records: list[dict[str, object]]) -> bytes:
@@ -96,7 +111,9 @@ def negative_records() -> list[dict[str, object]]:
     def row(event_id: str, gate: str) -> dict[str, object]:
         return next(item for item in negative if item["event_id"] == event_id and item["gate"] == gate)
 
-    row("pr-error-1", "test-build")["outcome"] = "success"
+    false_green = row("pr-error-1", "test-build")
+    false_green["outcome"] = "success"
+    false_green["outcome_class"] = "passed"
     tampered_row = row("pr-tamper-1", "migration-postgres-18")
     tampered = dict(tampered_row["artifact_hashes"])
     tampered["web-build"] = "sha256:" + "0" * 64
@@ -139,6 +156,7 @@ def validate(files: dict[str, bytes]) -> list[str]:
     event_types = {row["event_type"] for row in incumbent}
     injections = {row["injection"] for row in incumbent}
     outcomes = {row["outcome"] for row in incumbent}
+    classes = {row.get("outcome_class") for row in orchestrator}
     gates = {(row["job"], row["gate"]) for row in incumbent}
     for required in ("pull_request", "push", "merge_group"):
         if required not in event_types:
@@ -149,6 +167,11 @@ def validate(files: dict[str, bytes]) -> list[str]:
     for required in ("success", "failure", "timed_out", "cancelled"):
         if required not in outcomes:
             problems.append(f"missing outcome {required}")
+    for required in ("passed", "failed", "missing_evidence", "infra_error", "cancelled", "superseded"):
+        if required not in classes:
+            problems.append(f"missing orchestrator outcome class {required}")
+    if any(row.get("outcome_class") != outcome_class(row["outcome"], row["injection"]) for row in orchestrator):
+        problems.append("orchestrator outcome_class mapping is inconsistent")
     expected_gates = {(job, gate) for job, gate, _ in GATES}
     if gates != expected_gates:
         problems.append(f"fixture gates {sorted(gates)} do not match {sorted(expected_gates)}")
