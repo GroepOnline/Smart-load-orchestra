@@ -10,13 +10,13 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/controlendpoint"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/coder/websocket"
 )
@@ -121,45 +121,13 @@ func normalizeEndpoints(raw []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(raw))
 	for _, candidate := range raw {
-		endpoint, err := validateEndpoint(candidate)
+		endpoint, err := controlendpoint.Validate(candidate)
 		if err != nil {
 			return nil, fmt.Errorf("runtime: invalid control endpoint %q: %w", candidate, err)
 		}
 		out = append(out, endpoint)
 	}
 	return out, nil
-}
-
-// validateEndpoint accepts an absolute https origin (optionally with a path
-// prefix). Plain http is allowed on loopback only, because the bearer JWT must
-// never travel in clear text to another host. Userinfo, query, fragment and
-// opaque forms are refused so an appended API path can never land inside a
-// query string.
-func validateEndpoint(candidate string) (string, error) {
-	base, err := url.Parse(candidate)
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case base.Host == "", base.User != nil, base.Opaque != "",
-		base.RawQuery != "", base.Fragment != "":
-		return "", errors.New("must be an absolute origin without userinfo, query or fragment")
-	case base.Scheme == "https":
-	case base.Scheme == "http" && loopbackHost(base.Hostname()):
-	default:
-		return "", errors.New("scheme must be https (http is allowed on loopback only)")
-	}
-	return strings.TrimRight(candidate, "/"), nil
-}
-
-// loopbackHost reports whether host addresses this machine, so a plaintext
-// endpoint is acceptable there.
-func loopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // validateBearerToken refuses a token that cannot be sent as a single header

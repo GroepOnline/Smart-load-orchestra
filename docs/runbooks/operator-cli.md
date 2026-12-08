@@ -33,7 +33,7 @@ A non-2xx server response is an error. Authentication and authorization failures
 chef-cli validate-bootstrap --schemas schemas configs/bootstrap
 ```
 
-This requires an existing bootstrap directory with `platform-policy.json`, validates every bootstrap JSON document against the complete domain schema set, and rejects inconsistent policy timing invariants, including the lease TTL relationships. The schema directory and bootstrap directory are explicit arguments so the same binary can validate local, staging, and fleet configuration without hardcoded paths.
+This requires an existing bootstrap directory with `platform-policy.json`, `pool.json`, `system.json` and `execution-profile.json`, validates every bootstrap JSON document against the complete domain schema set, rejects inconsistent policy timing invariants, and validates the cross-entity deployment contract: non-empty runner-safe `control_endpoints`, pool/profile references and isolation fit. Bootstrap files are also scanned fail-closed for hardcoded credential material; secrets must remain external `SecretRef` values, never literals. The schema directory and bootstrap directory are explicit arguments so the same binary can validate local, staging, and fleet configuration without hardcoded paths.
 
 ## Configuration transfer
 

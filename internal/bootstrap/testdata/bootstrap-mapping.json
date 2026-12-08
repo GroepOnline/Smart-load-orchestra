@@ -17,7 +17,10 @@
       "trust_policy": "UNTRUSTED_GENERIC",
       "handoff_modes": ["jit_ephemeral"],
       "supported_isolation": ["oci_arc_partial_pod"],
-      "labels": ["example-agent-label"]
+      "labels": ["example-agent-label"],
+      "timeout_sec": 3600,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
     },
     "light": {
       "pool": "github_hosted",
@@ -27,7 +30,10 @@
       "trust_policy": "UNTRUSTED_GENERIC",
       "handoff_modes": ["jit_ephemeral"],
       "supported_isolation": ["github_hosted_shared"],
-      "labels": ["ubuntu-24.04", "ubuntu-latest"]
+      "labels": ["ubuntu-24.04", "ubuntu-latest"],
+      "timeout_sec": 1800,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
     },
     "medium": {
       "pool": "oci_arc_generic",
@@ -37,7 +43,10 @@
       "trust_policy": "UNTRUSTED_GENERIC",
       "handoff_modes": ["jit_ephemeral"],
       "supported_isolation": ["oci_arc_partial_pod"],
-      "labels": ["example-oci-b"]
+      "labels": ["example-oci-b"],
+      "timeout_sec": 3600,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
     },
     "rust-heavy": {
       "pool": "oci_arc_native",
@@ -47,7 +56,10 @@
       "trust_policy": "UNTRUSTED_GENERIC",
       "handoff_modes": ["jit_ephemeral"],
       "supported_isolation": ["oci_arc_partial_pod"],
-      "labels": ["example-native"]
+      "labels": ["example-native"],
+      "timeout_sec": 7200,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
     }
   },
   "route_profiles": {

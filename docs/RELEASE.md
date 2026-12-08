@@ -92,6 +92,9 @@ tools/release-notes.sh 0.1.0-m0 dist-release release-notes.md
 Run them from a clean checkout at the exact target commit. Verify the artifact
 checksums and binary versions before creating or updating a GitHub release.
 Manual publication must follow the same immutable-tag and green-main rules.
+`tools/check-release-reproducibility.sh` is the local preflight for repeatable
+artifact bytes: it builds the same version twice and fails unless both
+`SHA256SUMS` files are byte-identical.
 
 ## Deployment boundary
 
