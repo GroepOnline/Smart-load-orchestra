@@ -278,6 +278,14 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		}
 		out.OutcomeClass = &class
 	}
+	if out.OutcomeClass != nil {
+		if !terminalAttemptState(out.State) {
+			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
+		}
+		if out.OutcomeClass.TerminalAttemptState() != out.State {
+			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
+		}
+	}
 	return out, nil
 }
 
