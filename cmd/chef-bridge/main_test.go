@@ -629,6 +629,7 @@ func TestDispatchRollbackToShadowWithinFailoverBudget(t *testing.T) {
 	args := []string{
 		"dispatch-dryrun", "--policy", policyPath, "--endpoint", server.URL,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", "rollback-delivery",
+		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
 	}
 	if code, out, _ := invoke(t, args, nil); code != 0 {
 		t.Fatalf("initial live dry-run code=%d out=%q", code, out)
