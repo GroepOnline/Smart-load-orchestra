@@ -266,7 +266,7 @@ func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID st
 		return ErrBadInput
 	}
 	if (outcome == OutcomeSucceeded || outcome == OutcomeFailed || outcome == OutcomeCancelled) && string(outcomeClass.TerminalAttemptState()) != string(outcome) {
-		return ErrBadInput
+		return ErrOutcomeClassMismatch
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
