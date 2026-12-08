@@ -279,14 +279,35 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("audit status=%d body=%s", status, body)
 	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/overview", operator, "", nil)
-	if status != http.StatusOK || !strings.Contains(string(body), `"systems":1`) || !strings.Contains(string(body), `"snapshot_cursor"`) {
+	var overview struct {
+		SnapshotCursor string `json:"snapshot_cursor"`
+		Systems        int    `json:"systems"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &overview) != nil || overview.Systems != 1 || overview.SnapshotCursor == "" {
 		t.Fatalf("overview status=%d body=%s", status, body)
 	}
 
 	ledgerDeadline := time.Now().Add(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/ledger", operator, "", nil)
-		if status == http.StatusOK && strings.Contains(string(body), `"item_id":"`+attemptID+`"`) && strings.Contains(string(body), `"budget_id":"`+budgetID+`"`) && strings.Contains(string(body), `"units":1`) {
+		var ledger struct {
+			Items []struct {
+				ItemID   string `json:"item_id"`
+				BudgetID string `json:"budget_id"`
+				Units    int    `json:"units"`
+			} `json:"items"`
+		}
+		ledgerOK := status == http.StatusOK && json.Unmarshal(body, &ledger) == nil
+		if ledgerOK {
+			ledgerOK = false
+			for _, item := range ledger.Items {
+				if item.ItemID == attemptID && item.BudgetID == budgetID && item.Units == 1 {
+					ledgerOK = true
+					break
+				}
+			}
+		}
+		if ledgerOK {
 			break
 		}
 		if time.Now().After(ledgerDeadline) {
