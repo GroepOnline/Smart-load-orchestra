@@ -183,17 +183,21 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
 		return out, err
 	}
+	if err := s.finalizeAcceptedJob(ctx, eventID, assignedID, job, dispatchMode, impactDecision); err != nil {
+		return out, err
+	}
+	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+}
+
+func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID string, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {
 	if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
 		"job_id":        assignedID,
 		"pool_id":       job.PoolID,
 		"dispatch_mode": string(dispatchMode),
 	}); err != nil {
-		return out, err
+		return err
 	}
-	if err := s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision); err != nil {
-		return out, err
-	}
-	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+	return s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision)
 }
 
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
