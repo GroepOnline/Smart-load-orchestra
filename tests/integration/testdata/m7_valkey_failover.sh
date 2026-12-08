@@ -30,7 +30,7 @@ while [ "$i" -lt 6 ]; do
   mkdir "$tmp/$port"
   "$server" --bind 127.0.0.1 --port "$port" --dir "$tmp/$port" --cluster-enabled yes \
     --cluster-config-file nodes.conf --cluster-node-timeout 1000 --cluster-announce-ip 127.0.0.1 \
-    --cluster-announce-port "$port" --save '' --appendonly no --daemonize no >"$tmp/$port.log" 2>&1 &
+    --cluster-announce-port "$port" --save '' --appendonly yes --appendfsync always --daemonize no >"$tmp/$port.log" 2>&1 &
   pid=$!
   printf '%s\n' "$pid" > "$tmp/$port.pid"
   set -- "$@" "127.0.0.1:$port"
@@ -79,9 +79,10 @@ i=0
 while ! c "$replica_port" INFO replication | tr -d '\r' | grep -qx 'master_link_status:up'; do
   i=$((i + 1)); test "$i" -lt 100; sleep 0.1
 done
-# SET and WAIT share one client connection so WAIT covers this exact write.
-result=$(printf 'SET %s before\nWAIT 1 5000\n' "$key" | "$cli" --raw -h 127.0.0.1 -p "$master_port")
-test "$result" = "$(printf 'OK\n1')"
+# SET and WAITAOF share one client connection so the acknowledgement covers
+# this exact write on the local AOF and the replica AOF before failover starts.
+result=$(printf 'SET %s before\nWAITAOF 1 1 5000\n' "$key" | "$cli" --raw -h 127.0.0.1 -p "$master_port")
+test "$result" = "$(printf 'OK\n1\n1')"
 victim=$(cat "$tmp/$master_port.pid")
 kill -KILL "$victim"
 wait "$victim" 2>/dev/null || :
@@ -96,4 +97,4 @@ test "$(c "$replica_port" CLUSTER MYID)" = "$replica_id"
 test "$(c "$replica_port" GET "$key")" = before
 test "$(c "$replica_port" SET "$key" after)" = OK
 test "$(c "$replica_port" GET "$key")" = after
-printf '%s\n' 'M7 Valkey replica takeover verified: acknowledged data survives and new owner accepts writes.'
+printf '%s\n' 'M7 Valkey replica takeover verified: WAITAOF-acknowledged data survives and new owner accepts writes.'
