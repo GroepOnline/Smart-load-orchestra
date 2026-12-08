@@ -51,7 +51,7 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	if err := admin.HSet(ctx, sysKey, "status", "online", "err_streak", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.HSet(ctx, zombieKey, "state", "offered", "kind", "ci").Err(); err != nil {
+	if err := admin.HSet(ctx, zombieKey, "state", "offered", "kind", "ci", "lease_exp", clock.now.Add(2*time.Second).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	zombieFence, _, err := store.ClaimAttempt(ctx, pool, system, zombie, 2*time.Second, pin)
@@ -79,7 +79,7 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	}
 	// Explicitly seed a separately offered attempt; this proves the fencing
 	// invariant across generations, not automatic retry policy.
-	if err := admin.HSet(ctx, nextKey, "state", "offered", "kind", "ci").Err(); err != nil {
+	if err := admin.HSet(ctx, nextKey, "state", "offered", "kind", "ci", "lease_exp", clock.now.Add(3*time.Second).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	newFence, _, err := store.ClaimAttempt(ctx, pool, system, next, 3*time.Second, pin)
