@@ -781,6 +781,34 @@ func outcomeForExit(exitCode int64) redisstore.Outcome {
 	return redisstore.OutcomeFailed
 }
 
+func completionMeasuredUsage(before Attempt, measuredUsage *int64) (int64, error) {
+	if measuredUsage == nil {
+		return before.EstimatedUnits, nil
+	}
+	if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
+		return 0, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
+	}
+	return *measuredUsage, nil
+}
+
+func (s *Service) legacyCompletionBudget(ctx context.Context, before Attempt, sysID string, fence int64) (string, error) {
+	if before.budgetID != nil || before.FenceToken != fence || before.SystemID != sysID {
+		return "", nil
+	}
+	return s.attemptBudgetID(ctx, before)
+}
+
+func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err error) {
+	if err == nil {
+		return
+	}
+	budgetID := ""
+	if att.budgetID != nil {
+		budgetID = *att.budgetID
+	}
+	s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", att.ID, "budget_id", budgetID, "error", err)
+}
+
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	scope := "complete/" + attemptID
 	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
@@ -800,23 +828,17 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	measured := before.EstimatedUnits
-	if measuredUsage != nil {
-		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
-			s.abortIdem(ctx, scope, idemKey, rawBody)
-			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
-		}
-		measured = *measuredUsage
+	measured, err := completionMeasuredUsage(before, measuredUsage)
+	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
 	}
 	// Legacy ownership lives in a different slot. Resolve it before the
 	// fenced completion records both the snapshot and the settlement intent.
-	var legacyBudgetID string
-	if before.budgetID == nil && before.FenceToken == fence && before.SystemID == sysID {
-		legacyBudgetID, err = s.attemptBudgetID(ctx, before)
-		if err != nil {
-			s.abortIdem(ctx, scope, idemKey, rawBody)
-			return Attempt{}, 0, nil, err
-		}
+	legacyBudgetID, err := s.legacyCompletionBudget(ctx, before, sysID, fence)
+	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
 	}
 	if err := s.deps.Store.CompleteAttemptWithLegacyBudget(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, legacyBudgetID, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, scope, idemKey, rawBody, err)
@@ -827,13 +849,7 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 		return Attempt{}, 0, nil, err
 	}
 	// Terminal replays must settle the amount stored by the first completion.
-	if err := s.settleAttemptBudget(ctx, att); err != nil {
-		budgetID := ""
-		if att.budgetID != nil {
-			budgetID = *att.budgetID
-		}
-		s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "budget_id", budgetID, "error", err)
-	}
+	s.logDeferredSettlement(ctx, att, s.settleAttemptBudget(ctx, att))
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
