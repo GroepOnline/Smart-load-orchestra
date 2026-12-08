@@ -1,7 +1,7 @@
 -- reap_expired_leases.lua — fence off expired leases and mark them reconciling.
 --
--- Expired 'offered' attempts become failed infra_error terminal outcomes with
--- zero measured usage and a settlement intent. Expired 'claimed'/'running'
+-- Expired 'offered' attempts become cancelled terminal outcomes with zero
+-- measured usage and a settlement intent. Expired 'claimed'/'running'
 -- attempts go to 'reconciling' (never blindly back to 'queued') and get a fresh
 -- fence generation so a stale holder renew or complete fails with
 -- ERR_FENCE_MISMATCH.
@@ -69,10 +69,10 @@ for i = 1, n do
     local state = redis.call('HGET', KEYS[i + 3], 'state')
     if state == 'offered' then
       redis.call('HSET', KEYS[i + 3],
-        'state', 'failed',
+        'state', 'cancelled',
         'completed_ms', now_ms,
         'outcome_reason', 'accept_lease_expired',
-        'outcome_class', 'infra_error',
+        'outcome_class', 'cancelled',
         'measured_usage', '0')
       redis.call('HINCRBY', KEYS[i + 3], 'revision', 1)
       redis.call('HDEL', KEYS[i + 3], 'lease_exp')

@@ -980,7 +980,7 @@ func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtimeAttempt.State != domain.AttemptFailed || runtimeAttempt.OutcomeClass == nil || *runtimeAttempt.OutcomeClass != domain.OutcomeClassInfraError || runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
+	if runtimeAttempt.State != domain.AttemptCancelled || runtimeAttempt.OutcomeClass == nil || *runtimeAttempt.OutcomeClass != domain.OutcomeClassCancelled || runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
 		t.Fatalf("reaped offered attempt=%#v", runtimeAttempt)
 	}
 	if _, err := env.svc.SettleCompletedAttemptBudgets(ctx); err != nil {
@@ -994,7 +994,7 @@ func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
 	if err := json.Unmarshal(raw, &gotAttempt); err != nil {
 		t.Fatal(err)
 	}
-	if gotAttempt.State != domain.AttemptFailed || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassInfraError || gotAttempt.MeasuredUsage == nil || *gotAttempt.MeasuredUsage != 0 {
+	if gotAttempt.State != domain.AttemptCancelled || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassCancelled || gotAttempt.MeasuredUsage == nil || *gotAttempt.MeasuredUsage != 0 {
 		t.Fatalf("canonical reaped attempt=%#v", gotAttempt)
 	}
 	raw, _, err = env.entities.Load(ctx, domain.KindJob, jobID)
@@ -1005,8 +1005,8 @@ func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
 	if err := json.Unmarshal(raw, &gotJob); err != nil {
 		t.Fatal(err)
 	}
-	if gotJob.State != domain.JobFailed {
-		t.Fatalf("canonical job state=%s, want failed", gotJob.State)
+	if gotJob.State != domain.JobCancelled {
+		t.Fatalf("canonical job state=%s, want cancelled", gotJob.State)
 	}
 	eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
 	if _, _, err := env.entities.Load(ctx, domain.KindEvent, eventID); err != nil {

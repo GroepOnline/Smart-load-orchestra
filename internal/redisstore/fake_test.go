@@ -926,10 +926,10 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 		}
 		att := f.hash(keys[i+3])
 		if att["state"] == "offered" {
-			att["state"] = "failed"
+			att["state"] = "cancelled"
 			att["completed_ms"] = strconv.FormatInt(now, 10)
 			att["outcome_reason"] = "accept_lease_expired"
-			att["outcome_class"] = "infra_error"
+			att["outcome_class"] = "cancelled"
 			att["measured_usage"] = "0"
 			att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 			delete(att, "lease_exp")
