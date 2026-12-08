@@ -52,7 +52,7 @@ De 98 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde sec
 
 `go-candidate` betekent nog geen runtime-go. Het betekent alleen dat de catalog geen blokkerende O1-O3-gap ziet. O4 moet duration, success/failure, artifacthash/log completeness en cost/budgetsignalen vergelijken.
 
-Classificatiecorrectie in deze snapshot: `migration` in een jobnaam is niet op zichzelf een release/deploy/control-plane-mutatie. Een migrationjob binnen een expliciete verificationworkflow zonder secret-, service- of containerblokkade kan een finite verificationworkload zijn; `chefgroep-status` `migration-postgres-18` is daarom nu `go-candidate`. Een migrationworkflow zoals `Linear target-only migration`, of een migrationjob buiten verificationcontext, blijft juist `no-go-excluded`. Dit maakt de eerder conservatieve false positive expliciet zonder echte control-plane migraties vrij te geven.
+Classificatiecorrectie in deze snapshot: `migration` in een jobnaam is niet op zichzelf een release/deploy/control-plane-mutatie. Een migrationjob binnen een expliciete verificationworkflow wordt alleen dan niet als mutatie uitgesloten wanneer de workflow zelf geen mutationlane is én de job lokale ephemeral-isolate bewijsbaar maakt, bijvoorbeeld een `127.0.0.1`/`localhost` testdataplane plus rootless/disposable/testfixture-uitvoering. `chefgroep-status` `migration-postgres-18` heeft die vorm en is daarom nu `go-candidate`. Zonder dat bewijs blijft zo'n job `conditional`; een migrationworkflow zoals `Linear target-only migration`, of een migrationjob buiten verificationcontext, blijft juist `no-go-excluded`. Dit maakt de eerder conservatieve false positive expliciet zonder echte control-plane migraties vrij te geven.
 
 ### Conditional jobs
 

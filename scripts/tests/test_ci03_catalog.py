@@ -13,7 +13,7 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 
 
-def classify(workflow_name, job_id, job_name):
+def classify(workflow_name, job_id, job_name, evidence_text=""):
     return scanner.classify(
         "chefgroep-status",
         workflow_name,
@@ -25,14 +25,21 @@ def classify(workflow_name, job_id, job_name):
         False,
         [],
         [],
+        evidence_text,
     )
 
 
 class WorkloadClassificationTest(unittest.TestCase):
-    def test_schema_migration_inside_verification_ci_is_not_control_plane_mutation(self):
-        fit, gap = classify("ChefStatus CI", "migration-postgres", "migration-postgres-18")
+    def test_schema_migration_with_local_ephemeral_evidence_is_not_control_plane_mutation(self):
+        evidence = "STATUS_TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/status_preview bash scripts/ci/pg18-rootless.sh"
+        fit, gap = classify("ChefStatus CI", "migration-postgres", "migration-postgres-18", evidence)
         self.assertEqual(fit, "go-candidate")
         self.assertIsNone(gap)
+
+    def test_schema_migration_without_ephemeral_evidence_is_conditional(self):
+        fit, gap = classify("ChefStatus CI", "migration-postgres", "migration-postgres-18")
+        self.assertEqual(fit, "conditional")
+        self.assertIn("migration boundary", gap)
 
     def test_migration_workflow_remains_control_plane_mutation(self):
         fit, gap = classify("Linear target-only migration", "migrate", "migrate")
