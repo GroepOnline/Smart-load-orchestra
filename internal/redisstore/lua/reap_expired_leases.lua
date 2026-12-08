@@ -51,7 +51,7 @@ if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' or KE
 end
 for i = 1, n do
   local aid = ARGV[i + 1]
-  if bad_id(aid) or KEYS[i + 2] ~= base .. ':att:' .. aid then
+  if bad_id(aid) or KEYS[i + 3] ~= base .. ':att:' .. aid then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 end
