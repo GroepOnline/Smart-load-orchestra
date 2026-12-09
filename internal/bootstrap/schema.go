@@ -22,13 +22,28 @@ type Validator struct {
 	byName map[string]*jsonschema.Schema
 }
 
+func pathsWithSuffix(dir, suffix string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read directory %s: %w", dir, err)
+	}
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), suffix) {
+			continue
+		}
+		paths = append(paths, filepath.Join(dir, entry.Name()))
+	}
+	return paths, nil
+}
+
 // CompileSchemas compiles every *.schema.json in dir. Each document must
 // declare a Draft 2020-12 $schema and a unique $id; the file stem becomes the
 // lookup name.
 func CompileSchemas(dir string) (*Validator, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.schema.json"))
+	paths, err := pathsWithSuffix(dir, ".schema.json")
 	if err != nil {
-		return nil, fmt.Errorf("schema glob: %w", err)
+		return nil, err
 	}
 	if len(paths) != len(domain.EntityKinds()) {
 		return nil, fmt.Errorf("expected %d schemas in %s, found %d", len(domain.EntityKinds()), dir, len(paths))
@@ -62,6 +77,14 @@ func CompileSchemas(dir string) (*Validator, error) {
 			return nil, fmt.Errorf("compile %s: %w", path, err)
 		}
 		v.byName[name] = compiled
+	}
+	want := make([]string, 0, len(domain.EntityKinds()))
+	for _, kind := range domain.EntityKinds() {
+		want = append(want, kind.SchemaName())
+	}
+	slices.Sort(want)
+	if got := v.Names(); !slices.Equal(got, want) {
+		return nil, fmt.Errorf("schema names in %s do not match domain entity kinds: got %v want %v", dir, got, want)
 	}
 	return v, nil
 }
@@ -140,9 +163,9 @@ type EntityRecord struct {
 // running_lease_ttl_ms >= 3*heartbeat_interval_ms + failover_budget_ms and
 // accept_ttl_ms >= failover_budget_ms + heartbeat_interval_ms.
 func (v *Validator) LoadBootstrapDir(dir string) ([]EntityRecord, error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	paths, err := pathsWithSuffix(dir, ".json")
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap glob: %w", err)
+		return nil, err
 	}
 	records := make([]EntityRecord, 0, len(paths))
 	for _, path := range paths {

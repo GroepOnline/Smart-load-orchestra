@@ -51,7 +51,7 @@ verify-unit-pbt-cov:
 	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
 
 verify-cluster:
-	tools/verify-cluster-profile.sh "$(VERIFY_PROFILE)"
+	bash tools/verify-cluster-profile.sh "$(VERIFY_PROFILE)"
 
 verify-security:
 	go tool govulncheck ./...

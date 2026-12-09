@@ -196,6 +196,21 @@ func overwrite(t *testing.T, dir, name, content string) {
 	}
 }
 
+func TestCompileSchemasRejectsMismatchedNames(t *testing.T) {
+	dir := t.TempDir()
+	copySchemas(t, dir)
+	if err := os.Rename(filepath.Join(dir, "attempt.schema.json"), filepath.Join(dir, "unused.schema.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := bootstrap.CompileSchemas(dir)
+	if err == nil {
+		t.Fatal("renamed domain schema was accepted")
+	}
+	if !strings.Contains(err.Error(), "schema names") || !strings.Contains(err.Error(), "attempt") || !strings.Contains(err.Error(), "unused") {
+		t.Fatalf("error %q does not identify the schema-name mismatch", err.Error())
+	}
+}
+
 // TestCompileSchemasPerFileErrors walks the per-document failure branches.
 func TestCompileSchemasPerFileErrors(t *testing.T) {
 	const rule = "rule.schema.json"
