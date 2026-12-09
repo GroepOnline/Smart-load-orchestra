@@ -308,8 +308,8 @@ func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handle
 		if _, err := svc.ReapExpiredLeases(ctx); err != nil {
 			logger.Warn("node lease reaper pass failed", "error", err)
 		}
-		if _, err := svc.SettleCompletedAttemptBudgets(ctx); err != nil {
-			logger.Warn("node budget settlement pass failed", "error", err)
+		if _, err := svc.ReconcileBudgetActions(ctx, interval); err != nil {
+			logger.Warn("node budget action pass failed", "error", err)
 		}
 	}
 	go func() {

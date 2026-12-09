@@ -1571,6 +1571,11 @@ func TestStrictTransportResponses(t *testing.T) {
 				return DeletePool404ApplicationProblemPlusJSONResponse{}, nil
 			}
 		}},
+		{"DELETE", "/v1/control/pools/m0", "DeletePool", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return DeletePool409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
 		{"DELETE", "/v1/control/pools/m0", "DeletePool", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return DeletePool412ApplicationProblemPlusJSONResponse{}, nil

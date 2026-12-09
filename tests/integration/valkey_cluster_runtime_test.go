@@ -53,7 +53,7 @@ func seedClusterRuntimeEntities(t *testing.T, cluster *valkeyCluster) (poolID, s
 		v    any
 	}{
 		{domain.KindPlatformPolicy, domain.PlatformPolicy{
-			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 5000,
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 15000,
 			RunningLeaseTTLMs: 5000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
 			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
 			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
@@ -224,7 +224,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	// inline settlement runs. Only the server maintenance loop can charge it.
 	recoveryAttempt := completeWithoutInlineSettlement(t, client, poolID, systemID, budgetID)
 	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, recoveryAttempt, "2")
-	actionKey := mk(redisstore.PoolSettlementKey(poolID))
+	actionKey := mk(redisstore.PoolBudgetActionsKey(poolID))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, err := client.ZScore(t.Context(), actionKey, recoveryAttempt).Result()

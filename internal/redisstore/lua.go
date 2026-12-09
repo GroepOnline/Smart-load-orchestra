@@ -41,14 +41,14 @@ var heartbeatSystemLua string
 //go:embed lua/reap_expired_leases.lua
 var reapExpiredLeasesLua string
 
-//go:embed lua/ack_attempt_settlement.lua
-var ackAttemptSettlementLua string
-
-//go:embed lua/retry_attempt_settlement.lua
-var retryAttemptSettlementLua string
-
 //go:embed lua/budget_reserve.lua
 var budgetReserveLua string
+
+//go:embed lua/budget_extend_reservation.lua
+var budgetExtendReservationLua string
+
+//go:embed lua/budget_protect_reservation.lua
+var budgetProtectReservationLua string
 
 //go:embed lua/budget_release.lua
 var budgetReleaseLua string
@@ -80,14 +80,14 @@ var HeartbeatSystem = newScript("heartbeat_system", heartbeatSystemLua)
 // ReapExpiredLeases fences off expired leases and marks them reconciling.
 var ReapExpiredLeases = newScript("reap_expired_leases", reapExpiredLeasesLua)
 
-// AckAttemptSettlement removes one completion-settlement intent.
-var AckAttemptSettlement = newScript("ack_attempt_settlement", ackAttemptSettlementLua)
-
-// RetryAttemptSettlement defers one completion-settlement intent without recreating it.
-var RetryAttemptSettlement = newScript("retry_attempt_settlement", retryAttemptSettlementLua)
-
 // BudgetReserve atomically reserves budget units.
 var BudgetReserve = newScript("budget_reserve", budgetReserveLua)
+
+// BudgetExtendReservation monotonically extends a live reservation expiry.
+var BudgetExtendReservation = newScript("budget_extend_reservation", budgetExtendReservationLua)
+
+// BudgetProtectReservation monotonically extends expiry without activating ownership.
+var BudgetProtectReservation = newScript("budget_protect_reservation", budgetProtectReservationLua)
 
 // BudgetRelease idempotently releases a held reservation.
 var BudgetRelease = newScript("budget_release", budgetReleaseLua)
@@ -98,8 +98,19 @@ var BudgetSettle = newScript("budget_settle", budgetSettleLua)
 // ReapExpiredReservations releases reservations past their expiry.
 var ReapExpiredReservations = newScript("reap_expired_reservations", reapExpiredReservationsLua)
 
+//go:embed lua/ack_budget_action.lua
+var ackBudgetActionLua string
+
+//go:embed lua/retry_budget_action.lua
+var retryBudgetActionLua string
+
+var ackBudgetAction = newScript("ack_budget_action", ackBudgetActionLua)
+var retryBudgetAction = newScript("retry_budget_action", retryBudgetActionLua)
+
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
+	ackBudgetAction,
+	retryBudgetAction,
 	OfferAttempt,
 	ClaimAttempt,
 	RenewLease,
@@ -107,9 +118,9 @@ var Scripts = []*Script{
 	AppendAttemptLogs,
 	HeartbeatSystem,
 	ReapExpiredLeases,
-	AckAttemptSettlement,
-	RetryAttemptSettlement,
 	BudgetReserve,
+	BudgetExtendReservation,
+	BudgetProtectReservation,
 	BudgetRelease,
 	BudgetSettle,
 	ReapExpiredReservations,

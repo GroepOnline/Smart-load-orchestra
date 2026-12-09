@@ -430,7 +430,20 @@ func (s *Service) PutPool(ctx context.Context, id string, opts MutateOptions, p 
 	return putEntity(ctx, s, domain.KindPool, id, opts, p, func(v *domain.Pool) *domain.Envelope { return &v.Envelope }, nil)
 }
 func (s *Service) DeletePool(ctx context.Context, id string, opts MutateOptions) error {
-	return deleteEntity(ctx, s, domain.KindPool, id, opts, nil)
+	guard := func(ctx context.Context, _ string) error {
+		if s.deps.Attempts == nil {
+			return conflict(ErrCodeStateConflict, "pool runtime state cannot be inspected", nil)
+		}
+		active, err := s.deps.Attempts.HasPoolRuntimeState(ctx, id)
+		if err != nil {
+			return translateError(err)
+		}
+		if active {
+			return conflict(ErrCodeStateConflict, "pool still has runtime or budget reconciliation state", nil)
+		}
+		return nil
+	}
+	return deleteEntity(ctx, s, domain.KindPool, id, opts, nil, guard)
 }
 
 func (s *Service) ListExecutionProfiles(ctx context.Context, cursor string, limit int) (ListPage[domain.ExecutionProfile], error) {
