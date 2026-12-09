@@ -9,6 +9,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestIdentityCapabilitiesAndPolicy(t *testing.T) {
@@ -468,6 +469,54 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 		}
 	}
 	var _ = errors.Is
+}
+
+func TestDeletePoolRejectsRuntimeState(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pool, _, err := h.svc.CreatePool(ctx, MutateOptions{
+		IdempotencyKey: "create-runtime-pool-delete-guard",
+		Precondition:   Precondition{IfNoneMatch: ptrStr("*")},
+	}, domain.Pool{Name: "runtime-delete-guard", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sysID, err := h.ids.NewEntityID(domain.KindSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attemptID, err := h.ids.NewEntityID(domain.KindAttempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := domain.System{
+		Envelope:      domain.Envelope{ID: sysID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: h.clock.Now(), UpdatedAt: h.clock.Now()},
+		AdapterTypeID: "adt_01ARZ3NDEKTSV4RRFFQ69G5FAA", PoolID: pool.ID, Tier: 1,
+		Resources: domain.Resources{CPUMillis: 1000, MemoryBytes: 1024}, SupportedIsolation: []string{"moby-rootless"},
+		HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral}, MaxConcurrency: 1, Status: domain.SystemOnline,
+	}
+	if err := h.store.SyncPoolSystem(ctx, sys, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
+		PoolID: pool.ID, SystemID: sysID, AttemptID: attemptID, JobID: jobID,
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, AcceptTTL: time.Second,
+	}, redisstore.Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	err = h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+	ce, ok := AsControlError(err)
+	if !ok || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("delete with runtime state err=%v, want state conflict", err)
+	}
+	if _, _, err := h.svc.GetPool(ctx, pool.ID); err != nil {
+		t.Fatalf("guarded pool was deleted: %v", err)
+	}
 }
 
 func TestPutDeleteMutationJournalReplay(t *testing.T) {

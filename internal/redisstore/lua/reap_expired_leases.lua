@@ -15,10 +15,11 @@
 -- Single slot: every key shares the {pool:<pid>} hash tag.
 -- KEYS[1]   = {pool:<pid>}:ctr          hash: seq, inflight
 -- KEYS[2]   = {pool:<pid>}:leases       zset: attempt_id -> lease_exp_ms
--- KEYS[2+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[1+i]
+-- KEYS[3]   = {pool:<pid>}:budget_actions durable release work
+-- KEYS[3+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[1+i]
 -- ARGV[1]   = now_ms
--- ARGV[1+i] = aid_i                     candidate attempt id, i = 1..#KEYS-2
--- ARGV[#KEYS-1+j] = member_j            unaddressable lease member to drop
+-- ARGV[1+i] = aid_i                     candidate attempt id, i = 1..#KEYS-3
+-- ARGV[#KEYS-2+j] = member_j            unaddressable lease member to drop
 -- Returns array of reaped attempt ids.
 
 local now_ms = tonumber(ARGV[1])
@@ -38,17 +39,17 @@ local function bad_id(id)
   return id == '' or string.find(id, '[{}]') ~= nil
 end
 
-local n = #KEYS - 2
+local n = #KEYS - 3
 if n < 0 or #ARGV < n + 1 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local base = strip_suffix(KEYS[2], ':leases')
-if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' then
+if not base or not base:match('^%{[^{}]+%}$') or (KEYS[1] ~= base .. ':ctr' or KEYS[3] ~= base .. ':budget_actions') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 for i = 1, n do
   local aid = ARGV[i + 1]
-  if bad_id(aid) or KEYS[i + 2] ~= base .. ':att:' .. aid then
+  if bad_id(aid) or KEYS[i + 3] ~= base .. ':att:' .. aid then
     return redis.error_reply('ERR_BAD_INPUT')
   end
 end
@@ -63,38 +64,45 @@ for i = 1, n do
   local aid = ARGV[i + 1]
   local lease_exp = tonumber(redis.call('ZSCORE', KEYS[2], aid))
   if lease_exp and lease_exp <= now_ms then
-    local state = redis.call('HGET', KEYS[i + 2], 'state')
+    local state = redis.call('HGET', KEYS[i + 3], 'state')
     if state == 'offered' then
-      redis.call('HSET', KEYS[i + 2],
+      redis.call('HSET', KEYS[i + 3],
         'state', 'failed',
         'completed_ms', now_ms,
         'outcome_reason', 'accept_lease_expired')
-      redis.call('HINCRBY', KEYS[i + 2], 'revision', 1)
-      redis.call('HDEL', KEYS[i + 2], 'lease_exp')
-      if redis.call('HGET', KEYS[i + 2], 'capacity_reserved') == '1' then
-        local holder = redis.call('HGET', KEYS[i + 2], 'sys')
+      redis.call('HINCRBY', KEYS[i + 3], 'revision', 1)
+      redis.call('HDEL', KEYS[i + 3], 'lease_exp')
+      if redis.call('HGET', KEYS[i + 3], 'capacity_reserved') == '1' then
+        local holder = redis.call('HGET', KEYS[i + 3], 'sys')
         if holder and holder ~= '' then
           local reserved_slots = tonumber(redis.call('HGET', KEYS[1], 'reserved:' .. holder)) or 0
           if reserved_slots > 0 then
             redis.call('HINCRBY', KEYS[1], 'reserved:' .. holder, -1)
           end
         end
-        redis.call('HDEL', KEYS[i + 2], 'capacity_reserved')
+        redis.call('HDEL', KEYS[i + 3], 'capacity_reserved')
       end
       reaped[#reaped + 1] = aid
     elseif state == 'claimed' or state == 'running' then
       redis.call('HINCRBY', KEYS[1], 'seq', 1)
       local fence = redis.call('HGET', KEYS[1], 'seq')
-      redis.call('HSET', KEYS[i + 2],
+      redis.call('HSET', KEYS[i + 3],
         'state', 'reconciling',
         'fence', fence,
         'reconciled_ms', now_ms)
-      redis.call('HDEL', KEYS[i + 2], 'lease_exp')
+      redis.call('HDEL', KEYS[i + 3], 'lease_exp')
       local inflight = tonumber(redis.call('HGET', KEYS[1], 'inflight')) or 0
       if inflight > 0 then
         redis.call('HINCRBY', KEYS[1], 'inflight', -1)
       end
       reaped[#reaped + 1] = aid
+    end
+    if state == 'offered' or state == 'claimed' or state == 'running' then
+      local budget_id = redis.call('HGET', KEYS[i + 3], 'budget_id')
+      if budget_id and budget_id ~= '' then
+        redis.call('HSET', KEYS[i + 3], 'budget_action', 'release')
+        redis.call('ZADD', KEYS[3], now_ms, aid)
+      end
     end
     redis.call('ZREM', KEYS[2], aid)
   end

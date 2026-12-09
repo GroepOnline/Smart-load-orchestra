@@ -265,8 +265,18 @@ func TestCompleteAttempt(t *testing.T) {
 		}
 	})
 
-	t.Run("second complete rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{})
+	t.Run("exact terminal completion replay is idempotent", func(t *testing.T) {
+		before := env.hashField(t, ctr, "inflight")
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, "", 1, Pin{}); err != nil {
+			t.Fatalf("exact terminal replay err=%v, want nil", err)
+		}
+		if got := env.hashField(t, ctr, "inflight"); got != before {
+			t.Fatalf("terminal replay changed inflight=%q, want %q", got, before)
+		}
+	})
+
+	t.Run("conflicting terminal completion rejects terminal state", func(t *testing.T) {
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}
@@ -365,7 +375,7 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	leases, _ := PoolLeasesKey("p1")
 	att1, _ := PoolAttemptKey("p1", "a1")
 	att2, _ := PoolAttemptKey("p1", "a2")
-	want := []string{ReapExpiredLeases.SHA, "4", ctr, leases, att1, att2,
+	want := []string{ReapExpiredLeases.SHA, "5", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2,
 		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
 	env.fake.mu.Lock()
 	defer env.fake.mu.Unlock()
@@ -465,7 +475,7 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 
 	t.Run("unexpired member is re-checked and kept", func(t *testing.T) {
 		now := env.clock.Now().UnixMilli()
-		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases}, []any{now, "late}"}, Pin{})
+		reply, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, "late}"}, Pin{})
 		if items, ok := reply.([]interface{}); err != nil || !ok || len(items) != 0 {
 			t.Fatalf("reply=%v err=%v, want none", reply, err)
 		}
@@ -489,7 +499,7 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settle, err := PoolSettlementKey("p1")
+	actions, err := PoolBudgetActionsKey("p1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,15 +515,15 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
 		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, settle}, []any{now, 1, "s1", "a2", "succeeded", "", 1}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, settle}, []any{now, 1, "s2", "a1", "succeeded", "", 1}},
-		{"reap aid", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a2"}},
-		{"reap arity", ReapExpiredLeases, []string{ctr, leases, att}, []any{now}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, ""}},
+		{"reap aid", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att}, []any{now, "a2"}},
+		{"reap arity", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
-		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, att}, []any{now, "a1", "a2"}},
-		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases}, []any{now, "a1"}},
-		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
-		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, "{pool:p1}:att:"}, []any{now, ""}},
+		{"reap stray valid member", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att}, []any{now, "a1", "a2"}},
+		{"reap undeclared valid member", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions"}, []any{now, "a1"}},
+		{"reap braced aid", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", "{pool:p1}:att:a{1}"}, []any{now, "a{1}"}},
+		{"reap empty aid", ReapExpiredLeases, []string{ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", "{pool:p1}:att:"}, []any{now, ""}},
 	} {
 		if _, err := env.store.pin.Run(ctx, tc.script, tc.keys, tc.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Errorf("%s: err=%v, want ErrBadInput", tc.name, err)
@@ -629,40 +639,6 @@ func TestBudgetReserveReleaseSettle(t *testing.T) {
 	})
 }
 
-func TestRetryAttemptSettlementDefersWithoutRecreate(t *testing.T) {
-	env := newEnv(t, nil)
-	ctx := context.Background()
-	key, err := PoolSettlementKey("p1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	z := env.fake.zset(key)
-	z["a1"] = env.clock.Now().UnixMilli()
-
-	retryAt := env.clock.Now().Add(time.Second).UnixMilli()
-	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt, Pin{}); err != nil {
-		t.Fatal(err)
-	}
-	if z["a1"] != retryAt {
-		t.Fatalf("score=%d, want %d", z["a1"], retryAt)
-	}
-	if pending, err := env.store.PendingAttemptSettlements(ctx, "p1", 10); err != nil || len(pending) != 0 {
-		t.Fatalf("pending before retry time=%v err=%v", pending, err)
-	}
-	env.clock.Advance(time.Second)
-	if pending, err := env.store.PendingAttemptSettlements(ctx, "p1", 10); err != nil || len(pending) != 1 || pending[0] != "a1" {
-		t.Fatalf("pending at retry time=%v err=%v", pending, err)
-	}
-
-	delete(z, "a1")
-	if err := env.store.RetryAttemptSettlement(ctx, "p1", "a1", retryAt+1000, Pin{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := z["a1"]; ok {
-		t.Fatal("retry recreated an acknowledged settlement intent")
-	}
-}
-
 func TestReapExpiredReservations(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
@@ -712,8 +688,7 @@ func TestStoreInputContracts(t *testing.T) {
 	_, _, reserve := s.BudgetReserve(ctx, "b", "", 1, time.Second, Pin{})
 	_, release := s.BudgetRelease(ctx, "b", "", Pin{})
 	_, _, settle := s.BudgetSettle(ctx, "b", "", 0, Pin{})
-	retry := s.RetryAttemptSettlement(ctx, "p", "a", -1, Pin{})
-	for _, err := range []error{claim, renew, leases, reservations, reserve, release, settle, retry} {
+	for _, err := range []error{claim, renew, leases, reservations, reserve, release, settle} {
 		if !errors.Is(err, ErrBadInput) {
 			t.Fatalf("want ErrBadInput, got %v", err)
 		}

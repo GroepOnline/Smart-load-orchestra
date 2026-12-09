@@ -143,10 +143,11 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if err := admin.HSet(ctx, sys, "status", "online", "err_streak", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.HSet(ctx, attA, "state", "offered", "kind", "ci").Err(); err != nil {
+	offeredLeaseExp := clock.now.Add(time.Minute).UnixMilli()
+	if err := admin.HSet(ctx, attA, "state", "offered", "kind", "ci", "lease_exp", offeredLeaseExp).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.HSet(ctx, attB, "state", "offered", "kind", "ci").Err(); err != nil {
+	if err := admin.HSet(ctx, attB, "state", "offered", "kind", "ci", "lease_exp", offeredLeaseExp).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := admin.HSet(ctx, attNilFence, "state", "claimed", "sys", sysID, "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
@@ -624,7 +625,7 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 	}
 	const attemptID = "bootstrap-attempt"
 	attKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
-	if err := control.HSet(ctx, attKey, "state", "offered", "kind", "ci").Err(); err != nil {
+	if err := control.HSet(ctx, attKey, "state", "offered", "kind", "ci", "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	fence, expiry, err := execStore.ClaimAttempt(ctx, poolID, system.ID, attemptID, 20*time.Second, pin)
@@ -726,6 +727,7 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attempts := a14Store(t, controlClient, clock)
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -755,6 +757,7 @@ func TestA14ControlMutationJournalServiceRecovery(t *testing.T) {
 	}, control.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,
+		Attempts: attempts, AttemptPin: writePin,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -224,7 +224,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	// inline settlement runs. Only the server maintenance loop can charge it.
 	recoveryAttempt := completeWithoutInlineSettlement(t, client, poolID, systemID, budgetID)
 	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, recoveryAttempt, "2")
-	actionKey := mk(redisstore.PoolSettlementKey(poolID))
+	actionKey := mk(redisstore.PoolBudgetActionsKey(poolID))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, err := client.ZScore(t.Context(), actionKey, recoveryAttempt).Result()
