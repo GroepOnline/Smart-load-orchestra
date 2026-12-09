@@ -276,7 +276,11 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	attemptDeadline := time.Now().Add(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID, operator, "", nil)
-		if status == http.StatusOK && strings.Contains(string(body), `"state":"succeeded"`) && strings.Contains(string(body), `"measured_usage":1`) {
+		var attempt struct {
+			State         string `json:"state"`
+			MeasuredUsage *int64 `json:"measured_usage"`
+		}
+		if status == http.StatusOK && json.Unmarshal(body, &attempt) == nil && attempt.State == string(domain.AttemptSucceeded) && attempt.MeasuredUsage != nil && *attempt.MeasuredUsage == 1 {
 			break
 		}
 		if time.Now().After(attemptDeadline) {
