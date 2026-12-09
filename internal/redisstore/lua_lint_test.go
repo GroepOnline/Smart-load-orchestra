@@ -101,18 +101,18 @@ func TestLuaKeyArgumentsAreDeclared(t *testing.T) {
 
 func TestLuaRequiredErrorReplies(t *testing.T) {
 	want := map[string][]string{
-		"offer_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_SYSTEM_NOT_ELIGIBLE", "ERR_SYSTEM_AT_CAPACITY", "ERR_ATTEMPT_CONFLICT"},
-		"claim_attempt":             {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_ATTEMPT", "ERR_ATTEMPT_NOT_CLAIMABLE"},
-		"renew_lease":               {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE"},
-		"complete_attempt":          {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_BAD_OUTCOME", "ERR_BAD_MEASURED_USAGE"},
-		"append_attempt_logs":       {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_LOG_LIMIT"},
-		"reap_expired_leases":       {"reconciling"},
-		"ack_attempt_settlement":    {"ERR_BAD_INPUT"},
-		"retry_attempt_settlement":  {"ERR_BAD_INPUT"},
-		"budget_reserve":            {"ERR_BAD_EST", "ERR_DUP_RESERVATION", "ERR_BUDGET_EXCEEDED"},
-		"budget_release":            {},
-		"budget_settle":             {"ERR_NO_RESERVATION", "ERR_BAD_ACTUAL", "ERR_BUDGET_EXCEEDED", "settled"},
-		"reap_expired_reservations": {},
+		"offer_attempt":              {"ERR_SYSTEM_NOT_ONLINE", "ERR_SYSTEM_NOT_ELIGIBLE", "ERR_SYSTEM_AT_CAPACITY", "ERR_ATTEMPT_CONFLICT"},
+		"claim_attempt":              {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_ATTEMPT", "ERR_ATTEMPT_NOT_CLAIMABLE", "ERR_NO_LEASE"},
+		"renew_lease":                {"ERR_SYSTEM_NOT_ONLINE", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE"},
+		"complete_attempt":           {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_BAD_OUTCOME", "ERR_BAD_MEASURED_USAGE"},
+		"append_attempt_logs":        {"ERR_NO_ATTEMPT", "ERR_NO_LEASE", "ERR_FENCE_MISMATCH", "ERR_NOT_HOLDER", "ERR_ATTEMPT_STATE", "ERR_LOG_LIMIT"},
+		"reap_expired_leases":        {"reconciling"},
+		"budget_reserve":             {"ERR_BAD_EST", "ERR_DUP_RESERVATION", "ERR_BUDGET_EXCEEDED"},
+		"budget_extend_reservation":  {"ERR_NO_RESERVATION"},
+		"budget_protect_reservation": {"ERR_NO_RESERVATION"},
+		"budget_release":             {},
+		"budget_settle":              {"ERR_NO_RESERVATION", "ERR_BAD_ACTUAL", "ERR_BUDGET_EXCEEDED", "settled"},
+		"reap_expired_reservations":  {},
 	}
 	for name, tokens := range want {
 		s := MustScript(name)
@@ -125,8 +125,8 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 }
 
 func TestScriptRegistry(t *testing.T) {
-	if len(Scripts) != 13 {
-		t.Fatalf("len(Scripts)=%d, want 13", len(Scripts))
+	if len(Scripts) != 15 {
+		t.Fatalf("len(Scripts)=%d, want 15", len(Scripts))
 	}
 	for _, s := range Scripts {
 		if ScriptBySHA(s.SHA) != s {

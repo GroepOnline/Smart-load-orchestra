@@ -1104,7 +1104,7 @@ func (s *EntityStore) ReleaseBudget(ctx context.Context, budgetID, reservationID
 	if err != nil {
 		return false, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:3], []any{reservationID}, s.writePin)
+	reply, err := s.pin.Run(ctx, BudgetRelease, keys[:], []any{reservationID}, s.writePin)
 	if err != nil {
 		return false, translateControl(err)
 	}
@@ -1125,7 +1125,7 @@ func (s *EntityStore) SettleBudget(ctx context.Context, budgetID, reservationID 
 	if err != nil {
 		return false, 0, err
 	}
-	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:4], []any{reservationID, actualUnits}, s.writePin)
+	reply, err := s.pin.Run(ctx, BudgetSettle, keys[:], []any{reservationID, actualUnits}, s.writePin)
 	if err != nil {
 		return false, 0, translateControl(err)
 	}

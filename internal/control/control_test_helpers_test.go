@@ -127,10 +127,11 @@ type memLeaseEntry struct {
 }
 
 type memPoolOffer struct {
-	jobID            string
-	systemID         string
-	fenceToken       int64
-	leaseExpiresAtMs int64
+	jobID                  string
+	systemID               string
+	fenceToken             int64
+	leaseExpiresAtMs       int64
+	acceptLeaseExpiresAtMs int64
 }
 
 type memBudgetReservation struct {
@@ -1018,9 +1019,24 @@ func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID strin
 	return true, account.spent, nil
 }
 
+func (m *memStore) HasPoolRuntimeState(_ context.Context, poolID string) (bool, error) {
+	if poolID == "" {
+		return false, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prefix := poolID + ":"
+	for key := range m.poolOffers {
+		if len(key) >= len(prefix) && key[:len(prefix)] == prefix {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
 	var zero redisstore.OfferedAttempt
-	if in.PoolID == "" || in.SystemID == "" || in.AttemptID == "" || in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 {
+	if in.PoolID == "" || in.SystemID == "" || in.AttemptID == "" || in.JobID == "" || in.Isolation == "" || in.EstimatedUnits < 1 || in.AcceptTTL < time.Millisecond || in.Resources.CPUMillis < 1 || in.Resources.MemoryBytes < 1 || in.AcceptDeadlineMs < 0 {
 		return zero, redisstore.ErrBadInput
 	}
 	m.mu.Lock()
@@ -1030,9 +1046,23 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 		if existing.jobID != in.JobID {
 			return zero, redisstore.ErrAttemptConflict
 		}
-		return redisstore.OfferedAttempt{SystemID: existing.systemID, FenceToken: existing.fenceToken, LeaseExpiresAtMs: existing.leaseExpiresAtMs}, nil
+		expiresAt := existing.acceptLeaseExpiresAtMs
+		if expiresAt == 0 {
+			expiresAt = existing.leaseExpiresAtMs
+		}
+		if existing.systemID == "" || existing.fenceToken < 1 || expiresAt == 0 {
+			return zero, redisstore.ErrAttemptConflict
+		}
+		return redisstore.OfferedAttempt{SystemID: existing.systemID, FenceToken: existing.fenceToken, LeaseExpiresAtMs: expiresAt}, nil
 	}
 	key := in.PoolID + ":" + in.SystemID
+	leaseExpiresAt := in.AcceptDeadlineMs
+	if leaseExpiresAt == 0 {
+		leaseExpiresAt = m.clock.Now().Add(in.AcceptTTL).UnixMilli()
+	}
+	if leaseExpiresAt <= m.clock.Now().UnixMilli() {
+		return zero, redisstore.ErrBadInput
+	}
 	if status, ok := m.poolSys[key]; ok && status != string(domain.SystemOnline) {
 		return zero, redisstore.ErrSystemNotOnline
 	}
@@ -1062,8 +1092,7 @@ func (m *memStore) OfferAttempt(_ context.Context, in redisstore.OfferAttemptInp
 	m.poolReserved[key]++
 	m.poolSeq[in.PoolID]++
 	fence := m.poolSeq[in.PoolID]
-	leaseExpiresAt := m.clock.Now().Add(in.AcceptTTL).UnixMilli()
-	m.poolOffers[offerKey] = memPoolOffer{jobID: in.JobID, systemID: in.SystemID, fenceToken: fence, leaseExpiresAtMs: leaseExpiresAt}
+	m.poolOffers[offerKey] = memPoolOffer{jobID: in.JobID, systemID: in.SystemID, fenceToken: fence, leaseExpiresAtMs: leaseExpiresAt, acceptLeaseExpiresAtMs: leaseExpiresAt}
 	m.writes++
 	return redisstore.OfferedAttempt{SystemID: in.SystemID, FenceToken: fence, LeaseExpiresAtMs: leaseExpiresAt}, nil
 }
