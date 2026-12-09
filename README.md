@@ -145,9 +145,9 @@ API surface under contract (JWT-protected; see `api/openapi/`):
 
 `.env.example` lists every Class B trust root (read at process start):
 `CHEF_BOOTSTRAP_OIDC_ISSUER`, `CHEF_BOOTSTRAP_OIDC_JWKS_URL`,
-`CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR`,
-`CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD` and
-`CHEF_KEK_FILE`. Everything else is Class C data, seeded from
+`CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR` or
+`CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`,
+`CHEF_REDIS_ACL_PASSWORD` and `CHEF_KEK_FILE`. Everything else is Class C data, seeded from
 `configs/bootstrap/` and stored in Valkey.
 
 ## Governance

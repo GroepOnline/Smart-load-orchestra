@@ -37,9 +37,32 @@ Replay is authorized only when **all** hold:
 
 ## Replay procedure
 
-1. Use the operator CLI path (`chef-cli` webhook replay) or the control-plane
-   admin endpoint — never hand-craft signed payloads; signatures must come
-   from the Standard Webhooks signer.
+**Current runtime limitation:** do not use this endpoint yet as a production
+recovery procedure. The standard control plane has no webhook secret backing:
+non-empty destination `secret_refs` cannot be resolved, while empty
+`secret_refs` produce no signing key and the signer refuses them. Replay then
+stops before delivery and surfaces as a failed replay. Treat the procedure
+below as the target contract until runtime secret resolution is wired and this
+runbook has exact-head evidence of one real replay.
+
+Current recovery path when DLQ entries accumulate:
+
+1. Keep the downstream endpoint healthy and retain the DLQ entries; do not
+   mutate payloads manually or run a retry loop.
+2. Escalate to the platform owner to restore webhook signing-secret backing.
+3. After that backing is deployed, prove one bounded replay in staging or the
+   incident environment before draining production entries.
+
+Target procedure once signing-secret backing is proven:
+
+1. Use `POST /v1/telemetry/dlq/{subId}/replay` with an operator credential
+   that has a configured `scopes.approve` permission. The normal write scope
+   is not enough. The API scope check does not replace the incident approval
+   above. Send `Content-Type: application/json`, a unique
+   `Idempotency-Key` for this replay request, and the body
+   `{"event_id":"<event-id>"}`. If the result is uncertain, retry the same
+   request with the same key and identical body. Use the Standard Webhooks
+   signer for delivery.
 2. Replay oldest-first in small batches; watch downstream `2xx` rate and
    DLQ drain counters.
 3. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;

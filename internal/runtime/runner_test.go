@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -111,7 +110,7 @@ func newTestAttemptRunner(t *testing.T, node NodePlane, command []string) *Attem
 }
 
 func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
-	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), EstimatedUnits: 3}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'out-one\\n'; printf 'err-one\\n' >&2; sleep 0.05"})
 	code, err := runner.Run(context.Background(), "att-test")
 	if err != nil {
@@ -122,7 +121,7 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 {
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil {
 		t.Fatalf("completion %+v", node.completed)
 	}
 	joined := strings.Join(node.logs, "\n")
@@ -245,6 +244,9 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 	defer srv.Close()
 
 	policy := runnerTestPolicy()
+	policy.HeartbeatIntervalMs = 200
+	policy.RunningLeaseTTLMs = 610
+	policy.AcceptTTLMs = 210
 	client, err := NewNodeClient(NodeClientConfig{
 		Endpoints:        []string{srv.URL},
 		SystemID:         "sys-1",
@@ -288,7 +290,12 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 		})
 	}
 	hb := Heartbeat{Capacity: cap, AvailableSlots: 1}
-	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, fenceEpoch)
+	pipes, err := newCommandOutputPipes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipes.closeFiles()
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch)
 	if !res.cancelledByFence {
 		t.Fatalf("expected cancelledByFence=true, got %+v", res)
 	}
@@ -569,12 +576,6 @@ func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
 	}
 	if elapsed > time.Second {
 		t.Fatalf("fenced command wait took %s", elapsed)
-	}
-}
-
-func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
-	if got := commandExitCode(exec.ErrWaitDelay, false); got != 0 {
-		t.Fatalf("exit code %d; want 0", got)
 	}
 }
 

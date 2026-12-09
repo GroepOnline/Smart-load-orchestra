@@ -22,17 +22,19 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(PoolSystemKey("p1", "s1"))
 	add(PoolAttemptKey("p1", "a1"))
 	add(PoolLeasesKey("p1"))
+	add(PoolBudgetActionsKey("p1"))
 	add(BudgetBase("b1"))
 	add(BudgetKey("b1"))
 	add(BudgetReservationsKey("b1"))
 	add(BudgetReservationExpiryKey("b1"))
+	add(BudgetActiveExpiryKey("b1"))
 	add(BudgetSettledKey("b1"))
 	add(TenantKey("t1"))
 	add(EventStreamKey(7))
 	add(LogKey("l1"))
 	_ = err
 
-	poolKeys := keys[:5]
+	poolKeys := keys[:6]
 	for _, k := range poolKeys {
 		if HashTag(k) != "pool:p1" {
 			t.Fatalf("%s tag=%q", k, HashTag(k))
@@ -41,8 +43,8 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 			t.Fatalf("%s not in pool slot", k)
 		}
 	}
-	for _, k := range keys[5:10] {
-		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[5]) {
+	for _, k := range keys[6:12] {
+		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[6]) {
 			t.Fatalf("%s not in bud slot", k)
 		}
 	}

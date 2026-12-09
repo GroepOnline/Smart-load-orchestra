@@ -287,7 +287,16 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		writeProblem(w, err)
 		return
 	}
-	_, status, out, err := t.svc.CompleteAttempt(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), params.IdempotencyKey, raw)
+	var measuredUsage *int64
+	if body.MeasuredUsage != nil {
+		v := int64(*body.MeasuredUsage)
+		if v > 1<<53-1 {
+			writeProblem(w, ErrUnprocessable)
+			return
+		}
+		measuredUsage = &v
+	}
+	_, status, out, err := t.svc.CompleteAttempt(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), measuredUsage, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return

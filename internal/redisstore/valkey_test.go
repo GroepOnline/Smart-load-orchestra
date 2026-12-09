@@ -13,6 +13,15 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
+	t.Helper()
+	key, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 // TestRealValkey runs the embedded Lua against a real server when a binary is
 // available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
 // lives in the fake tests; this run proves the Lua text itself is correct.
@@ -86,7 +95,7 @@ func TestRealValkey(t *testing.T) {
 	if err := client.HSet(ctx, sysKey, "status", "online").Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.HSet(ctx, attKey, "state", "offered", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, attKey, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.HSet(ctx, budKey, "limit", 100).Err(); err != nil {
@@ -107,7 +116,7 @@ func TestRealValkey(t *testing.T) {
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", Pin{}); err != nil {
+	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", 1, Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
@@ -133,7 +142,7 @@ func TestRealValkey(t *testing.T) {
 		t.Fatal(err)
 	}
 	att2, _ := PoolAttemptKey("rv", "a2")
-	if err := client.HSet(ctx, att2, "state", "offered", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, att2, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a2", time.Second, Pin{}); err != nil {
@@ -147,7 +156,7 @@ func TestRealValkey(t *testing.T) {
 
 	// Lease re-check and key/ARGV shape checks in the real Lua text.
 	att3, _ := PoolAttemptKey("rv", "a3")
-	if err := client.HSet(ctx, att3, "state", "offered", "kind", "cd").Err(); err != nil {
+	if err := client.HSet(ctx, att3, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.ClaimAttempt(ctx, "rv", "s1", "a3", time.Minute, Pin{}); err != nil {
@@ -158,7 +167,7 @@ func TestRealValkey(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := clock.Now().UnixMilli()
-	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3"}, Pin{})
+	live, err := store.pin.Run(ctx, ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3"}, Pin{})
 	if items, ok := live.([]interface{}); err != nil || !ok || len(items) != 0 {
 		t.Fatalf("reap of a live lease=%v err=%v, want none", live, err)
 	}
@@ -182,11 +191,11 @@ func TestRealValkey(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		"reap":     {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a9"}},
-		"strays":   {ReapExpiredLeases, []string{ctr, leases, att3}, []any{now, "a3", "a9"}},
+		"reap":     {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a9"}},
+		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys}, []any{now, 1, "s1", "a9", "failed", ""}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, ""}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)
@@ -206,4 +215,110 @@ func TestRealValkey(t *testing.T) {
 		t.Fatalf("reap %d: %v", count, err)
 	}
 
+	t.Run("legacy completion snapshots and queues budget once", func(t *testing.T) {
+		const pool, attempt, budget = "legacy", "a1", "rb"
+		sys, _ := PoolSystemKey(pool, "s1")
+		att, _ := PoolAttemptKey(pool, attempt)
+		if err := client.HSet(ctx, sys, "status", "online").Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.HSet(ctx, att, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli()).Err(); err != nil {
+			t.Fatal(err)
+		}
+		fence, _, err := store.ClaimAttempt(ctx, pool, "s1", attempt, time.Minute, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, "0", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+			t.Fatalf("stale completion = %v, want fence mismatch", err)
+		}
+		if err := client.HGet(ctx, att, "budget_id").Err(); !errors.Is(err, redis.Nil) {
+			t.Fatalf("stale completion wrote a budget snapshot: %v", err)
+		}
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
+			t.Fatalf("budget snapshot = %q, err = %v, want %q", got, err, budget)
+		}
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 1 || pending[0] != attempt {
+			t.Fatalf("pending actions = %v, err = %v, want %q", pending, err, attempt)
+		}
+		if err := store.AckBudgetAction(ctx, pool, attempt, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", 1, "changed", Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
+			t.Fatalf("replayed completion queued actions: %v, err = %v", pending, err)
+		}
+		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
+			t.Fatalf("replay changed budget snapshot to %q, err = %v", got, err)
+		}
+	})
+
+	t.Run("claimed budget survives generic expiry and replays", func(t *testing.T) {
+		const pool = "rv-budget"
+		sysKey, _ := PoolSystemKey(pool, "s1")
+		if err := client.HSet(ctx, sysKey, "status", "online").Err(); err != nil {
+			t.Fatal(err)
+		}
+		const completed, interrupted = "a-budget-done", "a-budget-interrupted"
+		pin := Pin{Local: 1, Timeout: time.Second}
+		for _, id := range []string{completed, interrupted} {
+			key, _ := PoolAttemptKey(pool, id)
+			if err := client.HSet(ctx, key, "state", "offered", "kind", "cd", "lease_exp", clock.Now().Add(time.Minute).UnixMilli(), "budget_id", "rb").Err(); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.BudgetReserve(ctx, "rb", id, 1, time.Second, pin); err != nil {
+				t.Fatal(err)
+			}
+			fence, expiry, err := store.ClaimAttemptWithRecovery(ctx, pool, "s1", id, 2*time.Second, "request-"+id, pin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := store.ExtendBudgetReservation(ctx, "rb", id, expiry, pin); err != nil || got != expiry {
+				t.Fatalf("promoted expiry=%d want=%d err=%v", got, expiry, err)
+			}
+			if got, err := store.ExtendBudgetReservation(ctx, "rb", id, expiry-1, pin); err != nil || got != expiry {
+				t.Fatalf("monotonic expiry=%d want=%d err=%v", got, expiry, err)
+			}
+			if id == completed {
+				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, "0", 1, pin); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if _, _, err := store.BudgetReserve(ctx, "rb", "unclaimed", 1, time.Second, pin); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(3 * time.Second)
+		if got, err := store.ReapExpiredReservations(ctx, "rb", 10, pin); err != nil || got != 1 {
+			t.Fatalf("generic reap=%d err=%v, want only unclaimed", got, err)
+		}
+		if ids, err := store.ReapExpiredLeases(ctx, pool, 10, pin); err != nil || len(ids) != 1 || ids[0] != interrupted {
+			t.Fatalf("fenced leases=%v, err=%v", ids, err)
+		}
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 2 {
+			t.Fatalf("pending actions=%v, err=%v", pending, err)
+		}
+		if applied, _, err := store.BudgetSettle(ctx, "rb", completed, 1, pin); err != nil || !applied {
+			t.Fatalf("settle applied=%v, err=%v", applied, err)
+		}
+		if applied, _, err := store.BudgetSettle(ctx, "rb", completed, 1, pin); err != nil || applied {
+			t.Fatalf("settle replay applied=%v, err=%v", applied, err)
+		}
+		if released, err := store.BudgetRelease(ctx, "rb", interrupted, pin); err != nil || !released {
+			t.Fatalf("release=%v, err=%v", released, err)
+		}
+		for _, id := range []string{completed, interrupted} {
+			if err := store.AckBudgetAction(ctx, pool, id, pin); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
+			t.Fatalf("acked actions=%v, err=%v", pending, err)
+		}
+	})
 }

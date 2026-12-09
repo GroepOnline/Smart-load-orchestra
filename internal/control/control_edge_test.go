@@ -1164,6 +1164,10 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, sys, prf, src, _ := seedBasicInfra(t, h)
+	budget, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "budget-dispatch-recovery"}, domain.Budget{Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	jobID, err := h.ids.NewEntityID(domain.KindJob)
 	if err != nil {
@@ -1180,6 +1184,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		TrustTier:      "trusted",
 		HandoffMode:    domain.HandoffJITEphemeral,
 		EstimatedUnits: 1,
+		BudgetID:       &budget.ID,
 		IdempotencyKey: "logical-recovery",
 		State:          domain.JobQueued,
 	}
@@ -1196,6 +1201,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		if err != nil || !ok || out.Value.ID != jobID {
 			t.Fatalf("recovery pass %d: out=%+v ok=%v err=%v", i+1, out, ok, err)
 		}
+		h.clock.Advance(time.Hour)
 	}
 
 	attemptID := dispatchAttemptID(jobID)
@@ -1226,5 +1232,124 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	h.store.mu.Unlock()
 	if reservedSlots != 1 || offerCount != 1 {
 		t.Fatalf("recovery duplicated capacity reservation: slots=%d offers=%d", reservedSlots, offerCount)
+	}
+	h.store.mu.Lock()
+	account := h.store.budAccounts[budget.ID]
+	reservations := 0
+	reserved := int64(0)
+	reservationUnits := int64(0)
+	if account != nil {
+		reservations = len(account.reservations)
+		reserved = account.reserved
+		reservationUnits = account.reservations[attemptID].est
+	}
+	h.store.mu.Unlock()
+	if reservations != 1 || reserved != 1 || reservationUnits != job.EstimatedUnits {
+		t.Fatalf("recovery budget reservation count=%d reserved=%d units=%d, want exactly one unit", reservations, reserved, reservationUnits)
+	}
+}
+
+type requireAcceptDeadlineStore struct {
+	*memStore
+	deadline int64
+}
+
+func (m *requireAcceptDeadlineStore) OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
+	m.deadline = in.AcceptDeadlineMs
+	return m.memStore.OfferAttempt(ctx, in, pin)
+}
+
+func TestLiveDispatchPassesSharedAcceptDeadlineToPoolOffer(t *testing.T) {
+	var store *requireAcceptDeadlineStore
+	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
+		store = &requireAcceptDeadlineStore{memStore: deps.Attempts.(*memStore)}
+		deps.Attempts = store
+	})
+	ctx := context.Background()
+	policy := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	wantDeadline := h.clock.Now().UnixMilli() + policy.AcceptTTLMs
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-shared-deadline", TenantID: "t-shared-deadline"}, domain.Job{
+		TenantID: "t-shared-deadline", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-shared-deadline",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.deadline != wantDeadline {
+		t.Fatalf("pool offer deadline = %d, want %d", store.deadline, wantDeadline)
+	}
+}
+
+type crashAttemptCreateStore struct {
+	domain.EntityStore
+	fail     bool
+	errCrash error
+}
+
+func (s *crashAttemptCreateStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
+	if s.fail && kind == domain.KindAttempt {
+		s.fail = false
+		return s.errCrash
+	}
+	return s.EntityStore.Create(ctx, kind, payload)
+}
+
+func TestCreateJobRecoversReapedPoolOfferAfterAcceptExpiry(t *testing.T) {
+	crashErr := errors.New("injected crash before attempt entity")
+	var crashing *crashAttemptCreateStore
+	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
+		crashing = &crashAttemptCreateStore{EntityStore: deps.Entities, fail: true, errCrash: crashErr}
+		deps.Entities = crashing
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	job := domain.Job{
+		TenantID: "t-offer-recovery", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-offer-recovery",
+	}
+	opts := MutateOptions{IdempotencyKey: "job-offer-recovery", TenantID: job.TenantID}
+	if _, _, err := h.svc.CreateJob(ctx, opts, job); !errors.Is(err, crashErr) {
+		t.Fatalf("first create err=%v, want injected crash", err)
+	}
+	h.store.mu.Lock()
+	offerCount := len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if offerCount != 1 {
+		t.Fatalf("pool offers after crash=%d, want 1", offerCount)
+	}
+	h.clock.Advance(31 * time.Second)
+	h.store.mu.Lock()
+	for key, offer := range h.store.poolOffers {
+		offer.leaseExpiresAtMs = 0
+		h.store.poolOffers[key] = offer
+	}
+	h.store.mu.Unlock()
+	recovered, _, err := h.svc.CreateJob(ctx, opts, job)
+	if err != nil {
+		t.Fatalf("recovery after accept expiry: %v", err)
+	}
+	attemptRaw, _, err := h.store.Load(ctx, domain.KindAttempt, dispatchAttemptID(recovered.ID))
+	if err != nil {
+		t.Fatalf("recovered attempt entity missing: %v", err)
+	}
+	var attempt domain.Attempt
+	if err := json.Unmarshal(attemptRaw, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if attempt.ID == "" || attempt.SystemID == "" {
+		t.Fatalf("bad recovered attempt %+v", attempt)
+	}
+	nowMs := h.clock.Now().UnixMilli()
+	h.store.mu.Lock()
+	storedOffer := h.store.poolOffers[pool.ID+":"+attempt.ID]
+	offerCount = len(h.store.poolOffers)
+	h.store.mu.Unlock()
+	if storedOffer.leaseExpiresAtMs != 0 || storedOffer.acceptLeaseExpiresAtMs != attempt.LeaseExpiresAtMs || attempt.LeaseExpiresAtMs > nowMs {
+		t.Fatalf("attempt lease=%d stored offer=%+v now=%d", attempt.LeaseExpiresAtMs, storedOffer, nowMs)
+	}
+	if offerCount != 1 {
+		t.Fatalf("recovery duplicated pool offers: %d", offerCount)
 	}
 }

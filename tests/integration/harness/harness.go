@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,12 +187,18 @@ func ScopedToken(t *testing.T, key ed25519.PrivateKey, issuer, subject, scope st
 // returns status, a body bounded to 1MiB and the full response headers.
 func Request(t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
 	t.Helper()
-	client := &http.Client{Timeout: 3 * time.Second}
+	return RequestContext(t.Context(), t, method, url, bearer, payload, headers)
+}
+
+// RequestContext also honors the caller's overall deadline, such as a poll budget.
+func RequestContext(ctx context.Context, t *testing.T, method, url, bearer, payload string, headers http.Header) (int, []byte, http.Header) {
+	t.Helper()
+	client := &http.Client{Timeout: 15 * time.Second}
 	var body io.Reader
 	if payload != "" {
 		body = strings.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,15 +256,25 @@ func StartControlPlanes(t *testing.T, valkeyAddr, issuer, jwksURL, introspection
 	return StartControlPlanesWithEnv(t, valkeyAddr, issuer, jwksURL, introspectionURL, planes, nil)
 }
 
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("harness source path unavailable")
+	}
+	root, err := filepath.Abs(filepath.Join(filepath.Dir(file), "../../.."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // StartControlPlanesWithEnv is StartControlPlanes with explicit test-local
 // CHEF_BOOTSTRAP/offline-contract overrides. The harness still scrubs inherited
 // operator configuration; only these deliberate test values are added back.
 func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string, extraEnv map[string]string) string {
 	t.Helper()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := repoRoot(t)
 	bin := filepath.Join(t.TempDir(), "chef-server")
 	buildCtx, buildCancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer buildCancel()
@@ -389,10 +406,7 @@ func ListeningAddr(log []byte) string {
 
 func BuildRunner(t *testing.T) string {
 	t.Helper()
-	root, err := filepath.Abs("../../..")
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := repoRoot(t)
 	bin := filepath.Join(t.TempDir(), "chef-runner")
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()

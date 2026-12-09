@@ -120,7 +120,7 @@ func TestOfferAttemptLeaseExpiryAndCompletionReleaseCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, "done", Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, "done", 1, Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a3", "j3"), Pin{}); err != nil {
@@ -175,5 +175,73 @@ func TestOfferAttemptRejectsMalformedKeyIDs(t *testing.T) {
 	in = dispatchOfferInput("p1", "s1", "bad{attempt", "j1")
 	if _, err := env.store.OfferAttempt(context.Background(), in, Pin{}); !errors.Is(err, ErrKey) {
 		t.Fatalf("bad attempt err=%v", err)
+	}
+}
+
+func TestOfferAttemptUsesCallerOwnedAcceptDeadline(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 2)
+	in := dispatchOfferInput("p1", "s1", "a1", "j1")
+	in.AcceptDeadlineMs = env.clock.Now().Add(7 * time.Second).UnixMilli()
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offer.LeaseExpiresAtMs != in.AcceptDeadlineMs {
+		t.Fatalf("lease expiry=%d, want caller deadline %d", offer.LeaseExpiresAtMs, in.AcceptDeadlineMs)
+	}
+	env.clock.Advance(8 * time.Second)
+	expired := dispatchOfferInput("p1", "s1", "a2", "j2")
+	expired.AcceptDeadlineMs = in.AcceptDeadlineMs
+	if _, err := env.store.OfferAttempt(ctx, expired, Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("expired caller deadline err=%v", err)
+	}
+}
+
+func TestOfferAttemptExactReplayAfterAcceptExpiryForRecovery(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	in := dispatchOfferInput("p1", "s1", "a-crash-before-entity", "j1")
+	in.AcceptDeadlineMs = env.clock.Now().Add(time.Second).UnixMilli()
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(2 * time.Second)
+	replay, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatalf("exact recovery replay after accept expiry: %v", err)
+	}
+	if replay != offer {
+		t.Fatalf("replay=%#v want %#v", replay, offer)
+	}
+}
+
+func TestReapedExpiredOfferReplayReturnsOriginalPlacement(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	in := dispatchOfferInput("p1", "s1", "a-reaped-recovery", "j1")
+	in.AcceptDeadlineMs = env.clock.Now().Add(time.Second).UnixMilli()
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.clock.Advance(2 * time.Second)
+	reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 10, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reaped) != 1 || reaped[0] != in.AttemptID {
+		t.Fatalf("reaped=%v, want %s", reaped, in.AttemptID)
+	}
+	replay, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatalf("exact replay after expiry and reaper: %v", err)
+	}
+	if replay != offer {
+		t.Fatalf("replay=%#v want original %#v", replay, offer)
 	}
 }
