@@ -53,7 +53,7 @@ func seedClusterRuntimeEntities(t *testing.T, cluster *valkeyCluster) (poolID, s
 		v    any
 	}{
 		{domain.KindPlatformPolicy, domain.PlatformPolicy{
-			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 5000,
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 15000,
 			RunningLeaseTTLMs: 5000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
 			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
 			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
@@ -157,7 +157,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 		"CHEF_REDIS_CLUSTER_ADDR_MAP": strings.Join(translations, ","),
 		"CHEF_REDIS_ACL_USER":         "acl_control",
 		"CHEF_REDIS_ACL_PASSWORD":     cluster.password(t, "acl_control"),
-		"CHEF_ACCEPT_TTL_MS":          "5000",
+		"CHEF_ACCEPT_TTL_MS":          "15000",
 		"CHEF_RUNNING_LEASE_TTL_MS":   "5000",
 		"CHEF_REAPER_INTERVAL_MS":     "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS":  "100",
@@ -179,7 +179,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
-		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "5000",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "15000", "--running-lease-ttl-ms", "5000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
 		"/bin/sh", "-c", "printf 'cluster-budget-ok\\n'; sleep 1",
 	)

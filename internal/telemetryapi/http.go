@@ -12,18 +12,29 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	controlhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/control"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/wsticket"
 )
 
-func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config) (http.Handler, error) {
+func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg telemetry.Config, scopes controlhttp.ScopePolicy) (http.Handler, error) {
 	if service == nil {
 		return nil, fmt.Errorf("telemetryapi: nil service")
 	}
 	if authenticator == nil {
 		return nil, fmt.Errorf("telemetryapi: nil authenticator")
+	}
+	if len(scopes.Read) == 0 || len(scopes.Write) == 0 || len(scopes.Approve) == 0 {
+		return nil, fmt.Errorf("telemetryapi: read, write, and approval scopes are required")
+	}
+	for _, family := range [][]string{scopes.Read, scopes.Write, scopes.Approve} {
+		for _, scope := range family {
+			if scope == "" {
+				return nil, fmt.Errorf("telemetryapi: scopes must not be empty")
+			}
+		}
 	}
 	formatter, err := telemetry.NewSSEFormatter(streamCfg)
 	if err != nil {
@@ -32,8 +43,19 @@ func NewHandler(service *Service, authenticator auth.Authenticator, streamCfg te
 	mux := http.NewServeMux()
 	tr := &transport{svc: service, sse: formatter}
 	core := telemetryhttp.HandlerFromMux(tr, mux)
-	authed := auth.RequireAuthentication(authenticator, core)
+	scoped := http.NewServeMux()
+	// Replay can redeliver to external systems. Use the configured operator
+	// approval scope instead of granting replay to ordinary control writers.
+	scoped.Handle("POST /v1/telemetry/dlq/{subId}/replay", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Approve}, core))
+	authorized := controlhttp.RequireScopeAuthorization(scopes, core)
+	// A ticket grants read access to the stream. Issuing it also requires
+	// the write scope used for telemetry mutations.
+	scoped.Handle("POST /v1/telemetry/ws-tickets", controlhttp.RequireScopeAuthorization(controlhttp.ScopePolicy{Write: scopes.Read}, authorized))
+	scoped.Handle("/", authorized)
+	authed := auth.RequireAuthentication(authenticator, scoped)
 	root := http.NewServeMux()
+	// Browser WebSocket clients authenticate with the single-use ticket
+	// issued by the scoped endpoint above.
 	root.HandleFunc("GET /v1/telemetry/ws", tr.OpenTelemetryChannel)
 	root.Handle("/", authed)
 	return root, nil
