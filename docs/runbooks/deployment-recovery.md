@@ -7,6 +7,7 @@
 - Exact release source SHA and version under rehearsal.
 - `configs/bootstrap/` as the Class-C non-secret bootstrap example.
 - `configs/bootstrap/platform-policy.json` `failover_budget_ms` is the rollback and store-failover budget. The canonical value is 15 000 ms; do not tune it for the drill.
+- `configs/canary/chefgroep-status.json` is the checked-in shadow-only 10 percent cohort policy for `GroepOnline/chefgroep-status` on the `chefgroep-ci-oci` lane. It is technical rollout data, not authorization to run live traffic; widening the percent or changing the mode requires explicit GO outside this runbook.
 - Secrets are never literal bootstrap values. Use `SecretRef` documents with provider `vault` and URIs in the `vault://chefgroep/<host>/<workload>/<name>` form when a workload needs one.
 
 ## Preflight
@@ -51,7 +52,7 @@ Required outcome:
 
 ```sh
 go test -race -count=1 ./cmd/chef-bridge \
-  -run 'TestDispatchRollbackToShadowWithinFailoverBudget$' -v
+  -run 'Test(DispatchRollbackToShadowWithinFailoverBudget|CheckedInChefStatusCanaryPolicy)$' -v
 ```
 
 The drill first proves a selected live dispatch reaches the endpoint in dry-run mode, then rolls the same policy file back to `shadow`. The repeated delivery must not create a second request, must report `dispatch_reason=shadow_mode`, and must complete inside the 15 second failover budget without manual state repair. This proves the bridge rollback mechanism. It does not measure an external fleet configuration rollout; that remains deployment evidence outside this repository until a target exists.
