@@ -34,7 +34,8 @@
   "waf": {
     "max_body_bytes": 104857600,
     "rate_limit_requests": 600,
-    "rate_limit_window_ms": 60000
+    "rate_limit_window_ms": 60000,
+    "max_entries": 10000
   },
   "waitaof": {
     "local": 1,
