@@ -460,11 +460,11 @@ func joinCommandErrors(waitErr, copyErr error) error {
 }
 
 // waitForProcessAndCopies bounds only the post-exit output drain. A descendant
-// that inherits the command pipes must not keep renewing the attempt lease
+// that inherits the command pipes must not keep the attempt leased indefinitely
 // after the direct workload process has exited. The bound is the running-lease
-// TTL: while output is draining no lease renewal is in flight, so one renewal
-// interval is the largest useful scheduler margin before the self-fence must
-// remain authoritative. The shorter self-fence margin is not a drain budget.
+// TTL: post-exit draining may overlap at most one renewal interval before the
+// runner stops waiting for inherited pipe output. The shorter self-fence margin
+// is not a drain budget.
 func (r *AttemptRunner) waitForProcessAndCopies(processDone <-chan error, cmd *exec.Cmd, pipes *commandOutputPipes) error {
 	waitErr := <-processDone
 	copiesDone := make(chan error, 1)
