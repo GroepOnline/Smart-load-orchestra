@@ -116,7 +116,10 @@ func (s redisStore) Consume(ctx context.Context, token string) (Record, error) {
 	}
 	raw, err := client.GetDel(ctx, key).Result()
 	if err != nil {
-		return Record{}, ErrNotFound
+		if errors.Is(err, redis.Nil) {
+			return Record{}, ErrNotFound
+		}
+		return Record{}, fmt.Errorf("wsticket: consume ticket: %w", err)
 	}
 	var rec Record
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {

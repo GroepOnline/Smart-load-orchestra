@@ -1,6 +1,7 @@
 package control
 
 import (
+	"container/heap"
 	"errors"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ type WAFConfig struct {
 	MaxBodyBytes      int64
 	RateLimitRequests int
 	RateLimitWindow   time.Duration
+	MaxEntries        int
 	Now               func() time.Time
 }
 
@@ -30,21 +32,69 @@ func (c WAFConfig) validate() error {
 	if c.RateLimitWindow < time.Millisecond {
 		return errors.New("httpapi control: WAF rate limit window must be at least 1ms")
 	}
+	if c.MaxEntries < 1 {
+		return errors.New("httpapi control: WAF max entries must be positive")
+	}
 	return nil
 }
 
-type wafWindow struct {
+// wafEntry is one tracked client key. It is stored once in the entries map and
+// once in the order heap; index tracks its heap position so start updates can
+// be repaired in O(log n).
+type wafEntry struct {
+	key   string
 	start time.Time
 	count int
+	index int
+}
+
+// wafEntryHeap is a min-heap ordered by (start, key), matching the previous
+// oldest-first, key-tie-break eviction semantics. Expiry sweeps pop from the
+// root and stop at the first entry whose window has not expired.
+type wafEntryHeap []*wafEntry
+
+func (h wafEntryHeap) Len() int { return len(h) }
+
+func (h wafEntryHeap) Less(i, j int) bool {
+	if h[i].start.Equal(h[j].start) {
+		return h[i].key < h[j].key
+	}
+	return h[i].start.Before(h[j].start)
+}
+
+func (h wafEntryHeap) Swap(i, j int) {
+	h[i], h[j] = h[j], h[i]
+	h[i].index = i
+	h[j].index = j
+}
+
+func (h *wafEntryHeap) Push(x any) {
+	entry, ok := x.(*wafEntry)
+	if !ok {
+		panic("wafEntryHeap: unexpected element type")
+	}
+	entry.index = len(*h)
+	*h = append(*h, entry)
+}
+
+func (h *wafEntryHeap) Pop() any {
+	old := *h
+	n := len(old)
+	entry := old[n-1]
+	old[n-1] = nil
+	*h = old[:n-1]
+	return entry
 }
 
 type wafRateLimiter struct {
-	mu       sync.Mutex
-	requests int
-	window   time.Duration
-	now      func() time.Time
-	entries  map[string]wafWindow
-	sweptAt  time.Time
+	mu         sync.Mutex
+	requests   int
+	window     time.Duration
+	maxEntries int
+	now        func() time.Time
+	entries    map[string]*wafEntry
+	order      wafEntryHeap
+	sweptAt    time.Time
 }
 
 func newWAFRateLimiter(cfg WAFConfig) *wafRateLimiter {
@@ -54,11 +104,45 @@ func newWAFRateLimiter(cfg WAFConfig) *wafRateLimiter {
 	}
 	start := now()
 	return &wafRateLimiter{
-		requests: cfg.RateLimitRequests,
-		window:   cfg.RateLimitWindow,
-		now:      now,
-		entries:  make(map[string]wafWindow),
-		sweptAt:  start,
+		requests:   cfg.RateLimitRequests,
+		window:     cfg.RateLimitWindow,
+		maxEntries: cfg.MaxEntries,
+		now:        now,
+		entries:    make(map[string]*wafEntry),
+		sweptAt:    start,
+	}
+}
+
+func (l *wafRateLimiter) sweepExpired(now time.Time) {
+	for len(l.order) > 0 {
+		oldest := l.order[0]
+		if now.Sub(oldest.start) < l.window {
+			break
+		}
+		heap.Pop(&l.order)
+		delete(l.entries, oldest.key)
+	}
+	l.sweptAt = now
+}
+
+func (l *wafRateLimiter) evictOldest() {
+	if len(l.order) == 0 {
+		return
+	}
+	oldest, ok := heap.Pop(&l.order).(*wafEntry)
+	if !ok {
+		return
+	}
+	delete(l.entries, oldest.key)
+}
+
+func (l *wafRateLimiter) ensureCapacity(now time.Time) {
+	if len(l.entries) < l.maxEntries {
+		return
+	}
+	l.sweepExpired(now)
+	for len(l.entries) >= l.maxEntries {
+		l.evictOldest()
 	}
 }
 
@@ -67,23 +151,23 @@ func (l *wafRateLimiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now.Sub(l.sweptAt) >= l.window {
-		for entryKey, entry := range l.entries {
-			if now.Sub(entry.start) >= l.window {
-				delete(l.entries, entryKey)
-			}
-		}
-		l.sweptAt = now
+		l.sweepExpired(now)
 	}
-	entry := l.entries[key]
-	if entry.start.IsZero() || now.Sub(entry.start) >= l.window {
-		entry = wafWindow{start: now}
+	entry, exists := l.entries[key]
+	if !exists {
+		l.ensureCapacity(now)
+		entry = &wafEntry{key: key, start: now}
+		l.entries[key] = entry
+		heap.Push(&l.order, entry)
+	} else if now.Sub(entry.start) >= l.window {
+		entry.start = now
+		entry.count = 0
+		heap.Fix(&l.order, entry.index)
 	}
 	if entry.count >= l.requests {
-		l.entries[key] = entry
 		return false
 	}
 	entry.count++
-	l.entries[key] = entry
 	return true
 }
 
