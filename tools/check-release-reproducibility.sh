@@ -15,7 +15,7 @@ stage="$(mktemp -d "${TMPDIR:-/tmp}/chef-release-repro.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
 (
-  cd "$root"
+  cd "$root" || exit 1
   tools/release-build.sh "$version" "$stage/first" >/dev/null
   tools/release-build.sh "$version" "$stage/second" >/dev/null
 )
