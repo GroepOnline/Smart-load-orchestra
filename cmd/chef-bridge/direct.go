@@ -21,16 +21,19 @@ const directEvidenceScopeArtifactCacheFreeLocal = "artifact_cache_free_local"
 // field that becomes canonical impact evidence comes from a signed event or an
 // authenticated commit-tree resolution; absence is fail-closed.
 type directTriggerEvent struct {
-	Event        string
-	Action       string
-	Repo         string
-	DeliveryID   string
-	Ref          string
-	Before       string
-	HeadSHA      string
-	TreeSHA      string
-	FreshnessRef string
-	PullNumber   int
+	Event                string
+	Action               string
+	Repo                 string
+	RepositoryID         int64
+	RepositoryVisibility string
+	RepositoryPrivate    bool
+	DeliveryID           string
+	Ref                  string
+	Before               string
+	HeadSHA              string
+	TreeSHA              string
+	FreshnessRef         string
+	PullNumber           int
 }
 
 type directTriggerProbe struct {
@@ -56,9 +59,13 @@ type directTriggerProbe struct {
 
 type commitTreeResolver interface {
 	GetCommitTree(ctx context.Context, owner, repo, commitSHA string) (string, error)
+	GetRefHead(ctx context.Context, owner, repo, ref string) (string, error)
 }
 
-var errTreeResolverMissing = errors.New("direct source admission requires a configured GitHub commit tree resolver")
+var (
+	errTreeResolverMissing = errors.New("direct source admission requires a configured GitHub source resolver")
+	errStaleSourceHead     = errors.New("direct source event head is not the current ref head")
+)
 
 func exactNonEmptyContractString(value string) bool {
 	return value != "" && strings.TrimSpace(value) == value
@@ -85,6 +92,32 @@ func supportedDirectPullRequestAction(action string) bool {
 	}
 }
 
+func directRepositoryMetadata(repo *webhookRepository) (int64, string, bool, error) {
+	if repo.ID <= 0 {
+		return 0, "", false, errors.New("repository.id must be positive exact repository provenance")
+	}
+	switch repo.Visibility {
+	case "public", "private", "internal":
+	default:
+		return 0, "", false, errors.New("repository.visibility must be exact public/private/internal provenance")
+	}
+	if repo.Private == nil {
+		return 0, "", false, errors.New("repository.private boolean provenance is required")
+	}
+	return repo.ID, repo.Visibility, *repo.Private, nil
+}
+
+func (event *directTriggerEvent) setRepositoryMetadata(repo *webhookRepository) error {
+	id, visibility, private, err := directRepositoryMetadata(repo)
+	if err != nil {
+		return err
+	}
+	event.RepositoryID = id
+	event.RepositoryVisibility = visibility
+	event.RepositoryPrivate = private
+	return nil
+}
+
 // decodeDirectTriggerEvent extracts exact source provenance from one already
 // HMAC-verified push or pull_request payload. It deliberately does not infer a
 // tree for pull_request: that requires the authenticated resolver path.
@@ -107,6 +140,9 @@ func decodeDirectTriggerEvent(eventType string, data []byte, deliveryID string) 
 		return event, err
 	}
 	event.Repo = probe.Repository.FullName
+	if err := event.setRepositoryMetadata(probe.Repository); err != nil {
+		return event, err
+	}
 	event.Action = probe.Action
 
 	var err error
@@ -179,6 +215,13 @@ func validatePullRequestHead(event *directTriggerEvent, probe *directTriggerProb
 	}
 	if !strings.EqualFold(probe.PullRequest.Head.Repo.FullName, event.Repo) {
 		return errors.New("pull_request head repo must match the target repository in the direct trigger scope")
+	}
+	headID, headVisibility, headPrivate, err := directRepositoryMetadata(probe.PullRequest.Head.Repo)
+	if err != nil {
+		return fmt.Errorf("pull_request head repository metadata invalid: %w", err)
+	}
+	if headID != event.RepositoryID || headVisibility != event.RepositoryVisibility || headPrivate != event.RepositoryPrivate {
+		return errors.New("pull_request head repository metadata must match the target repository")
 	}
 	return nil
 }
@@ -367,15 +410,36 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	if err != nil {
 		return err
 	}
+	if event.FreshnessRef == "" {
+		return errors.New("direct source freshness ref is required for admission-time head readback")
+	}
+	current, err := resolver.GetRefHead(ctx, owner, repo, event.FreshnessRef)
+	if err != nil {
+		return fmt.Errorf("resolve current source ref head: %w", err)
+	}
+	if current != event.HeadSHA {
+		return fmt.Errorf("%w: %s points to %s, not event head %s", errStaleSourceHead, event.FreshnessRef, current, event.HeadSHA)
+	}
 	tree, err := resolver.GetCommitTree(ctx, owner, repo, event.HeadSHA)
 	if err != nil {
 		return fmt.Errorf("resolve exact commit tree: %w", err)
 	}
 	if event.TreeSHA != "" && event.TreeSHA != tree {
-		return fmt.Errorf("push-carried tree %s does not match authenticated readback tree %s", event.TreeSHA, tree)
+		return fmt.Errorf("source-carried tree %s does not match authenticated readback tree %s", event.TreeSHA, tree)
 	}
 	event.TreeSHA = tree
 	return nil
+}
+
+func directProvenanceFailureReason(err error) string {
+	switch {
+	case errors.Is(err, errTreeResolverMissing):
+		return "tree_resolver_missing"
+	case errors.Is(err, errStaleSourceHead):
+		return "stale_source_head"
+	default:
+		return "source_provenance_missing"
+	}
 }
 
 type directAdmissionPreflight struct {
@@ -388,6 +452,20 @@ type directAdmissionPreflight struct {
 	proceed        bool
 }
 
+func directRepositoryScopeDecision(event directTriggerEvent) (string, bool) {
+	switch event.RepositoryVisibility {
+	case "":
+		return "repository_visibility_missing", true
+	case "public", "private", "internal":
+	default:
+		return "repository_visibility_invalid", true
+	}
+	if event.RepositoryVisibility == "public" {
+		return "repository_visibility_blocked", false
+	}
+	return "", false
+}
+
 func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, stderr io.Writer) directAdmissionPreflight {
 	out := directAdmissionPreflight{event: event}
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) && event.Action != discoveryObservedAction {
@@ -395,6 +473,14 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 	}
 	out.selectors = policy.matchDirectSelectors(event)
 	if len(out.selectors) == 0 {
+		return out
+	}
+	if reason, hard := directRepositoryScopeDecision(event); reason != "" {
+		warn(stderr, "chef-bridge %s: direct source repository scope blocked for %s: %s\n", component, event.Repo, reason)
+		out.reports = []directAdmissionReport{{AdmissionReason: reason}}
+		if hard {
+			out.exitCode = 1
+		}
 		return out
 	}
 	if routeInventory == nil {
@@ -411,11 +497,7 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 	}
 	if err := resolveDirectTree(ctx, &out.event, resolver); err != nil {
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
-		reason := "tree_provenance_missing"
-		if errors.Is(err, errTreeResolverMissing) {
-			reason = "tree_resolver_missing"
-		}
-		out.reports = []directAdmissionReport{{AdmissionReason: reason}}
+		out.reports = []directAdmissionReport{{AdmissionReason: directProvenanceFailureReason(err)}}
 		out.exitCode = 1
 		return out
 	}

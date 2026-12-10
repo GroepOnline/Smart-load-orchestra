@@ -6,15 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strings"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 const directSourceQueueSchemaVersion = "ci03-direct-source-queue/v1"
 
-// directSourceQueueEnvelope is the contract-only shape a future event-mesh
-// queue consumer must receive before it may reuse edge-verified GitHub source
-// events. Smart does not activate a queue consumer in this slice; the strict
-// decoder exists so convergence cannot silently accept today's lossy envelope.
+const cloudflareGitHubIngressSchema = "github-ingress-v1"
+
+var cloudflareGitHubDeliveryPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// directSourceQueueEnvelope is the strongest contract-only shape a future
+// event-mesh queue consumer may receive: it carries independently verifiable
+// raw-archive evidence for edge-verified GitHub source events. Smart does not
+// activate a queue consumer in this slice; strict decoders exist so convergence
+// cannot silently accept lossy or ambiguous envelopes.
 type directSourceQueueEnvelope struct {
 	SchemaVersion    string `json:"schema_version"`
 	EventID          string `json:"event_id"`
@@ -38,15 +47,90 @@ type directSourceQueueDataProbe struct {
 	DeliveryID string `json:"delivery_id"`
 }
 
-func decodeDirectSourceQueueEvent(raw []byte) (directTriggerEvent, error) {
-	var envelope directSourceQueueEnvelope
+// cloudflareGitHubQueueEvent is the signed-edge source evidence emitted by the
+// existing chefgroep-egress-dispatcher contract. It is deliberately distinct
+// from the stronger raw-archive envelope above: the edge/queue path proves
+// authentication by contract and Smart still re-reads current head/tree before
+// admission and again before execution.
+type cloudflareGitHubQueueEvent struct {
+	EventID        string          `json:"event_id"`
+	EventType      string          `json:"event_type"`
+	OccurredAt     string          `json:"occurred_at"`
+	Source         string          `json:"source"`
+	SourceID       string          `json:"source_id"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	CorrelationID  string          `json:"correlation_id"`
+	Payload        json.RawMessage `json:"payload"`
+	Tags           struct {
+		Schema      string `json:"schema"`
+		GitHubEvent string `json:"github_event"`
+	} `json:"tags"`
+}
+
+type cloudflarePushPayload struct {
+	Repository           string  `json:"repository"`
+	RepositoryID         int64   `json:"repository_id"`
+	RepositoryVisibility string  `json:"repository_visibility"`
+	RepositoryPrivate    *bool   `json:"repository_private"`
+	Ref                  string  `json:"ref"`
+	AfterSHA             string  `json:"after_sha"`
+	BeforeSHA            *string `json:"before_sha"`
+	Forced               bool    `json:"forced"`
+	URL                  string  `json:"url"`
+}
+
+type cloudflarePullRequestPayload struct {
+	Repository           string  `json:"repository"`
+	RepositoryID         int64   `json:"repository_id"`
+	RepositoryVisibility string  `json:"repository_visibility"`
+	RepositoryPrivate    *bool   `json:"repository_private"`
+	Number               int     `json:"number"`
+	Action               string  `json:"action"`
+	HeadSHA              string  `json:"head_sha"`
+	BaseSHA              *string `json:"base_sha"`
+	HeadRef              string  `json:"head_ref"`
+	BaseRef              string  `json:"base_ref"`
+	HeadRepoID           int64   `json:"head_repo_id"`
+	BaseRepoID           int64   `json:"base_repo_id"`
+	HeadRepoSameAsBase   *bool   `json:"head_repo_same_as_base"`
+	Draft                bool    `json:"draft"`
+	Merged               bool    `json:"merged"`
+	MergeSHA             *string `json:"merge_sha"`
+	URL                  string  `json:"url"`
+}
+
+func decodeOneDirectQueueJSON(raw []byte, out any, strict bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&envelope); err != nil {
-		return directTriggerEvent{}, fmt.Errorf("parse direct source queue envelope: %w", err)
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
+	if err := decoder.Decode(out); err != nil {
+		return err
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return directTriggerEvent{}, errors.New("direct source queue envelope must contain exactly one JSON document")
+		return errors.New("direct source queue envelope must contain exactly one JSON document")
+	}
+	return nil
+}
+
+func decodeDirectSourceQueueEvent(raw []byte) (directTriggerEvent, error) {
+	var probe struct {
+		SchemaVersion string `json:"schema_version"`
+		EventType     string `json:"event_type"`
+	}
+	if err := decodeOneDirectQueueJSON(raw, &probe, false); err != nil {
+		return directTriggerEvent{}, fmt.Errorf("parse direct source queue envelope: %w", err)
+	}
+	if probe.EventType != "" {
+		return decodeCloudflareGitHubQueueEvent(raw)
+	}
+	return decodeRawArchiveDirectSourceQueueEvent(raw)
+}
+
+func decodeRawArchiveDirectSourceQueueEvent(raw []byte) (directTriggerEvent, error) {
+	var envelope directSourceQueueEnvelope
+	if err := decodeOneDirectQueueJSON(raw, &envelope, true); err != nil {
+		return directTriggerEvent{}, fmt.Errorf("parse direct source queue envelope: %w", err)
 	}
 	if err := validateDirectSourceQueueEnvelope(&envelope); err != nil {
 		return directTriggerEvent{}, err
@@ -63,6 +147,237 @@ func decodeDirectSourceQueueEvent(raw []byte) (directTriggerEvent, error) {
 		return directTriggerEvent{}, errors.New("direct source queue data delivery_id must equal event_id")
 	}
 	return decodeDirectTriggerEvent(probe.Event, envelope.Data, envelope.EventID)
+}
+
+func decodeCloudflareGitHubQueueEvent(raw []byte) (directTriggerEvent, error) {
+	var event cloudflareGitHubQueueEvent
+	if err := decodeOneDirectQueueJSON(raw, &event, true); err != nil {
+		return directTriggerEvent{}, fmt.Errorf("parse cloudflare github ingress event: %w", err)
+	}
+	delivery, err := validateCloudflareGitHubQueueEnvelope(&event)
+	if err != nil {
+		return directTriggerEvent{}, err
+	}
+	if event.EventType == "github.pull_request_target" || event.Tags.GitHubEvent == "pull_request_target" {
+		return directTriggerEvent{}, errors.New("pull_request_target is trusted-base evidence and never direct candidate execution")
+	}
+	var out directTriggerEvent
+	switch {
+	case event.EventType == "github.push" && event.Tags.GitHubEvent == "push":
+		out, err = decodeCloudflarePushPayload(event.Payload, delivery)
+	case event.EventType == "github.pull_request" && event.Tags.GitHubEvent == "pull_request":
+		out, err = decodeCloudflarePullRequestPayload(event.Payload, delivery)
+	default:
+		return directTriggerEvent{}, fmt.Errorf("unsupported cloudflare github ingress event type %q/%q", event.EventType, event.Tags.GitHubEvent)
+	}
+	if err != nil {
+		return out, err
+	}
+	if event.SourceID != out.Repo {
+		return directTriggerEvent{}, errors.New("cloudflare github ingress source_id must equal payload repository")
+	}
+	expectedCorrelation := out.HeadSHA
+	if out.Event == "pull_request" {
+		expectedCorrelation = fmt.Sprintf("%s#%d", out.Repo, out.PullNumber)
+	}
+	if event.CorrelationID != expectedCorrelation {
+		return directTriggerEvent{}, errors.New("cloudflare github ingress correlation_id does not match source evidence")
+	}
+	return out, nil
+}
+
+func validateCloudflareGitHubQueueEnvelope(event *cloudflareGitHubQueueEvent) (string, error) {
+	if event.Tags.Schema != cloudflareGitHubIngressSchema {
+		return "", fmt.Errorf("cloudflare github ingress tags.schema must be %q", cloudflareGitHubIngressSchema)
+	}
+	if event.Source != "github-webhook" {
+		return "", errors.New("cloudflare github ingress source must be github-webhook")
+	}
+	if !exactNonEmptyContractString(event.SourceID) {
+		return "", errors.New("cloudflare github ingress source_id is required")
+	}
+	if !exactNonEmptyContractString(event.CorrelationID) {
+		return "", errors.New("cloudflare github ingress correlation_id is required")
+	}
+	if len(event.Payload) == 0 || string(event.Payload) == "null" {
+		return "", errors.New("cloudflare github ingress payload is required")
+	}
+	if err := validateDirectSourceQueueTimestamp(event.OccurredAt); err != nil {
+		return "", err
+	}
+	const eventPrefix = "evt-gh-"
+	if !strings.HasPrefix(event.EventID, eventPrefix) {
+		return "", errors.New("cloudflare github ingress event_id must use evt-gh-<delivery>")
+	}
+	delivery := strings.TrimPrefix(event.EventID, eventPrefix)
+	if !cloudflareGitHubDeliveryPattern.MatchString(delivery) {
+		return "", errors.New("cloudflare github ingress delivery id must be exact lowercase uuid provenance")
+	}
+	if event.IdempotencyKey != "github:"+delivery {
+		return "", errors.New("cloudflare github ingress idempotency_key must be github:<delivery>")
+	}
+	return delivery, nil
+}
+
+func decodeCloudflarePayload(raw json.RawMessage, out any) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(out); err != nil {
+		return fmt.Errorf("parse cloudflare github ingress payload: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("cloudflare github ingress payload must contain exactly one JSON document")
+	}
+	return nil
+}
+
+func decodeCloudflarePushPayload(raw json.RawMessage, delivery string) (directTriggerEvent, error) {
+	var payload cloudflarePushPayload
+	event := directTriggerEvent{Event: "push", DeliveryID: delivery}
+	if err := decodeCloudflarePayload(raw, &payload); err != nil {
+		return event, err
+	}
+	if err := validateCloudflareRepository(payload.Repository); err != nil {
+		return event, err
+	}
+	if err := setCloudflareRepositoryMetadata(&event, payload.RepositoryID, payload.RepositoryVisibility, payload.RepositoryPrivate); err != nil {
+		return event, err
+	}
+	event.Repo = payload.Repository
+	event.Ref = payload.Ref
+	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/") || !domain.ValidFreshnessRef(event.Ref) {
+		return event, errors.New("cloudflare push ref must be a conservative exact refs/heads or refs/tags ref")
+	}
+	event.FreshnessRef = event.Ref
+	if payload.BeforeSHA == nil || !validBridgeGitSHA(*payload.BeforeSHA) {
+		return event, errors.New("cloudflare push before_sha must be exact lowercase SHA provenance")
+	}
+	event.Before = *payload.BeforeSHA
+	event.HeadSHA = payload.AfterSHA
+	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
+		return event, errors.New("cloudflare push after_sha must be a non-zero lowercase 40-character hex SHA")
+	}
+	if payload.URL != "https://github.com/"+payload.Repository+"/commit/"+payload.AfterSHA {
+		return event, errors.New("cloudflare push url must match exact repository/head evidence")
+	}
+	return event, nil
+}
+
+func decodeCloudflarePullRequestPayload(raw json.RawMessage, delivery string) (directTriggerEvent, error) {
+	var payload cloudflarePullRequestPayload
+	event := directTriggerEvent{Event: "pull_request", DeliveryID: delivery}
+	if err := decodeCloudflarePayload(raw, &payload); err != nil {
+		return event, err
+	}
+	if err := validateCloudflareRepository(payload.Repository); err != nil {
+		return event, err
+	}
+	if err := setCloudflareRepositoryMetadata(&event, payload.RepositoryID, payload.RepositoryVisibility, payload.RepositoryPrivate); err != nil {
+		return event, err
+	}
+	event.Repo = payload.Repository
+	if payload.Number <= 0 {
+		return event, errors.New("cloudflare pull_request number must be positive exact event provenance")
+	}
+	event.PullNumber = payload.Number
+	if !exactNonEmptyContractString(payload.Action) {
+		return event, errors.New("cloudflare pull_request action must be exact event provenance")
+	}
+	event.Action = payload.Action
+	if err := validateCloudflarePullRequestIdentity(&payload); err != nil {
+		return event, err
+	}
+	event.Ref = payload.HeadRef
+	event.FreshnessRef = "refs/heads/" + event.Ref
+	event.HeadSHA = payload.HeadSHA
+	if payload.URL != fmt.Sprintf("https://github.com/%s/pull/%d", payload.Repository, payload.Number) {
+		return event, errors.New("cloudflare pull_request url must match exact repository/number evidence")
+	}
+	return event, nil
+}
+
+func validateCloudflareRepositoryMetadata(id int64, visibility string, private *bool) error {
+	if id <= 0 {
+		return errors.New("cloudflare repository_id must be positive exact repository provenance")
+	}
+	switch visibility {
+	case "public", "private", "internal":
+	default:
+		return errors.New("cloudflare repository_visibility must be exact public/private/internal provenance")
+	}
+	if private == nil {
+		return errors.New("cloudflare repository_private boolean provenance is required")
+	}
+	return nil
+}
+
+func setCloudflareRepositoryMetadata(event *directTriggerEvent, id int64, visibility string, private *bool) error {
+	if err := validateCloudflareRepositoryMetadata(id, visibility, private); err != nil {
+		return err
+	}
+	event.RepositoryID = id
+	event.RepositoryVisibility = visibility
+	event.RepositoryPrivate = *private
+	return nil
+}
+
+func validateCloudflareRepository(repository string) error {
+	if _, _, err := splitGitHubRepo(repository); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateCloudflarePullRequestIdentity(payload *cloudflarePullRequestPayload) error {
+	if err := validateCloudflarePullRequestRefs(payload); err != nil {
+		return err
+	}
+	if err := validateCloudflarePullRequestRepoIdentity(payload); err != nil {
+		return err
+	}
+	return validateCloudflarePullRequestSHAs(payload)
+}
+
+func validateCloudflarePullRequestRefs(payload *cloudflarePullRequestPayload) error {
+	if !exactNonEmptyContractString(payload.HeadRef) || len(payload.HeadRef) > 256 || strings.HasPrefix(payload.HeadRef, "refs/") {
+		return errors.New("cloudflare pull_request head_ref must be exact branch-name provenance")
+	}
+	if !exactNonEmptyContractString(payload.BaseRef) || len(payload.BaseRef) > 256 {
+		return errors.New("cloudflare pull_request base_ref must be exact branch-name provenance")
+	}
+	if !domain.ValidFreshnessRef("refs/heads/" + payload.HeadRef) {
+		return errors.New("cloudflare pull_request head_ref must form a conservative exact branch freshness ref")
+	}
+	return nil
+}
+
+func validateCloudflarePullRequestRepoIdentity(payload *cloudflarePullRequestPayload) error {
+	if payload.HeadRepoID <= 0 || payload.BaseRepoID <= 0 {
+		return errors.New("cloudflare pull_request head/base repository ids must be positive exact provenance")
+	}
+	if payload.HeadRepoSameAsBase == nil || *payload.HeadRepoSameAsBase != (payload.HeadRepoID == payload.BaseRepoID) {
+		return errors.New("cloudflare pull_request repository id equality evidence is inconsistent")
+	}
+	if !*payload.HeadRepoSameAsBase {
+		return errors.New("cloudflare pull_request fork or cross-repository head is blocked")
+	}
+	if payload.HeadRepoID != payload.RepositoryID || payload.BaseRepoID != payload.RepositoryID {
+		return errors.New("cloudflare pull_request same-repository head/base ids must equal repository_id")
+	}
+	return nil
+}
+
+func validateCloudflarePullRequestSHAs(payload *cloudflarePullRequestPayload) error {
+	if !validNonZeroBridgeGitSHA(payload.HeadSHA) {
+		return errors.New("cloudflare pull_request head_sha must be a non-zero lowercase 40-character hex SHA")
+	}
+	if payload.BaseSHA != nil && !validNonZeroBridgeGitSHA(*payload.BaseSHA) {
+		return errors.New("cloudflare pull_request base_sha must be exact lowercase SHA provenance when present")
+	}
+	if payload.MergeSHA != nil && !validNonZeroBridgeGitSHA(*payload.MergeSHA) {
+		return errors.New("cloudflare pull_request merge_sha must be exact lowercase SHA provenance when present")
+	}
+	return nil
 }
 
 func validateDirectSourceQueueEnvelope(envelope *directSourceQueueEnvelope) error {

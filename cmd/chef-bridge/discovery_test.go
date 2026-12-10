@@ -130,6 +130,20 @@ func (m discoveryTreeResolver) GetCommitTree(_ context.Context, owner, repo, com
 	return tree, nil
 }
 
+func (m discoveryTreeResolver) GetRefHead(_ context.Context, owner, repo, ref string) (string, error) {
+	if owner+"/"+repo != "org/repo" {
+		return "", fmt.Errorf("unknown repository %s/%s", owner, repo)
+	}
+	switch ref {
+	case "refs/heads/main":
+		return testDirectHeadSHA, nil
+	case "refs/heads/feature":
+		return testDiscoveryPRHeadSHA, nil
+	default:
+		return "", fmt.Errorf("unknown ref %s", ref)
+	}
+}
+
 func TestLoadSourceDiscoveryReportAcceptsAdditiveCIRunnersShape(t *testing.T) {
 	report, err := loadSourceDiscoveryReport("-", strings.NewReader(discoveryReportJSON()))
 	if err != nil {
@@ -278,6 +292,14 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/git/ref/heads/main":
+			_, _ = fmt.Fprintf(w, `{"ref":"refs/heads/main","object":{"sha":"%s","type":"commit"}}`, testDirectHeadSHA)
+			return
+		case "/repos/org/repo/git/ref/heads/feature":
+			_, _ = fmt.Fprintf(w, `{"ref":"refs/heads/feature","object":{"sha":"%s","type":"commit"}}`, testDiscoveryPRHeadSHA)
+			return
+		}
 		var tree string
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/commits/"+testDirectHeadSHA):

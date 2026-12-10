@@ -28,7 +28,10 @@ type webhookJob struct {
 }
 
 type webhookRepository struct {
-	FullName string `json:"full_name"`
+	FullName   string `json:"full_name"`
+	ID         int64  `json:"id"`
+	Private    *bool  `json:"private"`
+	Visibility string `json:"visibility"`
 }
 
 type webhookWorkflowJob struct {

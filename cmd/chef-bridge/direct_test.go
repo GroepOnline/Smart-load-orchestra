@@ -24,9 +24,12 @@ const (
 )
 
 type fakeTreeResolver struct {
-	tree  string
-	err   error
-	calls []string
+	tree     string
+	head     string
+	err      error
+	headErr  error
+	calls    []string
+	refCalls []string
 }
 
 func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitSHA string) (string, error) {
@@ -35,6 +38,17 @@ func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitS
 		return "", f.err
 	}
 	return f.tree, nil
+}
+
+func (f *fakeTreeResolver) GetRefHead(_ context.Context, owner, repo, ref string) (string, error) {
+	f.refCalls = append(f.refCalls, owner+"/"+repo+":"+ref)
+	if f.headErr != nil {
+		return "", f.headErr
+	}
+	if f.head != "" {
+		return f.head, nil
+	}
+	return testDirectHeadSHA, nil
 }
 
 type fakeWorkflowClassifier struct {
@@ -184,12 +198,16 @@ func directPolicy(t *testing.T) *canaryPolicy {
 	return policy
 }
 
+func directRepositoryJSON() string {
+	return `{"full_name":"org/repo","id":1001,"private":true,"visibility":"private"}`
+}
+
 func directPushPayload() string {
-	return fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, testDirectHeadSHA, testDirectTreeSHA)
+	return fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":%s,"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, directRepositoryJSON(), testDirectHeadSHA, testDirectHeadSHA, testDirectTreeSHA)
 }
 
 func directPullRequestPayload(action string) string {
-	return fmt.Sprintf(`{"action":%q,"number":7,"repository":{"full_name":"org/repo"},"pull_request":{"number":7,"head":{"sha":%q,"ref":"feature","repo":{"full_name":"org/repo"}}}}`, action, testDirectHeadSHA)
+	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"head":{"sha":%q,"ref":"feature","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON())
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
@@ -197,8 +215,11 @@ func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.FreshnessRef != "refs/heads/main" || event.DeliveryID != "delivery-push" {
+	if event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.FreshnessRef != "refs/heads/main" || event.DeliveryID != "delivery-push" || event.RepositoryID != 1001 || event.RepositoryVisibility != "private" || !event.RepositoryPrivate {
 		t.Fatalf("event=%+v", event)
+	}
+	if _, err := decodeDirectTriggerEvent("push", []byte(strings.Replace(directPushPayload(), `"private":true,`, ``, 1)), "delivery-push"); err == nil {
+		t.Fatal("push without repository privacy provenance accepted")
 	}
 	missingTree := strings.Replace(directPushPayload(), `"head_commit":{"id":"`+testDirectHeadSHA+`","tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1)
 	if _, err := decodeDirectTriggerEvent("push", []byte(missingTree), "delivery-push"); err == nil {
@@ -229,7 +250,7 @@ func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
 
 func TestDecodeDirectTriggerEventPushRejectsTreeFromDifferentHead(t *testing.T) {
 	otherHead := "3333333333333333333333333333333333333333"
-	payload := fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, otherHead, testDirectTreeSHA)
+	payload := fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":%s,"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, directRepositoryJSON(), testDirectHeadSHA, otherHead, testDirectTreeSHA)
 	if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
 		t.Fatal("push accepted tree provenance from a different head commit")
 	}
@@ -247,10 +268,10 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" || event.FreshnessRef != "refs/heads/feature" || event.Action != "synchronize" {
+	if event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" || event.FreshnessRef != "refs/heads/feature" || event.Action != "synchronize" || event.RepositoryID != 1001 || event.RepositoryVisibility != "private" || !event.RepositoryPrivate {
 		t.Fatalf("event=%+v", event)
 	}
-	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":{"full_name":"org/repo"}`, `"repo":{"full_name":"other/repo"}`, 1)
+	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"other/repo","id":2002,"private":true,"visibility":"private"}`, 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "delivery-pr"); err == nil {
 		t.Fatal("forked pull_request head accepted in direct trigger scope")
 	}
@@ -445,6 +466,44 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	}
 }
 
+func TestDirectRepositoryScopeDecisionAllowsInternalVisibility(t *testing.T) {
+	event := directTriggerEvent{RepositoryVisibility: "internal", RepositoryPrivate: false}
+	if reason, hard := directRepositoryScopeDecision(event); reason != "" || hard {
+		t.Fatalf("internal repository blocked reason=%q hard=%v", reason, hard)
+	}
+}
+
+func TestWebhookIngressDirectRejectsPublicRepositoryScope(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
+	handler := &webhookIngressHandler{
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	payload := strings.ReplaceAll(directPullRequestPayload("opened"), `"private":true,"visibility":"private"`, `"private":false,"visibility":"public"`)
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "pull_request", "delivery-public")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if response.Result != "skipped" || response.AdmissionReason != "repository_visibility_blocked" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(resolver.refCalls) != 0 || len(resolver.calls) != 0 || len(rec.requests) != 0 {
+		t.Fatalf("public repository reached resolver/control: ref=%v tree=%v posts=%d", resolver.refCalls, resolver.calls, len(rec.requests))
+	}
+}
+
 func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
 	control := newDispatchServer(t, rec)
@@ -511,6 +570,39 @@ func TestWebhookIngressDirectPushVerifiesPayloadTreeByAuthenticatedReadback(t *t
 	}
 	if len(rec.requests) != 1 {
 		t.Fatalf("control posts=%d, want 1", len(rec.requests))
+	}
+}
+
+func TestWebhookIngressDirectRejectsStaleSourceHeadBeforeAdmission(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA, head: strings.Repeat("9", 40)}
+	handler := &webhookIngressHandler{
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-stale-head")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 1 || response.Results[0].AdmissionReason != "stale_source_head" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(resolver.refCalls) != 1 || resolver.refCalls[0] != "org/repo:refs/heads/main" {
+		t.Fatalf("head readback calls=%v", resolver.refCalls)
+	}
+	if len(resolver.calls) != 0 || len(rec.requests) != 0 {
+		t.Fatalf("stale head reached tree/control resolution: tree=%v posts=%d", resolver.calls, len(rec.requests))
 	}
 }
 
@@ -744,6 +836,122 @@ func TestDecodeDirectSourceQueueEventPullRequestKeepsResolverBoundary(t *testing
 	}
 	if event.Event != "pull_request" || event.Action != "synchronize" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" {
 		t.Fatalf("event=%+v", event)
+	}
+}
+
+func testCloudflareDeliveryID() string {
+	return "01234567-89ab-4def-8123-456789abcdef"
+}
+
+func cloudflareQueueEventJSON(eventType, githubEvent, correlationID, payload string) string {
+	delivery := testCloudflareDeliveryID()
+	return fmt.Sprintf(`{
+		"event_id":"evt-gh-%s",
+		"event_type":%q,
+		"occurred_at":"2026-12-10T23:59:00Z",
+		"source":"github-webhook",
+		"source_id":"org/repo",
+		"idempotency_key":"github:%s",
+		"correlation_id":%q,
+		"payload":%s,
+		"tags":{"schema":"github-ingress-v1","github_event":%q}
+	}`, delivery, eventType, delivery, correlationID, payload, githubEvent)
+}
+
+func cloudflarePushPayloadJSON() string {
+	return fmt.Sprintf(`{
+		"repository":"org/repo",
+		"repository_id":1001,
+		"repository_visibility":"private",
+		"repository_private":true,
+		"ref":"refs/heads/main",
+		"after_sha":%q,
+		"before_sha":%q,
+		"forced":false,
+		"url":"https://github.com/org/repo/commit/%s"
+	}`, testDirectHeadSHA, testDirectBeforeSHA, testDirectHeadSHA)
+}
+
+func cloudflarePullRequestPayloadJSON() string {
+	return fmt.Sprintf(`{
+		"repository":"org/repo",
+		"repository_id":1001,
+		"repository_visibility":"private",
+		"repository_private":true,
+		"number":7,
+		"action":"synchronize",
+		"head_sha":%q,
+		"base_sha":%q,
+		"head_ref":"feature",
+		"base_ref":"main",
+		"head_repo_id":1001,
+		"base_repo_id":1001,
+		"head_repo_same_as_base":true,
+		"draft":false,
+		"merged":false,
+		"merge_sha":null,
+		"url":"https://github.com/org/repo/pull/7"
+	}`, testDirectHeadSHA, testDirectBeforeSHA)
+}
+
+func TestDecodeCloudflareQueueEventPushAndPullRequest(t *testing.T) {
+	pushRaw := cloudflareQueueEventJSON("github.push", "push", testDirectHeadSHA, cloudflarePushPayloadJSON())
+	push, err := decodeDirectSourceQueueEvent([]byte(pushRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if push.Event != "push" || push.Repo != "org/repo" || push.Ref != "refs/heads/main" || push.FreshnessRef != "refs/heads/main" || push.Before != testDirectBeforeSHA || push.HeadSHA != testDirectHeadSHA || push.TreeSHA != "" || push.DeliveryID != testCloudflareDeliveryID() || push.RepositoryID != 1001 || push.RepositoryVisibility != "private" || !push.RepositoryPrivate {
+		t.Fatalf("push=%+v", push)
+	}
+
+	pullRaw := cloudflareQueueEventJSON("github.pull_request", "pull_request", "org/repo#7", cloudflarePullRequestPayloadJSON())
+	pull, err := decodeDirectSourceQueueEvent([]byte(pullRaw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pull.Event != "pull_request" || pull.Action != "synchronize" || pull.PullNumber != 7 || pull.Ref != "feature" || pull.FreshnessRef != "refs/heads/feature" || pull.HeadSHA != testDirectHeadSHA || pull.TreeSHA != "" || pull.RepositoryID != 1001 || pull.RepositoryVisibility != "private" || !pull.RepositoryPrivate {
+		t.Fatalf("pull=%+v", pull)
+	}
+}
+
+func TestDecodeCloudflareQueueEventRejectsContractDrift(t *testing.T) {
+	validPush := cloudflareQueueEventJSON("github.push", "push", testDirectHeadSHA, cloudflarePushPayloadJSON())
+	validPull := cloudflareQueueEventJSON("github.pull_request", "pull_request", "org/repo#7", cloudflarePullRequestPayloadJSON())
+	cases := map[string]string{
+		"schema drift":           strings.Replace(validPush, `"schema":"github-ingress-v1"`, `"schema":"other"`, 1),
+		"source mismatch":        strings.Replace(validPush, `"source_id":"org/repo"`, `"source_id":"other/repo"`, 1),
+		"correlation mismatch":   strings.Replace(validPush, `"correlation_id":"`+testDirectHeadSHA+`"`, `"correlation_id":"other"`, 1),
+		"uppercase delivery":     strings.Replace(validPush, "evt-gh-01234567-89ab-4def-8123-456789abcdef", "evt-gh-01234567-89AB-4def-8123-456789abcdef", 1),
+		"idempotency mismatch":   strings.Replace(validPush, `"idempotency_key":"github:01234567-89ab-4def-8123-456789abcdef"`, `"idempotency_key":"github:other"`, 1),
+		"unknown payload key":    strings.Replace(validPush, `"forced":false,`, `"forced":false,"extra":true,`, 1),
+		"push before missing":    strings.Replace(validPush, `"before_sha":"`+testDirectBeforeSHA+`"`, `"before_sha":null`, 1),
+		"push url mismatch":      strings.Replace(validPush, `"url":"https://github.com/org/repo/commit/`+testDirectHeadSHA+`"`, `"url":"https://example.test/commit"`, 1),
+		"fork head blocked":      strings.Replace(validPull, `"head_repo_same_as_base":true`, `"head_repo_same_as_base":false`, 1),
+		"repo id inconsistency":  strings.Replace(validPull, `"base_repo_id":1001`, `"base_repo_id":2002`, 1),
+		"missing head repo id":   strings.Replace(validPull, `"head_repo_id":1001,`, ``, 1),
+		"missing repository id":  strings.Replace(validPull, `"repository_id":1001,`, ``, 1),
+		"visibility invalid":     strings.Replace(validPull, `"repository_visibility":"private"`, `"repository_visibility":"organization"`, 1),
+		"private flag missing":   strings.Replace(validPull, `"repository_private":true,`, ``, 1),
+		"head id not repository": strings.Replace(validPull, `"head_repo_id":1001`, `"head_repo_id":2002`, 1),
+		"full head ref rejected": strings.Replace(validPull, `"head_ref":"feature"`, `"head_ref":"refs/heads/feature"`, 1),
+		"unknown top-level key":  strings.Replace(validPush, `"payload":`, `"unexpected":true,"payload":`, 1),
+	}
+	for name, raw := range cases {
+		if _, err := decodeDirectSourceQueueEvent([]byte(raw)); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestDecodeCloudflareQueueEventRejectsPullRequestTargetAsCandidate(t *testing.T) {
+	payload := cloudflarePullRequestPayloadJSON()
+	raw := cloudflareQueueEventJSON("github.pull_request_target", "pull_request_target", "org/repo#7", payload)
+	if _, err := decodeDirectSourceQueueEvent([]byte(raw)); err == nil {
+		t.Fatal("pull_request_target accepted as direct candidate execution")
+	}
+	masquerade := cloudflareQueueEventJSON("github.pull_request", "pull_request_target", "org/repo#7", payload)
+	if _, err := decodeDirectSourceQueueEvent([]byte(masquerade)); err == nil {
+		t.Fatal("pull_request_target tag masquerading as pull_request accepted")
 	}
 }
 

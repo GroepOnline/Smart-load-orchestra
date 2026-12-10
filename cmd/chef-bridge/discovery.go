@@ -44,6 +44,8 @@ type sourceDiscoveryReport struct {
 
 type sourceDiscoveryRepository struct {
 	Repository string                     `json:"repository"`
+	Visibility string                     `json:"visibility"`
+	Private    *bool                      `json:"private"`
 	Status     string                     `json:"status"`
 	Candidates []sourceDiscoveryCandidate `json:"candidates"`
 }
@@ -221,6 +223,14 @@ func validateDiscoveryRepository(repo sourceDiscoveryRepository) error {
 	if repo.Status != "OBSERVED" && len(repo.Candidates) != 0 {
 		return fmt.Errorf("discovery repository %s status %s must not carry candidates", repo.Repository, repo.Status)
 	}
+	if repo.Status == "OBSERVED" {
+		if repo.Visibility != "private" && repo.Visibility != "internal" {
+			return fmt.Errorf("discovery repository %s observed visibility %q is outside the private/internal scope", repo.Repository, repo.Visibility)
+		}
+		if repo.Private == nil {
+			return fmt.Errorf("discovery repository %s observed private metadata is missing", repo.Repository)
+		}
+	}
 	for _, candidate := range repo.Candidates {
 		if err := validateDiscoveryCandidate(repo.Repository, candidate); err != nil {
 			return fmt.Errorf("discovery candidate %s %s: %w", repo.Repository, candidate.HeadSHA, err)
@@ -293,12 +303,15 @@ func validatePullRequestDiscoveryCandidate(repo string, candidate sourceDiscover
 	return nil
 }
 
-func directEventFromDiscovery(repo string, candidate sourceDiscoveryCandidate) (directTriggerEvent, string, string) {
+func directEventFromDiscovery(repository sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) (directTriggerEvent, string, string) {
+	repo := repository.Repository
 	base := directTriggerEvent{
-		Repo:       repo,
-		HeadSHA:    candidate.HeadSHA,
-		TreeSHA:    candidate.TreeSHA,
-		DeliveryID: fmt.Sprintf("discovery:%s:%s:%s", strings.ToLower(repo), candidate.SourceType, candidate.HeadSHA),
+		Repo:                 repo,
+		RepositoryVisibility: repository.Visibility,
+		RepositoryPrivate:    repository.Private != nil && *repository.Private,
+		HeadSHA:              candidate.HeadSHA,
+		TreeSHA:              candidate.TreeSHA,
+		DeliveryID:           fmt.Sprintf("discovery:%s:%s:%s", strings.ToLower(repo), candidate.SourceType, candidate.HeadSHA),
 	}
 	if candidate.TreeResolution != "RESOLVED_AUTHENTICATED_READ" {
 		return base, "", "tree_resolution_blocked"
@@ -345,7 +358,7 @@ func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, repor
 	for _, repo := range report.Repositories {
 		for _, candidate := range repo.Candidates {
 			out.CandidatesSeen++
-			event, provenanceID, blocked := directEventFromDiscovery(repo.Repository, candidate)
+			event, provenanceID, blocked := directEventFromDiscovery(repo, candidate)
 			candidateKey := discoveryCandidateDedupeKey(repo.Repository, candidate)
 			if seenCandidates[candidateKey] {
 				if blocked == "" {
