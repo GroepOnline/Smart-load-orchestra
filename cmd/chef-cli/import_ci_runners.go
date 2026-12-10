@@ -17,15 +17,16 @@ import (
 // identical JSON output; result carries the deterministic entity JSON
 // rendered by bootstrap.Result.Marshal.
 type importReport struct {
-	DryRun  bool            `json:"dry_run"`
-	At      string          `json:"at"`
-	Routing string          `json:"routing"`
-	Policy  string          `json:"policy"`
-	Mapping string          `json:"mapping"`
-	Pools   int             `json:"pools"`
-	Systems int             `json:"systems"`
-	Rules   int             `json:"rules"`
-	Result  json.RawMessage `json:"result"`
+	DryRun            bool            `json:"dry_run"`
+	At                string          `json:"at"`
+	Routing           string          `json:"routing"`
+	Policy            string          `json:"policy"`
+	Mapping           string          `json:"mapping"`
+	Pools             int             `json:"pools"`
+	Systems           int             `json:"systems"`
+	ExecutionProfiles int             `json:"execution_profiles"`
+	Rules             int             `json:"rules"`
+	Result            json.RawMessage `json:"result"`
 }
 
 // importCIRunnersCmd implements the offline `import-ci-runners --dry-run`
@@ -68,15 +69,16 @@ func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdou
 	}
 	if *asJSON {
 		return encodeImportReport(stdout, importReport{
-			DryRun:  true,
-			At:      *at,
-			Routing: paths[0],
-			Policy:  paths[1],
-			Mapping: paths[2],
-			Pools:   len(result.Pools),
-			Systems: len(result.Systems),
-			Rules:   len(result.Rules),
-			Result:  entities,
+			DryRun:            true,
+			At:                *at,
+			Routing:           paths[0],
+			Policy:            paths[1],
+			Mapping:           paths[2],
+			Pools:             len(result.Pools),
+			Systems:           len(result.Systems),
+			ExecutionProfiles: len(result.ExecutionProfiles),
+			Rules:             len(result.Rules),
+			Result:            entities,
 		})
 	}
 	return printImportReport(stdout, paths, *at, result, entities)
@@ -147,8 +149,8 @@ func encodeImportReport(w io.Writer, report importReport) error {
 // line naming the inputs and entity counts, followed by the deterministic
 // entity JSON that a persisted import would produce.
 func printImportReport(w io.Writer, paths []string, at string, result bootstrap.Result, entities []byte) error {
-	if _, err := fmt.Fprintf(w, "dry-run: %s + %s + %s at %s: %d pools, %d systems, %d rules\n",
-		paths[0], paths[1], paths[2], at, len(result.Pools), len(result.Systems), len(result.Rules)); err != nil {
+	if _, err := fmt.Fprintf(w, "dry-run: %s + %s + %s at %s: %d pools, %d systems, %d execution_profiles, %d rules\n",
+		paths[0], paths[1], paths[2], at, len(result.Pools), len(result.Systems), len(result.ExecutionProfiles), len(result.Rules)); err != nil {
 		return err
 	}
 	if _, err := w.Write(entities); err != nil {
