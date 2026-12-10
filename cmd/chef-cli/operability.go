@@ -187,7 +187,7 @@ func validateBootstrapCmd(_ context.Context, args []string, _ io.Reader, stdout,
 			return werr
 		}
 	} else {
-		if _, werr := fmt.Fprintf(stdout, "invalid: %s\n", err); werr != nil {
+		if _, werr := fmt.Fprintf(stderr, "invalid: %s\n", err); werr != nil {
 			return errors.Join(err, werr)
 		}
 	}

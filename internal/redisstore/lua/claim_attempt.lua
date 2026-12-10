@@ -7,17 +7,18 @@
 -- KEYS[3] = {pool:<pid>}:att:<aid>  hash: state, kind, sys, fence, lease_exp, ...
 -- KEYS[4] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- ARGV[1] = now_ms         caller-supplied deterministic clock (no Lua TIME)
--- ARGV[2] = lease_ttl_ms   running-lease TTL from policy
+-- ARGV[2] = lease_exp_ms   exact running-lease deadline protected in the budget slot
 -- ARGV[3] = sys_id         claiming system
 -- ARGV[4] = attempt_id     attempt leased (zset member)
+-- ARGV[5] = optional exact request identity for recovery
 -- Returns {fence_token, lease_exp_ms} or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local ttl_ms = tonumber(ARGV[2])
-if not ttl_ms or ttl_ms < 1 or ttl_ms % 1 ~= 0 or ttl_ms > 9007199254740991 or now_ms + ttl_ms > 9007199254740991 then
+local lease_exp = tonumber(ARGV[2])
+if not lease_exp or lease_exp <= now_ms or lease_exp % 1 ~= 0 or lease_exp > 9007199254740991 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local sys_id = ARGV[3]
@@ -45,7 +46,19 @@ local state = redis.call('HGET', KEYS[3], 'state')
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
+local claim_request = ARGV[5] or ''
 if state ~= 'offered' then
+  if state == 'claimed' and claim_request ~= '' then
+    local stored = redis.call('HMGET', KEYS[3], 'sys', 'claim_request', 'fence', 'lease_exp')
+    local stored_fence = tonumber(stored[3])
+    local stored_exp = tonumber(stored[4])
+    if stored[1] == sys_id and stored[2] == claim_request and stored_fence and stored_fence >= 1 and stored_exp and stored_exp > now_ms then
+      -- Anchor the replay on this connection for WaitAOF without changing
+      -- lease expiry, revision, fence, or inflight state.
+      redis.call('HSET', KEYS[3], 'claim_request', claim_request)
+      return { stored_fence, stored_exp }
+    end
+  end
   return redis.error_reply('ERR_ATTEMPT_NOT_CLAIMABLE')
 end
 
@@ -53,19 +66,23 @@ local assigned = redis.call('HGET', KEYS[3], 'sys')
 if assigned and assigned ~= '' and assigned ~= sys_id then
   return redis.error_reply('ERR_NOT_HOLDER')
 end
+local offered_exp = tonumber(redis.call('HGET', KEYS[3], 'lease_exp'))
+if not offered_exp or now_ms >= offered_exp then
+  return redis.error_reply('ERR_NO_LEASE')
+end
 
 local fence = tonumber(redis.call('HGET', KEYS[3], 'fence'))
 if not fence or fence < 1 then
   redis.call('HINCRBY', KEYS[1], 'seq', 1)
   fence = tonumber(redis.call('HGET', KEYS[1], 'seq'))
 end
-local lease_exp = now_ms + ttl_ms
 redis.call('HSET', KEYS[3],
   'state', 'claimed',
   'sys', sys_id,
   'fence', fence,
   'lease_exp', lease_exp,
-  'claimed_ms', now_ms)
+  'claimed_ms', now_ms,
+  'claim_request', claim_request)
 redis.call('HINCRBY', KEYS[3], 'revision', 1)
 redis.call('ZADD', KEYS[4], lease_exp, aid)
 redis.call('HINCRBY', KEYS[1], 'inflight', 1)

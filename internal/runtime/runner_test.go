@@ -151,6 +151,39 @@ func TestAttemptRunnerPropagatesNonzeroExit(t *testing.T) {
 	}
 }
 
+func TestAttemptRunnerPostStartSetupFailureCompletesAttempt(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 5"})
+	runCtx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(runCtx, "/bin/sh", "-c", "sleep 5")
+	configureProcessGroup(cmd)
+	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	pipes, err := newCommandOutputPipes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = pipes.stdoutWriter
+	cmd.Stderr = pipes.stderrWriter
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	fenceEpoch := runner.fence.Arm(time.Now().Add(time.Hour).UnixMilli())
+	defer runner.fence.Disarm()
+
+	code, err := runner.finishStartedCommandFailure(context.Background(), cancel, cmd, pipes, "att-startfail", 7, fenceEpoch, errors.New("close writers failed"))
+	if code != 126 {
+		t.Fatalf("exit code %d; want 126", code)
+	}
+	if err == nil || !strings.Contains(err.Error(), "close writers failed") {
+		t.Fatalf("error %v; want close failure", err)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 126 || node.completed.CompletionID != "att-startfail:start" || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 0 {
+		t.Fatalf("completion %+v", node.completed)
+	}
+}
+
 func TestAttemptRunnerSelfFenceCancelsLongCommand(t *testing.T) {
 	node := &fakeNodePlane{disableRenew: true, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
 	// Disable renewal by racing the fence before the first ticker where practical;
@@ -291,7 +324,12 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 		})
 	}
 	hb := Heartbeat{Capacity: cap, AvailableSlots: 1}
-	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, fenceEpoch)
+	pipes, err := newCommandOutputPipes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pipes.closeFiles()
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch)
 	if !res.cancelledByFence {
 		t.Fatalf("expected cancelledByFence=true, got %+v", res)
 	}
@@ -575,9 +613,26 @@ func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
 	}
 }
 
-func TestCommandExitCodeWaitDelayPreservesSuccessfulProcess(t *testing.T) {
-	if got := commandExitCode(exec.ErrWaitDelay, false); got != 0 {
-		t.Fatalf("exit code %d; want 0", got)
+func TestAttemptRunnerOutputDrainIsBoundedWithInheritedPipes(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 5 & exit 0"})
+	runner.cfg.Policy.SelfFenceMarginMs = 100
+	start := time.Now()
+	code, err := runner.Run(context.Background(), "att-drain")
+	elapsed := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "command output drain deadline exceeded") {
+		t.Fatalf("error %v; want output drain deadline", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("inherited-pipe drain took %s", elapsed)
+	}
+	if code != 1 {
+		t.Fatalf("exit code %d; want fail-closed 1", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 1 {
+		t.Fatalf("completion %+v", node.completed)
 	}
 }
 

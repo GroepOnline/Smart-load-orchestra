@@ -109,11 +109,11 @@ func (d Dependencies) validate() error {
 
 // Service is the transport-neutral plane-2 application service.
 type Service struct {
-	cfg  Config
-	deps Dependencies
+	budgetActionMu     sync.Mutex
+	budgetActionCursor string
+	cfg                Config
+	deps               Dependencies
 
-	settlementMu     sync.Mutex
-	settlementCursor string
 	settlementOK     atomic.Uint64
 	settlementErrors atomic.Uint64
 }
@@ -153,6 +153,7 @@ type Enrollment struct {
 }
 
 type Attempt struct {
+	budgetAction     string
 	budgetID         *string             // Nil denotes a legacy attempt without reservation ownership.
 	ID               string              `json:"id"`
 	JobID            string              `json:"job_id"`
@@ -245,6 +246,7 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	out := Attempt{
 		SchemaVersion:    string(domain.SchemaV1),
 		ID:               attemptID,
+		budgetAction:     fields["budget_action"],
 		PoolID:           poolID,
 		JobID:            fields["job"],
 		SystemID:         fields["sys"],
@@ -311,8 +313,8 @@ func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wstic
 // pool. Expired claimed/running attempts become reconciling with a fresh fence
 // generation; they are never blindly returned to queued. The scan is bounded
 // by the same Class-C page/batch knobs as the rest of the node plane.
-func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
-	total := 0
+func (s *Service) ReapExpiredLeases(ctx context.Context) (int64, error) {
+	var total int64
 	cursor := ""
 	for {
 		items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, cursor, s.cfg.ChannelPageLimit)
@@ -328,7 +330,37 @@ func (s *Service) ReapExpiredLeases(ctx context.Context) (int, error) {
 			if err != nil {
 				return total, fmt.Errorf("nodeapi: reap pool %q: %w", pool.ID, err)
 			}
-			total += len(reaped)
+			if err := s.releaseReapedAttemptBudgets(ctx, pool.ID, reaped); err != nil {
+				return total, err
+			}
+			total += int64(len(reaped))
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+
+	// Budget reservations share the lease lifetime chosen at dispatch. When
+	// the holder disappears, expiring the lease must also expire the reserved
+	// units exactly once; settlement remains the only path that converts them
+	// into spend.
+	cursor = ""
+	for {
+		items, next, err := s.deps.Entities.Scan(ctx, domain.KindBudget, cursor, s.cfg.ChannelPageLimit)
+		if err != nil {
+			return total, fmt.Errorf("nodeapi: scan budgets for reaper: %w", err)
+		}
+		for _, raw := range items {
+			var budget domain.Budget
+			if err := json.Unmarshal(raw, &budget); err != nil {
+				return total, fmt.Errorf("nodeapi: decode budget for reaper: %w", err)
+			}
+			released, err := s.deps.Store.ReapExpiredReservations(ctx, budget.ID, s.cfg.ReaperBatchSize, s.cfg.WritePin)
+			if err != nil {
+				return total, fmt.Errorf("nodeapi: reap budget %q: %w", budget.ID, err)
+			}
+			total += released
 		}
 		if next == "" {
 			return total, nil
@@ -358,9 +390,9 @@ func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error 
 	return nil
 }
 
-// OfferedAttempts reads the active pool lease projection for work assigned to
-// this system. The canonical entity record is dispatch evidence, not the live
-// lease state; using it here would re-offer terminal attempts forever.
+// OfferedAttempts reads the active unexpired pool lease projection for work
+// assigned to this system. The canonical entity record is dispatch evidence,
+// not the live lease state; using it here would re-offer terminal attempts forever.
 func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt, error) {
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
@@ -376,10 +408,11 @@ func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt,
 	}
 	out := make([]Attempt, 0)
 	offset := int64(0)
+	nowMs := s.deps.Clock.Now().UnixMilli()
 	for len(out) < s.cfg.ChannelPageLimit {
 		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
 			Key:     leasesKey,
-			Start:   "-inf",
+			Start:   "(" + strconv.FormatInt(nowMs, 10),
 			Stop:    "+inf",
 			ByScore: true,
 			Offset:  offset,
@@ -555,11 +588,92 @@ func translateLeaseErr(err error) error {
 	case errors.Is(err, redisstore.ErrSystemNotOnline),
 		errors.Is(err, redisstore.ErrAttemptNotClaimable),
 		errors.Is(err, redisstore.ErrAttemptState),
-		errors.Is(err, redisstore.ErrNoLease):
+		errors.Is(err, redisstore.ErrNoLease),
+		errors.Is(err, redisstore.ErrNoReservation):
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	default:
 		return err
 	}
+}
+
+func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string, reaped []string) error {
+	for _, attemptID := range reaped {
+		att, err := s.readAttempt(ctx, poolID, attemptID)
+		if err != nil {
+			return fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
+		}
+		if err := s.releaseAttemptBudget(ctx, att); err != nil {
+			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
+		}
+		if att.budgetID != nil {
+			if err := s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin); err != nil {
+				return fmt.Errorf("nodeapi: ack reaped attempt %q budget release: %w", attemptID, err)
+			}
+		}
+	}
+	return nil
+}
+
+// attemptBudgetID reads the immutable dispatch snapshot. Legacy attempts fall
+// back to the job document because they were created without that snapshot.
+func (s *Service) attemptBudgetID(ctx context.Context, att Attempt) (string, error) {
+	if att.budgetID != nil {
+		return *att.budgetID, nil
+	}
+	if att.JobID == "" {
+		return "", nil
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return "", nil // Legacy and test fixtures can have no job projection.
+	}
+	if err != nil {
+		return "", fmt.Errorf("nodeapi: load job for attempt budget: %w", err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return "", fmt.Errorf("nodeapi: decode job for attempt budget: %w", err)
+	}
+	if job.BudgetID == nil {
+		return "", nil
+	}
+	return *job.BudgetID, nil
+}
+
+func (s *Service) releaseAttemptBudget(ctx context.Context, att Attempt) error {
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
+	}
+	_, err = s.deps.Store.BudgetRelease(ctx, budgetID, att.ID, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: release attempt budget: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) extendAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
+	}
+	_, err = s.deps.Store.ExtendBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: extend attempt budget: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) protectAttemptBudget(ctx context.Context, att Attempt, expiresAtMs int64) error {
+	budgetID, err := s.attemptBudgetID(ctx, att)
+	if err != nil || budgetID == "" {
+		return err
+	}
+	_, err = s.deps.Store.ProtectBudgetReservation(ctx, budgetID, att.ID, expiresAtMs, s.cfg.WritePin)
+	if err != nil {
+		return fmt.Errorf("nodeapi: protect attempt budget: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody []byte, attemptID string) (Attempt, int, []byte, error) {
@@ -582,22 +696,39 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
 		return Attempt{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
 	}
-	_, _, err = s.deps.Store.ClaimAttempt(ctx, sys.PoolID, sysID, attemptID, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
+	if err != nil {
+		s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	if before.State == domain.AttemptOffered {
+		var preflightErr error
+		switch {
+		case before.SystemID != "" && before.SystemID != sysID:
+			preflightErr = redisstore.ErrNotHolder
+		case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():
+			preflightErr = redisstore.ErrNoLease
+		}
+		if preflightErr != nil {
+			return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, preflightErr)
+		}
+		if err := s.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
+			s.abortIdem(ctx, "claim/"+sysID, idemKey, rawBody)
+			return Attempt{}, 0, nil, translateLeaseErr(err)
+		}
+	}
+	// Bind recovery to this exact request, not merely to the assigned system.
+	claimRequest := hashRequest([]byte(hashRequest([]byte(idemKey)) + hashRequest(rawBody)))
+	_, _, err = s.deps.Store.ClaimAttemptWithRecoveryAt(ctx, sys.PoolID, sysID, attemptID, leaseExpiresAt, claimRequest, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "claim/"+sysID, idemKey, rawBody, err)
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
-	if err != nil {
-		return Attempt{}, 0, nil, err
-	}
-	body, err := json.Marshal(att)
-	if err != nil {
-		return Attempt{}, 0, nil, err
-	}
-	if err := s.commitIdem(ctx, "claim/"+sysID, idemKey, rawBody, 200, body); err != nil {
-		return Attempt{}, 0, nil, err
-	}
-	return att, 200, body, nil
+	return s.finishLeaseMutation(ctx, sys.PoolID, attemptID, "claim/"+sysID, idemKey, rawBody)
 }
 
 func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
@@ -613,19 +744,58 @@ func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence
 		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	_, err = s.deps.Store.RenewLease(ctx, sys.PoolID, sysID, attemptID, fence, s.cfg.RunningLeaseTTL, s.cfg.WritePin)
+	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	var preflightErr error
+	switch {
+	case before.FenceToken != fence:
+		preflightErr = redisstore.ErrFenceMismatch
+	case before.SystemID != sysID:
+		preflightErr = redisstore.ErrNotHolder
+	case before.State != domain.AttemptClaimed && before.State != domain.AttemptRunning:
+		preflightErr = redisstore.ErrAttemptState
+	case before.LeaseExpiresAtMs <= s.deps.Store.NowMs():
+		preflightErr = redisstore.ErrNoLease
+	}
+	if preflightErr != nil {
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, preflightErr)
+	}
+	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
+	if err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	if err := s.protectAttemptBudget(ctx, before, leaseExpiresAt); err != nil {
+		s.abortIdem(ctx, "renew/"+attemptID, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
+	}
+	_, err = s.deps.Store.RenewLeaseAt(ctx, sys.PoolID, sysID, attemptID, fence, leaseExpiresAt, s.cfg.WritePin)
 	if err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "renew/"+attemptID, idemKey, rawBody, err)
 	}
-	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	return s.finishLeaseMutation(ctx, sys.PoolID, attemptID, "renew/"+attemptID, idemKey, rawBody)
+}
+
+func (s *Service) finishLeaseMutation(ctx context.Context, poolID, attemptID, scope, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+	att, err := s.readAttempt(ctx, poolID, attemptID)
 	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
+	}
+	// Only a validated lease mutation can extend the budget reservation.
+	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, translateLeaseErr(err)
 	}
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, "renew/"+attemptID, idemKey, rawBody, 200, body); err != nil {
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
@@ -638,8 +808,37 @@ func outcomeForExit(exitCode int64) redisstore.Outcome {
 	return redisstore.OutcomeFailed
 }
 
+func completionMeasuredUsage(before Attempt, measuredUsage *int64) (int64, error) {
+	if measuredUsage == nil {
+		return before.EstimatedUnits, nil
+	}
+	if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
+		return 0, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
+	}
+	return *measuredUsage, nil
+}
+
+func (s *Service) legacyCompletionBudget(ctx context.Context, before Attempt, sysID string, fence int64) (string, error) {
+	if before.budgetID != nil || before.FenceToken != fence || before.SystemID != sysID {
+		return "", nil
+	}
+	return s.attemptBudgetID(ctx, before)
+}
+
+func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err error) {
+	if err == nil {
+		return
+	}
+	budgetID := ""
+	if att.budgetID != nil {
+		budgetID = *att.budgetID
+	}
+	s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", att.ID, "budget_id", budgetID, "error", err)
+}
+
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	rec, err := s.beginIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+	scope := "complete/" + attemptID
+	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
@@ -648,42 +847,42 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 	}
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
-		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
-		s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	measured := before.EstimatedUnits
-	if measuredUsage != nil {
-		if *measuredUsage < 0 || *measuredUsage > 1<<53-1 {
-			s.abortIdem(ctx, "complete/"+attemptID, idemKey, rawBody)
-			return Attempt{}, 0, nil, fmt.Errorf("%w: measured_usage must be between 0 and 9007199254740991", ErrUnprocessable)
-		}
-		measured = *measuredUsage
+	measured, err := completionMeasuredUsage(before, measuredUsage)
+	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttempt(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, s.cfg.WritePin); err != nil {
-		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, "complete/"+attemptID, idemKey, rawBody, err)
+	// Legacy ownership lives in a different slot. Resolve it before the
+	// fenced completion records both the snapshot and the settlement intent.
+	legacyBudgetID, err := s.legacyCompletionBudget(ctx, before, sysID, fence)
+	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
+	if err := s.deps.Store.CompleteAttemptWithLegacyBudget(ctx, sys.PoolID, sysID, attemptID, fence, outcomeForExit(exitCode), strconv.FormatInt(exitCode, 10), measured, legacyBudgetID, s.cfg.WritePin); err != nil {
+		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, scope, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
 	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	// Terminal replays must settle the amount stored by the first completion.
-	if err := s.settleAttemptBudget(ctx, att); err != nil {
-		budgetID := ""
-		if att.budgetID != nil {
-			budgetID = *att.budgetID
-		}
-		s.cfg.Logger.WarnContext(ctx, "attempt budget settlement deferred", "attempt_id", attemptID, "budget_id", budgetID, "error", err)
-	}
+	s.logDeferredSettlement(ctx, att, s.settleAttemptBudget(ctx, att))
 	body, err := json.Marshal(att)
 	if err != nil {
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.commitIdem(ctx, "complete/"+attemptID, idemKey, rawBody, 200, body); err != nil {
+	if err := s.commitIdem(ctx, scope, idemKey, rawBody, 200, body); err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
 	return att, 200, body, nil
@@ -722,82 +921,6 @@ func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) (err err
 	}
 	_, _, err = settler.SettleBudget(ctx, *att.budgetID, att.ID, *att.MeasuredUsage)
 	return err
-}
-
-// SettleCompletedAttemptBudgets replays durable completion-settlement intents.
-// Completion writes the intent atomically in the pool slot; settlement itself
-// remains idempotent in the budget slot, so a crash or lost ack never charges twice.
-func (s *Service) SettleCompletedAttemptBudgets(ctx context.Context) (int, error) {
-	s.settlementMu.Lock()
-	defer s.settlementMu.Unlock()
-
-	// Process one page per pass. Retaining the cursor lets busy pools near
-	// the start of the scan coexist with settlement in later pools.
-	items, next, err := s.deps.Entities.Scan(ctx, domain.KindPool, s.settlementCursor, s.cfg.SettlementScanPageSize)
-	if err != nil {
-		return 0, fmt.Errorf("nodeapi: scan pools for settlement: %w", err)
-	}
-	s.settlementCursor = next
-
-	total := 0
-	var firstErr error
-	for _, rawPool := range items {
-		var pool domain.Pool
-		if err := json.Unmarshal(rawPool, &pool); err != nil {
-			err = fmt.Errorf("nodeapi: decode pool for settlement: %w", err)
-			s.cfg.Logger.WarnContext(ctx, "skip undecodable pool during settlement", "error", err)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		done, err := s.settlePoolAttempts(ctx, pool.ID)
-		total += done
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-	return total, firstErr
-}
-
-func (s *Service) settlePoolAttempts(ctx context.Context, poolID string) (int, error) {
-	ids, err := s.deps.Store.PendingAttemptSettlements(ctx, poolID, s.cfg.ReaperBatchSize)
-	if err != nil {
-		return 0, fmt.Errorf("nodeapi: read settlement intents for pool %q: %w", poolID, err)
-	}
-	total := 0
-	var firstErr error
-	for _, attemptID := range ids {
-		done, err := s.settleQueuedAttempt(ctx, poolID, attemptID)
-		if err != nil {
-			retryAt := s.deps.Clock.Now().Add(s.cfg.SettlementRetryInterval).UnixMilli()
-			if retryErr := s.deps.Store.RetryAttemptSettlement(ctx, poolID, attemptID, retryAt, s.cfg.WritePin); retryErr != nil {
-				return total, fmt.Errorf("nodeapi: defer settlement intent for attempt %q: %w", attemptID, retryErr)
-			}
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if done {
-			total++
-		}
-	}
-	return total, firstErr
-}
-
-func (s *Service) settleQueuedAttempt(ctx context.Context, poolID, attemptID string) (bool, error) {
-	att, err := s.readAttempt(ctx, poolID, attemptID)
-	if err != nil {
-		return false, err
-	}
-	if att.MeasuredUsage == nil || (att.State != domain.AttemptSucceeded && att.State != domain.AttemptFailed && att.State != domain.AttemptCancelled) {
-		return false, fmt.Errorf("nodeapi: pending settlement has no terminal usage for attempt %q", attemptID)
-	}
-	if err := s.settleAttemptBudget(ctx, att); err != nil {
-		return false, fmt.Errorf("nodeapi: settle attempt %q: %w", attemptID, err)
-	}
-	return true, s.deps.Store.AckAttemptSettlement(ctx, poolID, attemptID)
 }
 
 // AppendAttemptLogs validates the live lease and appends the bounded log

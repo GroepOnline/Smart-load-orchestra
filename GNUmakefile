@@ -10,7 +10,7 @@ GOLANGCI_ARCH := $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
 
-.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps test-perf
+.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps coverage-profile coverage-report test-perf
 
 build:
 	CGO_ENABLED=0 go build ./cmd/...
@@ -46,9 +46,19 @@ verify-lint: $(GOLANGCI_BIN)
 	CGO_ENABLED=1 TMPDIR=$(GOLANGCI_TMP) GOLANGCI_LINT_CACHE=$(GOLANGCI_CACHE) $(GOLANGCI_BIN) run --build-tags integration ./tests/integration/...
 	go tool revive -config revive.toml -set_exit_status ./...
 
-verify-unit-pbt-cov:
-	CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+verify-unit-pbt-cov: coverage-profile
 	go run ./tools/check-coverage --profile=coverage.out --core-min=85 --pkg-min=80 --skip-empty
+
+coverage-profile:
+	CGO_ENABLED=1 go test -race -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+
+coverage-report:
+	@test -f coverage.out || $(MAKE) coverage-profile
+	@mkdir -p .bin
+	@set -eu; \
+	  tmp="$$(mktemp .bin/coverage.xml.XXXXXX)"; trap 'rm -f "$$tmp"' EXIT; \
+	  go tool gocover-cobertura < coverage.out > "$$tmp"; \
+	  mv "$$tmp" coverage.xml
 
 verify-cluster:
 	tools/verify-cluster-profile.sh "$(VERIFY_PROFILE)"

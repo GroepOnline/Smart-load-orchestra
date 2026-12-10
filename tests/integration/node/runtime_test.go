@@ -35,8 +35,13 @@ func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, pro
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = client.Close() }()
+	return seedRuntimeEntitiesWithSlots(t, redisstore.NewStandalonePin(client))
+}
+
+func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvider) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
 	clock := runtimeClock{}
-	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	entities, err := redisstore.NewEntityStore(slots, clock, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +276,11 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	attemptDeadline := time.Now().Add(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/attempts/"+attemptID, operator, "", nil)
-		if status == http.StatusOK && strings.Contains(string(body), `"state":"succeeded"`) && strings.Contains(string(body), `"measured_usage":1`) {
+		var attempt struct {
+			State         string `json:"state"`
+			MeasuredUsage *int64 `json:"measured_usage"`
+		}
+		if status == http.StatusOK && json.Unmarshal(body, &attempt) == nil && attempt.State == string(domain.AttemptSucceeded) && attempt.MeasuredUsage != nil && *attempt.MeasuredUsage == 1 {
 			break
 		}
 		if time.Now().After(attemptDeadline) {
@@ -297,14 +306,35 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		t.Fatalf("audit status=%d body=%s", status, body)
 	}
 	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/overview", operator, "", nil)
-	if status != http.StatusOK || !strings.Contains(string(body), `"systems":1`) || !strings.Contains(string(body), `"snapshot_cursor"`) {
+	var overview struct {
+		SnapshotCursor string `json:"snapshot_cursor"`
+		Systems        int    `json:"systems"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &overview) != nil || overview.Systems != 1 || overview.SnapshotCursor == "" {
 		t.Fatalf("overview status=%d body=%s", status, body)
 	}
 
 	ledgerDeadline := time.Now().Add(5 * time.Second)
 	for {
 		status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/ledger", operator, "", nil)
-		if status == http.StatusOK && strings.Contains(string(body), `"item_id":"`+attemptID+`"`) && strings.Contains(string(body), `"budget_id":"`+budgetID+`"`) && strings.Contains(string(body), `"units":1`) {
+		var ledger struct {
+			Items []struct {
+				ItemID   string `json:"item_id"`
+				BudgetID string `json:"budget_id"`
+				Units    int    `json:"units"`
+			} `json:"items"`
+		}
+		ledgerOK := status == http.StatusOK && json.Unmarshal(body, &ledger) == nil
+		if ledgerOK {
+			ledgerOK = false
+			for _, item := range ledger.Items {
+				if item.ItemID == attemptID && item.BudgetID == budgetID && item.Units == 1 {
+					ledgerOK = true
+					break
+				}
+			}
+		}
+		if ledgerOK {
 			break
 		}
 		if time.Now().After(ledgerDeadline) {
@@ -1090,7 +1120,9 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 			t.Fatalf("partitioned runner exited successfully: %s", output.String())
 		}
 	case <-time.After(1500 * time.Millisecond):
-		t.Fatalf("runner did not self-fence within lease+margin budget after partition; out=%s", output.String())
+		cancel()
+		waitErr := <-waited
+		t.Fatalf("runner did not self-fence within lease+margin budget after partition; waitErr=%v out=%s", waitErr, output.String())
 	}
 	if elapsed := time.Since(partitionedAt); elapsed > 1500*time.Millisecond {
 		t.Fatalf("self-fence elapsed=%s after partition", elapsed)
@@ -1169,8 +1201,8 @@ func TestM7DuplicateRetriesConverge(t *testing.T) {
 
 	secondHeaders := http.Header{"Idempotency-Key": {"m7-dup-complete-second"}, "X-Fence-Token": {fmt.Sprint(claimed.FenceToken)}}
 	status, secondBody, _ := harness.Request(t, http.MethodPost, base+"/v1/node/attempts/"+attemptID+"/complete", nodeToken, completePayload, secondHeaders)
-	if status != http.StatusConflict {
-		t.Fatalf("second completion status=%d body=%s, want 409", status, secondBody)
+	if status != http.StatusOK || !bytes.Equal(secondBody, completeBody) {
+		t.Fatalf("terminal completion retry status=%d body=%s want=%s", status, secondBody, completeBody)
 	}
 
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})

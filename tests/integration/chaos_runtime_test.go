@@ -16,9 +16,9 @@ import (
 func TestM7ClusterScriptFlushAndZombieFence(t *testing.T) {
 	cluster := startValkeyCluster(t)
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if err := cluster.container.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+		if err := cluster.container.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 			t.Errorf("terminate disposable M7 cluster: %v", err)
 		}
 	})

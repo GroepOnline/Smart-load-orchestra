@@ -101,10 +101,12 @@ func TestImportConfigValidation(t *testing.T) {
 	}
 }
 
-func copyBootstrapDir(t *testing.T) string {
+func copyBootstrapFiles(t *testing.T, dst string) {
 	t.Helper()
 	src := "../../configs/bootstrap"
-	dst := t.TempDir()
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +123,37 @@ func copyBootstrapDir(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
+}
+
+func copyBootstrapDir(t *testing.T) string {
+	t.Helper()
+	dst := t.TempDir()
+	copyBootstrapFiles(t, dst)
 	return dst
+}
+
+func copySchemaFiles(t *testing.T, dst string) {
+	t.Helper()
+	src := "../../schemas"
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".schema.json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(src, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, entry.Name()), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestValidateBootstrapCommand(t *testing.T) {
@@ -132,6 +164,40 @@ func TestValidateBootstrapCommand(t *testing.T) {
 	}
 	if !strings.Contains(out, "valid: ") || !strings.Contains(out, "../../configs/bootstrap") {
 		t.Fatalf("validate-bootstrap output = %q", out)
+	}
+}
+
+func TestValidateBootstrapTreatsBootstrapDirAsLiteral(t *testing.T) {
+	isolateEnv(t)
+	root := t.TempDir()
+	literal := filepath.Join(root, "prod[1]")
+	if err := os.Mkdir(literal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copyBootstrapFiles(t, filepath.Join(root, "prod1"))
+	out, stderr, err := runCLI(t, []string{"validate-bootstrap", "--schemas", "../../schemas", literal}, "")
+	if err == nil || !strings.Contains(err.Error(), "missing platform-policy.json") {
+		t.Fatalf("validate-bootstrap err=%v; want literal empty directory rejection", err)
+	}
+	if out != "" {
+		t.Fatalf("stdout=%q; want validation diagnostics only on stderr", out)
+	}
+	if !strings.Contains(stderr, "invalid: ") {
+		t.Fatalf("stderr=%q; want invalid diagnostic", stderr)
+	}
+}
+
+func TestValidateBootstrapTreatsSchemaDirAsLiteral(t *testing.T) {
+	isolateEnv(t)
+	root := t.TempDir()
+	literal := filepath.Join(root, "schemas[1]")
+	if err := os.Mkdir(literal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copySchemaFiles(t, filepath.Join(root, "schemas1"))
+	_, _, err := runCLI(t, []string{"validate-bootstrap", "--schemas", literal, copyBootstrapDir(t)}, "")
+	if err == nil || !strings.Contains(err.Error(), "expected 20 schemas") {
+		t.Fatalf("validate-bootstrap err=%v; want literal empty schema directory rejection", err)
 	}
 }
 
