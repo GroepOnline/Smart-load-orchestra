@@ -552,6 +552,16 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if impact == nil {
 		return nil
 	}
+	if err := validateJobImpactScalars(kind, field, impact); err != nil {
+		return err
+	}
+	if err := validateJobImpactDigests(kind, field, impact); err != nil {
+		return err
+	}
+	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)
+}
+
+func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) error {
 	for _, item := range []struct {
 		name  string
 		value string
@@ -570,14 +580,24 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return invalid(kind, field+".repo", "must use owner/repo")
 	}
+	if impact.FreshnessRef != "" && !ValidFreshnessRef(impact.FreshnessRef) {
+		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads or refs/tags git ref")
+	}
+	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
+		return err
+	}
+	if err := checkUTC(impact.ScannedAt); err != nil {
+		return invalid(kind, field+".scanned_at", err.Error())
+	}
+	return nil
+}
+
+func validateJobImpactDigests(kind EntityKind, field string, impact *JobImpact) error {
 	if !validGitSHA(impact.HeadSHA) {
 		return invalid(kind, field+".head_sha", "must be a lowercase 40-character hex SHA")
 	}
 	if impact.CurrentHeadSHA != "" && !validGitSHA(impact.CurrentHeadSHA) {
 		return invalid(kind, field+".current_head_sha", "must be a lowercase 40-character hex SHA")
-	}
-	if impact.FreshnessRef != "" && !ValidFreshnessRef(impact.FreshnessRef) {
-		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads or refs/tags git ref")
 	}
 	if !validGitSHA(impact.TreeSHA) {
 		return invalid(kind, field+".tree_sha", "must be a lowercase 40-character hex SHA")
@@ -588,13 +608,7 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if !validSHA256Digest(impact.PolicyDigest) {
 		return invalid(kind, field+".policy_digest", "must use sha256:<64 lowercase hex>")
 	}
-	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
-		return err
-	}
-	if err := checkUTC(impact.ScannedAt); err != nil {
-		return invalid(kind, field+".scanned_at", err.Error())
-	}
-	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)
+	return nil
 }
 
 func validateImpactDependencyClosure(kind EntityKind, field string, closure []ImpactDependency) error {

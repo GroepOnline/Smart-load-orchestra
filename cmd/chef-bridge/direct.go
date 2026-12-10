@@ -309,35 +309,63 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	return nil
 }
 
-// executeDirectAdmissions materializes every matching explicit workflow intent
-// for one direct source event. POSTs use stable idempotency and canonical
-// impact input; a webhook retry after partial fanout therefore converges
-// instead of duplicating successful admissions.
-func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
+type directAdmissionPreflight struct {
+	selectors []*canarySelector
+	route     *directRouteEntry
+	event     directTriggerEvent
+	reports   []directAdmissionReport
+	exitCode  int
+	proceed   bool
+}
+
+func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, routeInventory *directRouteInventory, stderr io.Writer) directAdmissionPreflight {
+	out := directAdmissionPreflight{event: event}
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
-		return nil, 0
+		return out
 	}
-	selectors := policy.matchDirectSelectors(event)
-	if len(selectors) == 0 {
-		return nil, 0
+	out.selectors = policy.matchDirectSelectors(event)
+	if len(out.selectors) == 0 {
+		return out
 	}
 	if routeInventory == nil {
 		warn(stderr, "chef-bridge %s: ci-runners route inventory is not configured\n", component)
-		return []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}}, 1
+		out.reports = []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}}
+		out.exitCode = 1
+		return out
 	}
 	route, routeReason := routeInventory.directRouteForRepo(event.Repo)
 	if routeReason != "" {
 		warn(stderr, "chef-bridge %s: direct source route blocked for %s: %s\n", component, event.Repo, routeReason)
-		return []directAdmissionReport{{AdmissionReason: routeReason}}, 0
+		out.reports = []directAdmissionReport{{AdmissionReason: routeReason}}
+		return out
 	}
-	if err := resolveDirectTree(ctx, &event, resolver); err != nil {
+	if err := resolveDirectTree(ctx, &out.event, resolver); err != nil {
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
 		reason := "tree_provenance_missing"
 		if errors.Is(err, errTreeResolverMissing) {
 			reason = "tree_resolver_missing"
 		}
-		return []directAdmissionReport{{AdmissionReason: reason}}, 1
+		out.reports = []directAdmissionReport{{AdmissionReason: reason}}
+		out.exitCode = 1
+		return out
 	}
+	out.route = route
+	out.proceed = true
+	return out
+}
+
+// executeDirectAdmissions materializes every matching explicit workflow intent
+// for one direct source event. POSTs use stable idempotency and canonical
+// impact input; a webhook retry after partial fanout therefore converges
+// instead of duplicating successful admissions.
+func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
+	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, routeInventory, stderr)
+	if !preflight.proceed {
+		return preflight.reports, preflight.exitCode
+	}
+	event = preflight.event
+	route := preflight.route
+	selectors := preflight.selectors
 	reports := make([]directAdmissionReport, 0, len(selectors))
 	exitCode := 0
 	for _, selector := range selectors {

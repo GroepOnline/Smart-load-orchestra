@@ -74,16 +74,24 @@ func (j Job) ImpactIdentitySHA256() string {
 // only refs/heads/* and refs/tags/* so webhook provenance cannot widen into
 // notes, replace objects, pull-request pseudo refs or remote-specific refs.
 func ValidFreshnessRef(ref string) bool {
+	return validFreshnessRefShape(ref) && validFreshnessRefChars(ref) && validFreshnessRefComponents(ref)
+}
+
+func validFreshnessRefShape(ref string) bool {
 	if len(ref) == 0 || len(ref) > 256 {
 		return false
 	}
 	if !strings.HasPrefix(ref, "refs/heads/") && !strings.HasPrefix(ref, "refs/tags/") {
 		return false
 	}
-	if strings.ContainsAny(ref, "~^:?*[\\") || strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") {
+	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(strings.ToLower(ref), ".lock") {
 		return false
 	}
-	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(strings.ToLower(ref), ".lock") {
+	return true
+}
+
+func validFreshnessRefChars(ref string) bool {
+	if strings.ContainsAny(ref, "~^:?*[\\") || strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") {
 		return false
 	}
 	for _, r := range ref {
@@ -91,6 +99,10 @@ func ValidFreshnessRef(ref string) bool {
 			return false
 		}
 	}
+	return true
+}
+
+func validFreshnessRefComponents(ref string) bool {
 	for _, component := range strings.Split(ref, "/") {
 		lower := strings.ToLower(component)
 		if component == "" || component == "." || component == ".." || strings.HasPrefix(component, ".") || strings.HasSuffix(lower, ".lock") {
