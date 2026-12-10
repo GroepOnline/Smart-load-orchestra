@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
 )
 
@@ -139,6 +140,30 @@ func precheckAdmission(policy *canaryPolicy, job webhookJob, report *admissionRe
 	return selector, true, 0
 }
 
+func acceptedJobID(body string) (string, bool) {
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		return "", false
+	}
+	if err := domain.ValidateEntityID(domain.KindJob, created.ID); err != nil {
+		return "", false
+	}
+	return created.ID, true
+}
+
+func admissionPostResult(status int, body string) (reason, jobID string, exitCode int) {
+	if status < 200 || status >= 300 {
+		return "admission_rejected", "", 1
+	}
+	jobID, ok := acceptedJobID(body)
+	if !ok {
+		return "admission_response_invalid", "", 1
+	}
+	return "admission_posted", jobID, 0
+}
+
 func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, code := parseControlOptions("dispatch-admission", args, false, stderr)
 	if code >= 0 {
@@ -181,23 +206,9 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 		return printAdmissionReport(stdout, stderr, report, 1)
 	}
 	report.Posted = true
-	if resp.status >= 200 && resp.status < 300 {
-		report.AdmissionReason = "admission_posted"
-	} else {
-		report.AdmissionReason = "admission_rejected"
-	}
-	if resp.status >= 200 && resp.status < 300 {
-		var created struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal([]byte(resp.body), &created); err == nil {
-			report.JobID = created.ID
-		}
-	}
-	postExitCode := 0
-	if resp.status < 200 || resp.status >= 300 {
-		postExitCode = 1
-	}
+	reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
+	report.AdmissionReason = reason
+	report.JobID = jobID
 	return printAdmissionReport(stdout, stderr, report, postExitCode)
 }
 

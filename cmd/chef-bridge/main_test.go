@@ -817,6 +817,32 @@ func TestDispatchAdmissionSelectedShadowPostsCanonicalJob(t *testing.T) {
 	}
 }
 
+func TestDispatchAdmissionInvalidSuccessResponseFailsClosed(t *testing.T) {
+	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
+	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
+	for _, body := range []string{`{}`, `{"id":"not-a-job-id"}`} {
+		t.Run(body, func(t *testing.T) {
+			rec := &dispatchRecorder{status: http.StatusCreated, body: body}
+			server := newDispatchServer(t, rec)
+			defer server.Close()
+			code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL, "--payload", payload}, nil)
+			if code != 1 {
+				t.Fatalf("code=%d want 1 out=%q", code, out)
+			}
+			if len(rec.requests) != 1 {
+				t.Fatalf("requests=%d, want 1", len(rec.requests))
+			}
+			var report admissionReport
+			if err := json.Unmarshal([]byte(out), &report); err != nil {
+				t.Fatal(err)
+			}
+			if !report.Posted || report.JobID != "" || report.AdmissionReason != "admission_response_invalid" {
+				t.Fatalf("report=%+v", report)
+			}
+		})
+	}
+}
+
 func TestDispatchAdmissionServerRejectionIsFailClosed(t *testing.T) {
 	var sawPOST atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -865,7 +891,7 @@ func TestDispatchAdmissionTransportFailureDoesNotClaimPost(t *testing.T) {
 
 func TestDispatchAdmissionBaseEndpointUsesCanonicalJobsPath(t *testing.T) {
 	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
-	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
 	server := newDispatchServer(t, rec)
 	defer server.Close()
 	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
