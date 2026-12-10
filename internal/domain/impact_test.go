@@ -138,3 +138,96 @@ func TestJobImpactValidationRejectsMalformedFreshnessRef(t *testing.T) {
 		t.Fatalf("exact branch freshness ref rejected: %v", err)
 	}
 }
+
+func testImpactSourceEvent() *ImpactSourceEvent {
+	return &ImpactSourceEvent{
+		EventType:                "push",
+		Ref:                      "refs/heads/main",
+		WorkflowPath:             ".github/workflows/ci.yml",
+		WorkflowJobID:            "test",
+		WorkflowBlobSHA:          testImpactGitSHA('c'),
+		TriggerEvents:            []string{"push"},
+		ExecutionSemantics:       "EXACT_SOURCE_EVENT",
+		SelectorState:            "STATIC",
+		TargetUntrustedEphemeral: true,
+		Capabilities: &ImpactWorkflowCapabilities{
+			WritePermissions: []string{},
+			SecretReferences: []string{},
+		},
+		FindingCodes:                []string{},
+		ClassificationMode:          ImpactWorkflowClassificationMode,
+		ClassificationSchemaVersion: ImpactWorkflowClassificationSchemaVersion,
+		ClassificationObservedAt:    time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC),
+	}
+}
+
+func TestImpactSourceEventValidationAndIdentity(t *testing.T) {
+	impact := testJobImpact()
+	impact.SourceEvent = testImpactSourceEvent()
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("valid source event manifest rejected: %v", err)
+	}
+	hostedImpact := *impact
+	hostedSource := *impact.SourceEvent
+	hostedSource.TargetUntrustedEphemeral = false
+	hostedImpact.SourceEvent = &hostedSource
+	if err := ValidateJobImpact(&hostedImpact); err != nil {
+		t.Fatalf("hosted-origin clean capability manifest rejected: %v", err)
+	}
+	base := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: impact}
+	baseIdentity := base.ImpactIdentitySHA256()
+	changedImpact := *impact
+	changedSource := *impact.SourceEvent
+	changedSource.WorkflowBlobSHA = testImpactGitSHA('4')
+	changedImpact.SourceEvent = &changedSource
+	changed := base
+	changed.Impact = &changedImpact
+	if changed.ImpactIdentitySHA256() == baseIdentity {
+		t.Fatal("workflow classification identity input did not change impact identity")
+	}
+	observedImpact := *impact
+	observedSource := *impact.SourceEvent
+	observedSource.ClassificationObservedAt = observedSource.ClassificationObservedAt.Add(time.Minute)
+	observedImpact.SourceEvent = &observedSource
+	observed := base
+	observed.Impact = &observedImpact
+	if observed.ImpactIdentitySHA256() != baseIdentity {
+		t.Fatal("classification observation time changed canonical workload identity")
+	}
+}
+
+func TestImpactSourceEventValidationFailClosed(t *testing.T) {
+	cases := map[string]func(*ImpactSourceEvent){
+		"pull_request_target semantics": func(s *ImpactSourceEvent) { s.ExecutionSemantics = "TRUSTED_BASE_EVENT" },
+		"missing trigger":               func(s *ImpactSourceEvent) { s.TriggerEvents = []string{"pull_request"} },
+		"pull number on push":           func(s *ImpactSourceEvent) { s.PullNumber = 7 },
+		"dynamic selector":              func(s *ImpactSourceEvent) { s.SelectorState = "DYNAMIC_OR_UNRESOLVED" },
+		"capability finding":            func(s *ImpactSourceEvent) { s.FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
+		"missing findings array":        func(s *ImpactSourceEvent) { s.FindingCodes = nil },
+		"wrong classification mode":     func(s *ImpactSourceEvent) { s.ClassificationMode = "READ_ONLY" },
+		"bad workflow path":             func(s *ImpactSourceEvent) { s.WorkflowPath = "workflows/ci.yml" },
+		"non-UTC classification time": func(s *ImpactSourceEvent) {
+			s.ClassificationObservedAt = s.ClassificationObservedAt.In(time.FixedZone("CET", 3600))
+		},
+		"missing capabilities":        func(s *ImpactSourceEvent) { s.Capabilities = nil },
+		"write permission capability": func(s *ImpactSourceEvent) { s.Capabilities.WritePermissions = []string{"contents"} },
+		"secret capability":           func(s *ImpactSourceEvent) { s.Capabilities.SecretReferences = []string{"DEPLOY_TOKEN"} },
+		"artifact capability": func(s *ImpactSourceEvent) {
+			s.Capabilities.ActionsArtifactDependency = true
+			s.Capabilities.ActionsArtifactStepCount = 1
+		},
+		"provenance capability":       func(s *ImpactSourceEvent) { s.Capabilities.ProvenanceAttestation = true },
+		"inconsistent artifact count": func(s *ImpactSourceEvent) { s.Capabilities.ActionsArtifactStepCount = 1 },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			impact := testJobImpact()
+			source := testImpactSourceEvent()
+			mutate(source)
+			impact.SourceEvent = source
+			if err := ValidateJobImpact(impact); err == nil {
+				t.Fatalf("%s accepted", name)
+			}
+		})
+	}
+}

@@ -40,6 +40,7 @@ type webhookIngressHandler struct {
 
 	directTrigger      bool
 	treeResolver       commitTreeResolver
+	workflowClassifier workflowClassifier
 	routeInventory     *directRouteInventory
 	routeInventoryPath string
 
@@ -248,7 +249,7 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 		writeIngressError(w, http.StatusInternalServerError, "route_inventory_invalid")
 		return
 	}
-	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, routeInventory, h.target, h.controlTimeout, stderr)
+	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, h.workflowClassifier, routeInventory, h.target, h.controlTimeout, stderr)
 	result, reason := directIngressResult(reports, exitCode)
 	writeIngressJSON(w, directIngressStatus(reports, exitCode), webhookIngressResponse{
 		Result:          result,
@@ -258,20 +259,21 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 }
 
 type serveWebhookOptions struct {
-	listen          string
-	path            string
-	policyPath      string
-	secretFile      string
-	target          string
-	directTrigger   bool
-	githubAPIURL    string
-	githubTokenFile string
-	routeInventory  string
-	readTimeout     time.Duration
-	writeTimeout    time.Duration
-	idleTimeout     time.Duration
-	controlTimeout  time.Duration
-	shutdownTimeout time.Duration
+	listen            string
+	path              string
+	policyPath        string
+	secretFile        string
+	target            string
+	directTrigger     bool
+	githubAPIURL      string
+	githubTokenFile   string
+	routeInventory    string
+	classifierCommand string
+	readTimeout       time.Duration
+	writeTimeout      time.Duration
+	idleTimeout       time.Duration
+	controlTimeout    time.Duration
+	shutdownTimeout   time.Duration
 }
 
 func validIngressPath(path string) bool {
@@ -303,8 +305,8 @@ func validateDirectTriggerOptions(opts serveWebhookOptions) error {
 	if !opts.directTrigger {
 		return nil
 	}
-	if opts.githubAPIURL == "" || opts.githubTokenFile == "" || opts.routeInventory == "" {
-		return errors.New("--direct-trigger requires --github-api-url, --github-token-file and --route-inventory")
+	if opts.githubAPIURL == "" || opts.githubTokenFile == "" || opts.routeInventory == "" || opts.classifierCommand == "" {
+		return errors.New("--direct-trigger requires --github-api-url, --github-token-file, --route-inventory and --classifier-command")
 	}
 	if !secureGitHubAPIURL(opts.githubAPIURL) {
 		return errors.New("--github-api-url must use https, or http only on loopback for tests")
@@ -349,6 +351,7 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	githubAPIURL := fs.String("github-api-url", "", "GitHub REST API base URL used to resolve exact commit trees for direct triggers")
 	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub API token used for direct commit-tree resolution")
 	routeInventory := fs.String("route-inventory", "", "path to the ci-runners inventory/workflow-routing.json contract mirror (required with --direct-trigger)")
+	classifierCommand := fs.String("classifier-command", "", "absolute path to the ci-runners exact workflow classification command wrapper (required with --direct-trigger)")
 	if code := parseFlags(fs, args); code >= 0 {
 		return opts, code
 	}
@@ -369,6 +372,7 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	opts.githubAPIURL = strings.TrimSpace(*githubAPIURL)
 	opts.githubTokenFile = strings.TrimSpace(*githubTokenFile)
 	opts.routeInventory = strings.TrimSpace(*routeInventory)
+	opts.classifierCommand = strings.TrimSpace(*classifierCommand)
 	if err := validateServeWebhookOptions(opts); err != nil {
 		warn(stderr, "chef-bridge serve-webhook: %v\n", err)
 		return opts, 1
@@ -464,6 +468,7 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	var resolver commitTreeResolver
+	var classifier workflowClassifier
 	if opts.directTrigger {
 		if _, inventoryErr := loadDirectRouteInventory(opts.routeInventory); inventoryErr != nil {
 			warn(stderr, "chef-bridge serve-webhook: %v\n", inventoryErr)
@@ -479,6 +484,11 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 			warn(stderr, "chef-bridge serve-webhook: configure github commit tree resolver: %v\n", err)
 			return 1
 		}
+		classifier, err = newCommandWorkflowClassifier(opts.classifierCommand, string(token))
+		if err != nil {
+			warn(stderr, "chef-bridge serve-webhook: configure workflow classifier: %v\n", err)
+			return 1
+		}
 	}
 	handler := &webhookIngressHandler{
 		policyPath:         opts.policyPath,
@@ -486,6 +496,7 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		target:             opts.target,
 		directTrigger:      opts.directTrigger,
 		treeResolver:       resolver,
+		workflowClassifier: classifier,
 		routeInventoryPath: opts.routeInventory,
 		controlTimeout:     opts.controlTimeout,
 		stderr:             stderr,

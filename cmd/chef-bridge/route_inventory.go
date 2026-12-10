@@ -76,33 +76,40 @@ func (inventory *directRouteInventory) validate() error {
 	seenIDs := map[string]bool{}
 	for i := range inventory.Routes {
 		route := &inventory.Routes[i]
-		if route.ID == "" || strings.TrimSpace(route.ID) != route.ID {
-			return fmt.Errorf("routes[%d].id must be exact non-empty", i)
-		}
 		if seenIDs[route.ID] {
 			return fmt.Errorf("routes[%d].id %q is duplicated", i, route.ID)
 		}
+		if err := route.validate(i); err != nil {
+			return err
+		}
 		seenIDs[route.ID] = true
-		if route.Status == "" || strings.TrimSpace(route.Status) != route.Status {
-			return fmt.Errorf("routes[%d].status must be exact non-empty", i)
+	}
+	return nil
+}
+
+func (route *directRouteEntry) validate(index int) error {
+	if route.ID == "" || strings.TrimSpace(route.ID) != route.ID {
+		return fmt.Errorf("routes[%d].id must be exact non-empty", index)
+	}
+	if route.Status == "" || strings.TrimSpace(route.Status) != route.Status {
+		return fmt.Errorf("routes[%d].status must be exact non-empty", index)
+	}
+	if route.TrustClass == "" || strings.TrimSpace(route.TrustClass) != route.TrustClass {
+		return fmt.Errorf("routes[%d].trust_class must be exact non-empty", index)
+	}
+	if len(route.Repositories) == 0 {
+		return fmt.Errorf("routes[%d].repositories must be non-empty", index)
+	}
+	seenRepos := map[string]bool{}
+	for _, repo := range route.Repositories {
+		normalized, err := normalizeInventoryRepo(repo)
+		if err != nil {
+			return fmt.Errorf("routes[%d].repositories: %w", index, err)
 		}
-		if route.TrustClass == "" || strings.TrimSpace(route.TrustClass) != route.TrustClass {
-			return fmt.Errorf("routes[%d].trust_class must be exact non-empty", i)
+		if seenRepos[normalized] {
+			return fmt.Errorf("routes[%d].repositories contains duplicate %q", index, repo)
 		}
-		if len(route.Repositories) == 0 {
-			return fmt.Errorf("routes[%d].repositories must be non-empty", i)
-		}
-		seenRepos := map[string]bool{}
-		for _, repo := range route.Repositories {
-			normalized, err := normalizeInventoryRepo(repo)
-			if err != nil {
-				return fmt.Errorf("routes[%d].repositories: %w", i, err)
-			}
-			if seenRepos[normalized] {
-				return fmt.Errorf("routes[%d].repositories contains duplicate %q", i, repo)
-			}
-			seenRepos[normalized] = true
-		}
+		seenRepos[normalized] = true
 	}
 	return nil
 }

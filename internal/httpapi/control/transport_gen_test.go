@@ -4099,6 +4099,75 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !CacheStoreSchemaVersionN10.Valid() {
 		t.Errorf("CacheStoreSchemaVersionN10 should be valid")
 	}
+	if DecisionTraceImpactInputsSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationMode should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1 should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventEventType should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventEventTypePullRequest.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypePullRequest should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventEventTypePush.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypePush should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventExecutionSemantics should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventSelectorState should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateSTATIC.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateSTATIC should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
 	}
@@ -4144,6 +4213,75 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobHandoffModeJitEphemeral should be valid")
 	}
+	if JobImpactSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventClassificationMode should be rejected")
+	}
+	if !JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if JobImpactSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid JobImpactSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !JobImpactSourceEventClassificationSchemaVersionN1.Valid() {
+		t.Errorf("JobImpactSourceEventClassificationSchemaVersionN1 should be valid")
+	}
+	if JobImpactSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventEventType should be rejected")
+	}
+	if !JobImpactSourceEventEventTypePullRequest.Valid() {
+		t.Errorf("JobImpactSourceEventEventTypePullRequest should be valid")
+	}
+	if !JobImpactSourceEventEventTypePush.Valid() {
+		t.Errorf("JobImpactSourceEventEventTypePush should be valid")
+	}
+	if JobImpactSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventExecutionSemantics should be rejected")
+	}
+	if !JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if JobImpactSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventSelectorState should be rejected")
+	}
+	if !JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateMISSINGRUNSON.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateMISSINGRUNSON should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateSTATIC.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateSTATIC should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateUNKNOWN.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateUNKNOWN should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
 	if JobSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid JobSchemaVersion should be rejected")
 	}
@@ -4188,6 +4326,75 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobAdmissionHandoffModeJitEphemeral should be valid")
+	}
+	if JobAdmissionImpactSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventClassificationMode should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if JobAdmissionImpactSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventClassificationSchemaVersionN1.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventClassificationSchemaVersionN1 should be valid")
+	}
+	if JobAdmissionImpactSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventEventType should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventEventTypePullRequest.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventEventTypePullRequest should be valid")
+	}
+	if !JobAdmissionImpactSourceEventEventTypePush.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventEventTypePush should be valid")
+	}
+	if JobAdmissionImpactSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventExecutionSemantics should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if JobAdmissionImpactSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventSelectorState should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateSTATIC.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateSTATIC should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateUNKNOWN.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateUNKNOWN should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
 	}
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")

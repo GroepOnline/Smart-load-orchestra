@@ -1,0 +1,213 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testDirectClassificationEvent() directTriggerEvent {
+	return directTriggerEvent{
+		Event:        "push",
+		Repo:         "org/repo",
+		Ref:          "refs/heads/main",
+		HeadSHA:      testDirectHeadSHA,
+		TreeSHA:      testDirectTreeSHA,
+		FreshnessRef: "refs/heads/main",
+	}
+}
+
+func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
+	report := directWorkflowClassificationReportForTests()
+	if err := validateWorkflowClassificationReport(report, testDirectClassificationEvent()); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*workflowClassificationReport){
+		"schema drift":     func(r *workflowClassificationReport) { r.SchemaVersion = 2 },
+		"mode drift":       func(r *workflowClassificationReport) { r.Mode = "READ_ONLY" },
+		"repo mismatch":    func(r *workflowClassificationReport) { r.Repository = "org/other" },
+		"head mismatch":    func(r *workflowClassificationReport) { r.HeadSHA = strings.Repeat("9", 40) },
+		"tree mismatch":    func(r *workflowClassificationReport) { r.TreeSHA = strings.Repeat("8", 40) },
+		"admission claim":  func(r *workflowClassificationReport) { r.AdmissionReady = true },
+		"missing controls": func(r *workflowClassificationReport) { r.RequiredControls = r.RequiredControls[:2] },
+		"duplicate jobs":   func(r *workflowClassificationReport) { r.Jobs = append(r.Jobs, r.Jobs[0]) },
+		"missing capabilities": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities = nil
+		},
+		"inconsistent artifact capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			copy := *directWorkflowClassificationReportForTests()
+			copy.Jobs = append([]workflowClassificationJob{}, report.Jobs...)
+			copy.Workflows = append([]workflowClassificationWorkflow{}, report.Workflows...)
+			copy.RequiredControls = append([]string{}, report.RequiredControls...)
+			mutate(&copy)
+			if err := validateWorkflowClassificationReport(&copy, testDirectClassificationEvent()); err == nil {
+				t.Fatalf("%s accepted", name)
+			}
+		})
+	}
+}
+
+func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	base := directWorkflowClassificationReportForTests()
+	if job, _, reason := directJobClassificationDecision(base, trigger, "pull_request"); reason != "" || job == nil {
+		t.Fatalf("valid classification blocked: job=%+v reason=%q", job, reason)
+	}
+	cases := map[string]func(*workflowClassificationReport){
+		"missing job":        func(r *workflowClassificationReport) { r.Jobs[0].Job = "other" },
+		"reusable":           func(r *workflowClassificationReport) { r.Jobs[0].Shape = "REUSABLE_WORKFLOW" },
+		"dynamic selector":   func(r *workflowClassificationReport) { r.Jobs[0].SelectorState = "DYNAMIC_OR_UNRESOLVED" },
+		"coverage missing":   func(r *workflowClassificationReport) { r.Jobs[0].Capabilities = nil },
+		"capability finding": func(r *workflowClassificationReport) { r.Jobs[0].FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
+		"secret capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.SecretReferences = []string{"DEPLOY_TOKEN"}
+		},
+		"write capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.WritePermissions = []string{"id-token"}
+		},
+		"artifact capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.ActionsArtifactDependency = true
+			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
+		},
+		"artifact finding": func(r *workflowClassificationReport) {
+			r.Jobs[0].FindingCodes = []string{"ACTIONS_ARTIFACT_DEPENDENCY"}
+		},
+	}
+	want := map[string]string{
+		"missing job":         "workflow_classification_job_missing",
+		"reusable":            "workflow_classification_shape_blocked",
+		"dynamic selector":    "workflow_classification_selector_unknown",
+		"coverage missing":    "workflow_capability_coverage_missing",
+		"capability finding":  "workflow_capability_blocked",
+		"secret capability":   "workflow_capability_blocked",
+		"write capability":    "workflow_capability_blocked",
+		"artifact capability": "workflow_capability_blocked",
+		"artifact finding":    "workflow_capability_blocked",
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			report := directWorkflowClassificationReportForTests()
+			mutate(report)
+			if _, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != want[name] {
+				t.Fatalf("reason=%q want %q", reason, want[name])
+			}
+		})
+	}
+}
+
+func TestDirectJobClassificationDecisionAcceptsCleanHostedMigrationCandidate(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	report := directWorkflowClassificationReportForTests()
+	report.Jobs[0].TargetUntrustedEphemeral = false
+	report.Jobs[0].FindingCodes = []string{"GITHUB_HOSTED"}
+	if job, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "" || job == nil {
+		t.Fatalf("clean hosted migration candidate blocked: job=%+v reason=%q", job, reason)
+	}
+	report = directWorkflowClassificationReportForTests()
+	report.Jobs[0].TargetUntrustedEphemeral = false
+	report.Jobs[0].FindingCodes = []string{"GITHUB_HOSTED", "EXTERNAL_VENDOR"}
+	if _, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "workflow_capability_blocked" {
+		t.Fatalf("unknown additional finding reason=%q", reason)
+	}
+}
+
+func TestDirectJobClassificationDecisionUsesConcretePushSemantics(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	report := directWorkflowClassificationReportForTests("push")
+	if job, _, reason := directJobClassificationDecision(report, trigger, "push"); reason != "" || job == nil {
+		t.Fatalf("valid push classification blocked: job=%+v reason=%q", job, reason)
+	}
+	if _, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "workflow_trigger_event_missing" {
+		t.Fatalf("pull_request against push-only workflow reason=%q", reason)
+	}
+}
+
+func TestValidateWorkflowClassificationReportRejectsSemanticDrift(t *testing.T) {
+	report := directWorkflowClassificationReportForTests()
+	report.Workflows[0].EventSemantics["pull_request"] = "TRUSTED_BASE_EVENT"
+	if err := validateWorkflowClassificationReport(report, testDirectClassificationEvent()); err == nil {
+		t.Fatal("inconsistent event semantics accepted")
+	}
+	report = directWorkflowClassificationReportForTests()
+	report.Workflows[0].TriggerEvents = nil
+	if err := validateWorkflowClassificationReport(report, testDirectClassificationEvent()); err == nil {
+		t.Fatal("workflow without explicit trigger events accepted")
+	}
+}
+
+func TestWebhookIngressDirectCapabilityFindingBlocksBeforeControl(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
+	classification := directWorkflowClassificationReportForTests()
+	classification.Jobs[0].FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"}
+	handler := &webhookIngressHandler{
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: &fakeWorkflowClassifier{report: classification},
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-capability")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 1 || response.Results[0].AdmissionReason != "workflow_capability_blocked" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("capability-blocked direct admission reached control plane")
+	}
+}
+
+func TestCommandWorkflowClassifierExecutesBoundedContractCommand(t *testing.T) {
+	dir := t.TempDir()
+	output := filepath.Join(dir, "classification.json")
+	report := directWorkflowClassificationReportForTests()
+	data, err := jsonMarshalForTest(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(output, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "classifier")
+	scriptBody := fmt.Sprintf("#!/bin/sh\ntest \"$1\" = --repository || exit 9\ntest \"$2\" = org/repo || exit 9\ntest \"$3\" = --head-sha || exit 9\ntest \"$4\" = %s || exit 9\ntest \"$5\" = --tree-sha || exit 9\ntest \"$6\" = %s || exit 9\ntest \"$GH_TOKEN\" = classifier-token || exit 8\ncat %s\n", testDirectHeadSHA, testDirectTreeSHA, output)
+	if err := os.WriteFile(script, []byte(scriptBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	classifier, err := newCommandWorkflowClassifier(script, "classifier-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := classifier.ClassifyWorkflow(context.Background(), "org/repo", testDirectHeadSHA, testDirectTreeSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HeadSHA != testDirectHeadSHA || got.TreeSHA != testDirectTreeSHA {
+		t.Fatalf("report=%+v", got)
+	}
+}
+
+func jsonMarshalForTest(value any) ([]byte, error) {
+	return json.Marshal(value)
+}

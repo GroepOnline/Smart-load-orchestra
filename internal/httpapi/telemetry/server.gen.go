@@ -18,6 +18,120 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationMode.
+const (
+	READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION DecisionTraceImpactInputsSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationMode enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationSchemaVersion.
+const (
+	N1 DecisionTraceImpactInputsSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationSchemaVersion enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventEventType.
+const (
+	PullRequest DecisionTraceImpactInputsSourceEventEventType = "pull_request"
+	Push        DecisionTraceImpactInputsSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventEventType enum.
+func (e DecisionTraceImpactInputsSourceEventEventType) Valid() bool {
+	switch e {
+	case PullRequest:
+		return true
+	case Push:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventExecutionSemantics.
+const (
+	CANDIDATEMERGEEVENT         DecisionTraceImpactInputsSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	EXACTSOURCEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	MIXEDEVENTSEMANTICS         DecisionTraceImpactInputsSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	OPERATORDISPATCHEVENT       DecisionTraceImpactInputsSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	REPOSITORYEVENTREFUNKNOWN   DecisionTraceImpactInputsSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	REUSABLECALLEVENT           DecisionTraceImpactInputsSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	SCHEDULEDDEFAULTBRANCHEVENT DecisionTraceImpactInputsSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	TRUSTEDBASEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	UNKNOWNEVENTSEMANTICS       DecisionTraceImpactInputsSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventExecutionSemantics enum.
+func (e DecisionTraceImpactInputsSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case CANDIDATEMERGEEVENT:
+		return true
+	case EXACTSOURCEEVENT:
+		return true
+	case MIXEDEVENTSEMANTICS:
+		return true
+	case OPERATORDISPATCHEVENT:
+		return true
+	case REPOSITORYEVENTREFUNKNOWN:
+		return true
+	case REUSABLECALLEVENT:
+		return true
+	case SCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case TRUSTEDBASEEVENT:
+		return true
+	case UNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventSelectorState.
+const (
+	DYNAMICORUNRESOLVED     DecisionTraceImpactInputsSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	MISSINGRUNSON           DecisionTraceImpactInputsSourceEventSelectorState = "MISSING_RUNS_ON"
+	STATIC                  DecisionTraceImpactInputsSourceEventSelectorState = "STATIC"
+	UNKNOWN                 DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN"
+	UNKNOWNREUSABLEWORKFLOW DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventSelectorState enum.
+func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
+	switch e {
+	case DYNAMICORUNRESOLVED:
+		return true
+	case MISSINGRUNSON:
+		return true
+	case STATIC:
+		return true
+	case UNKNOWN:
+		return true
+	case UNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactReuseDecision.
 const (
 	DropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
@@ -342,10 +456,37 @@ type DecisionTrace struct {
 			Repo             string    `json:"repo"`
 			ScanFreshnessSec int       `json:"scan_freshness_sec"`
 			ScannedAt        time.Time `json:"scanned_at"`
-			TreeSha          string    `json:"tree_sha"`
-			UnknownChanges   bool      `json:"unknown_changes"`
-			WorkloadId       string    `json:"workload_id"`
-			WorkloadVersion  string    `json:"workload_version"`
+			SourceEvent      *struct {
+				Capabilities struct {
+					ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+					ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
+					DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+					Environment                 bool     `json:"environment"`
+					ProvenanceAttestation       bool     `json:"provenance_attestation"`
+					SecretReferences            []string `json:"secret_references"`
+					SecretsInherit              bool     `json:"secrets_inherit"`
+					SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+					WritePermissions            []string `json:"write_permissions"`
+				} `json:"capabilities"`
+				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
+				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
+				ClassificationSchemaVersion DecisionTraceImpactInputsSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+				EventType                   DecisionTraceImpactInputsSourceEventEventType                   `json:"event_type"`
+				ExecutionSemantics          DecisionTraceImpactInputsSourceEventExecutionSemantics          `json:"execution_semantics"`
+				FindingCodes                []string                                                        `json:"finding_codes"`
+				PullNumber                  *int                                                            `json:"pull_number,omitempty"`
+				Ref                         string                                                          `json:"ref"`
+				SelectorState               DecisionTraceImpactInputsSourceEventSelectorState               `json:"selector_state"`
+				TargetUntrustedEphemeral    bool                                                            `json:"target_untrusted_ephemeral"`
+				TriggerEvents               []string                                                        `json:"trigger_events"`
+				WorkflowBlobSha             string                                                          `json:"workflow_blob_sha"`
+				WorkflowJobId               string                                                          `json:"workflow_job_id"`
+				WorkflowPath                string                                                          `json:"workflow_path"`
+			} `json:"source_event,omitempty"`
+			TreeSha         string `json:"tree_sha"`
+			UnknownChanges  bool   `json:"unknown_changes"`
+			WorkloadId      string `json:"workload_id"`
+			WorkloadVersion string `json:"workload_version"`
 		} `json:"inputs"`
 		Reason           string                           `json:"reason"`
 		ReuseDecision    DecisionTraceImpactReuseDecision `json:"reuse_decision"`
@@ -360,6 +501,21 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactInputsSourceEventClassificationMode defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationMode.
+type DecisionTraceImpactInputsSourceEventClassificationMode string
+
+// DecisionTraceImpactInputsSourceEventClassificationSchemaVersion defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationSchemaVersion.
+type DecisionTraceImpactInputsSourceEventClassificationSchemaVersion int
+
+// DecisionTraceImpactInputsSourceEventEventType defines model for DecisionTrace.Impact.Inputs.SourceEvent.EventType.
+type DecisionTraceImpactInputsSourceEventEventType string
+
+// DecisionTraceImpactInputsSourceEventExecutionSemantics defines model for DecisionTrace.Impact.Inputs.SourceEvent.ExecutionSemantics.
+type DecisionTraceImpactInputsSourceEventExecutionSemantics string
+
+// DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
+type DecisionTraceImpactInputsSourceEventSelectorState string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string

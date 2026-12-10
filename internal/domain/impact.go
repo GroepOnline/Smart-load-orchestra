@@ -12,22 +12,104 @@ import (
 
 const impactIdentityVersion = "1.0"
 
+const (
+	ImpactWorkflowClassificationMode          = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+	ImpactWorkflowClassificationSchemaVersion = 1
+)
+
+type impactWorkflowCapabilitiesIdentity struct {
+	WritePermissions            []string `json:"write_permissions"`
+	Environment                 bool     `json:"environment"`
+	SecretReferences            []string `json:"secret_references"`
+	SecretsInherit              bool     `json:"secrets_inherit"`
+	DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+	SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+	ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+	ActionsArtifactStepCount    int64    `json:"actions_artifact_step_count"`
+	ProvenanceAttestation       bool     `json:"provenance_attestation"`
+}
+
+type impactSourceEventIdentity struct {
+	EventType                   string                              `json:"event_type"`
+	Ref                         string                              `json:"ref"`
+	PullNumber                  int                                 `json:"pull_number,omitempty"`
+	WorkflowPath                string                              `json:"workflow_path"`
+	WorkflowJobID               string                              `json:"workflow_job_id"`
+	WorkflowBlobSHA             string                              `json:"workflow_blob_sha"`
+	TriggerEvents               []string                            `json:"trigger_events"`
+	ExecutionSemantics          string                              `json:"execution_semantics"`
+	SelectorState               string                              `json:"selector_state"`
+	TargetUntrustedEphemeral    bool                                `json:"target_untrusted_ephemeral"`
+	Capabilities                *impactWorkflowCapabilitiesIdentity `json:"capabilities"`
+	FindingCodes                []string                            `json:"finding_codes"`
+	ClassificationMode          string                              `json:"classification_mode"`
+	ClassificationSchemaVersion int64                               `json:"classification_schema_version"`
+}
+
 type impactIdentityCanonical struct {
-	IdentityVersion   string             `json:"identity_version"`
-	WorkloadID        string             `json:"workload_id"`
-	WorkloadVersion   string             `json:"workload_version"`
-	Repo              string             `json:"repo"`
-	SourceID          string             `json:"source_id"`
-	HeadSHA           string             `json:"head_sha"`
-	TreeSHA           string             `json:"tree_sha"`
-	Command           string             `json:"command"`
-	LockfileDigest    string             `json:"lockfile_digest"`
-	Platform          string             `json:"platform"`
-	TrustTier         string             `json:"trust_tier"`
-	PolicyDigest      string             `json:"policy_digest"`
-	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
-	DependencyClosure []ImpactDependency `json:"dependency_closure"`
-	UnknownChanges    bool               `json:"unknown_changes"`
+	IdentityVersion   string                     `json:"identity_version"`
+	WorkloadID        string                     `json:"workload_id"`
+	WorkloadVersion   string                     `json:"workload_version"`
+	Repo              string                     `json:"repo"`
+	SourceID          string                     `json:"source_id"`
+	HeadSHA           string                     `json:"head_sha"`
+	TreeSHA           string                     `json:"tree_sha"`
+	Command           string                     `json:"command"`
+	LockfileDigest    string                     `json:"lockfile_digest"`
+	Platform          string                     `json:"platform"`
+	TrustTier         string                     `json:"trust_tier"`
+	PolicyDigest      string                     `json:"policy_digest"`
+	ScanFreshnessSec  int64                      `json:"scan_freshness_sec"`
+	DependencyClosure []ImpactDependency         `json:"dependency_closure"`
+	UnknownChanges    bool                       `json:"unknown_changes"`
+	SourceEvent       *impactSourceEventIdentity `json:"source_event,omitempty"`
+}
+
+func canonicalImpactWorkflowCapabilities(capabilities *ImpactWorkflowCapabilities) *impactWorkflowCapabilitiesIdentity {
+	if capabilities == nil {
+		return nil
+	}
+	writes := append([]string(nil), capabilities.WritePermissions...)
+	sort.Strings(writes)
+	secrets := append([]string(nil), capabilities.SecretReferences...)
+	sort.Strings(secrets)
+	return &impactWorkflowCapabilitiesIdentity{
+		WritePermissions:            writes,
+		Environment:                 capabilities.Environment,
+		SecretReferences:            secrets,
+		SecretsInherit:              capabilities.SecretsInherit,
+		DeployOrHostControlLanguage: capabilities.DeployOrHostControlLanguage,
+		SudoOrDockerLanguage:        capabilities.SudoOrDockerLanguage,
+		ActionsArtifactDependency:   capabilities.ActionsArtifactDependency,
+		ActionsArtifactStepCount:    capabilities.ActionsArtifactStepCount,
+		ProvenanceAttestation:       capabilities.ProvenanceAttestation,
+	}
+}
+
+func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIdentity {
+	if source == nil {
+		return nil
+	}
+	triggers := append([]string(nil), source.TriggerEvents...)
+	sort.Strings(triggers)
+	findings := append([]string(nil), source.FindingCodes...)
+	sort.Strings(findings)
+	return &impactSourceEventIdentity{
+		EventType:                   source.EventType,
+		Ref:                         source.Ref,
+		PullNumber:                  source.PullNumber,
+		WorkflowPath:                source.WorkflowPath,
+		WorkflowJobID:               source.WorkflowJobID,
+		WorkflowBlobSHA:             source.WorkflowBlobSHA,
+		TriggerEvents:               triggers,
+		ExecutionSemantics:          source.ExecutionSemantics,
+		SelectorState:               source.SelectorState,
+		TargetUntrustedEphemeral:    source.TargetUntrustedEphemeral,
+		Capabilities:                canonicalImpactWorkflowCapabilities(source.Capabilities),
+		FindingCodes:                findings,
+		ClassificationMode:          source.ClassificationMode,
+		ClassificationSchemaVersion: source.ClassificationSchemaVersion,
+	}
 }
 
 // ImpactIdentitySHA256 is the canonical queued-work identity for impact-aware
@@ -60,6 +142,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		ScanFreshnessSec:  j.Impact.ScanFreshnessSec,
 		DependencyClosure: closure,
 		UnknownChanges:    j.Impact.UnknownChanges,
+		SourceEvent:       canonicalImpactSourceEvent(j.Impact.SourceEvent),
 	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {
@@ -74,16 +157,24 @@ func (j Job) ImpactIdentitySHA256() string {
 // only refs/heads/* and refs/tags/* so webhook provenance cannot widen into
 // notes, replace objects, pull-request pseudo refs or remote-specific refs.
 func ValidFreshnessRef(ref string) bool {
+	return validFreshnessRefShape(ref) && validFreshnessRefChars(ref) && validFreshnessRefComponents(ref)
+}
+
+func validFreshnessRefShape(ref string) bool {
 	if len(ref) == 0 || len(ref) > 256 {
 		return false
 	}
 	if !strings.HasPrefix(ref, "refs/heads/") && !strings.HasPrefix(ref, "refs/tags/") {
 		return false
 	}
-	if strings.ContainsAny(ref, "~^:?*[\\") || strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") {
+	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(strings.ToLower(ref), ".lock") {
 		return false
 	}
-	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(strings.ToLower(ref), ".lock") {
+	return true
+}
+
+func validFreshnessRefChars(ref string) bool {
+	if strings.ContainsAny(ref, "~^:?*[\\") || strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") {
 		return false
 	}
 	for _, r := range ref {
@@ -91,6 +182,10 @@ func ValidFreshnessRef(ref string) bool {
 			return false
 		}
 	}
+	return true
+}
+
+func validFreshnessRefComponents(ref string) bool {
 	for _, component := range strings.Split(ref, "/") {
 		lower := strings.ToLower(component)
 		if component == "" || component == "." || component == ".." || strings.HasPrefix(component, ".") || strings.HasSuffix(lower, ".lock") {

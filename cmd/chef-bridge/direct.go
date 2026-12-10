@@ -30,10 +30,12 @@ type directTriggerEvent struct {
 	HeadSHA      string
 	TreeSHA      string
 	FreshnessRef string
+	PullNumber   int
 }
 
 type directTriggerProbe struct {
 	Action     string             `json:"action"`
+	Number     int                `json:"number"`
 	Ref        string             `json:"ref"`
 	Before     string             `json:"before"`
 	After      string             `json:"after"`
@@ -43,7 +45,8 @@ type directTriggerProbe struct {
 		TreeID string `json:"tree_id"`
 	} `json:"head_commit"`
 	PullRequest *struct {
-		Head struct {
+		Number int `json:"number"`
+		Head   struct {
 			SHA  string             `json:"sha"`
 			Ref  string             `json:"ref"`
 			Repo *webhookRepository `json:"repo"`
@@ -149,6 +152,13 @@ func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTrigge
 	if probe.PullRequest == nil {
 		return errors.New("pull_request object is required")
 	}
+	if err := validatePullRequestHead(event, probe); err != nil {
+		return err
+	}
+	return validatePullRequestNumber(event, probe)
+}
+
+func validatePullRequestHead(event *directTriggerEvent, probe *directTriggerProbe) error {
 	event.Ref = probe.PullRequest.Head.Ref
 	if !exactNonEmptyContractString(event.Ref) {
 		return errors.New("pull_request head ref must be exact event provenance")
@@ -169,6 +179,20 @@ func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTrigge
 	}
 	if !strings.EqualFold(probe.PullRequest.Head.Repo.FullName, event.Repo) {
 		return errors.New("pull_request head repo must match the target repository in the direct trigger scope")
+	}
+	return nil
+}
+
+func validatePullRequestNumber(event *directTriggerEvent, probe *directTriggerProbe) error {
+	event.PullNumber = probe.Number
+	if event.PullNumber == 0 {
+		event.PullNumber = probe.PullRequest.Number
+	}
+	if event.PullNumber <= 0 {
+		return errors.New("pull_request number must be positive exact event provenance")
+	}
+	if probe.Number != 0 && probe.PullRequest.Number != 0 && probe.Number != probe.PullRequest.Number {
+		return errors.New("pull_request root and object numbers conflict")
 	}
 	return nil
 }
@@ -235,8 +259,12 @@ func (p *canaryPolicy) decideDirect(event directTriggerEvent, selector *canarySe
 }
 
 func directAdmissionIdempotencyKey(event directTriggerEvent, trigger *directTrigger) string {
-	return fmt.Sprintf("github-direct:%s:%s:%s:%s",
-		strings.ToLower(event.Repo), event.HeadSHA, trigger.WorkflowPath, trigger.JobID)
+	sourceIdentity := event.Ref
+	if event.Event == "pull_request" {
+		sourceIdentity = fmt.Sprintf("pull/%d", event.PullNumber)
+	}
+	return fmt.Sprintf("github-direct:%s:%s:%s:%s:%s:%s",
+		strings.ToLower(event.Repo), event.Event, sourceIdentity, event.HeadSHA, trigger.WorkflowPath, trigger.JobID)
 }
 
 func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) string {
@@ -248,7 +276,7 @@ func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) strin
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, now time.Time) *domain.JobImpact {
+func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, now time.Time) *domain.JobImpact {
 	closure := make([]domain.ImpactDependency, 0, len(trigger.DependencyClosure))
 	for _, dep := range trigger.DependencyClosure {
 		closure = append(closure, domain.ImpactDependency{Name: dep.Name, Digest: dep.Digest})
@@ -271,6 +299,47 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		// input unknown is deliberately conservative: it prevents silent reuse
 		// while still recording exact head/tree workload identity.
 		UnknownChanges: true,
+		SourceEvent:    directImpactSourceEvent(event, trigger, classification, job, workflow),
+	}
+}
+
+func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow) *domain.ImpactSourceEvent {
+	observedAt, _ := time.Parse(time.RFC3339Nano, classification.ObservedAt)
+	triggerEvents := append([]string(nil), workflow.TriggerEvents...)
+	findingCodes := append([]string{}, job.FindingCodes...)
+	return &domain.ImpactSourceEvent{
+		EventType:                   event.Event,
+		Ref:                         event.Ref,
+		PullNumber:                  event.PullNumber,
+		WorkflowPath:                trigger.WorkflowPath,
+		WorkflowJobID:               trigger.JobID,
+		WorkflowBlobSHA:             workflow.BlobSHA,
+		TriggerEvents:               triggerEvents,
+		ExecutionSemantics:          workflow.ExecutionSemantics,
+		SelectorState:               job.SelectorState,
+		TargetUntrustedEphemeral:    job.TargetUntrustedEphemeral,
+		Capabilities:                directImpactCapabilities(job.Capabilities),
+		FindingCodes:                findingCodes,
+		ClassificationMode:          classification.Mode,
+		ClassificationSchemaVersion: int64(classification.SchemaVersion),
+		ClassificationObservedAt:    observedAt.UTC(),
+	}
+}
+
+func directImpactCapabilities(capabilities *workflowClassificationCapabilities) *domain.ImpactWorkflowCapabilities {
+	if capabilities == nil {
+		return nil
+	}
+	return &domain.ImpactWorkflowCapabilities{
+		WritePermissions:            append([]string{}, capabilities.WritePermissions...),
+		Environment:                 capabilities.Environment,
+		SecretReferences:            append([]string{}, capabilities.SecretReferences...),
+		SecretsInherit:              capabilities.SecretsInherit,
+		DeployOrHostControlLanguage: capabilities.DeployOrHostControlLanguage,
+		SudoOrDockerLanguage:        capabilities.SudoOrDockerLanguage,
+		ActionsArtifactDependency:   capabilities.ActionsArtifactDependency,
+		ActionsArtifactStepCount:    capabilities.ActionsArtifactStepCount,
+		ProvenanceAttestation:       capabilities.ProvenanceAttestation,
 	}
 }
 
@@ -309,35 +378,90 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	return nil
 }
 
-// executeDirectAdmissions materializes every matching explicit workflow intent
-// for one direct source event. POSTs use stable idempotency and canonical
-// impact input; a webhook retry after partial fanout therefore converges
-// instead of duplicating successful admissions.
-func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
-	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
-		return nil, 0
+type directAdmissionPreflight struct {
+	selectors      []*canarySelector
+	route          *directRouteEntry
+	event          directTriggerEvent
+	classification *workflowClassificationReport
+	reports        []directAdmissionReport
+	exitCode       int
+	proceed        bool
+}
+
+func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, stderr io.Writer) directAdmissionPreflight {
+	out := directAdmissionPreflight{event: event}
+	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) && event.Action != discoveryObservedAction {
+		return out
 	}
-	selectors := policy.matchDirectSelectors(event)
-	if len(selectors) == 0 {
-		return nil, 0
+	out.selectors = policy.matchDirectSelectors(event)
+	if len(out.selectors) == 0 {
+		return out
 	}
 	if routeInventory == nil {
 		warn(stderr, "chef-bridge %s: ci-runners route inventory is not configured\n", component)
-		return []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}}, 1
+		out.reports = []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}}
+		out.exitCode = 1
+		return out
 	}
 	route, routeReason := routeInventory.directRouteForRepo(event.Repo)
 	if routeReason != "" {
 		warn(stderr, "chef-bridge %s: direct source route blocked for %s: %s\n", component, event.Repo, routeReason)
-		return []directAdmissionReport{{AdmissionReason: routeReason}}, 0
+		out.reports = []directAdmissionReport{{AdmissionReason: routeReason}}
+		return out
 	}
-	if err := resolveDirectTree(ctx, &event, resolver); err != nil {
+	if err := resolveDirectTree(ctx, &out.event, resolver); err != nil {
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
 		reason := "tree_provenance_missing"
 		if errors.Is(err, errTreeResolverMissing) {
 			reason = "tree_resolver_missing"
 		}
-		return []directAdmissionReport{{AdmissionReason: reason}}, 1
+		out.reports = []directAdmissionReport{{AdmissionReason: reason}}
+		out.exitCode = 1
+		return out
 	}
+	if classifier == nil {
+		warn(stderr, "chef-bridge %s: workflow classifier is not configured\n", component)
+		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classifier_missing"}}
+		out.exitCode = 1
+		return out
+	}
+	classification, err := classifier.ClassifyWorkflow(ctx, out.event.Repo, out.event.HeadSHA, out.event.TreeSHA)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: workflow classification unverified: %v\n", component, err)
+		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_unverified"}}
+		out.exitCode = 1
+		return out
+	}
+	if err := validateWorkflowClassificationReport(classification, out.event); err != nil {
+		warn(stderr, "chef-bridge %s: invalid workflow classification: %v\n", component, err)
+		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_invalid"}}
+		out.exitCode = 1
+		return out
+	}
+	if classification.Status != "OBSERVED" {
+		warn(stderr, "chef-bridge %s: workflow classification status %q is not OBSERVED\n", component, classification.Status)
+		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_unknown"}}
+		out.exitCode = 1
+		return out
+	}
+	out.classification = classification
+	out.route = route
+	out.proceed = true
+	return out
+}
+
+// executeDirectAdmissions materializes every matching explicit workflow intent
+// for one direct source event. POSTs use stable idempotency and canonical
+// impact input; a webhook retry after partial fanout therefore converges
+// instead of duplicating successful admissions.
+func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
+	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, classifier, routeInventory, stderr)
+	if !preflight.proceed {
+		return preflight.reports, preflight.exitCode
+	}
+	event = preflight.event
+	route := preflight.route
+	selectors := preflight.selectors
 	reports := make([]directAdmissionReport, 0, len(selectors))
 	exitCode := 0
 	for _, selector := range selectors {
@@ -368,6 +492,13 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
+		classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(preflight.classification, trigger, event.Event)
+		if classificationReason != "" {
+			report.AdmissionReason = classificationReason
+			warn(stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", component, trigger.JobID, classificationReason)
+			reports = append(reports, report)
+			continue
+		}
 		if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
 			report.AdmissionReason = "shadow_handoff_blocked"
 			warn(stderr, "chef-bridge %s: shadow admission requires jit_ephemeral handoff, got %q\n", component, selector.Admission.HandoffMode)
@@ -378,7 +509,13 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		key := directAdmissionIdempotencyKey(event, trigger)
 		report.IdempotencyKey = key
 		body := admissionJobBody(selector.Admission, key)
-		body.Impact = directJobImpact(event, trigger, selector.Admission, time.Now())
+		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, time.Now())
+		if err := domain.ValidateJobImpact(body.Impact); err != nil {
+			report.AdmissionReason = "workflow_manifest_invalid"
+			warn(stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", component, trigger.JobID, err)
+			reports = append(reports, report)
+			continue
+		}
 		resp, err := postControlJSONWithContext(ctx, target, body, key, timeout, stderr)
 		report.HTTPStatus = resp.status
 		if err != nil {

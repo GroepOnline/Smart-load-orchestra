@@ -719,6 +719,75 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptJobHandoffModeJitEphemeral.Valid() {
 		t.Errorf("AttemptJobHandoffModeJitEphemeral should be valid")
 	}
+	if AttemptJobImpactSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventClassificationMode should be rejected")
+	}
+	if !READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if AttemptJobImpactSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !N1.Valid() {
+		t.Errorf("N1 should be valid")
+	}
+	if AttemptJobImpactSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventEventType should be rejected")
+	}
+	if !PullRequest.Valid() {
+		t.Errorf("PullRequest should be valid")
+	}
+	if !Push.Valid() {
+		t.Errorf("Push should be valid")
+	}
+	if AttemptJobImpactSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventExecutionSemantics should be rejected")
+	}
+	if !CANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("CANDIDATEMERGEEVENT should be valid")
+	}
+	if !EXACTSOURCEEVENT.Valid() {
+		t.Errorf("EXACTSOURCEEVENT should be valid")
+	}
+	if !MIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("MIXEDEVENTSEMANTICS should be valid")
+	}
+	if !OPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("OPERATORDISPATCHEVENT should be valid")
+	}
+	if !REPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("REPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !REUSABLECALLEVENT.Valid() {
+		t.Errorf("REUSABLECALLEVENT should be valid")
+	}
+	if !SCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("SCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !TRUSTEDBASEEVENT.Valid() {
+		t.Errorf("TRUSTEDBASEEVENT should be valid")
+	}
+	if !UNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("UNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if AttemptJobImpactSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventSelectorState should be rejected")
+	}
+	if !DYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("DYNAMICORUNRESOLVED should be valid")
+	}
+	if !MISSINGRUNSON.Valid() {
+		t.Errorf("MISSINGRUNSON should be valid")
+	}
+	if !STATIC.Valid() {
+		t.Errorf("STATIC should be valid")
+	}
+	if !UNKNOWN.Valid() {
+		t.Errorf("UNKNOWN should be valid")
+	}
+	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
+	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")
 	}

@@ -1,0 +1,306 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	testDiscoveryPRHeadSHA  = "3333333333333333333333333333333333333333"
+	testDiscoveryPRTreeSHA  = "4444444444444444444444444444444444444444"
+	testDiscoveryForkSHA    = "5555555555555555555555555555555555555555"
+	testDiscoveryObservedAt = "2026-12-10T22:00:00Z"
+)
+
+func discoveryReportJSON() string {
+	return fmt.Sprintf(`{
+		"schema_version":1,
+		"mode":"READ_ONLY_SOURCE_DISCOVERY_NO_ADMISSION",
+		"observed_at":%q,
+		"repositories_total":1,
+		"repositories_by_status":{"OBSERVED":1},
+		"source_candidates":3,
+		"workflow_routing_observed_at":"2026-12-10",
+		"required_controls":["additive upstream metadata is tolerated"],
+		"repositories":[{
+			"repository":"org/repo",
+			"status":"OBSERVED",
+			"visibility":"private",
+			"private":true,
+			"archived":false,
+			"default_branch":"main",
+			"errors":[],
+			"candidates":[
+				{
+					"source_type":"default_branch",
+					"ref":"refs/heads/main",
+					"head_sha":%q,
+					"tree_sha":%q,
+					"tree_resolution":"RESOLVED_AUTHENTICATED_READ",
+					"admission_ready":false,
+					"freshness_check":"REQUIRED_BEFORE_EXECUTION",
+					"event_dedupe":"REQUIRED_BY_CONSUMER",
+					"workload_classification":"REQUIRED_BEFORE_EXECUTION"
+				},
+				{
+					"source_type":"pull_request",
+					"ref":"feature",
+					"head_sha":%q,
+					"tree_sha":%q,
+					"tree_resolution":"RESOLVED_AUTHENTICATED_READ",
+					"admission_ready":false,
+					"freshness_check":"REQUIRED_BEFORE_EXECUTION",
+					"event_dedupe":"REQUIRED_BY_CONSUMER",
+					"workload_classification":"REQUIRED_BEFORE_EXECUTION",
+					"pull_number":7,
+					"draft":false,
+					"same_repository":true,
+					"head_repo":"org/repo",
+					"base_repo":"org/repo",
+					"base_ref":"main",
+					"updated_at":"2026-12-10T21:00:00Z",
+					"url":"https://example.test/pr/7"
+				},
+				{
+					"source_type":"pull_request",
+					"ref":"fork-feature",
+					"head_sha":%q,
+					"tree_sha":null,
+					"tree_resolution":"BLOCKED_FORK_OR_UNKNOWN_HEAD",
+					"admission_ready":false,
+					"freshness_check":"REQUIRED_BEFORE_EXECUTION",
+					"event_dedupe":"REQUIRED_BY_CONSUMER",
+					"workload_classification":"REQUIRED_BEFORE_EXECUTION",
+					"pull_number":8,
+					"draft":true,
+					"same_repository":false,
+					"head_repo":"other/repo",
+					"base_repo":"org/repo",
+					"base_ref":"main"
+				}
+			]
+		}]
+	}`, testDiscoveryObservedAt, testDirectHeadSHA, testDirectTreeSHA, testDiscoveryPRHeadSHA, testDiscoveryPRTreeSHA, testDiscoveryForkSHA)
+}
+
+type discoveryWorkflowClassifier struct{}
+
+func (discoveryWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, headSHA, treeSHA string) (*workflowClassificationReport, error) {
+	if repo != "org/repo" {
+		return nil, fmt.Errorf("unexpected repository %s", repo)
+	}
+	triggerEvent := "pull_request"
+	switch headSHA {
+	case testDirectHeadSHA:
+		triggerEvent = "push"
+	case testDiscoveryPRHeadSHA:
+	default:
+		return nil, fmt.Errorf("unexpected head %s", headSHA)
+	}
+	report := directWorkflowClassificationReportForTests(triggerEvent)
+	report.HeadSHA = headSHA
+	report.TreeSHA = treeSHA
+	return report, nil
+}
+
+type discoveryTreeResolver map[string]string
+
+func (m discoveryTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitSHA string) (string, error) {
+	tree, ok := m[owner+"/"+repo+":"+commitSHA]
+	if !ok {
+		return "", fmt.Errorf("unknown commit %s", commitSHA)
+	}
+	return tree, nil
+}
+
+func TestLoadSourceDiscoveryReportAcceptsAdditiveCIRunnersShape(t *testing.T) {
+	report, err := loadSourceDiscoveryReport("-", strings.NewReader(discoveryReportJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Mode != ciRunnersDiscoveryMode || len(report.Repositories) != 1 || len(report.Repositories[0].Candidates) != 3 {
+		t.Fatalf("report=%+v", report)
+	}
+}
+
+func TestLoadSourceDiscoveryReportRejectsIncompleteCoverage(t *testing.T) {
+	raw := strings.Replace(discoveryReportJSON(), `"status":"OBSERVED"`, `"status":"PARTIAL"`, 1)
+	if _, err := loadSourceDiscoveryReport("-", strings.NewReader(raw)); err == nil {
+		t.Fatal("partial discovery coverage accepted")
+	}
+}
+
+func TestLoadSourceDiscoveryReportRejectsAdmissionReadyOrMissingControls(t *testing.T) {
+	for name, mutate := range map[string]func(string) string{
+		"admission ready": func(raw string) string {
+			return strings.Replace(raw, `"admission_ready":false`, `"admission_ready":true`, 1)
+		},
+		"missing freshness control": func(raw string) string {
+			return strings.Replace(raw, `"freshness_check":"REQUIRED_BEFORE_EXECUTION"`, `"freshness_check":"NOT_REQUIRED"`, 1)
+		},
+		"missing dedupe control": func(raw string) string {
+			return strings.Replace(raw, `"event_dedupe":"REQUIRED_BY_CONSUMER"`, `"event_dedupe":"NOT_REQUIRED"`, 1)
+		},
+		"missing classification control": func(raw string) string {
+			return strings.Replace(raw, `"workload_classification":"REQUIRED_BEFORE_EXECUTION"`, `"workload_classification":"NOT_REQUIRED"`, 1)
+		},
+	} {
+		if _, err := loadSourceDiscoveryReport("-", strings.NewReader(mutate(discoveryReportJSON()))); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestExecuteDiscoveryAdmissionsConsumesExactCandidatesAndBlocksForks(t *testing.T) {
+	report, err := loadSourceDiscoveryReport("-", strings.NewReader(discoveryReportJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := discoveryTreeResolver{
+		"org/repo:" + testDirectHeadSHA:      testDirectTreeSHA,
+		"org/repo:" + testDiscoveryPRHeadSHA: testDiscoveryPRTreeSHA,
+		"org/repo:" + testDiscoveryForkSHA:   "",
+	}
+	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", time.Second, io.Discard)
+	if code != 0 {
+		t.Fatalf("code=%d out=%+v", code, out)
+	}
+	if out.CandidatesSeen != 3 || out.CandidatesEligible != 2 || len(out.Items) != 3 {
+		t.Fatalf("summary=%+v", out)
+	}
+	if len(rec.requests) != 2 {
+		t.Fatalf("requests=%d", len(rec.requests))
+	}
+	seenFreshness := map[string]bool{}
+	for _, request := range rec.requests {
+		var body controlJobBody
+		if err := json.Unmarshal(request.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Impact == nil {
+			t.Fatal("discovery admission omitted canonical impact")
+		}
+		manifest := body.Impact.SourceEvent
+		if manifest == nil || manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 {
+			t.Fatalf("discovery admission omitted canonical source-event capabilities: %+v", manifest)
+		}
+		seenFreshness[body.Impact.FreshnessRef] = true
+	}
+	if !seenFreshness["refs/heads/main"] || !seenFreshness["refs/heads/feature"] {
+		t.Fatalf("freshness refs=%v", seenFreshness)
+	}
+	fork := out.Items[2]
+	if fork.BlockedReason == "" || len(fork.Admissions) != 0 {
+		t.Fatalf("fork item=%+v", fork)
+	}
+}
+
+func TestExecuteDiscoveryAdmissionsDeduplicatesRepeatedCandidateIdentity(t *testing.T) {
+	report, err := loadSourceDiscoveryReport("-", strings.NewReader(discoveryReportJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report.Repositories[0].Candidates = append(report.Repositories[0].Candidates, report.Repositories[0].Candidates[0])
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := discoveryTreeResolver{
+		"org/repo:" + testDirectHeadSHA:      testDirectTreeSHA,
+		"org/repo:" + testDiscoveryPRHeadSHA: testDiscoveryPRTreeSHA,
+	}
+	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", time.Second, io.Discard)
+	if code != 0 {
+		t.Fatalf("code=%d", code)
+	}
+	if out.CandidatesSeen != 4 || out.CandidatesEligible != 2 || len(rec.requests) != 2 {
+		t.Fatalf("out=%+v requests=%d", out, len(rec.requests))
+	}
+	last := out.Items[len(out.Items)-1]
+	if last.BlockedReason != "duplicate_candidate" || len(last.Admissions) != 0 {
+		t.Fatalf("last=%+v", last)
+	}
+}
+
+func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var tree string
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/commits/"+testDirectHeadSHA):
+			tree = testDirectTreeSHA
+		case strings.HasSuffix(r.URL.Path, "/commits/"+testDiscoveryPRHeadSHA):
+			tree = testDiscoveryPRTreeSHA
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"sha":"%s","commit":{"tree":{"sha":"%s"}}}`, strings.TrimPrefix(r.URL.Path, "/repos/org/repo/commits/"), tree)
+	}))
+	defer githubAPI.Close()
+	inventoryRaw, err := json.Marshal(directRouteInventoryForTests(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventoryPath := writeFile(t, "workflow-routing.json", string(inventoryRaw))
+	discoveryPath := writeFile(t, "discovery.json", discoveryReportJSON())
+	tokenPath := writeFile(t, "github-token", "test-token")
+	pushReport := directWorkflowClassificationReportForTests("push")
+	pushJSON, err := json.Marshal(pushReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pullReport := directWorkflowClassificationReportForTests("pull_request")
+	pullReport.HeadSHA = testDiscoveryPRHeadSHA
+	pullReport.TreeSHA = testDiscoveryPRTreeSHA
+	pullJSON, err := json.Marshal(pullReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classifierPath := filepath.Join(t.TempDir(), "classifier-wrapper")
+	classifierBody := fmt.Sprintf("#!/usr/bin/env python3\nimport sys\nif sys.argv[4] == %q:\n    print(%q)\nelif sys.argv[4] == %q:\n    print(%q)\nelse:\n    raise SystemExit(9)\n", testDirectHeadSHA, string(pushJSON), testDiscoveryPRHeadSHA, string(pullJSON))
+	if err := os.WriteFile(classifierPath, []byte(classifierBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, outText, errText := invoke(t, []string{
+		"dispatch-discovery",
+		"--policy", directPolicyPath(t),
+		"--discovery", discoveryPath,
+		"--github-api-url", githubAPI.URL,
+		"--github-token-file", tokenPath,
+		"--route-inventory", inventoryPath,
+		"--classifier-command", classifierPath,
+		"--endpoint", control.URL,
+		"--control-timeout", "2s",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, outText, errText)
+	}
+	var out dispatchDiscoveryReport
+	if err := json.Unmarshal([]byte(outText), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.CandidatesSeen != 3 || out.CandidatesEligible != 2 || len(rec.requests) != 2 {
+		t.Fatalf("out=%+v requests=%d", out, len(rec.requests))
+	}
+}
+
+func TestDispatchDiscoveryRequiresFlags(t *testing.T) {
+	code, _, errText := invoke(t, []string{"dispatch-discovery"}, nil)
+	if code == 0 || !strings.Contains(errText, "--policy") || !strings.Contains(errText, "--route-inventory") {
+		t.Fatalf("code=%d err=%q", code, errText)
+	}
+}

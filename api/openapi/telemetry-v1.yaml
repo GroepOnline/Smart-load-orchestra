@@ -801,6 +801,148 @@ components:
                     additionalProperties: false
                 unknown_changes:
                   type: boolean
+                source_event:
+                  type: object
+                  properties:
+                    event_type:
+                      type: string
+                      enum:
+                        - push
+                        - pull_request
+                    ref:
+                      type: string
+                      minLength: 1
+                      maxLength: 256
+                      pattern: ^\S+$
+                    pull_number:
+                      type: integer
+                      minimum: 1
+                    workflow_path:
+                      type: string
+                      minLength: 1
+                      maxLength: 256
+                      pattern: ^\.github/workflows/[^/\s]+\.(yml|yaml)$
+                    workflow_job_id:
+                      type: string
+                      minLength: 1
+                      maxLength: 128
+                      pattern: ^\S+$
+                    workflow_blob_sha:
+                      type: string
+                      pattern: ^[0-9a-f]{40}$
+                    trigger_events:
+                      type: array
+                      minItems: 1
+                      uniqueItems: true
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 64
+                        pattern: ^\S+$
+                    execution_semantics:
+                      type: string
+                      enum:
+                        - EXACT_SOURCE_EVENT
+                        - CANDIDATE_MERGE_EVENT
+                        - TRUSTED_BASE_EVENT
+                        - OPERATOR_DISPATCH_EVENT
+                        - REUSABLE_CALL_EVENT
+                        - SCHEDULED_DEFAULT_BRANCH_EVENT
+                        - REPOSITORY_EVENT_REF_UNKNOWN
+                        - MIXED_EVENT_SEMANTICS
+                        - UNKNOWN_EVENT_SEMANTICS
+                    selector_state:
+                      type: string
+                      enum:
+                        - STATIC
+                        - DYNAMIC_OR_UNRESOLVED
+                        - MISSING_RUNS_ON
+                        - UNKNOWN
+                        - UNKNOWN_REUSABLE_WORKFLOW
+                    target_untrusted_ephemeral:
+                      type: boolean
+                    capabilities:
+                      type: object
+                      properties:
+                        write_permissions:
+                          type: array
+                          uniqueItems: true
+                          items:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                            pattern: ^\S+$
+                        environment:
+                          type: boolean
+                        secret_references:
+                          type: array
+                          uniqueItems: true
+                          items:
+                            type: string
+                            minLength: 1
+                            maxLength: 128
+                            pattern: ^\S+$
+                        secrets_inherit:
+                          type: boolean
+                        deploy_or_host_control_language:
+                          type: boolean
+                        sudo_or_docker_language:
+                          type: boolean
+                        actions_artifact_dependency:
+                          type: boolean
+                        actions_artifact_step_count:
+                          type: integer
+                          minimum: 0
+                          maximum: 1024
+                        provenance_attestation:
+                          type: boolean
+                      required:
+                      - write_permissions
+                      - environment
+                      - secret_references
+                      - secrets_inherit
+                      - deploy_or_host_control_language
+                      - sudo_or_docker_language
+                      - actions_artifact_dependency
+                      - actions_artifact_step_count
+                      - provenance_attestation
+                      additionalProperties: false
+                    finding_codes:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 128
+                        pattern: ^\S+$
+                    classification_mode:
+                      type: string
+                      enum:
+                        - READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION
+                    classification_schema_version:
+                      type: integer
+                      enum:
+                        - 1
+                    classification_observed_at:
+                      type: string
+                      minLength: 1
+                      format: date-time
+                      pattern: Z$
+                  required:
+                  - event_type
+                  - ref
+                  - workflow_path
+                  - workflow_job_id
+                  - workflow_blob_sha
+                  - trigger_events
+                  - execution_semantics
+                  - selector_state
+                  - target_untrusted_ephemeral
+                  - capabilities
+                  - finding_codes
+                  - classification_mode
+                  - classification_schema_version
+                  - classification_observed_at
+                  additionalProperties: false
               required:
               - workload_id
               - workload_version
