@@ -616,7 +616,7 @@ func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
 func TestAttemptRunnerOutputDrainIsBoundedWithInheritedPipes(t *testing.T) {
 	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 5 & exit 0"})
-	runner.cfg.Policy.SelfFenceMarginMs = 100
+	runner.cfg.Policy.RunningLeaseTTLMs = 100
 	start := time.Now()
 	code, err := runner.Run(context.Background(), "att-drain")
 	elapsed := time.Since(start)
