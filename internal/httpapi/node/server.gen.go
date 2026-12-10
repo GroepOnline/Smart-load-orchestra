@@ -40,6 +40,39 @@ func (e AttemptHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for AttemptOutcomeClass.
+const (
+	AttemptOutcomeClassCancelled       AttemptOutcomeClass = "cancelled"
+	AttemptOutcomeClassFailed          AttemptOutcomeClass = "failed"
+	AttemptOutcomeClassInfraError      AttemptOutcomeClass = "infra_error"
+	AttemptOutcomeClassMissingEvidence AttemptOutcomeClass = "missing_evidence"
+	AttemptOutcomeClassPassed          AttemptOutcomeClass = "passed"
+	AttemptOutcomeClassSkipped         AttemptOutcomeClass = "skipped"
+	AttemptOutcomeClassSuperseded      AttemptOutcomeClass = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the AttemptOutcomeClass enum.
+func (e AttemptOutcomeClass) Valid() bool {
+	switch e {
+	case AttemptOutcomeClassCancelled:
+		return true
+	case AttemptOutcomeClassFailed:
+		return true
+	case AttemptOutcomeClassInfraError:
+		return true
+	case AttemptOutcomeClassMissingEvidence:
+		return true
+	case AttemptOutcomeClassPassed:
+		return true
+	case AttemptOutcomeClassSkipped:
+		return true
+	case AttemptOutcomeClassSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptSchemaVersion.
 const (
 	AttemptSchemaVersionN10 AttemptSchemaVersion = "1.0"
@@ -57,31 +90,64 @@ func (e AttemptSchemaVersion) Valid() bool {
 
 // Defines values for AttemptState.
 const (
-	Cancelled   AttemptState = "cancelled"
-	Claimed     AttemptState = "claimed"
-	Failed      AttemptState = "failed"
-	Offered     AttemptState = "offered"
-	Reconciling AttemptState = "reconciling"
-	Running     AttemptState = "running"
-	Succeeded   AttemptState = "succeeded"
+	AttemptStateCancelled   AttemptState = "cancelled"
+	AttemptStateClaimed     AttemptState = "claimed"
+	AttemptStateFailed      AttemptState = "failed"
+	AttemptStateOffered     AttemptState = "offered"
+	AttemptStateReconciling AttemptState = "reconciling"
+	AttemptStateRunning     AttemptState = "running"
+	AttemptStateSucceeded   AttemptState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the AttemptState enum.
 func (e AttemptState) Valid() bool {
 	switch e {
-	case Cancelled:
+	case AttemptStateCancelled:
 		return true
-	case Claimed:
+	case AttemptStateClaimed:
 		return true
-	case Failed:
+	case AttemptStateFailed:
 		return true
-	case Offered:
+	case AttemptStateOffered:
 		return true
-	case Reconciling:
+	case AttemptStateReconciling:
 		return true
-	case Running:
+	case AttemptStateRunning:
 		return true
-	case Succeeded:
+	case AttemptStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CompletionOutcomeClass.
+const (
+	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
+	CompletionOutcomeClassFailed          CompletionOutcomeClass = "failed"
+	CompletionOutcomeClassInfraError      CompletionOutcomeClass = "infra_error"
+	CompletionOutcomeClassMissingEvidence CompletionOutcomeClass = "missing_evidence"
+	CompletionOutcomeClassPassed          CompletionOutcomeClass = "passed"
+	CompletionOutcomeClassSkipped         CompletionOutcomeClass = "skipped"
+	CompletionOutcomeClassSuperseded      CompletionOutcomeClass = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the CompletionOutcomeClass enum.
+func (e CompletionOutcomeClass) Valid() bool {
+	switch e {
+	case CompletionOutcomeClassCancelled:
+		return true
+	case CompletionOutcomeClassFailed:
+		return true
+	case CompletionOutcomeClassInfraError:
+		return true
+	case CompletionOutcomeClassMissingEvidence:
+		return true
+	case CompletionOutcomeClassPassed:
+		return true
+	case CompletionOutcomeClassSkipped:
+		return true
+	case CompletionOutcomeClassSuperseded:
 		return true
 	default:
 		return false
@@ -309,24 +375,30 @@ type Accepted struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
-	CreatedAt        time.Time            `json:"created_at"`
-	EstimatedUnits   int                  `json:"estimated_units"`
-	FenceToken       int                  `json:"fence_token"`
-	HandoffMode      AttemptHandoffMode   `json:"handoff_mode"`
-	Id               string               `json:"id"`
-	IsolationClass   string               `json:"isolation_class"`
-	JobId            string               `json:"job_id"`
-	LeaseExpiresAtMs int                  `json:"lease_expires_at_ms"`
-	MeasuredUsage    *int                 `json:"measured_usage,omitempty"`
-	Revision         int                  `json:"revision"`
-	SchemaVersion    AttemptSchemaVersion `json:"schema_version"`
-	State            AttemptState         `json:"state"`
-	SystemId         string               `json:"system_id"`
-	UpdatedAt        time.Time            `json:"updated_at"`
+	CreatedAt        time.Time          `json:"created_at"`
+	EstimatedUnits   int                `json:"estimated_units"`
+	FenceToken       int                `json:"fence_token"`
+	HandoffMode      AttemptHandoffMode `json:"handoff_mode"`
+	Id               string             `json:"id"`
+	IsolationClass   string             `json:"isolation_class"`
+	JobId            string             `json:"job_id"`
+	LeaseExpiresAtMs int                `json:"lease_expires_at_ms"`
+	MeasuredUsage    *int               `json:"measured_usage,omitempty"`
+
+	// OutcomeClass Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion.
+	OutcomeClass  *AttemptOutcomeClass `json:"outcome_class,omitempty"`
+	Revision      int                  `json:"revision"`
+	SchemaVersion AttemptSchemaVersion `json:"schema_version"`
+	State         AttemptState         `json:"state"`
+	SystemId      string               `json:"system_id"`
+	UpdatedAt     time.Time            `json:"updated_at"`
 }
 
 // AttemptHandoffMode defines model for Attempt.HandoffMode.
 type AttemptHandoffMode string
+
+// AttemptOutcomeClass Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion.
+type AttemptOutcomeClass string
 
 // AttemptSchemaVersion defines model for Attempt.SchemaVersion.
 type AttemptSchemaVersion string
@@ -339,7 +411,13 @@ type Completion struct {
 	CompletionId  string `json:"completion_id"`
 	ExitCode      int    `json:"exit_code"`
 	MeasuredUsage *int   `json:"measured_usage,omitempty"`
+
+	// OutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
+	OutcomeClass *CompletionOutcomeClass `json:"outcome_class,omitempty"`
 }
+
+// CompletionOutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
+type CompletionOutcomeClass string
 
 // Credentials Scoped short-lived credentials reference issued for an active attempt.
 type Credentials struct {

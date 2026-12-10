@@ -202,6 +202,7 @@ type JobImpact struct {
 	WorkloadVersion   string             `json:"workload_version"`
 	Repo              string             `json:"repo"`
 	HeadSHA           string             `json:"head_sha"`
+	CurrentHeadSHA    string             `json:"current_head_sha,omitempty"`
 	TreeSHA           string             `json:"tree_sha"`
 	Command           string             `json:"command"`
 	LockfileDigest    string             `json:"lockfile_digest"`
@@ -216,15 +217,16 @@ type JobImpact struct {
 // Attempt is one dispatch try of a Job on a System (att_).
 type Attempt struct {
 	Envelope
-	JobID            string       `json:"job_id"`
-	SystemID         string       `json:"system_id"`
-	FenceToken       int64        `json:"fence_token"`
-	LeaseExpiresAtMs int64        `json:"lease_expires_at_ms"`
-	HandoffMode      HandoffMode  `json:"handoff_mode"`
-	IsolationClass   string       `json:"isolation_class"`
-	EstimatedUnits   int64        `json:"estimated_units"`
-	MeasuredUsage    *int64       `json:"measured_usage,omitempty"`
-	State            AttemptState `json:"state"`
+	JobID            string        `json:"job_id"`
+	SystemID         string        `json:"system_id"`
+	FenceToken       int64         `json:"fence_token"`
+	LeaseExpiresAtMs int64         `json:"lease_expires_at_ms"`
+	HandoffMode      HandoffMode   `json:"handoff_mode"`
+	IsolationClass   string        `json:"isolation_class"`
+	EstimatedUnits   int64         `json:"estimated_units"`
+	MeasuredUsage    *int64        `json:"measured_usage,omitempty"`
+	State            AttemptState  `json:"state"`
+	OutcomeClass     *OutcomeClass `json:"outcome_class,omitempty"`
 }
 
 // TraceCandidate records one scored candidate in a DecisionTrace.

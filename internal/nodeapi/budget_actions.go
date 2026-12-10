@@ -58,7 +58,15 @@ func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID strin
 	if err != nil {
 		return err
 	}
-	if att.budgetID == nil || *att.budgetID == "" {
+	if terminalAttemptState(att.State) {
+		if err := s.reconcileTerminalAttempt(ctx, att); err != nil {
+			return err
+		}
+	}
+	if att.budgetID != nil && *att.budgetID == "" {
+		return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)
+	}
+	if att.budgetID == nil {
 		return fmt.Errorf("nodeapi: missing budget ownership for queued action")
 	}
 	switch att.budgetAction {

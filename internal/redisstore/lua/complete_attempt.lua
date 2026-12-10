@@ -16,10 +16,11 @@
 -- ARGV[5] = outcome        'succeeded' | 'failed' | 'cancelled'
 -- ARGV[6] = reason         free-form outcome detail (may be '')
 -- ARGV[7] = measured_usage integer units consumed by the attempt (>= 0)
--- ARGV[8] = legacy_budget_id optional resolved Job budget ('' means none)
+-- ARGV[8] = outcome_class  semantic terminal classification
+-- ARGV[9] = legacy_budget_id optional resolved Job budget ('' means none)
 -- Returns the outcome string or redis.error_reply.
 
-if #ARGV ~= 8 then
+if #ARGV ~= 9 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -31,6 +32,8 @@ local aid = ARGV[4]
 local outcome = ARGV[5]
 local reason = ARGV[6]
 local measured_usage = tonumber(ARGV[7])
+local outcome_class = ARGV[8]
+local legacy_budget_id = ARGV[9]
 if measured_usage == nil or measured_usage < 0 or measured_usage > 9007199254740991 or measured_usage % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_MEASURED_USAGE')
 end
@@ -49,7 +52,21 @@ if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or n
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage')
+if outcome ~= 'succeeded' and outcome ~= 'failed' and outcome ~= 'cancelled' then
+  return redis.error_reply('ERR_BAD_OUTCOME')
+end
+if outcome_class ~= 'passed' and outcome_class ~= 'failed' and outcome_class ~= 'skipped'
+  and outcome_class ~= 'cancelled' and outcome_class ~= 'superseded'
+  and outcome_class ~= 'infra_error' and outcome_class ~= 'missing_evidence' then
+  return redis.error_reply('ERR_BAD_OUTCOME_CLASS')
+end
+if (outcome_class == 'passed' and outcome ~= 'succeeded')
+  or ((outcome_class == 'failed' or outcome_class == 'infra_error' or outcome_class == 'missing_evidence') and outcome ~= 'failed')
+  or ((outcome_class == 'skipped' or outcome_class == 'cancelled' or outcome_class == 'superseded') and outcome ~= 'cancelled') then
+  return redis.error_reply('ERR_OUTCOME_CLASS_MISMATCH')
+end
+
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
@@ -65,22 +82,20 @@ end
 
 local function snapshot_legacy_budget()
   if not att[6] then
-    redis.call('HSET', KEYS[2], 'budget_id', ARGV[8])
-    return ARGV[8]
+    redis.call('HSET', KEYS[2], 'budget_id', legacy_budget_id)
+    return legacy_budget_id
   end
   return att[6]
 end
 
 local function queue_settlement()
-  local budget_id = snapshot_legacy_budget()
-  if budget_id ~= '' then
-    redis.call('HSET', KEYS[2], 'budget_action', 'settle')
-    redis.call('ZADD', KEYS[5], now_ms, aid)
-  end
+  snapshot_legacy_budget()
+  redis.call('HSET', KEYS[2], 'budget_action', 'settle')
+  redis.call('ZADD', KEYS[5], now_ms, aid)
 end
 
 if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
-  if state == outcome and att[5] == reason and att[7] == measured_raw then
+  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class then
     -- Exact terminal replays must converge on the first immutable completion
     -- and may requeue the durable settlement intent after a lost ack.
     queue_settlement()
@@ -94,14 +109,12 @@ end
 if not tonumber(att[4]) then
   return redis.error_reply('ERR_NO_LEASE')
 end
-if outcome ~= 'succeeded' and outcome ~= 'failed' and outcome ~= 'cancelled' then
-  return redis.error_reply('ERR_BAD_OUTCOME')
-end
 
 redis.call('HSET', KEYS[2],
   'state', outcome,
   'completed_ms', now_ms,
   'outcome_reason', reason,
+  'outcome_class', outcome_class,
   'measured_usage', measured_raw)
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')

@@ -566,6 +566,9 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if !validGitSHA(impact.HeadSHA) {
 		return invalid(kind, field+".head_sha", "must be a lowercase 40-character hex SHA")
 	}
+	if impact.CurrentHeadSHA != "" && !validGitSHA(impact.CurrentHeadSHA) {
+		return invalid(kind, field+".current_head_sha", "must be a lowercase 40-character hex SHA")
+	}
 	if !validGitSHA(impact.TreeSHA) {
 		return invalid(kind, field+".tree_sha", "must be a lowercase 40-character hex SHA")
 	}
@@ -733,7 +736,27 @@ func (a *Attempt) Validate() error {
 	if !a.State.Valid() {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
 	}
+	return validateAttemptOutcome(kind, a)
+}
+
+func validateAttemptOutcome(kind EntityKind, a *Attempt) error {
+	if a.OutcomeClass != nil && !a.OutcomeClass.Valid() {
+		return invalid(kind, "outcome_class", fmt.Sprintf("invalid value %q", *a.OutcomeClass))
+	}
+	if a.OutcomeClass == nil {
+		return nil
+	}
+	if !terminalAttemptState(a.State) {
+		return invalid(kind, "outcome_class", "must be absent before a terminal outcome")
+	}
+	if a.OutcomeClass.TerminalAttemptState() != a.State {
+		return invalid(kind, "outcome_class", "does not match terminal state")
+	}
 	return nil
+}
+
+func terminalAttemptState(state AttemptState) bool {
+	return state == AttemptSucceeded || state == AttemptFailed || state == AttemptCancelled
 }
 
 func (t *DecisionTrace) Validate() error {

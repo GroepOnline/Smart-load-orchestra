@@ -19,6 +19,7 @@ func contractImpact() *domain.JobImpact {
 		WorkloadVersion:  "1",
 		Repo:             "GroepOnline/chefgroep-status",
 		HeadSHA:          strings.Repeat("a", 40),
+		CurrentHeadSHA:   strings.Repeat("a", 40),
 		TreeSHA:          strings.Repeat("b", 40),
 		Command:          "npm test",
 		LockfileDigest:   contractDigest('c'),

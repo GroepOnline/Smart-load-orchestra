@@ -1,0 +1,199 @@
+package nodeapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+func terminalAttemptState(state domain.AttemptState) bool {
+	return state == domain.AttemptSucceeded || state == domain.AttemptFailed || state == domain.AttemptCancelled
+}
+
+func sameInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameOutcomeClass(a, b *domain.OutcomeClass) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func sameJSONMap(a, b map[string]any) bool {
+	araw, aerr := json.Marshal(a)
+	braw, berr := json.Marshal(b)
+	return aerr == nil && berr == nil && bytes.Equal(araw, braw)
+}
+
+func sameCompletionEvent(a, b domain.Event) bool {
+	return a.ID == b.ID &&
+		a.SchemaVersion == b.SchemaVersion &&
+		a.Type == b.Type &&
+		a.Shard == b.Shard &&
+		sameStringPtr(a.FromSystemID, b.FromSystemID) &&
+		sameStringPtr(a.ToSystemID, b.ToSystemID) &&
+		sameJSONMap(a.Data, b.Data)
+}
+
+func (s *Service) reconcileTerminalAttempt(ctx context.Context, att Attempt) error {
+	if !terminalAttemptState(att.State) || att.OutcomeClass == nil || att.MeasuredUsage == nil {
+		return fmt.Errorf("nodeapi: terminal attempt %q lacks outcome classification or measured usage", att.ID)
+	}
+	if err := s.reconcileCanonicalAttempt(ctx, att); err != nil {
+		return err
+	}
+	if err := s.reconcileCanonicalJob(ctx, att); err != nil {
+		return err
+	}
+	return s.emitAttemptCompleted(ctx, att)
+}
+
+func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) error {
+	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindAttempt, att.ID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("nodeapi: load canonical attempt %q: %w", att.ID, err)
+	}
+	var canonical domain.Attempt
+	if err := json.Unmarshal(raw, &canonical); err != nil {
+		return fmt.Errorf("nodeapi: decode canonical attempt %q: %w", att.ID, err)
+	}
+	if terminalAttemptState(canonical.State) {
+		if canonical.State != att.State || !sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) || !sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) {
+			return fmt.Errorf("nodeapi: canonical attempt %q already has conflicting terminal evidence", att.ID)
+		}
+		return nil
+	}
+	canonical.State = att.State
+	class := *att.OutcomeClass
+	canonical.OutcomeClass = &class
+	measured := *att.MeasuredUsage
+	canonical.MeasuredUsage = &measured
+	canonical.UpdatedAt = s.deps.Clock.Now().UTC()
+	if err := canonical.Validate(); err != nil {
+		return fmt.Errorf("nodeapi: canonical attempt %q reconciliation is invalid: %w", att.ID, err)
+	}
+	updated, err := json.Marshal(canonical)
+	if err != nil {
+		return err
+	}
+	if _, err := s.deps.Entities.Save(ctx, domain.KindAttempt, updated, revision); err != nil {
+		return fmt.Errorf("nodeapi: save canonical attempt %q: %w", att.ID, err)
+	}
+	return nil
+}
+
+func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
+	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("nodeapi: load canonical job %q: %w", att.JobID, err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return fmt.Errorf("nodeapi: decode canonical job %q: %w", att.JobID, err)
+	}
+	expected := domain.JobState(att.State)
+	if job.State == domain.JobSucceeded || job.State == domain.JobFailed || job.State == domain.JobCancelled {
+		if job.State != expected {
+			return fmt.Errorf("nodeapi: canonical job %q already has conflicting terminal state %q", job.ID, job.State)
+		}
+		return nil
+	}
+	job.State = expected
+	job.UpdatedAt = s.deps.Clock.Now().UTC()
+	if err := job.Validate(); err != nil {
+		return fmt.Errorf("nodeapi: canonical job %q reconciliation is invalid: %w", job.ID, err)
+	}
+	updated, err := json.Marshal(job)
+	if err != nil {
+		return err
+	}
+	if _, err := s.deps.Entities.Save(ctx, domain.KindJob, updated, revision); err != nil {
+		return fmt.Errorf("nodeapi: save canonical job %q: %w", job.ID, err)
+	}
+	return nil
+}
+
+func (s *Service) shardFor(key string) int64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return int64(h.Sum32() % uint32(s.cfg.EventShardCount))
+}
+
+func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
+	now := s.deps.Clock.Now().UTC()
+	id := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", att.ID)
+	data := map[string]any{
+		"attempt_id":     att.ID,
+		"job_id":         att.JobID,
+		"system_id":      att.SystemID,
+		"state":          string(att.State),
+		"outcome_class":  string(*att.OutcomeClass),
+		"measured_usage": *att.MeasuredUsage,
+	}
+	event := domain.Event{
+		Envelope: domain.Envelope{
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		Type:         "attempt.completed",
+		Shard:        s.shardFor(att.ID),
+		FromSystemID: &att.SystemID,
+		ToSystemID:   nil,
+		Data:         data,
+	}
+	if err := event.Validate(); err != nil {
+		return fmt.Errorf("nodeapi: completion event for attempt %q is invalid: %w", att.ID, err)
+	}
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	if err := s.deps.Entities.Create(ctx, domain.KindEvent, raw); err != nil {
+		if !errors.Is(err, redisstore.ErrAlreadyExists) {
+			return fmt.Errorf("nodeapi: persist completion event for attempt %q: %w", att.ID, err)
+		}
+		existingRaw, _, loadErr := s.deps.Entities.Load(ctx, domain.KindEvent, event.ID)
+		if loadErr != nil {
+			return fmt.Errorf("nodeapi: load existing completion event for attempt %q: %w", att.ID, loadErr)
+		}
+		var existing domain.Event
+		if err := json.Unmarshal(existingRaw, &existing); err != nil {
+			return fmt.Errorf("nodeapi: decode existing completion event for attempt %q: %w", att.ID, err)
+		}
+		if !sameCompletionEvent(existing, event) {
+			return fmt.Errorf("nodeapi: existing completion event for attempt %q has conflicting evidence", att.ID)
+		}
+		event = existing
+	}
+	if err := s.deps.Outbox.Append(ctx, event); err != nil {
+		return fmt.Errorf("nodeapi: append completion event for attempt %q: %w", att.ID, err)
+	}
+	return nil
+}

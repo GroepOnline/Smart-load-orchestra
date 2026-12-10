@@ -1,8 +1,10 @@
 -- reap_expired_leases.lua — fence off expired leases and mark them reconciling.
 --
--- Expired 'claimed'/'running' attempts go to 'reconciling' (never blindly back
--- to 'queued') and get a fresh fence generation so a stale holder renew or
--- complete fails with ERR_FENCE_MISMATCH.
+-- Expired 'offered' attempts become cancelled terminal outcomes with zero
+-- measured usage and durable budget-release work. Expired 'claimed'/'running'
+-- attempts go to 'reconciling' (never blindly back to 'queued') and get a fresh
+-- fence generation so a stale holder renew or complete fails with
+-- ERR_FENCE_MISMATCH.
 -- The caller reads candidates with ZRANGE KEYS[2] -inf now_ms BYSCORE LIMIT
 -- and declares every attempt key, so per-key ACLs and cluster key declaration
 -- see each key touched here; the script only compares keys, it never builds
@@ -67,9 +69,11 @@ for i = 1, n do
     local state = redis.call('HGET', KEYS[i + 3], 'state')
     if state == 'offered' then
       redis.call('HSET', KEYS[i + 3],
-        'state', 'failed',
+        'state', 'cancelled',
         'completed_ms', now_ms,
-        'outcome_reason', 'accept_lease_expired')
+        'outcome_reason', 'accept_lease_expired',
+        'outcome_class', 'cancelled',
+        'measured_usage', '0')
       redis.call('HINCRBY', KEYS[i + 3], 'revision', 1)
       redis.call('HDEL', KEYS[i + 3], 'lease_exp')
       if redis.call('HGET', KEYS[i + 3], 'capacity_reserved') == '1' then
@@ -97,7 +101,10 @@ for i = 1, n do
       end
       reaped[#reaped + 1] = aid
     end
-    if state == 'offered' or state == 'claimed' or state == 'running' then
+    if state == 'offered' then
+      redis.call('HSET', KEYS[i + 3], 'budget_action', 'release')
+      redis.call('ZADD', KEYS[3], now_ms, aid)
+    elseif state == 'claimed' or state == 'running' then
       local budget_id = redis.call('HGET', KEYS[i + 3], 'budget_id')
       if budget_id and budget_id ~= '' then
         redis.call('HSET', KEYS[i + 3], 'budget_action', 'release')

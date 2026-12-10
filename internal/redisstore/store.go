@@ -318,19 +318,22 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
 // and atomically records measured usage plus the same-slot settlement intent.
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, measuredUsage, nil, pin)
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, measuredUsage, nil, pin)
 }
 
 // CompleteAttemptWithLegacyBudget records the resolved Job budget only if the
 // attempt has no dispatch snapshot. An empty budget ID means no budget.
-func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, reason, measuredUsage, &budgetID, pin)
+func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, measuredUsage, &budgetID, pin)
 }
 
-func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, reason string, measuredUsage int64, legacyBudgetID *string, pin Pin) error {
-	if measuredUsage < 0 || measuredUsage > 1<<53-1 {
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, legacyBudgetID *string, pin Pin) error {
+	if measuredUsage < 0 || measuredUsage > 1<<53-1 || !outcomeClass.Valid() {
 		return ErrBadInput
+	}
+	if (outcome == OutcomeSucceeded || outcome == OutcomeFailed || outcome == OutcomeCancelled) && string(outcomeClass.TerminalAttemptState()) != string(outcome) {
+		return ErrOutcomeClassMismatch
 	}
 	if legacyBudgetID != nil && *legacyBudgetID != "" {
 		if err := checkID("budget", *legacyBudgetID); err != nil {
@@ -351,9 +354,9 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, actions},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, legacyBudget},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget},
 		pin)
-	return err
+	return translate(err)
 }
 
 // ReapExpiredLeases fences off leases expired at the clock's now and returns

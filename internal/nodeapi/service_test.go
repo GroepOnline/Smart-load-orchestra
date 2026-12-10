@@ -91,10 +91,12 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 		MaxLogMessageBytes:      128,
 		MaxStoredLogLines:       64,
 		LogRetentionTTL:         time.Minute,
+		EventShardCount:         16,
 		WritePin:                redisstore.Pin{},
 	}
 	svc, err := NewService(cfg, Dependencies{
 		Entities:    base.entities,
+		Outbox:      base.outbox,
 		Store:       store,
 		Slots:       pin,
 		Idempotency: base.idem,
@@ -290,6 +292,86 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	}
 }
 
+func TestOutcomeClassTerminalMapping(t *testing.T) {
+	cases := []struct {
+		name        string
+		exitCode    int64
+		class       string
+		wantState   domain.AttemptState
+		wantClass   domain.OutcomeClass
+		wantFailure bool
+	}{
+		{name: "default zero exit passes", exitCode: 0, wantState: domain.AttemptSucceeded, wantClass: domain.OutcomeClassPassed},
+		{name: "default nonzero exit fails", exitCode: 1, wantState: domain.AttemptFailed, wantClass: domain.OutcomeClassFailed},
+		{name: "skipped is not green", exitCode: 0, class: "skipped", wantState: domain.AttemptCancelled, wantClass: domain.OutcomeClassSkipped},
+		{name: "cancelled is not green", exitCode: 0, class: "cancelled", wantState: domain.AttemptCancelled, wantClass: domain.OutcomeClassCancelled},
+		{name: "superseded is not green", exitCode: 0, class: "superseded", wantState: domain.AttemptCancelled, wantClass: domain.OutcomeClassSuperseded},
+		{name: "infra error is failed but distinct", exitCode: 0, class: "infra_error", wantState: domain.AttemptFailed, wantClass: domain.OutcomeClassInfraError},
+		{name: "missing evidence is failed but distinct", exitCode: 0, class: "missing_evidence", wantState: domain.AttemptFailed, wantClass: domain.OutcomeClassMissingEvidence},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newNodeTestEnv(t)
+			ctx := context.Background()
+			poolID, sysID := env.createSystem(t, domain.SystemOnline)
+			attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+			offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+			claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+			att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-"+attemptID, claimRaw, attemptID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			completion := map[string]any{"exit_code": tc.exitCode, "completion_id": attemptID + ":completion"}
+			if tc.class != "" {
+				completion["outcome_class"] = tc.class
+			}
+			raw, err := json.Marshal(completion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, status, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, tc.exitCode, tc.class, nil, "complete-"+attemptID, raw)
+			if err != nil || status != 200 {
+				t.Fatalf("complete status=%d err=%v", status, err)
+			}
+			if done.State != tc.wantState {
+				t.Fatalf("state=%s, want %s", done.State, tc.wantState)
+			}
+			if done.OutcomeClass == nil || *done.OutcomeClass != tc.wantClass {
+				t.Fatalf("outcome class=%v, want %s", done.OutcomeClass, tc.wantClass)
+			}
+		})
+	}
+}
+
+func TestOutcomeClassRejectsFalseGreenInput(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	att, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-false-green", claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"exit_code":1,"completion_id":"false-green","outcome_class":"passed"}`)
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 1, "passed", nil, "complete-false-green", raw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("passed/nonzero err=%v", err)
+	}
+	after, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State != domain.AttemptClaimed || after.OutcomeClass != nil {
+		t.Fatalf("false green mutated attempt: %#v", after)
+	}
+
+	raw = []byte(`{"exit_code":0,"completion_id":"bad-class","outcome_class":"green"}`)
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "green", nil, "complete-bad-class", raw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("invalid class err=%v", err)
+	}
+}
+
 func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
@@ -318,7 +400,7 @@ func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
 	}
 	// Commit the pool-slot completion without performing the inline settlement,
 	// modeling a process crash immediately after the atomic write. No Job exists.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, "0", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	processed, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval)
@@ -369,7 +451,7 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 			}
 			return
 		}
-		if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, "0", 1, redisstore.Pin{}); err != nil {
+		if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, redisstore.Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := env.store.BudgetRelease(ctx, budgetID, attemptID, redisstore.Pin{}); err != nil {
@@ -482,8 +564,8 @@ func TestOfflineAndWrongSystemCannotClaim(t *testing.T) {
 
 func TestValidationAndErrorBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
-	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Second, WritePin: redisstore.Pin{}}
-	validDeps := Dependencies{Entities: env.entities, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
+	validCfg := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Second, EventShardCount: 1, WritePin: redisstore.Pin{}}
+	validDeps := Dependencies{Entities: env.entities, Outbox: env.svc.deps.Outbox, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
 	if _, err := NewService(Config{}, validDeps); err == nil {
 		t.Fatal("empty config accepted")
 	}
@@ -618,8 +700,8 @@ func TestAttemptReadAndLogStateBranches(t *testing.T) {
 
 func TestConfigValidationBranches(t *testing.T) {
 	env := newNodeTestEnv(t)
-	deps := Dependencies{Entities: env.entities, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
-	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Second}
+	deps := Dependencies{Entities: env.entities, Outbox: env.svc.deps.Outbox, Store: env.store, Slots: redisstore.NewStandalonePin(newClient(t, env.fake.addr)), Idempotency: newControlTestEnv(t, 16).idem, Clock: env.clock, IDs: env.ids}
+	base := Config{AcceptLeaseTTL: time.Second, RunningLeaseTTL: time.Second, IdempotencyTTL: time.Second, IdempotencyTenant: "t", MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Second, EventShardCount: 1}
 	for name, mutate := range map[string]func(*Config){
 		"running":  func(c *Config) { c.RunningLeaseTTL = 0 },
 		"idem ttl": func(c *Config) { c.IdempotencyTTL = 0 },
@@ -666,7 +748,7 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	if err := cfg.validate(); err == nil {
 		t.Fatal("empty config accepted")
 	}
-	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, SettlementRetryInterval: time.Millisecond, SettlementScanPageSize: 1, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Millisecond, WritePin: redisstore.Pin{}}
+	valid := Config{AcceptLeaseTTL: time.Millisecond, RunningLeaseTTL: time.Millisecond, IdempotencyTTL: time.Millisecond, IdempotencyTenant: "x", TicketTTL: time.Millisecond, TicketTenant: "x", ChannelPollInterval: time.Millisecond, SettlementRetryInterval: time.Millisecond, SettlementScanPageSize: 1, ChannelPageLimit: 1, ReaperBatchSize: 1, MaxBodyBytes: 1, MaxLogMessages: 1, MaxLogMessageBytes: 1, MaxStoredLogLines: 1, LogRetentionTTL: time.Millisecond, EventShardCount: 1, WritePin: redisstore.Pin{}}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config %v", err)
 	}
@@ -722,6 +804,304 @@ func TestDependencyValidationBranches(t *testing.T) {
 	}
 	if _, err := NewService(env.svc.cfg, valid); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	now := env.clock.Now().UTC()
+	job := domain.Job{
+		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID:       "tenant-a",
+		PoolID:         poolID,
+		SourceID:       env.id(t, domain.KindSource),
+		ProfileID:      env.id(t, domain.KindExecutionProfile),
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "job-idem",
+		State:          domain.JobRunning,
+	}
+	rawJob, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, rawJob); err != nil {
+		t.Fatal(err)
+	}
+	canonicalAttempt := domain.Attempt{
+		Envelope:         domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		JobID:            jobID,
+		SystemID:         sysID,
+		FenceToken:       1,
+		LeaseExpiresAtMs: now.Add(time.Minute).UnixMilli(),
+		HandoffMode:      domain.HandoffJITEphemeral,
+		IsolationClass:   "moby-rootless",
+		EstimatedUnits:   1,
+		State:            domain.AttemptRunning,
+	}
+	rawAttempt, err := json.Marshal(canonicalAttempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindAttempt, rawAttempt); err != nil {
+		t.Fatal(err)
+	}
+
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-canonical", claimRaw, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completeRaw := []byte(`{"exit_code":0,"outcome_class":"missing_evidence","measured_usage":3}`)
+	measured := int64(3)
+	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 0, "missing_evidence", &measured, "complete-canonical", completeRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.State != domain.AttemptFailed {
+		t.Fatalf("runtime completion state=%s, want failed", completed.State)
+	}
+	if _, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval); err != nil {
+		t.Fatalf("settle/reconcile completed attempt: %v", err)
+	}
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err != nil {
+		t.Fatalf("duplicate reconciliation is not idempotent: %v", err)
+	}
+
+	raw, _, err := env.entities.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotAttempt domain.Attempt
+	if err := json.Unmarshal(raw, &gotAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if gotAttempt.State != domain.AttemptFailed || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassMissingEvidence {
+		t.Fatalf("canonical attempt after reconciliation=%#v", gotAttempt)
+	}
+	if gotAttempt.MeasuredUsage == nil || *gotAttempt.MeasuredUsage != 3 {
+		t.Fatalf("canonical measured usage=%v", gotAttempt.MeasuredUsage)
+	}
+
+	raw, _, err = env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotJob domain.Job
+	if err := json.Unmarshal(raw, &gotJob); err != nil {
+		t.Fatal(err)
+	}
+	if gotJob.State != domain.JobFailed {
+		t.Fatalf("canonical job state=%s, want failed", gotJob.State)
+	}
+
+	eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
+	raw, eventRevision, err := env.entities.Load(ctx, domain.KindEvent, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstEventRaw := string(raw)
+	var event domain.Event
+	if err := json.Unmarshal(raw, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Type != "attempt.completed" || event.Data["outcome_class"] != string(domain.OutcomeClassMissingEvidence) || event.Data["state"] != string(domain.AttemptFailed) {
+		t.Fatalf("completion event=%#v", event)
+	}
+	pending, err := env.svc.deps.Outbox.Pending(ctx, event.Shard, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pendingCompleted *domain.Event
+	for i := range pending {
+		if pending[i].ID == eventID {
+			pendingCompleted = &pending[i]
+		}
+	}
+	if pendingCompleted == nil {
+		t.Fatalf("completion event %q missing from outbox shard %d", eventID, event.Shard)
+	}
+	if !pendingCompleted.CreatedAt.Equal(event.CreatedAt) {
+		t.Fatalf("outbox completion event created_at=%s, want canonical %s", pendingCompleted.CreatedAt, event.CreatedAt)
+	}
+
+	env.clock.Advance(time.Second)
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err != nil {
+		t.Fatalf("later duplicate reconciliation is not idempotent: %v", err)
+	}
+	raw, _, err = env.entities.Load(ctx, domain.KindEvent, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != firstEventRaw {
+		t.Fatal("duplicate reconciliation rewrote the canonical completion event")
+	}
+	pending, err = env.svc.deps.Outbox.Pending(ctx, event.Shard, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingCompleted = nil
+	for i := range pending {
+		if pending[i].ID == eventID {
+			pendingCompleted = &pending[i]
+		}
+	}
+	if pendingCompleted == nil || !pendingCompleted.CreatedAt.Equal(event.CreatedAt) {
+		t.Fatalf("duplicate reconciliation rewrote outbox event=%#v, want canonical created_at %s", pendingCompleted, event.CreatedAt)
+	}
+
+	conflictingEvent := event
+	conflictingEvent.Data["outcome_class"] = string(domain.OutcomeClassPassed)
+	conflictingRaw, err := json.Marshal(conflictingEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(ctx, domain.KindEvent, conflictingRaw, eventRevision); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.svc.reconcileTerminalAttempt(ctx, completed); err == nil || !strings.Contains(err.Error(), "conflicting evidence") {
+		t.Fatalf("conflicting event err=%v, want completion-event conflict", err)
+	}
+
+	passed := domain.OutcomeClassPassed
+	conflicting := completed
+	conflicting.State = domain.AttemptSucceeded
+	conflicting.OutcomeClass = &passed
+	if err := env.svc.reconcileTerminalAttempt(ctx, conflicting); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
+		t.Fatalf("conflicting retry err=%v, want terminal-evidence conflict", err)
+	}
+	failedClass := domain.OutcomeClassFailed
+	conflictingClass := completed
+	conflictingClass.OutcomeClass = &failedClass
+	if err := env.svc.reconcileTerminalAttempt(ctx, conflictingClass); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
+		t.Fatalf("conflicting class err=%v, want terminal-evidence conflict", err)
+	}
+	otherUsage := int64(4)
+	conflictingUsage := completed
+	conflictingUsage.MeasuredUsage = &otherUsage
+	if err := env.svc.reconcileTerminalAttempt(ctx, conflictingUsage); err == nil || !strings.Contains(err.Error(), "conflicting terminal evidence") {
+		t.Fatalf("conflicting usage err=%v, want terminal-evidence conflict", err)
+	}
+	raw, _, err = env.entities.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &gotAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if gotAttempt.State != domain.AttemptFailed || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassMissingEvidence {
+		t.Fatalf("conflicting retry overwrote canonical evidence: %#v", gotAttempt)
+	}
+}
+
+func TestReadAttemptRejectsInconsistentOutcomeEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID := env.id(t, domain.KindPool)
+	attemptID := env.id(t, domain.KindAttempt)
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.fake.mu.Lock()
+	env.fake.db[key] = map[string]string{
+		"job": env.id(t, domain.KindJob), "sys": env.id(t, domain.KindSystem), "state": "failed",
+		"outcome_class": "passed", "measured_usage": "1",
+	}
+	env.fake.mu.Unlock()
+	if _, err := env.svc.readAttempt(context.Background(), poolID, attemptID); err == nil || !strings.Contains(err.Error(), "inconsistent") {
+		t.Fatalf("read inconsistent outcome err=%v", err)
+	}
+}
+
+func TestExpiredOfferedAttemptReconcilesTerminalOutcome(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "offer-reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	rawPool, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
+		t.Fatal(err)
+	}
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	job := domain.Job{
+		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, TenantID: "tenant-a", PoolID: poolID,
+		SourceID: env.id(t, domain.KindSource), ProfileID: env.id(t, domain.KindExecutionProfile), Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: "expired-offer-job", State: domain.JobRunning,
+	}
+	rawJob, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindJob, rawJob); err != nil {
+		t.Fatal(err)
+	}
+	canonicalAttempt := domain.Attempt{
+		Envelope: domain.Envelope{ID: attemptID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, JobID: jobID, SystemID: sysID,
+		FenceToken: 1, LeaseExpiresAtMs: now.Add(time.Second).UnixMilli(), HandoffMode: domain.HandoffJITEphemeral, IsolationClass: "moby-rootless", EstimatedUnits: 1, State: domain.AttemptOffered,
+	}
+	rawAttempt, err := json.Marshal(canonicalAttempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindAttempt, rawAttempt); err != nil {
+		t.Fatal(err)
+	}
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	env.clock.Advance(31 * time.Second)
+	reaped, err := env.svc.ReapExpiredLeases(ctx)
+	if err != nil || reaped != 1 {
+		t.Fatalf("reaped=%d err=%v, want 1", reaped, err)
+	}
+	runtimeAttempt, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeAttempt.State != domain.AttemptCancelled || runtimeAttempt.OutcomeClass == nil || *runtimeAttempt.OutcomeClass != domain.OutcomeClassCancelled || runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
+		t.Fatalf("reaped offered attempt=%#v", runtimeAttempt)
+	}
+	pending, err := env.store.PendingBudgetActions(ctx, poolID, 10)
+	if err != nil || len(pending) != 1 || pending[0] != attemptID {
+		t.Fatalf("pending recovery actions=%v err=%v, want [%s]", pending, err, attemptID)
+	}
+	processed, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval)
+	if err != nil || processed != 1 {
+		t.Fatalf("settle/reconcile expired offer processed=%d err=%v, want 1", processed, err)
+	}
+	raw, _, err := env.entities.Load(ctx, domain.KindAttempt, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotAttempt domain.Attempt
+	if err := json.Unmarshal(raw, &gotAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if gotAttempt.State != domain.AttemptCancelled || gotAttempt.OutcomeClass == nil || *gotAttempt.OutcomeClass != domain.OutcomeClassCancelled || gotAttempt.MeasuredUsage == nil || *gotAttempt.MeasuredUsage != 0 {
+		t.Fatalf("canonical reaped attempt=%#v", gotAttempt)
+	}
+	raw, _, err = env.entities.Load(ctx, domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotJob domain.Job
+	if err := json.Unmarshal(raw, &gotJob); err != nil {
+		t.Fatal(err)
+	}
+	if gotJob.State != domain.JobCancelled {
+		t.Fatalf("canonical job state=%s, want cancelled", gotJob.State)
+	}
+	eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", attemptID)
+	if _, _, err := env.entities.Load(ctx, domain.KindEvent, eventID); err != nil {
+		t.Fatalf("expired-offer completion event missing: %v", err)
 	}
 }
 

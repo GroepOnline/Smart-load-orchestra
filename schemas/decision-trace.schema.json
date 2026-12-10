@@ -125,6 +125,10 @@
               "type": "string",
               "pattern": "^[0-9a-f]{40}$"
             },
+            "current_head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
             "tree_sha": {
               "type": "string",
               "pattern": "^[0-9a-f]{40}$"
