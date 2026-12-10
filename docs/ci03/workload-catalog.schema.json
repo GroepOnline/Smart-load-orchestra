@@ -14,7 +14,7 @@
   ],
   "properties": {
     "catalog_version": {
-      "const": "ci03-o1-o3/v1"
+      "const": "ci03-o1-o3/v2"
     },
     "scope": {
       "type": "string",
@@ -24,7 +24,36 @@
       "type": "object",
       "minProperties": 1,
       "additionalProperties": {
-        "type": "string"
+        "type": "object",
+        "required": [
+          "checkout",
+          "ref_input",
+          "commit_sha",
+          "tree_sha"
+        ],
+        "properties": {
+          "checkout": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref_input": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Symbolic input used for discovery only; commit_sha and tree_sha are the exact evidence identity."
+          },
+          "commit_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "tree_sha": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "propertyNames": {
+        "pattern": "^GroepOnline/[^/\\s]+$"
       }
     },
     "counts": {
@@ -77,8 +106,9 @@
       "type": "object",
       "required": [
         "repo",
-        "source_ref",
-        "source_sha",
+        "source_ref_input",
+        "source_commit_sha",
+        "source_tree_sha",
         "workflow_path",
         "workflow_name",
         "job_id",
@@ -101,13 +131,18 @@
       "properties": {
         "repo": {
           "type": "string",
-          "minLength": 1
+          "pattern": "^GroepOnline/[^/\\s]+$"
         },
-        "source_ref": {
+        "source_ref_input": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Symbolic discovery input only; not evidence identity."
         },
-        "source_sha": {
+        "source_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "source_tree_sha": {
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
         },

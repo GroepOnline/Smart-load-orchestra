@@ -4,6 +4,13 @@ Dit contract is input voor shadow/parity. Het is geen cutover en autoriseert gee
 
 De machineleesbare inventaris staat in [`workload-catalog.json`](workload-catalog.json). De fit-review staat in [`workload-fit-review.md`](workload-fit-review.md).
 
+## Identiteit en provenance
+
+- `repo` is altijd de canonieke GitHub-identity `GroepOnline/<repository>`; lokale checkoutnamen zoals `-github` of `chefgroep-nl` zijn alleen scanmetadata onder `source_repositories[].checkout` en nooit workloadidentity.
+- `source_ref_input` is alleen de symbolische scaninput. Het is geen bewijs. De exacte evidence identity is de combinatie `source_commit_sha` + `source_tree_sha` per workload, gekruist met `source_repositories[].commit_sha`/`tree_sha`.
+- De canonieke workloadidentity is `(repo, workflow_path, job_id)`. Duplicaten zijn fail-closed, ook als `job_name` of workflowtitel verschilt.
+- De catalogusversie is `ci03-o1-o3/v2`; v1 zonder canonieke repositoryidentity en tree-provenance is geen geldige shadowinput meer.
+
 ## Werklastklassen
 
 | Klasse | Betekenis | Orchestratorbehandeling |
@@ -13,6 +20,10 @@ De machineleesbare inventaris staat in [`workload-catalog.json`](workload-catalo
 | `service-dependent-verification` | Verification met containers, services of browsermatrix | Alleen nadat de gekozen isolatieklasse die dependencies aantoonbaar ondersteunt |
 | `control-plane-mutation` | Deploy, release, publicatie, reconcile, sync, apply, cleanup of andere mutatie op systemen buiten de job | Geen CI-cutover; hoort bij controlled CD na O4/O5 |
 | `long-running-service` | Server, daemon, listener of oneindige reconcile-loop | Uitgesloten van workloadcutover; dit is geen finite CI-job |
+
+## Migration-verification boundary
+
+`migration` in een workflow- of jobnaam is niet op zichzelf een control-plane-mutatie. Een verificationmigration kan alleen `go-candidate` zijn wanneer de job zelf lokale ephemeral grensbewijzen bevat, bijvoorbeeld een localhost/127.0.0.1 data-plane plus rootless/disposable/ephemeral/test boundary. Zonder dat bewijs blijft zo'n job `conditional`; echte migration- of mutationworkflows blijven `no-go-excluded`.
 
 ## Resourceprofielen
 
