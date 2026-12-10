@@ -30,7 +30,15 @@ func discoveryReportJSON() string {
 		"repositories_by_status":{"OBSERVED":1},
 		"source_candidates":3,
 		"workflow_routing_observed_at":"2026-12-10",
-		"required_controls":["additive upstream metadata is tolerated"],
+		"required_controls":[
+			"treat every item as a current-state observation, not proof that a new event occurred",
+			"dedupe by repository, source type, ref or pull number and exact head SHA in the consumer ledger",
+			"compare the candidate head with the current branch/pull-request head immediately before execution",
+			"classify workflow jobs for secrets, write authority, deployment environments, artifacts, provenance, sudo and docker before execution",
+			"execute only within the admitted trust/capability class of the selected route",
+			"publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks",
+			"additive upstream metadata is tolerated"
+		],
 		"repositories":[{
 			"repository":"org/repo",
 			"status":"OBSERVED",
@@ -136,6 +144,27 @@ func TestLoadSourceDiscoveryReportRejectsIncompleteCoverage(t *testing.T) {
 	raw := strings.Replace(discoveryReportJSON(), `"status":"OBSERVED"`, `"status":"PARTIAL"`, 1)
 	if _, err := loadSourceDiscoveryReport("-", strings.NewReader(raw)); err == nil {
 		t.Fatal("partial discovery coverage accepted")
+	}
+}
+
+func TestLoadSourceDiscoveryReportRejectsInconsistentSummaryOrReportControls(t *testing.T) {
+	for name, mutate := range map[string]func(string) string{
+		"repository total mismatch": func(raw string) string {
+			return strings.Replace(raw, `"repositories_total":1`, `"repositories_total":2`, 1)
+		},
+		"status summary mismatch": func(raw string) string {
+			return strings.Replace(raw, `"OBSERVED":1`, `"OBSERVED":2`, 1)
+		},
+		"source candidate total mismatch": func(raw string) string {
+			return strings.Replace(raw, `"source_candidates":3`, `"source_candidates":4`, 1)
+		},
+		"missing report control": func(raw string) string {
+			return strings.Replace(raw, `"treat every item as a current-state observation, not proof that a new event occurred",`, ``, 1)
+		},
+	} {
+		if _, err := loadSourceDiscoveryReport("-", strings.NewReader(mutate(discoveryReportJSON()))); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
 	}
 }
 

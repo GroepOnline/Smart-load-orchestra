@@ -22,11 +22,24 @@ const (
 	maxDiscoveryReportBytes         = 8 << 20
 )
 
+var requiredDiscoveryControls = []string{
+	"treat every item as a current-state observation, not proof that a new event occurred",
+	"dedupe by repository, source type, ref or pull number and exact head SHA in the consumer ledger",
+	"compare the candidate head with the current branch/pull-request head immediately before execution",
+	"classify workflow jobs for secrets, write authority, deployment environments, artifacts, provenance, sudo and docker before execution",
+	"execute only within the admitted trust/capability class of the selected route",
+	"publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks",
+}
+
 type sourceDiscoveryReport struct {
-	SchemaVersion int                         `json:"schema_version"`
-	Mode          string                      `json:"mode"`
-	ObservedAt    string                      `json:"observed_at"`
-	Repositories  []sourceDiscoveryRepository `json:"repositories"`
+	SchemaVersion        int                         `json:"schema_version"`
+	Mode                 string                      `json:"mode"`
+	ObservedAt           string                      `json:"observed_at"`
+	RepositoriesTotal    int                         `json:"repositories_total"`
+	RepositoriesByStatus map[string]int              `json:"repositories_by_status"`
+	SourceCandidates     int                         `json:"source_candidates"`
+	RequiredControls     []string                    `json:"required_controls"`
+	Repositories         []sourceDiscoveryRepository `json:"repositories"`
 }
 
 type sourceDiscoveryRepository struct {
@@ -141,6 +154,55 @@ func validateDiscoveryReportEnvelope(report *sourceDiscoveryReport) error {
 	}
 	if len(report.Repositories) == 0 {
 		return errors.New("discovery report contains no repositories")
+	}
+	if report.RepositoriesTotal != len(report.Repositories) {
+		return errors.New("discovery repositories_total does not match the repository records")
+	}
+	if err := validateDiscoveryControlEvidence(report); err != nil {
+		return err
+	}
+	return validateDiscoverySummary(report)
+}
+
+func validateDiscoverySummary(report *sourceDiscoveryReport) error {
+	statusTally := map[string]int{}
+	candidateCount := 0
+	for _, repo := range report.Repositories {
+		statusTally[repo.Status]++
+		candidateCount += len(repo.Candidates)
+	}
+	if report.SourceCandidates != candidateCount {
+		return errors.New("discovery source_candidates does not match the candidate records")
+	}
+	if len(report.RepositoriesByStatus) == 0 {
+		return errors.New("discovery repositories_by_status summary is required")
+	}
+	for status, count := range report.RepositoriesByStatus {
+		if count < 0 || statusTally[status] != count {
+			return errors.New("discovery repositories_by_status summary does not match the repository records")
+		}
+		delete(statusTally, status)
+	}
+	for _, count := range statusTally {
+		if count != 0 {
+			return errors.New("discovery repositories_by_status summary omits an observed repository status")
+		}
+	}
+	return nil
+}
+
+func validateDiscoveryControlEvidence(report *sourceDiscoveryReport) error {
+	controls := map[string]bool{}
+	for _, control := range report.RequiredControls {
+		if !exactNonEmptyContractString(control) || controls[control] {
+			return errors.New("discovery required_controls must be exact and unique")
+		}
+		controls[control] = true
+	}
+	for _, required := range requiredDiscoveryControls {
+		if !controls[required] {
+			return errors.New("discovery required_controls are incomplete")
+		}
 	}
 	return nil
 }
