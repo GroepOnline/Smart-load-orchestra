@@ -110,9 +110,18 @@ func newTestAttemptRunner(t *testing.T, node NodePlane, command []string) *Attem
 	return runner
 }
 
+// useSchedulerTolerantDrainMargin keeps compressed fence-timing tests fast while
+// avoiding a false drain timeout in ordinary long-lease tests. The same policy
+// field bounds post-exit output draining, and 5ms is shorter than scheduler
+// latency sometimes seen on heavily loaded arm64 CI runners.
+func useSchedulerTolerantDrainMargin(runner *AttemptRunner) {
+	runner.cfg.Policy.SelfFenceMarginMs = 100
+}
+
 func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), EstimatedUnits: 3}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'out-one\\n'; printf 'err-one\\n' >&2; sleep 0.05"})
+	useSchedulerTolerantDrainMargin(runner)
 	code, err := runner.Run(context.Background(), "att-test")
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +146,7 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 func TestAttemptRunnerPropagatesNonzeroExit(t *testing.T) {
 	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "exit 3"})
+	useSchedulerTolerantDrainMargin(runner)
 	code, err := runner.Run(context.Background(), "att-test")
 	if err != nil {
 		t.Fatal(err)
@@ -427,6 +437,7 @@ func TestAttemptRunnerLogFlushFailureIsReportedAndStillCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	useSchedulerTolerantDrainMargin(runner)
 
 	code, err := runner.Run(context.Background(), "att-logfail")
 	if err == nil || !strings.Contains(err.Error(), "flush logs") {
@@ -616,7 +627,7 @@ func TestAttemptRunnerFenceWaitIsBoundedWithInheritedPipes(t *testing.T) {
 func TestAttemptRunnerOutputDrainIsBoundedWithInheritedPipes(t *testing.T) {
 	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 5 & exit 0"})
-	runner.cfg.Policy.RunningLeaseTTLMs = 100
+	runner.cfg.Policy.SelfFenceMarginMs = 100
 	start := time.Now()
 	code, err := runner.Run(context.Background(), "att-drain")
 	elapsed := time.Since(start)
@@ -681,6 +692,7 @@ func TestAttemptRunnerTransientPartitionStillDrainsAndCompletes(t *testing.T) {
 		completeFails: 1,
 	}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'kept-line\\n'; sleep 0.02"})
+	useSchedulerTolerantDrainMargin(runner)
 	code, err := runner.Run(context.Background(), "att-partition")
 	if err != nil {
 		t.Fatalf("transient partition must not fail the run: %v", err)
