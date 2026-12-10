@@ -7,6 +7,7 @@
     "catalog_version",
     "scope",
     "source_repositories",
+    "required_source_repositories",
     "counts",
     "workload_count",
     "errors",
@@ -14,7 +15,7 @@
   ],
   "properties": {
     "catalog_version": {
-      "const": "ci03-o1-o3/v2"
+      "const": "ci03-o1-o3/v3"
     },
     "scope": {
       "type": "string",
@@ -98,6 +99,16 @@
       "items": {
         "$ref": "#/$defs/workload"
       }
+    },
+    "required_source_repositories": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^GroepOnline/[^/\\s]+$"
+      },
+      "description": "Repositories the scanner was required to cover, read fail-closed from the ChefFactory deployment-governance target catalog. Every entry must also have exact source_repositories provenance."
     }
   },
   "additionalProperties": false,
@@ -116,11 +127,14 @@
         "runs_on",
         "needs",
         "language",
+        "toolchain",
         "arch",
         "artifact",
         "cache",
         "services",
         "container",
+        "write_permissions",
+        "host_capabilities",
         "secret_classes",
         "secret_ref_names",
         "uses",
@@ -173,7 +187,44 @@
         },
         "language": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Compatibility summary; must equal the ordered toolchain runtime names joined with +."
+        },
+        "toolchain": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "runtime",
+              "evidence"
+            ],
+            "properties": {
+              "runtime": {
+                "enum": [
+                  "go",
+                  "node",
+                  "bun",
+                  "python",
+                  "rust",
+                  "ops"
+                ]
+              },
+              "min_version": {
+                "type": "string",
+                "pattern": "^[0-9]+(\\.[0-9]+){0,2}$"
+              },
+              "evidence": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "additionalProperties": false
+          }
         },
         "arch": {
           "enum": [
@@ -199,6 +250,20 @@
         },
         "container": {
           "type": "boolean"
+        },
+        "write_permissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "host_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "secret_classes": {
           "type": "array",

@@ -26,6 +26,7 @@ CANONICAL_REPO_RE = re.compile(r"^GroepOnline/[^/\s]+$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 REQUIRED_MAPPING = {"pool_id", "profile_id", "handoff_mode", "isolation", "artifact_mode", "cache_mode", "budget"}
 FIT_CLASSES = {"go-candidate", "conditional", "no-go-excluded", "review-gap"}
+REQUIRED_COVERAGE_REGRESSION_REPOSITORIES = {"GroepOnline/spoor", "GroepOnline/pi-agent-orchestrator"}
 
 
 def strings(value):
@@ -70,6 +71,16 @@ def validate(path, schema_path):
     if not isinstance(source_repositories, dict):
         errors.append("source_repositories must be an object")
         source_repositories = {}
+    required_coverage = catalog.get("required_source_repositories")
+    if not isinstance(required_coverage, list):
+        errors.append("required_source_repositories must be an array")
+        required_coverage = []
+    declared_but_missing = sorted(set(required_coverage) - set(source_repositories))
+    if declared_but_missing:
+        errors.append(f"required source repository coverage missing: {declared_but_missing}")
+    missing_regressions = sorted(REQUIRED_COVERAGE_REGRESSION_REPOSITORIES - set(required_coverage))
+    if missing_regressions:
+        errors.append(f"coverage regression repositories not declared required: {missing_regressions}")
     for repo, metadata in source_repositories.items():
         if not CANONICAL_REPO_RE.fullmatch(repo):
             errors.append(f"source repository key {repo!r} is not canonical GroepOnline/<repo> identity")
@@ -114,10 +125,28 @@ def validate(path, schema_path):
             value = workload.get(field)
             if isinstance(value, str) and not HEX40_RE.fullmatch(value):
                 errors.append(f"{label}: {field} is not exact lowercase hex SHA")
+        toolchain = workload.get("toolchain")
+        runtimes = []
+        if isinstance(toolchain, list):
+            for entry in toolchain:
+                if not isinstance(entry, dict):
+                    continue
+                runtime = entry.get("runtime")
+                if runtime in runtimes:
+                    errors.append(f"{label}: duplicate toolchain runtime {runtime}")
+                runtimes.append(runtime)
+                if not entry.get("evidence"):
+                    errors.append(f"{label}: toolchain runtime {runtime} lacks scan evidence")
+        if runtimes:
+            expected_language = "+".join(runtimes)
+            if workload.get("language") != expected_language:
+                errors.append(f"{label}: language does not match ordered toolchain runtimes")
         mapping = workload.get("orchestrator_mapping") or {}
         missing = sorted(REQUIRED_MAPPING - set(mapping))
         if missing:
             errors.append(f"{label}: missing mapping fields {missing}")
+        if runtimes and not str(mapping.get("profile_id") or "").startswith(f"profile-ci-{workload.get('language')}-"):
+            errors.append(f"{label}: profile_id does not encode the multi-runtime toolchain language")
         budget = mapping.get("budget") or {}
         if not budget.get("rate_card_id") or not isinstance(budget.get("estimated_units"), int) or budget.get("estimated_units", 0) <= 0:
             errors.append(f"{label}: invalid budget mapping")
@@ -127,6 +156,8 @@ def validate(path, schema_path):
             errors.append(f"{label}: go candidate must not carry a blocking gap")
         if workload.get("fit") == "go-candidate" and (workload.get("secret_ref_names") or workload.get("services") or workload.get("container")):
             errors.append(f"{label}: secret/service/container workload cannot be unconditional go")
+        if workload.get("fit") == "go-candidate" and (workload.get("write_permissions") or workload.get("host_capabilities")):
+            errors.append(f"{label}: write-permission or host-capability workload cannot be unconditional go")
         if workload.get("fit") == "go-candidate" and mapping.get("handoff_mode") == "long-running":
             errors.append(f"{label}: long-running service workload must be excluded")
         for text in strings(workload):

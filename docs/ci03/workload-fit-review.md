@@ -1,6 +1,6 @@
 # CI-03 workloadcatalog en fit-review
 
-Bron: [`workload-catalog.json`](workload-catalog.json), gegenereerd met `tools/ci03_workload_scan.py` uit exacte git refs van de aanwezige GroepOnline-checkouts. De scan bevat 257 jobs uit 19 repositories en 0 scanerrors.
+Bron: [`workload-catalog.json`](workload-catalog.json), gegenereerd met `tools/ci03_workload_scan.py` uit exacte git refs van de aanwezige GroepOnline-checkouts. De scan bevat 424 jobs uit 35 repositories en 0 scanerrors.
 
 Dit is een evidence snapshot voor O1-O3. Het is geen runtimeconfig en geen cutover.
 
@@ -8,50 +8,75 @@ Dit is een evidence snapshot voor O1-O3. Het is geen runtimeconfig en geen cutov
 
 | Fit | Aantal | Betekenis |
 | --- | ---: | --- |
-| `go-candidate` | 104 | eerste shadowinput nadat O4 start |
-| `conditional` | 44 | eerst secret/service/artifact/pipelinevoorwaarden bewijzen |
-| `no-go-excluded` | 83 | mutation/release/deploy/sync/reconcile/long-running grens |
-| `review-gap` | 26 | dynamische of onvoldoende expliciete runner/workloadvorm |
+| `go-candidate` | 148 | eerste shadowinput nadat O4 start én nadat de aparte trust/capability gate positief is |
+| `conditional` | 113 | eerst secret/service/artifact/pipeline/trust/capability-voorwaarden bewijzen |
+| `no-go-excluded` | 133 | mutation/release/deploy/sync/reconcile/long-running grens |
+| `review-gap` | 30 | dynamische of onvoldoende expliciete runner/workloadvorm |
 
-Architectuur: 244 x64-jobs en 13 arm64-jobs. Artifactcontracten zijn relevant voor 85 jobs; cachemapping voor 126 jobs. De scan vond geen GitHub `services:`-blokken in deze set; container-/dependencyondersteuning blijft daarom vooral zichtbaar via action- en commandgebruik.
+Architectuur: 409 x64-jobs en 15 arm64-jobs. Artifactcontracten zijn relevant voor 121 jobs; cachemapping voor 187 jobs. De scan vond geen GitHub `services:`-blokken in deze set; container-/dependencyondersteuning blijft daarom vooral zichtbaar via action- en commandgebruik.
 
 ## Per repository
 
 | Repository | Jobs | Go | Conditional | No-go | Review-gap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `GroepOnline/.github` | 23 | 6 | 3 | 10 | 4 |
-| `GroepOnline/ChefFactory` | 69 | 23 | 25 | 19 | 2 |
-| `GroepOnline/Smart-load-orchestra` | 11 | 8 | 1 | 2 | 0 |
-| `GroepOnline/chef-hub` | 5 | 5 | 0 | 0 | 0 |
-| `GroepOnline/chefbar` | 4 | 3 | 0 | 1 | 0 |
-| `GroepOnline/chefgroep-auth` | 33 | 10 | 8 | 15 | 0 |
-| `GroepOnline/chefgroep-commander` | 22 | 5 | 0 | 6 | 11 |
+| `GroepOnline/.github` | 23 | 5 | 4 | 10 | 4 |
+| `GroepOnline/ChefFactory` | 69 | 14 | 34 | 19 | 2 |
+| `GroepOnline/Smart-load-orchestra` | 12 | 6 | 4 | 2 | 0 |
+| `GroepOnline/agent-control-plane` | 3 | 2 | 0 | 0 | 1 |
+| `GroepOnline/agent-runtime` | 7 | 5 | 0 | 2 | 0 |
+| `GroepOnline/chef-hub` | 5 | 3 | 2 | 0 | 0 |
+| `GroepOnline/chefbar` | 4 | 0 | 3 | 1 | 0 |
+| `GroepOnline/chefgroep-auth` | 33 | 8 | 10 | 15 | 0 |
+| `GroepOnline/chefgroep-commander` | 22 | 2 | 4 | 6 | 10 |
 | `GroepOnline/chefgroep-devin` | 3 | 3 | 0 | 0 | 0 |
+| `GroepOnline/chefgroep-edge` | 1 | 1 | 0 | 0 | 0 |
+| `GroepOnline/chefgroep-fleet` | 1 | 1 | 0 | 0 | 0 |
+| `GroepOnline/chefgroep-infra` | 5 | 3 | 2 | 0 | 0 |
 | `GroepOnline/chefgroep-learnboard` | 1 | 1 | 0 | 0 | 0 |
 | `GroepOnline/chefgroep-marketplace` | 7 | 2 | 1 | 3 | 1 |
-| `GroepOnline/chefgroep-os` | 21 | 9 | 2 | 9 | 1 |
+| `GroepOnline/chefgroep-os` | 21 | 6 | 6 | 9 | 0 |
 | `GroepOnline/chefgroep-radio` | 1 | 1 | 0 | 0 | 0 |
+| `GroepOnline/chefgroep-share` | 12 | 7 | 1 | 4 | 0 |
 | `GroepOnline/chefgroep-skills` | 9 | 6 | 2 | 1 | 0 |
-| `GroepOnline/chefgroep-status` | 10 | 7 | 0 | 2 | 1 |
-| `GroepOnline/chefgroep.nl` | 14 | 3 | 0 | 5 | 6 |
+| `GroepOnline/chefgroep-status` | 10 | 4 | 3 | 2 | 1 |
+| `GroepOnline/chefgroep-vault` | 13 | 1 | 5 | 6 | 1 |
+| `GroepOnline/chefgroep.nl` | 14 | 3 | 3 | 5 | 3 |
+| `GroepOnline/ci-runners` | 3 | 1 | 1 | 0 | 1 |
 | `GroepOnline/dreaming-sdk` | 7 | 4 | 0 | 3 | 0 |
+| `GroepOnline/dsh-frontend` | 7 | 3 | 1 | 2 | 1 |
+| `GroepOnline/dsh-home` | 3 | 1 | 0 | 2 | 0 |
 | `GroepOnline/factory-config` | 1 | 1 | 0 | 0 | 0 |
+| `GroepOnline/joep-brain` | 0 | 0 | 0 | 0 | 0 |
+| `GroepOnline/kater-dev-tools` | 17 | 12 | 2 | 3 | 0 |
+| `GroepOnline/opencodex` | 28 | 7 | 8 | 9 | 4 |
+| `GroepOnline/pi-agent-orchestrator` | 27 | 8 | 6 | 12 | 1 |
+| `GroepOnline/pi-wishcraft` | 19 | 10 | 4 | 5 | 0 |
+| `GroepOnline/spoor` | 20 | 10 | 5 | 5 | 0 |
 | `GroepOnline/swarm-runtime` | 3 | 3 | 0 | 0 | 0 |
 | `GroepOnline/tailscale-gitops` | 13 | 4 | 2 | 7 | 0 |
 
 ## Identiteit en provenance
 
-Deze v2-catalog gebruikt canonieke `GroepOnline/<repository>` identity. Lokale checkoutnamen zijn alleen scanmetadata. Elke workload draagt exacte `source_commit_sha` en `source_tree_sha`; `source_ref_input` is alleen de symbolische scaninput en geen bewijs. De validator weigert dubbele canonieke workloadidentity `(repo, workflow_path, job_id)`, lokale repo-namen, ontbrekende tree-sha's en mismatches tussen workload- en repositoryprovenance.
+Deze v3-catalog gebruikt canonieke `GroepOnline/<repository>` identity. Lokale checkoutnamen zijn alleen scanmetadata. Elke workload draagt exacte `source_commit_sha` en `source_tree_sha`; `source_ref_input` is alleen de symbolische scaninput en geen bewijs. De validator weigert dubbele canonieke workloadidentity `(repo, workflow_path, job_id)`, lokale repo-namen, ontbrekende tree-sha's en mismatches tussen workload- en repositoryprovenance.
+
+Alle 27 repositories uit de machineleesbare ChefFactory deploy-control SSOT `catalog/repository-targets.yaml` zijn nu verplichte scaninputs en aanwezig in deze snapshot; de scanner legt die verplichte lijst vast in `required_source_repositories`. `GroepOnline/spoor` en `GroepOnline/pi-agent-orchestrator` zijn de directe regressiecases uit de gemelde coveragegap. De catalog bevat daarnaast 8 ondersteunende niet-deployment repositories die al in de O1-O3 scanscope zaten, in totaal 35 repositories. Afwezigheid van een verplichte governance-repository is een scanfout en mag niet stiekem als uitsluiting worden gelezen. `GroepOnline/joep-brain` heeft in deze exacte tree geen workflowjobs; aanwezigheid met nul workloads is daardoor wel coveragebewijs, maar geen shadowinput.
+
+## Toolchain- en trustgrenzen
+
+De v3-catalog gebruikt `toolchain` als autoritatieve multi-runtime evidence. `language` is alleen de geordende `+`-join daarvan. `GroepOnline/spoor` `spoor.yml:web-check` is bijvoorbeeld `node+bun`: Bun installeert en start de checks, terwijl het package-script ook `node` gebruikt en de Vite 6-afhankelijkheid in deze catalog een conservatieve Node-minimumvloer van `20` oplevert. `GroepOnline/pi-agent-orchestrator` gebruikt `.nvmrc` met Node `22.22.3` voor de meeste finite Node-workloads; die versie staat in `toolchain[].min_version`, niet alleen impliciet in workflow YAML.
+
+De catalog blijft een workloadfit-inventaris, geen trustautorisatie. De org-audit van selector-only `isolated OCI` migraties laat zien dat runnerlabels alleen onvoldoende zijn. Secrets, write/deploy-capabilities, sudo, Docker/sockettoegang, artifactprovenance en signing vereisen een aparte deterministische trust/capability/artifact gate voordat ephemeral placement überhaupt kandidaat is. Write-permissions uit workflow- en jobniveau worden in deze prefilter conservatief geünioneerd; de catalog vertrouwt er dus niet op dat een jobniveau-permission een bredere workflowgrant altijd terugdringt. Deze catalog maakt die grens zichtbaar maar vervangt hem niet.
 
 ## Beoordeelde fit
 
 ### Geschikte eerste shadowgroep
 
-De 104 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde secret-, service- of mutatieblokkade. Voorbeelden van clusters die als eerste parityset nuttig zijn:
+De 148 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde secret-, service- of mutatieblokkade. Voorbeelden van clusters die als eerste parityset nuttig zijn:
 
 - `Smart-load-orchestra` verify/unit/cluster-adjacent jobs, omdat deze repo zelf de orchestratorsemantiek al als verificationcontract heeft.
 - `chefgroep-os` CI/test/policy/codeql/designcontractjobs, omdat die grotendeels geen hostmutatie doen.
-- `chef-hub`, `chefbar`, `chefgroep-devin`, `chefgroep-learnboard`, `chefgroep-radio`, `factory-config` en `swarm-runtime`, omdat de scan daar uitsluitend of vrijwel uitsluitend finite verification ziet.
+- `chefgroep-devin`, `chefgroep-learnboard`, `chefgroep-radio`, `factory-config` en `swarm-runtime`, omdat de scan daar in deze snapshot uitsluitend finite verification ziet.
+- geselecteerde `kater-dev-tools`- en `agent-runtime`-jobs, maar alleen per workload omdat die repositories ook mutation- of capabilitylanes bevatten.
 - `chefgroep-auth` workflow-lint, designparity, ancestry, DORA-prepare en driftjobs, maar alleen nadat per workflow gecontroleerd is dat artifact/inputdependencies uit de bestaande pipeline correct geëxtraheerd zijn.
 
 `go-candidate` betekent nog geen runtime-go. Het betekent alleen dat de catalog geen blokkerende O1-O3-gap ziet. O4 moet duration, success/failure, artifacthash/log completeness en cost/budgetsignalen vergelijken.
@@ -62,9 +87,10 @@ De 104 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde se
 
 ### Conditional jobs
 
-De 44 conditional jobs zijn niet automatisch afgekeurd. Ze hebben één of meer concrete voorwaarden:
+De 113 conditional jobs zijn niet automatisch afgekeurd. Ze hebben één of meer concrete voorwaarden:
 
 - secretbindingen voor Linear, Notion, Factory, PostHog, Datadog, Clickhouse, webhook of externe API's;
+- expliciete GitHub write-permissions of host/provenance-capabilities zoals Docker, sudo, attestation/signing of package/publicatiecapability;
 - extractie uit een mutationpipeline wanneer een eigenlijk eenduidige verificationjob artifactinputs uit een release/deployflow krijgt;
 - dynamische dependency- of cachebehoefte die eerst namespaced moet worden bewezen;
 - handmatige workflowinputs die de runner- of workloadvorm veranderen.
@@ -73,19 +99,19 @@ De juiste behandeling is niet "secret meenemen in jobconfig". De juiste behandel
 
 ### No-go voor CI-shadow
 
-De 83 `no-go-excluded`-jobs zijn geen CI-cutoverinput. Ze omvatten deployment, releasepublicatie, sync/reconcile, cleanup, Tailscale-/Cloudflare-/hostcontrole, rollback/promotie of muterende fleet/statusoperaties. Die workloads kunnen later controlled CD worden, maar pas na O4/O5 evidence en expliciete go/no-go buiten dit catalogartifact.
+De 133 `no-go-excluded`-jobs zijn geen CI-cutoverinput. Ze omvatten deployment, releasepublicatie, sync/reconcile, cleanup, Tailscale-/Cloudflare-/hostcontrole, rollback/promotie of muterende fleet/statusoperaties. Die workloads kunnen later controlled CD worden, maar pas na O4/O5 evidence en expliciete go/no-go buiten dit catalogartifact.
 
 Long-running services zijn per definitie uitgesloten. Ook als zo'n service technisch in een CI-runner kan starten, is hij geen finite workload met een completion boundary.
 
 ### Review-gap
 
-De 26 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of ontbrekende expliciete runnerlabels. Voor die jobs kan architectuur of resourceprofiel niet eerlijk worden afgeleid. Eerst moet de workflow een concrete workloadkleur krijgen; daarna kan dezelfde catalogregeneratie ze opnieuw classificeren.
+De 30 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of ontbrekende expliciete runnerlabels. Voor die jobs kan architectuur of resourceprofiel niet eerlijk worden afgeleid. Eerst moet de workflow een concrete workloadkleur krijgen; daarna kan dezelfde catalogregeneratie ze opnieuw classificeren.
 
 ## O3 go/no-go conclusie
 
 **Go voor shadowvoorbereiding, niet voor cutover.** De catalog bewijst dat er een voldoende grote set finite verificationworkloads bestaat om O4 shadow/parity zinvol te starten. De eerste cohort moet klein zijn en alleen uit `go-candidate`-jobs zonder artifactdependency buiten de eigen job komen.
 
-**No-go voor brede cutover.** 83 mutatiejobs en 26 review-gaps maken een brede CI-overname op basis van deze scan onverantwoord. Conditional jobs mogen pas meedoen nadat hun secret-, service- en artifactcontracten bewezen zijn.
+**No-go voor brede cutover.** 133 mutatiejobs en 30 review-gaps maken een brede CI-overname op basis van deze scan onverantwoord. Conditional jobs mogen pas meedoen nadat hun secret-, service-, artifact- én trust/capabilitycontracten bewezen zijn.
 
 ## Validatie
 
@@ -96,14 +122,15 @@ python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
 python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json --sample docs/ci03/workload-sample.json
 ```
 
-Dit is bewust een **handmatige gate** tot CI er een job voor heeft: eigenaar is het CI-03/O2-spoor (repo-maintainers), uitvoeren bij elke regeneratie van de catalog en vóór elke O-gate-signoff. Verplichte checks: exitcode 0, `ci03 catalog ok`, plus de unittest-suite (`python3 scripts/tests/test_ci03_catalog.py`, 13/13). De check draait niet automatisch in `.github/workflows/`; dat is een bewuste afweging tot de runner-image jsonschema/PyYAML gegarandeerd biedt, geen vergeten gate.
+Dit is bewust een **handmatige gate** tot CI er een job voor heeft: eigenaar is het CI-03/O2-spoor (repo-maintainers), uitvoeren bij elke regeneratie van de catalog en vóór elke O-gate-signoff. Verplichte checks: exitcode 0, `ci03 catalog ok`, plus de unittest-suite (`python3 scripts/tests/test_ci03_catalog.py`, 29/29). De check draait niet automatisch in `.github/workflows/`; dat is een bewuste afweging tot de runner-image jsonschema/PyYAML gegarandeerd biedt, geen vergeten gate.
 
-Resultaat op deze snapshot: `ci03 catalog ok: workloads=257 counts={'conditional': 44, 'go-candidate': 104, 'no-go-excluded': 83, 'review-gap': 26}`.
+Resultaat op deze snapshot: `ci03 catalog ok: workloads=424 counts={'conditional': 113, 'go-candidate': 148, 'no-go-excluded': 133, 'review-gap': 30}`.
 
-De schema-check controleert verplichte velden, enumwaarden en mappingvorm. De validator controleert daarnaast dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat niet-go workloads een expliciete gap hebben, dat secret/service/containerworkloads niet onvoorwaardelijk go zijn en dat er geen waarschijnlijke secretwaarden in de catalog staan. `python3 scripts/tests/test_ci03_catalog.py` dekt dertien regressies: migration-verification differential, geldig sample/catalogus, duplicate canonieke workloadidentity, lokale checkoutnaam als repo, ontbrekende `source_tree_sha`, provenance-mismatch, foutieve fit-telling, long-running go-kandidatuur en canonieke remote-URL-normalisatie; alle dertien passen op deze snapshot.
+De schema-check controleert verplichte velden, enumwaarden en mappingvorm. De validator controleert daarnaast dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat toolchainruntimes uniek zijn, scanbewijs dragen, exact met `language` overeenkomen en in `profile_id` zijn geëncodeerd, dat niet-go workloads een expliciete gap hebben, dat secret/service/container-, write-permission- en host-capabilityworkloads niet onvoorwaardelijk go zijn, dat elke gedeclareerde verplichte governancerepository exacte source-provenance heeft en dat er geen waarschijnlijke secretwaarden in de catalog staan. `python3 scripts/tests/test_ci03_catalog.py` dekt 29 regressies voor migration-verification differential, provenance, fit-telling, long-running uitsluiting, remote-identiteit, machineleesbare deployment-governance-coverage, multi-runtime detectie, Bun/Node/Vite-inferentie, dynamische GitHub-expressies en validator-mismatches; alle 29 passen op deze snapshot.
 
 ## Beperkingen
 
+- De scanner gebruikt exacte git-trees, geen GitHub repository-metadata. Visibility, archived-status, billing admission en route/trust-inventory blijven daarom downstream gates; aanwezigheid in deze catalog is workloadinventaris, geen activerings- of runnerroutebeslissing.
 - De classificatie is conservatief en evidencegericht; hij vervangt geen workloadspecifieke O4-review.
 - GitHub workflow YAML bevat impliciete runnercapaciteit en toolcachegedrag. Die worden niet als hard runtimefeit geclaimd.
 - Sommige verificationjobs zitten in een releasepipeline. Ze kunnen technisch geschikt zijn, maar blijven conditional totdat hun artifact/inputcontract los van de mutationlane is vastgelegd.

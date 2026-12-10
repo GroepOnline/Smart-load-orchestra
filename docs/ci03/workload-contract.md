@@ -9,7 +9,8 @@ De machineleesbare inventaris staat in [`workload-catalog.json`](workload-catalo
 - `repo` is altijd de canonieke GitHub-identity `GroepOnline/<repository>`; lokale checkoutnamen zoals `-github` of `chefgroep-nl` zijn alleen scanmetadata onder `source_repositories[].checkout` en nooit workloadidentity.
 - `source_ref_input` is alleen de symbolische scaninput. Het is geen bewijs. De exacte evidence identity is de combinatie `source_commit_sha` + `source_tree_sha` per workload, gekruist met `source_repositories[].commit_sha`/`tree_sha`.
 - De canonieke workloadidentity is `(repo, workflow_path, job_id)`. Duplicaten zijn fail-closed, ook als `job_name` of workflowtitel verschilt.
-- De catalogusversie is `ci03-o1-o3/v2`; v1 zonder canonieke repositoryidentity en tree-provenance is geen geldige shadowinput meer.
+- De catalogusversie is `ci03-o1-o3/v3`; v2 zonder expliciete multi-runtime `toolchain`-evidence is geen geldige shadowinput meer.
+- Alle repositories uit de machineleesbare ChefFactory deploy-control SSOT `catalog/repository-targets.yaml` zijn verplichte scaninputs; deze snapshot bevat er 27. De scanner leest die lijst fail-closed uit de exacte `origin/main`-tree van ChefFactory en legt hem vast in `required_source_repositories`, zodat coverage niet stilletjes afhankelijk is van een handmatige repo-lijst. `GroepOnline/spoor` en `GroepOnline/pi-agent-orchestrator` zijn expliciete regressiecases binnen die coverage. Afwezigheid van een verplichte repository is een scanfout, geen impliciete uitsluiting; ondersteunende niet-deployment repos mogen daarnaast als extra scaninput voorkomen.
 
 ## Werklastklassen
 
@@ -18,8 +19,11 @@ De machineleesbare inventaris staat in [`workload-catalog.json`](workload-catalo
 | `verification-ephemeral` | Build, lint, unit/integrationtest, securityscan of contractcheck zonder control-plane-mutatie | Eerste shadowdoel; `jit_ephemeral` |
 | `secret-bound-verification` | Verification die alleen externe API's leest of notificaties/statussen schrijft | Alleen na least-privilege `SecretRef`-binding en isolatiebewijs |
 | `service-dependent-verification` | Verification met containers, services of browsermatrix | Alleen nadat de gekozen isolatieklasse die dependencies aantoonbaar ondersteunt |
+| `capability-bound-verification` | Verification met GitHub write-permissions, Docker/Podman/sockettoegang, sudo, attestation/signing of vergelijkbare host/provenance-capabilities | Conditional tot de deterministische trust/capability/artifact gate scoped execution aantoonbaar maakt |
 | `control-plane-mutation` | Deploy, release, publicatie, reconcile, sync, apply, cleanup of andere mutatie op systemen buiten de job | Geen CI-cutover; hoort bij controlled CD na O4/O5 |
 | `long-running-service` | Server, daemon, listener of oneindige reconcile-loop | Uitgesloten van workloadcutover; dit is geen finite CI-job |
+
+Write-permissions uit workflow- en jobniveau worden voor deze trust-prefilter conservatief geünioneerd. Dat is bewust niet alleen GitHubs effectieve tokenresolutie: selector-only of capability-onbewuste migratie mag niet aannemen dat een jobniveau-permission een bredere workflowgrant voldoende terugdringt. De uiteindelijke runtime trust/capability gate moet die exacte semantiek alsnog deterministisch bewijzen.
 
 ## Migration-verification boundary
 
@@ -39,6 +43,26 @@ De catalog gebruikt logische profielen; ze zijn nog niet geprovisioneerd als boo
 | Budget | `rate-ci-seconds`; `estimated_units` is timeout in seconden, of 1800 seconden als de workflow geen jobtimeout zet |
 
 Deze mapping is bewust conservatief. Een workflow zonder expliciete timeout krijgt geen onbegrensde lease: de catalog gebruikt 30 minuten als plafond voor shadowinschatting, terwijl de uiteindelijke `ExecutionProfile.timeout_sec` per workloadkleur wordt vastgesteld.
+
+## Multi-runtime toolchainprofielen
+
+`language` is alleen een compacte compatibiliteitssleutel. De autoritatieve runtime-evidence staat in `toolchain`: een geordende lijst van unieke runtimes met scanbewijs en optionele minimale versie. De validator eist dat `language` exact de `+`-join van die runtimes is en dat `profile_id` diezelfde combinatie encodeert.
+
+Runtime-detectie is fail-closed en evidencegedreven:
+
+- `setup-*` acties en directe commando's leveren aparte runtime-evidence.
+- `bun` wordt niet langer in `node` weggeslagen; een Bun-only workload blijft `bun`.
+- Wanneer een Bun job een `package.json`-script uitvoert dat `node` of een Node-shebang-binary zoals Vite gebruikt, krijgt de workload zowel `node` als `bun`.
+- Expliciete `node-version`, `node-version-file`, `go-version-file` en `python-version` leveren waar mogelijk `min_version`.
+- Als scannerbeleid gebruiken Vite 6+ workloads `node>=20` als conservatieve minimale runtimevloer, ook al kan een individuele Vite-release technisch een oudere Node ondersteunen. Dit is bewust profielbeleid en geen upstream claimsvervanging.
+
+Voorbeeld: `GroepOnline/spoor` job `spoor.yml:web-check` gebruikt `oven-sh/setup-bun`, maar het uitgevoerde package-script gebruikt ook `node`; daarom is de workloadidentity `node+bun` met Node-minimum `20` in plaats van alleen `bun` of alleen `node`.
+
+## Trust- en capabilitygrens
+
+Deze catalogus classificeert workloadfit; hij is geen runner-trustautorisatie. Selector-only migratie naar een `isolated OCI` of ander ephemeral label is onvoldoende en onveilig. Jobs met secrets, write/deploy-capabilities, sudo, Docker/sockettoegang, artifactprovenance, signing of productie-admission mogen niet alleen op basis van een runnerlabel naar untrusted ephemeral CI worden verplaatst.
+
+Voor elke concrete lane moet een aparte deterministische trust/capability/artifact gate bewijzen dat repository, workflow, job, trustklasse, artifactcontract en toegestane execution plane samen passen. De org-brede generic-private-ci admission/route SSOT en de ci-runners trustgate blijven daarvoor leidend. `go-candidate` in deze catalog betekent daarom uitsluitend dat de O1-O3-scan geen blokkerende workloadfit-gap ziet; het is geen bewijs dat de workload op een untrusted ephemeral runner mag landen.
 
 ## Secretklassen
 
