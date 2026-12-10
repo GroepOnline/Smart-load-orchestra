@@ -2,12 +2,14 @@ package control
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"go.yaml.in/yaml/v3"
 )
 
 func contractDigest(ch byte) string {
@@ -50,6 +52,72 @@ func TestJobImpactRoundTripThroughGeneratedContract(t *testing.T) {
 	}
 	if !reflect.DeepEqual(job.Impact, roundTrip.Impact) {
 		t.Fatalf("impact round trip mismatch:\n%+v\n%+v", job.Impact, roundTrip.Impact)
+	}
+}
+
+func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../api/openapi/control-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]any `yaml:"properties"`
+				Required   []string       `yaml:"required"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	job := doc.Components.Schemas["Job"]
+	admission := doc.Components.Schemas["JobAdmission"]
+	if len(job.Properties) == 0 || len(admission.Properties) == 0 {
+		t.Fatal("Job and JobAdmission contract properties must be present")
+	}
+	serverOwned := map[string]bool{
+		"id": true, "schema_version": true, "revision": true,
+		"created_at": true, "updated_at": true, "state": true,
+	}
+	for name := range admission.Properties {
+		if serverOwned[name] {
+			t.Fatalf("JobAdmission exposes server-owned field %q", name)
+		}
+		if _, ok := job.Properties[name]; !ok {
+			t.Fatalf("JobAdmission has field %q absent from Job", name)
+		}
+	}
+	for name, jobSchema := range job.Properties {
+		if serverOwned[name] {
+			continue
+		}
+		admissionSchema, ok := admission.Properties[name]
+		if !ok {
+			t.Fatalf("JobAdmission omits client-owned field %q", name)
+		}
+		if !reflect.DeepEqual(jobSchema, admissionSchema) {
+			t.Fatalf("JobAdmission field %q schema drifted from Job", name)
+		}
+	}
+	required := func(values []string) map[string]bool {
+		out := make(map[string]bool, len(values))
+		for _, value := range values {
+			out[value] = true
+		}
+		return out
+	}
+	jobRequired := required(job.Required)
+	admissionRequired := required(admission.Required)
+	for name := range admissionRequired {
+		if serverOwned[name] || !jobRequired[name] {
+			t.Fatalf("JobAdmission requires unexpected field %q", name)
+		}
+	}
+	for name := range jobRequired {
+		if !serverOwned[name] && !admissionRequired[name] {
+			t.Fatalf("JobAdmission does not require client-owned field %q", name)
+		}
 	}
 }
 
