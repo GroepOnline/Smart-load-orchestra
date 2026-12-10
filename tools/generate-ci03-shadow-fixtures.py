@@ -141,7 +141,7 @@ def negative_records() -> list[dict[str, object]]:
     false_green["outcome_class"] = "passed"
     tampered_row = row("pr-tamper-1", "migration-postgres-18")
     tampered = dict(tampered_row["artifact_hashes"])
-    tampered["web-build"] = "sha256:" + "0" * 64
+    tampered["web-build"] = f"sha256:{'0' * 64}"
     tampered_row["artifact_hashes"] = tampered
     cachemiss = row("pr-cachemiss-1", "test-build")
     cachemiss["duration_ms"] = int(cachemiss["duration_ms"]) * 2
