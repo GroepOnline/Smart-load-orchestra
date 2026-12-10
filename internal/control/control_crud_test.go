@@ -12,6 +12,24 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
+func TestCreateJobRejectsClientOwnedNonQueuedInitialState(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	for _, state := range []domain.JobState{domain.JobRunning, domain.JobSucceeded} {
+		_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-state-" + string(state), TenantID: "t-state"}, domain.Job{
+			TenantID: "t-state", PoolID: "polp_01KE5Q86002G7PT7N53C4F5A0S", SourceID: "src_01KE5Q8600YP1F1M7WM20HANKA", ProfileID: "prf_01KE5Q8600YP1F1M7WM20HANKA",
+			Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+			IdempotencyKey: "job-idem-" + string(state), State: state,
+		})
+		if err == nil {
+			t.Fatalf("state %s: expected rejection", state)
+		}
+		if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
+			t.Fatalf("state %s err=%v, want 422", state, err)
+		}
+	}
+}
+
 func TestIdentityCapabilitiesAndPolicy(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

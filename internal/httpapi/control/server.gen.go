@@ -332,6 +332,30 @@ func (e JobState) Valid() bool {
 	}
 }
 
+// Defines values for JobAdmissionHandoffMode.
+const (
+	JobAdmissionHandoffModeCd           JobAdmissionHandoffMode = "cd"
+	JobAdmissionHandoffModeExternalCi   JobAdmissionHandoffMode = "external-ci"
+	JobAdmissionHandoffModeHttpBurst    JobAdmissionHandoffMode = "http-burst"
+	JobAdmissionHandoffModeJitEphemeral JobAdmissionHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionHandoffMode enum.
+func (e JobAdmissionHandoffMode) Valid() bool {
+	switch e {
+	case JobAdmissionHandoffModeCd:
+		return true
+	case JobAdmissionHandoffModeExternalCi:
+		return true
+	case JobAdmissionHandoffModeHttpBurst:
+		return true
+	case JobAdmissionHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PlatformPolicyDedupePolicy.
 const (
 	PlatformPolicyDedupePolicyDropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
@@ -1082,6 +1106,47 @@ type JobSchemaVersion string
 
 // JobState defines model for Job.State.
 type JobState string
+
+// JobAdmission Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and initial lifecycle state.
+type JobAdmission struct {
+	BudgetId       *string                 `json:"budget_id,omitempty"`
+	EstimatedUnits int                     `json:"estimated_units"`
+	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
+	IdempotencyKey string                  `json:"idempotency_key"`
+	Impact         *struct {
+		Command           string  `json:"command"`
+		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
+		DependencyClosure []struct {
+			Digest string `json:"digest"`
+			Name   string `json:"name"`
+		} `json:"dependency_closure"`
+		HeadSha          string    `json:"head_sha"`
+		LockfileDigest   string    `json:"lockfile_digest"`
+		Platform         string    `json:"platform"`
+		PolicyDigest     string    `json:"policy_digest"`
+		Repo             string    `json:"repo"`
+		ScanFreshnessSec int       `json:"scan_freshness_sec"`
+		ScannedAt        time.Time `json:"scanned_at"`
+		TreeSha          string    `json:"tree_sha"`
+		UnknownChanges   bool      `json:"unknown_changes"`
+		WorkloadId       string    `json:"workload_id"`
+		WorkloadVersion  string    `json:"workload_version"`
+	} `json:"impact,omitempty"`
+	PoolId            string `json:"pool_id"`
+	Priority          int    `json:"priority"`
+	ProfileId         string `json:"profile_id"`
+	ResourcesOverride *struct {
+		CpuMillis   int  `json:"cpu_millis"`
+		DiskBytes   *int `json:"disk_bytes,omitempty"`
+		MemoryBytes int  `json:"memory_bytes"`
+	} `json:"resources_override,omitempty"`
+	SourceId  string `json:"source_id"`
+	TenantId  string `json:"tenant_id"`
+	TrustTier string `json:"trust_tier"`
+}
+
+// JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
+type JobAdmissionHandoffMode string
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
@@ -1901,7 +1966,7 @@ type CreateExclusiveLeaseJSONRequestBody = ExclusiveLease
 type PutExclusiveLeaseJSONRequestBody = ExclusiveLease
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
-type CreateJobJSONRequestBody = Job
+type CreateJobJSONRequestBody = JobAdmission
 
 // PutJobJSONRequestBody defines body for PutJob for application/json ContentType.
 type PutJobJSONRequestBody = Job

@@ -27,6 +27,16 @@ chef-cli enrollment <enrollment-id>
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 
+
+## Bridge admission smoke
+
+```sh
+chef-bridge validate-canary --policy <canary-policy.json>
+chef-bridge dispatch-admission --policy <canary-policy.json> --payload <workflow_job.json>
+```
+
+`dispatch-admission` is the real admission path, not a dry-run: it accepts only a `workflow_job` payload with action `queued` and stable `run_id`/`workflow_job.id`/`run_attempt` identity, then posts the selector's explicit canonical entity mapping to `POST /v1/control/jobs`. A bare `CHEF_CONTROL_ENDPOINT` such as `http://127.0.0.1:8080` is canonicalised to that path; an explicit endpoint path is preserved for proxies. `dispatch-dryrun` remains the non-mutating compatibility probe.
+
 ## Bootstrap validation
 
 ```sh

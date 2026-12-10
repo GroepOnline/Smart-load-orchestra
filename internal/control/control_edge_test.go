@@ -673,12 +673,7 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-run-1", TenantID: "t-run"}, domain.Job{
-		TenantID: "t-run", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "jr1", State: domain.JobRunning,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	persistJobFixture(t, h, pool.ID, src.ID, prf.ID, "jr1", domain.JobRunning)
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-run-2", TenantID: "t-run"}, domain.Job{
 		TenantID: "t-run", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
 		TrustTier: "trusted", IdempotencyKey: "jr2",

@@ -140,7 +140,11 @@ type dispatchOptions struct {
 // parseDispatchOptions parses flags and enforces the required ones. A non-negative
 // return code means the caller should exit with it.
 func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int) {
-	fs := newFlagSet("dispatch-dryrun", stderr)
+	return parseControlOptions("dispatch-dryrun", args, true, stderr)
+}
+
+func parseControlOptions(command string, args []string, forceDryRun bool, stderr io.Writer) (dispatchOptions, int) {
+	fs := newFlagSet(command, stderr)
 	opts := dispatchOptions{fs: fs}
 	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
 	endpointFlag := fs.String("endpoint", "", "control-plane dispatch endpoint URL (overrides "+envControlEndpoint+")")
@@ -152,16 +156,16 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 	currentHeadSHA := fs.String("current-head-sha", "", "current branch head SHA used for stale-commit admission (overrides payload)")
 	workflow := fs.String("workflow", "", "workflow display name (overrides payload)")
 	jobName := fs.String("job", "", "workflow job display name (overrides payload)")
-	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout for the dry-run request")
+	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout for the control-plane request")
 	if code := parseFlags(fs, args); code >= 0 {
 		return opts, code
 	}
 	if fs.NArg() != 0 {
-		warn(stderr, "chef-bridge dispatch-dryrun: unexpected arguments: %v\n", fs.Args())
+		warn(stderr, "chef-bridge %s: unexpected arguments: %v\n", command, fs.Args())
 		return opts, 1
 	}
 	if *policyPath == "" {
-		warn(stderr, "chef-bridge dispatch-dryrun: --policy is required\n")
+		warn(stderr, "chef-bridge %s: --policy is required\n", command)
 		return opts, 1
 	}
 	endpoint := *endpointFlag
@@ -169,12 +173,12 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 		endpoint = os.Getenv(envControlEndpoint)
 	}
 	if endpoint == "" {
-		warn(stderr, "chef-bridge dispatch-dryrun: endpoint is required (set --endpoint or %s)\n", envControlEndpoint)
+		warn(stderr, "chef-bridge %s: endpoint is required (set --endpoint or %s)\n", command, envControlEndpoint)
 		return opts, 1
 	}
-	target, err := dispatchURL(endpoint)
+	target, err := controlEndpointURL(endpoint, forceDryRun)
 	if err != nil {
-		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", redactUserInfo(err.Error()))
+		warn(stderr, "chef-bridge %s: %v\n", command, redactUserInfo(err.Error()))
 		return opts, 1
 	}
 	opts.policyPath = *policyPath
@@ -191,9 +195,63 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 	return opts, -1
 }
 
+// controlResponse is the bounded, redacted response retained in operator
+// reports. ResponseBody contains no bearer token or URL userinfo.
+type controlResponse struct {
+	status    int
+	body      string
+	truncated bool
+}
+
+// postControlJSON posts one JSON payload to a control-plane endpoint with the
+// shared bridge HTTP identity, auth header and bounded/redacted response
+// handling. Errors written to stderr are redacted before they leave the process.
+func postControlJSON(target string, payload any, idempotencyKey string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		warn(stderr, "chef-bridge: encode control request body: %v\n", err)
+		return controlResponse{}, err
+	}
+	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(rawPayload))
+	if err != nil {
+		warn(stderr, "chef-bridge: build control request: %v\n", err)
+		return controlResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", idempotencyKey)
+	token := os.Getenv(envAuthToken)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client, err := httpclient.New("bridge", version)
+	if err != nil {
+		warn(stderr, "chef-bridge: %v\n", err)
+		return controlResponse{}, err
+	}
+	client.Timeout = timeout
+	resp, err := client.Do(req)
+	if err != nil {
+		warn(stderr, "chef-bridge: control request failed: %v\n", redact(err.Error(), token))
+		return controlResponse{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
+	if err != nil {
+		warn(stderr, "chef-bridge: read control response: %v\n", redact(err.Error(), token))
+		return controlResponse{}, err
+	}
+	out := controlResponse{status: resp.StatusCode}
+	if len(raw) > maxResponseBodyBytes {
+		out.truncated = true
+		raw = raw[:maxResponseBodyBytes]
+	}
+	out.body = redact(string(raw), token)
+	return out, nil
+}
+
 // sendDispatch posts the dry-run body and fills the response fields of report.
 func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, report *dispatchReport, stderr io.Writer) (int, error) {
-	payload, err := json.Marshal(dispatchBody{
+	payload := dispatchBody{
 		Kind:           dispatchKind,
 		SchemaVersion:  dispatchSchemaVersion,
 		Repo:           job.Repo,
@@ -204,47 +262,16 @@ func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, 
 		Workflow:       job.Workflow,
 		JobName:        job.JobName,
 		Decision:       decision,
-	})
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-dryrun: encode dispatch body: %v\n", err)
-		return 0, err
 	}
-	req, err := http.NewRequest(http.MethodPost, opts.target, bytes.NewReader(payload))
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-dryrun: build request: %v\n", err)
-		return 0, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", job.DeliveryID)
-	token := os.Getenv(envAuthToken)
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client, err := httpclient.New("bridge", version)
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
-		return 0, err
-	}
-	client.Timeout = opts.timeout
 	report.Dispatched = true
-	resp, err := client.Do(req)
+	resp, err := postControlJSON(opts.target, payload, job.DeliveryID, opts.timeout, stderr)
+	report.HTTPStatus = resp.status
+	report.ResponseBody = resp.body
+	report.ResponseTruncated = resp.truncated
 	if err != nil {
-		warn(stderr, "chef-bridge dispatch-dryrun: request failed: %v\n", redact(err.Error(), token))
 		return 0, err
 	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-dryrun: read response: %v\n", redact(err.Error(), token))
-		return 0, err
-	}
-	report.HTTPStatus = resp.StatusCode
-	if len(raw) > maxResponseBodyBytes {
-		report.ResponseTruncated = true
-		raw = raw[:maxResponseBodyBytes]
-	}
-	report.ResponseBody = redact(string(raw), token)
-	return resp.StatusCode, nil
+	return resp.status, nil
 }
 
 // printDispatchReport renders the report and maps the HTTP status to an exit code.
@@ -259,9 +286,9 @@ func printDispatchReport(stdout, stderr io.Writer, report dispatchReport, status
 	return 0
 }
 
-// dispatchURL forces dry_run=true onto the operator-supplied endpoint,
-// preserving any path and existing query parameters.
-func dispatchURL(endpoint string) (string, error) {
+// controlEndpointURL validates the operator-supplied endpoint and optionally
+// forces dry_run=true onto it, preserving any path and existing query parameters.
+func controlEndpointURL(endpoint string, forceDryRun bool) (string, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return "", fmt.Errorf("invalid endpoint URL: %w", err)
@@ -269,8 +296,15 @@ func dispatchURL(endpoint string) (string, error) {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("endpoint must be an absolute http(s) URL")
 	}
-	q := u.Query()
-	q.Set("dry_run", "true")
-	u.RawQuery = q.Encode()
+	if forceDryRun {
+		q := u.Query()
+		q.Set("dry_run", "true")
+		u.RawQuery = q.Encode()
+	}
 	return u.String(), nil
+}
+
+// dispatchURL forces dry_run=true onto the operator-supplied endpoint.
+func dispatchURL(endpoint string) (string, error) {
+	return controlEndpointURL(endpoint, true)
 }

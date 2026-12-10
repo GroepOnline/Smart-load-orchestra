@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 POLICY_KEYS = {"schema_version", "dispatch_mode", "canary_percent", "selectors"}
-SELECTOR_KEYS = {"name", "repos", "labels", "label_mode", "workflows", "jobs"}
+SELECTOR_KEYS = {"name", "repos", "labels", "label_mode", "workflows", "jobs", "admission"}
 
 
 def load_json(path: Path) -> tuple[object, str]:
@@ -41,8 +41,8 @@ def main() -> int:
     unknown_policy = sorted(set(policy) - POLICY_KEYS)
     if unknown_policy:
         problems.append(f"canary policy has unknown fields {unknown_policy}")
-    if policy.get("schema_version") != "1.1":
-        problems.append("canary policy schema_version must be 1.1")
+    if policy.get("schema_version") not in {"1.1", "1.2"}:
+        problems.append("canary policy schema_version must be 1.1 or 1.2")
     if policy.get("dispatch_mode") != "shadow":
         problems.append("canary policy dispatch_mode must remain shadow before explicit GO")
     percent = policy.get("canary_percent")
@@ -58,6 +58,8 @@ def main() -> int:
     unknown_selector = sorted(set(selector) - SELECTOR_KEYS)
     if unknown_selector:
         problems.append(f"canary selector has unknown fields {unknown_selector}")
+    if selector.get("admission") is not None and policy.get("schema_version") != "1.2":
+        problems.append("canary selector admission requires schema_version 1.2")
 
     repo = cohort.get("repo")
     labels = cohort.get("runner_labels")

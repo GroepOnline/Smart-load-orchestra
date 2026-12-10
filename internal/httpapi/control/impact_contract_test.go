@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,6 +50,34 @@ func TestJobImpactRoundTripThroughGeneratedContract(t *testing.T) {
 	}
 	if !reflect.DeepEqual(job.Impact, roundTrip.Impact) {
 		t.Fatalf("impact round trip mismatch:\n%+v\n%+v", job.Impact, roundTrip.Impact)
+	}
+}
+
+func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
+	raw := []byte(`{
+		"tenant_id":"tenant","pool_id":"polp_01KE5Q86002G7PT7N53C4F5A0S","source_id":"src_01KE5Q8600YP1F1M7WM20HANKA","profile_id":"prf_01KE5Q8600YP1F1M7WM20HANKA",
+		"priority":10,"trust_tier":"trusted","handoff_mode":"cd","estimated_units":900,"idempotency_key":"github-workflow-job:org/repo:123:456:2",
+		"impact":{
+			"workload_id":"workload","workload_version":"1","repo":"GroepOnline/chefgroep-status",
+			"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tree_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"command":"npm test","lockfile_digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","platform":"linux/amd64",
+			"policy_digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","scan_freshness_sec":300,"scanned_at":"2026-11-27T12:00:00Z",
+			"dependency_closure":[{"name":"node","digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],"unknown_changes":true
+		}
+	}`)
+	var generated JobAdmission
+	if err := json.Unmarshal(raw, &generated); err != nil {
+		t.Fatal(err)
+	}
+	converted, err := domainJobAdmissionFromGenerated(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if converted.ID != "" || converted.SchemaVersion != "" || converted.Revision != 0 || !converted.CreatedAt.IsZero() || !converted.UpdatedAt.IsZero() || converted.State != "" {
+		t.Fatalf("admission conversion must leave server-owned envelope/state empty: %+v", converted)
+	}
+	if converted.Impact == nil || converted.Impact.WorkloadID != "workload" || len(converted.Impact.DependencyClosure) != 1 || converted.Impact.ScannedAt.IsZero() {
+		t.Fatalf("admission impact conversion mismatch: %+v", converted.Impact)
 	}
 }
 

@@ -70,7 +70,17 @@ class ShadowCanaryAlignmentTest(unittest.TestCase):
         policy = self.mutate_policy(lambda data: data.update({"schema_version": "1.0"}))
         result = self.run_check(policy)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("schema_version must be 1.1", result.stderr)
+        self.assertIn("schema_version must be 1.1 or 1.2", result.stderr)
+
+
+    def test_admission_requires_schema_1_2(self):
+        def mutate(data):
+            data["selectors"][0]["admission"] = {"tenant_id": "chefgroep"}
+
+        policy = self.mutate_policy(mutate)
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("admission requires schema_version 1.2", result.stderr)
 
     def test_unknown_policy_field_fails_closed(self):
         policy = self.mutate_policy(lambda data: data.update({"unexpected": True}))

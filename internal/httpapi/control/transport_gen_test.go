@@ -4174,6 +4174,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !Succeeded.Valid() {
 		t.Errorf("Succeeded should be valid")
 	}
+	if JobAdmissionHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionHandoffMode should be rejected")
+	}
+	if !JobAdmissionHandoffModeCd.Valid() {
+		t.Errorf("JobAdmissionHandoffModeCd should be valid")
+	}
+	if !JobAdmissionHandoffModeExternalCi.Valid() {
+		t.Errorf("JobAdmissionHandoffModeExternalCi should be valid")
+	}
+	if !JobAdmissionHandoffModeHttpBurst.Valid() {
+		t.Errorf("JobAdmissionHandoffModeHttpBurst should be valid")
+	}
+	if !JobAdmissionHandoffModeJitEphemeral.Valid() {
+		t.Errorf("JobAdmissionHandoffModeJitEphemeral should be valid")
+	}
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")
 	}

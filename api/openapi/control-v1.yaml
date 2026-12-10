@@ -1818,7 +1818,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Job'
+              $ref: '#/components/schemas/JobAdmission'
       responses:
         '201':
           description: Successful response.
@@ -5177,6 +5177,150 @@ components:
         - estimated_units
         - idempotency_key
         - state
+      additionalProperties: false
+    JobAdmission:
+      description: Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and initial lifecycle state.
+      type: object
+      properties:
+        tenant_id:
+          type: string
+          minLength: 1
+        pool_id:
+          type: string
+          minLength: 1
+          pattern: ^polp_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        source_id:
+          type: string
+          minLength: 1
+          pattern: ^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        profile_id:
+          type: string
+          minLength: 1
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        priority:
+          type: integer
+        trust_tier:
+          type: string
+          minLength: 1
+        handoff_mode:
+          type: string
+          enum:
+            - jit_ephemeral
+            - external-ci
+            - http-burst
+            - cd
+        estimated_units:
+          type: integer
+          minimum: 1
+        resources_override:
+          type: object
+          properties:
+            cpu_millis:
+              type: integer
+              minimum: 1
+            memory_bytes:
+              type: integer
+              minimum: 1
+            disk_bytes:
+              type: integer
+              minimum: 0
+          required:
+            - cpu_millis
+            - memory_bytes
+          additionalProperties: false
+        idempotency_key:
+          type: string
+          minLength: 1
+        budget_id:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+            - type: 'null'
+        impact:
+          type: object
+          properties:
+            workload_id:
+              type: string
+              minLength: 1
+            workload_version:
+              type: string
+              minLength: 1
+            repo:
+              type: string
+              minLength: 1
+              pattern: ^[^/\s]+/[^/\s]+$
+            head_sha:
+              type: string
+              pattern: ^[0-9a-f]{40}$
+            current_head_sha:
+              type: string
+              pattern: ^[0-9a-f]{40}$
+            tree_sha:
+              type: string
+              pattern: ^[0-9a-f]{40}$
+            command:
+              type: string
+              minLength: 1
+            lockfile_digest:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+            platform:
+              type: string
+              minLength: 1
+            policy_digest:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+            scan_freshness_sec:
+              type: integer
+              minimum: 0
+            scanned_at:
+              type: string
+              minLength: 1
+              format: date-time
+              pattern: Z$
+            dependency_closure:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                    minLength: 1
+                  digest:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                required:
+                - name
+                - digest
+                additionalProperties: false
+            unknown_changes:
+              type: boolean
+          required:
+          - workload_id
+          - workload_version
+          - repo
+          - head_sha
+          - tree_sha
+          - command
+          - lockfile_digest
+          - platform
+          - policy_digest
+          - scan_freshness_sec
+          - scanned_at
+          - dependency_closure
+          - unknown_changes
+          additionalProperties: false
+      required:
+        - tenant_id
+        - pool_id
+        - source_id
+        - profile_id
+        - priority
+        - trust_tier
+        - handoff_mode
+        - estimated_units
+        - idempotency_key
       additionalProperties: false
     DecisionTrace:
       description: Deterministic ILB candidate scoring and selection trace for a job.
