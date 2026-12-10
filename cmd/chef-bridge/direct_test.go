@@ -51,7 +51,11 @@ func (f *fakeWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, headS
 	return f.report, nil
 }
 
-func directWorkflowClassificationReportForTests() *workflowClassificationReport {
+func directWorkflowClassificationReportForTests(events ...string) *workflowClassificationReport {
+	triggerEvent := "pull_request"
+	if len(events) != 0 {
+		triggerEvent = events[0]
+	}
 	return &workflowClassificationReport{
 		SchemaVersion:    ciRunnersClassificationSchemaVersion,
 		Mode:             ciRunnersClassificationMode,
@@ -63,6 +67,13 @@ func directWorkflowClassificationReportForTests() *workflowClassificationReport 
 		AdmissionReady:   false,
 		FreshnessCheck:   "REQUIRED_BEFORE_EXECUTION",
 		RequiredControls: append([]string{}, requiredClassificationControls...),
+		Workflows: []workflowClassificationWorkflow{{
+			Workflow:           ".github/workflows/ci.yml",
+			TriggerEvents:      []string{triggerEvent},
+			ExecutionSemantics: classificationExecutionSemantics([]string{triggerEvent}),
+			EventSemantics:     map[string]string{triggerEvent: classificationEventSemantics(triggerEvent)},
+			BlobSHA:            strings.Repeat("c", 40),
+		}},
 		Jobs: []workflowClassificationJob{
 			{
 				Workflow:                 ".github/workflows/ci.yml",
@@ -457,7 +468,7 @@ func TestWebhookIngressDirectPushVerifiesPayloadTreeByAuthenticatedReadback(t *t
 		target:             control.URL + "/v1/control/jobs",
 		directTrigger:      true,
 		treeResolver:       resolver,
-		workflowClassifier: directWorkflowClassifierForTests(t),
+		workflowClassifier: &fakeWorkflowClassifier{report: directWorkflowClassificationReportForTests("push")},
 		routeInventory:     directRouteInventoryForTests(t),
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,

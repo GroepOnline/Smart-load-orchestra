@@ -451,7 +451,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		if _, classificationReason := directJobClassificationDecision(preflight.classification, trigger); classificationReason != "" {
+		if _, classificationReason := directJobClassificationDecision(preflight.classification, trigger, event.Event); classificationReason != "" {
 			report.AdmissionReason = classificationReason
 			warn(stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", component, trigger.JobID, classificationReason)
 			reports = append(reports, report)

@@ -43,6 +43,7 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			copy := *directWorkflowClassificationReportForTests()
 			copy.Jobs = append([]workflowClassificationJob{}, report.Jobs...)
+			copy.Workflows = append([]workflowClassificationWorkflow{}, report.Workflows...)
 			copy.RequiredControls = append([]string{}, report.RequiredControls...)
 			mutate(&copy)
 			if err := validateWorkflowClassificationReport(&copy, testDirectClassificationEvent()); err == nil {
@@ -55,7 +56,7 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 	trigger := directPolicy(t).Selectors[0].DirectTrigger
 	base := directWorkflowClassificationReportForTests()
-	if job, reason := directJobClassificationDecision(base, trigger); reason != "" || job == nil {
+	if job, reason := directJobClassificationDecision(base, trigger, "pull_request"); reason != "" || job == nil {
 		t.Fatalf("valid classification blocked: job=%+v reason=%q", job, reason)
 	}
 	cases := map[string]func(*workflowClassificationReport){
@@ -80,10 +81,34 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			report := directWorkflowClassificationReportForTests()
 			mutate(report)
-			if _, reason := directJobClassificationDecision(report, trigger); reason != want[name] {
+			if _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != want[name] {
 				t.Fatalf("reason=%q want %q", reason, want[name])
 			}
 		})
+	}
+}
+
+func TestDirectJobClassificationDecisionUsesConcretePushSemantics(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	report := directWorkflowClassificationReportForTests("push")
+	if job, reason := directJobClassificationDecision(report, trigger, "push"); reason != "" || job == nil {
+		t.Fatalf("valid push classification blocked: job=%+v reason=%q", job, reason)
+	}
+	if _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "workflow_trigger_event_missing" {
+		t.Fatalf("pull_request against push-only workflow reason=%q", reason)
+	}
+}
+
+func TestValidateWorkflowClassificationReportRejectsSemanticDrift(t *testing.T) {
+	report := directWorkflowClassificationReportForTests()
+	report.Workflows[0].EventSemantics["pull_request"] = "TRUSTED_BASE_EVENT"
+	if err := validateWorkflowClassificationReport(report, testDirectClassificationEvent()); err == nil {
+		t.Fatal("inconsistent event semantics accepted")
+	}
+	report = directWorkflowClassificationReportForTests()
+	report.Workflows[0].TriggerEvents = nil
+	if err := validateWorkflowClassificationReport(report, testDirectClassificationEvent()); err == nil {
+		t.Fatal("workflow without explicit trigger events accepted")
 	}
 }
 

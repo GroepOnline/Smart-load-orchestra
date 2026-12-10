@@ -35,17 +35,26 @@ type workflowClassifier interface {
 }
 
 type workflowClassificationReport struct {
-	SchemaVersion    int                         `json:"schema_version"`
-	Mode             string                      `json:"mode"`
-	ObservedAt       string                      `json:"observed_at"`
-	Repository       string                      `json:"repository"`
-	HeadSHA          string                      `json:"head_sha"`
-	TreeSHA          string                      `json:"tree_sha"`
-	Status           string                      `json:"status"`
-	AdmissionReady   bool                        `json:"admission_ready"`
-	FreshnessCheck   string                      `json:"freshness_check"`
-	RequiredControls []string                    `json:"required_controls"`
-	Jobs             []workflowClassificationJob `json:"jobs"`
+	SchemaVersion    int                              `json:"schema_version"`
+	Mode             string                           `json:"mode"`
+	ObservedAt       string                           `json:"observed_at"`
+	Repository       string                           `json:"repository"`
+	HeadSHA          string                           `json:"head_sha"`
+	TreeSHA          string                           `json:"tree_sha"`
+	Status           string                           `json:"status"`
+	AdmissionReady   bool                             `json:"admission_ready"`
+	FreshnessCheck   string                           `json:"freshness_check"`
+	RequiredControls []string                         `json:"required_controls"`
+	Workflows        []workflowClassificationWorkflow `json:"workflows"`
+	Jobs             []workflowClassificationJob      `json:"jobs"`
+}
+
+type workflowClassificationWorkflow struct {
+	Workflow           string            `json:"workflow"`
+	TriggerEvents      []string          `json:"trigger_events"`
+	ExecutionSemantics string            `json:"execution_semantics"`
+	EventSemantics     map[string]string `json:"event_semantics"`
+	BlobSHA            string            `json:"blob_sha"`
 }
 
 type workflowClassificationJob struct {
@@ -175,6 +184,9 @@ func validateWorkflowClassificationReport(report *workflowClassificationReport, 
 	if err := validateClassificationControls(report); err != nil {
 		return err
 	}
+	if err := validateClassificationWorkflows(report.Workflows); err != nil {
+		return err
+	}
 	return validateClassificationJobs(report.Jobs)
 }
 
@@ -216,6 +228,87 @@ func validateClassificationControls(report *workflowClassificationReport) error 
 	return nil
 }
 
+func validateClassificationWorkflows(workflows []workflowClassificationWorkflow) error {
+	seenWorkflows := map[string]bool{}
+	for _, workflow := range workflows {
+		if seenWorkflows[workflow.Workflow] {
+			return fmt.Errorf("classification contains duplicate workflow %s", workflow.Workflow)
+		}
+		seenWorkflows[workflow.Workflow] = true
+		if !exactNonEmptyContractString(workflow.Workflow) || !exactNonEmptyContractString(workflow.ExecutionSemantics) {
+			return errors.New("classification workflow identity and execution semantics must be exact non-empty")
+		}
+		if !validSHA1Hex(workflow.BlobSHA) {
+			return errors.New("classification workflow blob_sha must be an exact lowercase SHA-1")
+		}
+		if len(workflow.TriggerEvents) == 0 {
+			return errors.New("classification workflow trigger_events must be explicit")
+		}
+		seenEvents := map[string]bool{}
+		for _, event := range workflow.TriggerEvents {
+			if !exactNonEmptyContractString(event) || seenEvents[event] {
+				return errors.New("classification workflow trigger_events must be exact and unique")
+			}
+			seenEvents[event] = true
+			semantics, ok := workflow.EventSemantics[event]
+			if !ok || semantics != classificationEventSemantics(event) {
+				return errors.New("classification workflow event semantics are missing, inconsistent or unknown")
+			}
+		}
+		if len(workflow.EventSemantics) != len(workflow.TriggerEvents) {
+			return errors.New("classification workflow event_semantics must cover exactly the trigger events")
+		}
+		if workflow.ExecutionSemantics != classificationExecutionSemantics(workflow.TriggerEvents) {
+			return errors.New("classification workflow execution semantics are inconsistent")
+		}
+	}
+	return nil
+}
+
+func classificationEventSemantics(event string) string {
+	switch event {
+	case "pull_request_target":
+		return "TRUSTED_BASE_EVENT"
+	case "pull_request":
+		return "CANDIDATE_MERGE_EVENT"
+	case "push", "merge_group":
+		return "EXACT_SOURCE_EVENT"
+	case "workflow_dispatch":
+		return "OPERATOR_DISPATCH_EVENT"
+	case "workflow_call":
+		return "REUSABLE_CALL_EVENT"
+	case "schedule":
+		return "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	default:
+		return "REPOSITORY_EVENT_REF_UNKNOWN"
+	}
+}
+
+func classificationExecutionSemantics(events []string) string {
+	if len(events) == 0 {
+		return "UNKNOWN_EVENT_SEMANTICS"
+	}
+	semantics := classificationEventSemantics(events[0])
+	for _, event := range events[1:] {
+		if classificationEventSemantics(event) != semantics {
+			return "MIXED_EVENT_SEMANTICS"
+		}
+	}
+	return semantics
+}
+
+func validSHA1Hex(value string) bool {
+	if len(value) != 40 || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func validateClassificationJobs(jobs []workflowClassificationJob) error {
 	seenJobs := map[string]bool{}
 	for _, job := range jobs {
@@ -236,7 +329,31 @@ func validateClassificationJobs(jobs []workflowClassificationJob) error {
 	return nil
 }
 
-func directJobClassificationDecision(report *workflowClassificationReport, trigger *directTrigger) (*workflowClassificationJob, string) {
+func workflowTriggerEventPresent(workflow *workflowClassificationWorkflow, sourceEvent string) bool {
+	for _, event := range workflow.TriggerEvents {
+		if event == sourceEvent {
+			return true
+		}
+	}
+	return false
+}
+
+func directJobClassificationDecision(report *workflowClassificationReport, trigger *directTrigger, sourceEvent string) (*workflowClassificationJob, string) {
+	job, reason := classifiedJobForTrigger(report, trigger)
+	if reason != "" {
+		return job, reason
+	}
+	workflow, reason := classifiedWorkflowForTrigger(report, trigger)
+	if reason != "" {
+		return job, reason
+	}
+	if reason := classifiedWorkflowEventDecision(workflow, sourceEvent); reason != "" {
+		return job, reason
+	}
+	return classifiedJobCapabilityDecision(job)
+}
+
+func classifiedJobForTrigger(report *workflowClassificationReport, trigger *directTrigger) (*workflowClassificationJob, string) {
 	matches := make([]*workflowClassificationJob, 0, 1)
 	for i := range report.Jobs {
 		job := &report.Jobs[i]
@@ -250,7 +367,44 @@ func directJobClassificationDecision(report *workflowClassificationReport, trigg
 	if len(matches) != 1 {
 		return nil, "workflow_classification_job_ambiguous"
 	}
-	job := matches[0]
+	return matches[0], ""
+}
+
+func classifiedWorkflowForTrigger(report *workflowClassificationReport, trigger *directTrigger) (*workflowClassificationWorkflow, string) {
+	matches := make([]*workflowClassificationWorkflow, 0, 1)
+	for i := range report.Workflows {
+		workflow := &report.Workflows[i]
+		if workflow.Workflow == trigger.WorkflowPath {
+			matches = append(matches, workflow)
+		}
+	}
+	if len(matches) == 0 {
+		return nil, "workflow_classification_workflow_missing"
+	}
+	if len(matches) != 1 {
+		return nil, "workflow_classification_workflow_ambiguous"
+	}
+	return matches[0], ""
+}
+
+func classifiedWorkflowEventDecision(workflow *workflowClassificationWorkflow, sourceEvent string) string {
+	if !workflowTriggerEventPresent(workflow, sourceEvent) {
+		return "workflow_trigger_event_missing"
+	}
+	requiredSemantics := "UNKNOWN_EVENT_SEMANTICS"
+	switch sourceEvent {
+	case "push":
+		requiredSemantics = "EXACT_SOURCE_EVENT"
+	case "pull_request":
+		requiredSemantics = "CANDIDATE_MERGE_EVENT"
+	}
+	if workflow.ExecutionSemantics != requiredSemantics {
+		return "workflow_event_semantics_blocked"
+	}
+	return ""
+}
+
+func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowClassificationJob, string) {
 	if job.Shape != "JOB" {
 		return job, "workflow_classification_shape_blocked"
 	}
