@@ -101,7 +101,7 @@ func TestBootstrapRejectsHardcodedSecretWithoutPrintingIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret := "ghp_012345678901234567890123456789"
+	secret := "ghp_" + strings.Repeat("0", 32)
 	broken := strings.Replace(string(raw), `"schema_version": "1.0",`, `"schema_version": "1.0",`+"\n  \"token\": \""+secret+"\",", 1)
 	if broken == string(raw) {
 		t.Fatal("schema fixture anchor missing")
