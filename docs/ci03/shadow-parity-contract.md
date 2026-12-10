@@ -1,0 +1,85 @@
+# CI-03 shadow parity comparator contract
+
+Status: technische voorbereiding. GitHub blijft authoritative voor elke gate. Dit contract voert geen workload uit, verandert geen branch protection en is geen cutoverbewijs.
+
+## Doel
+
+`chef-bridge parity-report` vergelijkt incumbent-resultaten en orchestrator-resultaten voor identieke inputs. De comparator maakt false green expliciet en faalt de rapportage wanneer outcome, artifact- of logbewijs niet vergelijkbaar is.
+
+## Input
+
+Beide inputs zijn JSONL met één record per regel. De vergelijkingssleutel is:
+
+`event_id`, `repo`, `ref`, `head_sha`, `workflow`, `job`, `gate`, `event_type`, `injection`
+
+Elke regel bevat daarnaast:
+
+| Veld | Betekenis |
+| --- | --- |
+| `ref` | bijvoorbeeld `refs/pull/<n>/merge`, `refs/heads/main` of een merge-group ref |
+| `outcome` | genormaliseerde gate-uitkomst: `success`, `failure`, `cancelled` of `timed_out` |
+| `outcome_class` | canonieke orchestratorclassificatie uit O3; verplicht in orchestrator-input, optioneel/afwezig in incumbent-input |
+| `duration_ms` | gemeten werkduur in milliseconden |
+| `cost_micros` | budgetsignaal in micro-eenheden |
+| `cache_state` | `hit`, `miss` of `disabled` |
+| `stability` | `stable`, `flaky` of `unknown` op basis van retry/historiebewijs voor dezelfde logische input |
+| `artifact_hashes` | map van artifactnaam naar `sha256:<64 lowercase hex>` |
+| `log_complete` | verplichte boolean; afwezigheid is een inputfout |
+
+Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met timestamps of andere vluchtige metadata. Die vluchtige content wordt eerst genormaliseerd of uitgesloten; `log_complete` bewijst alleen of het logbewijs compleet is.
+
+`event_type` is `pull_request`, `push` of `merge_group`. `injection` is `none`, `error`, `timeout`, `tamper`, `cachemiss`, `cancel` of `supersede`. Onbekende velden, dubbele sleutels en lege records zijn inputfouten.
+
+## Vergelijking
+
+- Een ontbrekende incumbent- of orchestratorrecord is `uncomparable` en maakt het rapport `no-go`.
+- Orchestrator-input zonder `outcome_class` is een inputfout. `passed` vereist `success`; `failed`, `infra_error` en `missing_evidence` vereisen `failure` of `timed_out`; `skipped`, `cancelled` en `superseded` vereisen `cancelled`. Inconsistente classificatie wordt dus nooit als groen bewijs gelezen.
+- Orchestrator `success` terwijl incumbent niet `success` is, is `false_green`.
+- Een record met `stability=unknown` is `uncomparable`; zonder classificatiebewijs mag een enkele run geen parity claim dragen.
+- Flaky inputs zijn eveneens `uncomparable` in deze per-run comparator en worden apart geclassificeerd als `flaky_incumbent`, `flaky_orchestrator` of `flaky_both`. Ze tellen nooit als parity match.
+- Anderszins verschillende outcomes zijn `outcome_mismatch` wanneer beide kanten `stable` geclassificeerd zijn.
+- Een ontbrekende of afwijkende artifacthash is een parity failure. Extra artifacts tellen ook als mismatch omdat ze de vergelijking veranderen.
+- Een lege `artifact_hashes` aan beide kanten is `artifact_evidence_missing` en maakt de vergelijking `uncomparable`; twee lege artifact-maps zijn geen bewijs van parity.
+- Een afwijkende `cache_state` (`hit`/`miss`/`disabled`) tussen incumbent en orchestrator is `cache_state_mismatch` en telt als parity failure.
+- Een incomplete orchestratorlog is een parity failure. Een incomplete incumbentlog maakt de vergelijking `uncomparable`.
+- Duration en cost worden numeriek vergeleken. De toegestane stijging is geen hardcode: de caller geeft `--max-duration-increase-percent` en `--max-cost-increase-percent` expliciet mee.
+- Het rapport gebruikt schemaversie `1.2` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
+- Het rapport is alleen `go` als alle records vergelijkbaar zijn, geen issue hebben en `false_green=0` is.
+
+## Fixturecorpus
+
+`docs/ci03/shadow-cohort.json` legt de eerste cohort vast: `chefgroep-status` `.github/workflows/ci.yml` met GitHub workflow display name `ChefStatus CI` en vereiste gates `test-build` en `migration-postgres-18`. De manifestwaarden komen uit gedocumenteerd required-checkbewijs op source SHA `5142227aee6d37d1dcd349ecfa1684aff152b67f`; live branch protection is in deze evidence-laag bewust als `not-verified` gemarkeerd.
+
+`docs/ci03/shadow-fixture/` bevat een deterministische synthetische corpus van 20 gate-vergelijkingen voor die cohort: tien gedeelde inputs worden voor beide vereiste gates vergeleken. De inputs beslaan `pull_request`, `push` naar main en `merge_group`, alle zeven injectieklassen en outcomes voor success, failure, timeout en cancellation. De head-SHA's en artifacthashes zijn deterministisch uit de event-ID's afgeleid, zodat de corpus byte-voor-byte reproduceerbaar blijft. De artifactnamen zijn harnessvoorbeelden en claimen niet dat de huidige workflow die artifacts al publiceert.
+
+- `incumbent.jsonl` plus `orchestrator.jsonl` is de positieve harnessfixture: 20/20 vergelijkingen passen binnen de voorbeeldbudgetten.
+- `orchestrator-negative.jsonl` is opzettelijk corrupt: hij bevat één false green, artifacthash-tampering, een cachemiss duration/cost-regressie, een incomplete log, een flaky-orchestratorclassificatie en een ongeclassificeerde stability. De comparator moet die fixture als `no-go` markeren. De positieve orchestratorfixture dekt `passed`, `failed`, `missing_evidence`, `infra_error`, `cancelled` en `superseded`; `skipped` heeft geen eigen injectieklassen in deze harness maar valt onder dezelfde nooit-groene cancelled-mapping.
+
+De coverage-validator controleert fail-closed dat elke gedeelde input exact alle vereiste cohortgates dekt en dat incumbent/orchestrator identieke inputs bevatten:
+
+```sh
+python3 tools/check-ci03-shadow-coverage.py
+```
+
+Verwacht resultaat: `coverage=100%` met `live_branch_protection=not-verified`. Die tweede waarde is opzettelijk geen claim dat de actuele GitHub-branchbescherming al live is bewezen.
+
+`configs/canary/chefgroep-status.json` is de shadow-only rolloutpolicy voor dezelfde cohort. De alignment-validator faalt fail-closed zodra die policy van repo, runnerlabels, workflow display name, exacte gate/jobset, shadowmode of de maximale 10 procent cohortslice afwijkt:
+
+```sh
+python3 tools/check-ci03-shadow-canary.py
+```
+
+Deze fixtures en policyvalidatie bewijzen alleen dat de comparator de vereiste foutklassen detecteert, dat de harnesscohort volledig gemapt is en dat de checked-in rolloutpolicy niet breder is dan de eerste shadowcohort. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
+
+## Commando
+
+```sh
+chef-bridge parity-report \
+  --incumbent docs/ci03/shadow-fixture/incumbent.jsonl \
+  --orchestrator docs/ci03/shadow-fixture/orchestrator.jsonl \
+  --max-duration-increase-percent 25 \
+  --max-cost-increase-percent 25 \
+  --orchestrator-release <exact-release-of-build-id>
+```
+
+De voorbeeldwaarde 25 is alleen een fixturebudget. De echte cohort kiest zijn eigen gemeten drempels expliciet in het O4/O5-evidencepakket. Het commando schrijft het machineleesbare rapport op stdout en gebruikt exitcode 1 bij `no-go`.
