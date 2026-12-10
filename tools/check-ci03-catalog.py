@@ -58,7 +58,7 @@ def validate(path, schema_path):
     catalog = json.loads(Path(path).read_text())
     schema = json.loads(Path(schema_path).read_text())
     for validation_error in jsonschema.Draft202012Validator(schema).iter_errors(catalog):
-        errors.append("schema: " + validation_error.json_path + ": " + validation_error.message)
+        errors.append(f"schema: {validation_error.json_path}: {validation_error.message}")
     workloads = catalog.get("workloads", [])
     if not workloads:
         errors.append("catalog has no workloads")
