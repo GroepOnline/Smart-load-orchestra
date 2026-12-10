@@ -161,15 +161,18 @@ jobs:
         run: |
           test "$(go env GOHOSTARCH)" = arm64
           cc --version
-          docker info --format '{{.ServerVersion}}'
       - name: Build release binaries
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: make build
-      - name: Run five verification phases
+      # Match amd64: keep the native lane finite and run testcontainers in a
+      # separate parallel arm64 cluster job. Serializing both halves in one
+      # arm64 job exceeds the 25-minute job timeout on a cold lane even when
+      # every test passes.
+      - name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
 
   verify-cluster:
     name: verify-cluster
@@ -221,6 +224,55 @@ jobs:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
 
+  verify-cluster-arm64:
+    name: verify-cluster (arm64)
+    # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
+    # lane hit the 25-minute cancellation boundary while tests were passing.
+    # The 12-instance lanes fleet can run this in parallel and still proves
+    # the same cluster phase on the native architecture.
+    runs-on: [self-hosted, Linux, ARM64, slo-arm64, lanes-arm64]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Scope Go caches to this runner
+        run: |
+          runner_work="$(dirname "$RUNNER_TEMP")"
+          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
+          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
+      - name: Keep Go cache inside runner disk budget
+        run: |
+          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
+            go clean -cache
+            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          fi
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
+            go clean -modcache
+            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
+          fi
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
+            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
+            exit 1
+          fi
+          echo "available disk ${avail_mib} MiB before verification"
+      - name: Confirm native Docker toolchain
+        run: |
+          test "$(go env GOHOSTARCH)" = arm64
+          docker info --format '{{.ServerVersion}}'
+      - name: Run cumulative cluster integration (testcontainers)
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+
   upload-coverage-go:
     name: upload-coverage (go)
     needs: native-amd64
@@ -255,17 +307,19 @@ jobs:
       labels: chefgroep-ci-oci
     timeout-minutes: 5
     if: ${{ always() }}
-    needs: [native-amd64, native-arm64, verify-cluster]
+    needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64]
     steps:
-      - name: Require both architectures and the cluster phase
+      - name: Require both architectures and both cluster lanes
         env:
           AMD64_RESULT: ${{ needs.native-amd64.result }}
           ARM64_RESULT: ${{ needs.native-arm64.result }}
           CLUSTER_RESULT: ${{ needs.verify-cluster.result }}
+          CLUSTER_ARM64_RESULT: ${{ needs['verify-cluster-arm64'].result }}
         run: |
           test "$AMD64_RESULT" = success
           test "$ARM64_RESULT" = success
           test "$CLUSTER_RESULT" = success
+          test "$CLUSTER_ARM64_RESULT" = success
       - name: Write milestone evidence
         env:
           HEAD_SHA: ${{ github.sha }}
@@ -289,6 +343,7 @@ jobs:
                   "verify (amd64)",
                   "verify (arm64)",
                   "verify-cluster",
+                  "verify-cluster (arm64)",
                   "verify",
               ],
           }
