@@ -158,11 +158,22 @@ func TestLoadSourceDiscoveryReportRejectsInconsistentSummaryOrReportControls(t *
 		"source candidate total mismatch": func(raw string) string {
 			return strings.Replace(raw, `"source_candidates":3`, `"source_candidates":4`, 1)
 		},
+		"missing repository total": func(raw string) string {
+			return strings.Replace(raw, `"repositories_total":1,`, ``, 1)
+		},
+		"missing source candidate total": func(raw string) string {
+			return strings.Replace(raw, `"source_candidates":3,`, ``, 1)
+		},
 		"missing report control": func(raw string) string {
 			return strings.Replace(raw, `"treat every item as a current-state observation, not proof that a new event occurred",`, ``, 1)
 		},
 	} {
-		if _, err := loadSourceDiscoveryReport("-", strings.NewReader(mutate(discoveryReportJSON()))); err == nil {
+		base := discoveryReportJSON()
+		mutated := mutate(base)
+		if mutated == base {
+			t.Fatalf("%s mutation did not change fixture", name)
+		}
+		if _, err := loadSourceDiscoveryReport("-", strings.NewReader(mutated)); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}

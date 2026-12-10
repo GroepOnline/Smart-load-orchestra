@@ -35,9 +35,9 @@ type sourceDiscoveryReport struct {
 	SchemaVersion        int                         `json:"schema_version"`
 	Mode                 string                      `json:"mode"`
 	ObservedAt           string                      `json:"observed_at"`
-	RepositoriesTotal    int                         `json:"repositories_total"`
+	RepositoriesTotal    *int                        `json:"repositories_total"`
 	RepositoriesByStatus map[string]int              `json:"repositories_by_status"`
-	SourceCandidates     int                         `json:"source_candidates"`
+	SourceCandidates     *int                        `json:"source_candidates"`
 	RequiredControls     []string                    `json:"required_controls"`
 	Repositories         []sourceDiscoveryRepository `json:"repositories"`
 }
@@ -155,7 +155,7 @@ func validateDiscoveryReportEnvelope(report *sourceDiscoveryReport) error {
 	if len(report.Repositories) == 0 {
 		return errors.New("discovery report contains no repositories")
 	}
-	if report.RepositoriesTotal != len(report.Repositories) {
+	if report.RepositoriesTotal == nil || *report.RepositoriesTotal != len(report.Repositories) {
 		return errors.New("discovery repositories_total does not match the repository records")
 	}
 	if err := validateDiscoveryControlEvidence(report); err != nil {
@@ -171,7 +171,7 @@ func validateDiscoverySummary(report *sourceDiscoveryReport) error {
 		statusTally[repo.Status]++
 		candidateCount += len(repo.Candidates)
 	}
-	if report.SourceCandidates != candidateCount {
+	if report.SourceCandidates == nil || *report.SourceCandidates != candidateCount {
 		return errors.New("discovery source_candidates does not match the candidate records")
 	}
 	if len(report.RepositoriesByStatus) == 0 {
