@@ -1126,10 +1126,11 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
-	_ = waitRedisAttemptState(t, redisClient, attemptKey, "claimed", "running")
-	// Redis reaching running is not enough: the store mutation can complete
-	// while the claim response is still in flight. Wait until the workload has
-	// actually started so this test exercises post-claim partition fencing.
+	// "claimed" is written before the claim response reaches the runner; even
+	// "running" can precede that response because the store mutation is already
+	// durable. Wait for the workload itself so the proxy is paused only after
+	// the runner has entered its post-claim fencing window.
+	_ = waitRedisAttemptState(t, redisClient, attemptKey, "running")
 	if !waitForFile(t, startMarker, 3*time.Second) {
 		t.Fatalf("workload did not start before partition: %s", output.String())
 	}
