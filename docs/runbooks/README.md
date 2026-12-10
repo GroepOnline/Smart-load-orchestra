@@ -21,6 +21,7 @@ only.
 | [zombie-fence-takeover.md](zombie-fence-takeover.md) | Runner crash → lease expiry → `reconciling` → fence takeover | SEV2 |
 | [error-to-insight.md](error-to-insight.md) | CI failure, alert or Sentry error → deduplicated GitHub issue | SEV2 |
 | [operator-cli.md](operator-cli.md) | Operator CLI inspection and bootstrap validation smoke | Routine |
+| [deployment-recovery.md](deployment-recovery.md) | Pre-canary deploymentcontract, artifact reproducibility, Valkey recovery and rollback drill | Routine |
 | [tier0-break-glass.md](tier0-break-glass.md) | Control-plane outage requiring emergency bootstrap override | SEV0 |
 
 ## Severity & escalation matrix

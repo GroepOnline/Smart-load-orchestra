@@ -56,6 +56,9 @@ type ProfileBinding struct {
 	HandoffModes       []string `json:"handoff_modes"`
 	SupportedIsolation []string `json:"supported_isolation"`
 	Labels             []string `json:"labels"`
+	TimeoutSec         int64    `json:"timeout_sec"`
+	CachePolicy        string   `json:"cache_policy"`
+	AllowedSecretRefs  []string `json:"allowed_secret_refs"`
 }
 
 // LoadMappingConfig parses and validates the mapping configuration document.
@@ -136,11 +139,25 @@ func (c MappingConfig) validateProfileBindings() error {
 		}); err != nil {
 			return err
 		}
+		if len(binding.SupportedIsolation) == 0 {
+			return importErr(fileMapping, path, "supported_isolation", "must not be empty")
+		}
 		if err := checkEnumSlice(path, "supported_isolation", binding.SupportedIsolation, nonEmpty); err != nil {
 			return err
 		}
 		if err := checkEnumSlice(path, "labels", binding.Labels, nonEmpty); err != nil {
 			return err
+		}
+		if binding.TimeoutSec < 1 {
+			return importErr(fileMapping, path, "timeout_sec", "must be >= 1")
+		}
+		if binding.CachePolicy == "" {
+			return importErr(fileMapping, path, "cache_policy", "must not be empty")
+		}
+		for i, ref := range binding.AllowedSecretRefs {
+			if err := domain.ValidateEntityID(domain.KindSecretRef, ref); err != nil {
+				return importErr(fileMapping, fmt.Sprintf("%s.allowed_secret_refs[%d]", path, i), "", "%v", err)
+			}
 		}
 	}
 	return nil

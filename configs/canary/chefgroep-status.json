@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.1",
+  "dispatch_mode": "shadow",
+  "canary_percent": 10,
+  "selectors": [
+    {
+      "name": "chefgroep-status-oci",
+      "repos": [
+        "GroepOnline/chefgroep-status"
+      ],
+      "labels": [
+        "chefgroep-ci-oci"
+      ],
+      "label_mode": "all",
+      "workflows": [
+        "ChefStatus CI"
+      ],
+      "jobs": [
+        "test-build",
+        "migration-postgres-18"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "prf_01KE5Q8600YP1F1M7WM20HANKA",
+  "schema_version": "1.0",
+  "revision": 1,
+  "created_at": "2026-01-05T00:00:00Z",
+  "updated_at": "2026-01-05T00:00:00Z",
+  "preferred_isolation_order": [
+    "oci_arc_partial_pod"
+  ],
+  "specs_by_isolation": {
+    "oci_arc_partial_pod": {}
+  },
+  "default_resources": {
+    "cpu_millis": 2000,
+    "memory_bytes": 4294967296,
+    "disk_bytes": 8589934592
+  },
+  "timeout_sec": 3600,
+  "cache_policy": "none",
+  "allowed_secret_refs": []
+}

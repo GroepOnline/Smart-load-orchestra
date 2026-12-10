@@ -14,4 +14,8 @@ regexes = [
   # fixture no longer contains it literally, but gitleaks scans the patches of
   # every commit in the PR range, so the commit that introduced it still matches.
   '''AKIAABCDEFGHIJKLMNOP''',
+  # A fake GitHub-shaped value formerly used by the bootstrap secret-rejection
+  # test. The test now builds the value at runtime, but the introducing commit
+  # remains in pull-request patch ranges.
+  '''ghp_012345678901234567890123456789''',
 ]

@@ -51,7 +51,7 @@ func TestLoadBootstrapDir(t *testing.T) {
 	for _, record := range records {
 		stems[record.Stem] = true
 	}
-	for _, want := range []string{"platform-policy", "pool", "rule", "system"} {
+	for _, want := range []string{"platform-policy", "pool", "rule", "system", "execution-profile"} {
 		if !stems[want] {
 			t.Errorf("bootstrap dir is missing %s.json", want)
 		}
@@ -113,10 +113,12 @@ func TestValidateFileRejectsUnknownStem(t *testing.T) {
 func TestGoldenFixtures(t *testing.T) {
 	v := compileSchemas(t)
 	result := importCanonical(t)
+	rule := findRule(t, result, "route-live-shared")
 	goldens := map[string][]byte{
-		"pool.json":   goldenJSON(t, findPool(t, result, "oci_arc_generic")),
-		"system.json": goldenJSON(t, findSystem(t, result, 2000, 4096<<20, 0)),
-		"rule.json":   goldenJSON(t, findRule(t, result, "route-live-shared")),
+		"pool.json":              goldenJSON(t, findPool(t, result, "oci_arc_generic")),
+		"system.json":            goldenJSON(t, findSystem(t, result, 2000, 4096<<20, 0)),
+		"execution-profile.json": goldenJSON(t, findExecutionProfile(t, result, rule.ApplyProfile)),
+		"rule.json":              goldenJSON(t, rule),
 	}
 	dir := filepath.Join(repoRoot, "configs", "bootstrap")
 	if os.Getenv("A12_WRITE_GOLDEN") == "1" {
@@ -172,5 +174,16 @@ func findSystem(t *testing.T, result bootstrap.Result, cpuMillis, memoryBytes in
 		}
 	}
 	t.Fatalf("system with cpu %d / memory %d / %d capabilities not found", cpuMillis, memoryBytes, capabilities)
+	return nil
+}
+
+func findExecutionProfile(t *testing.T, result bootstrap.Result, id string) any {
+	t.Helper()
+	for i := range result.ExecutionProfiles {
+		if result.ExecutionProfiles[i].ID == id {
+			return result.ExecutionProfiles[i]
+		}
+	}
+	t.Fatalf("execution profile %q not found", id)
 	return nil
 }
