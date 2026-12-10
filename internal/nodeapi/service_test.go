@@ -166,6 +166,7 @@ func offerBudgetedTestAttempt(t *testing.T, store *redisstore.Store, poolID, sys
 
 func TestOfferedAttemptsOmitsExpiredOffer(t *testing.T) {
 	env := newNodeTestEnv(t)
+	env.svc.deps.Clock = newTestClock()
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	attemptID := env.id(t, domain.KindAttempt)
 	jobID := env.id(t, domain.KindJob)

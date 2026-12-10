@@ -816,6 +816,20 @@ func offeredAttemptIDForJob(t *testing.T, base, operator, jobID string) string {
 	return ""
 }
 
+func waitForFile(t *testing.T, path string, timeout time.Duration) bool {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func waitRedisAttemptState(t *testing.T, client *redis.Client, key string, states ...string) map[string]string {
 	t.Helper()
 	want := make(map[string]bool, len(states))
@@ -1094,12 +1108,13 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
+	startMarker := filepath.Join(t.TempDir(), "workload-started")
 	cmd := exec.CommandContext(ctx, runnerBin,
 		"--run-next", "--node-endpoints", proxy.URL(), "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "1000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"/bin/sh", "-c", "sleep 30",
+		"/bin/sh", "-c", "printf started > \"$0\"; exec sleep 30", startMarker,
 	)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
@@ -1111,13 +1126,24 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
-	_ = waitRedisAttemptState(t, redisClient, attemptKey, "claimed", "running")
+	// "claimed" is written before the claim response reaches the runner; even
+	// "running" can precede that response because the store mutation is already
+	// durable. Wait for the workload itself so the proxy is paused only after
+	// the runner has entered its post-claim fencing window.
+	_ = waitRedisAttemptState(t, redisClient, attemptKey, "running")
+	if !waitForFile(t, startMarker, 3*time.Second) {
+		t.Fatalf("workload did not start before partition: %s", output.String())
+	}
 	partitionedAt := time.Now()
 	proxy.Pause()
 	select {
 	case err := <-waited:
 		if err == nil {
 			t.Fatalf("partitioned runner exited successfully: %s", output.String())
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 {
+			t.Fatalf("partitioned runner exit=%v, want self-fence exit code 125: %s", err, output.String())
 		}
 	case <-time.After(1500 * time.Millisecond):
 		cancel()
