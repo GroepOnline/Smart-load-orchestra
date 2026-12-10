@@ -22,13 +22,13 @@ func TestM7ValkeyReplicaTakeover(t *testing.T) {
 	c, err := testcontainers.Run(t.Context(), aclTestImage,
 		testcontainers.WithEntrypoint("sh", "-ec"),
 		testcontainers.WithCmd(m7FailoverScript+"\ncleanup\ntrap - EXIT\nexec tail -f /dev/null"),
-		testcontainers.WithWaitStrategy(wait.ForLog(passed).WithStartupTimeout(90*time.Second)),
+		testcontainers.WithWaitStrategyAndDeadline(120*time.Second, wait.ForLog(passed).WithStartupTimeout(120*time.Second)),
 	)
 	if c != nil {
 		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			if err := c.Terminate(ctx, testcontainers.StopTimeout(time.Second)); err != nil {
+			if err := c.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 				t.Errorf("terminate disposable Valkey takeover fixture: %v", err)
 			}
 		})

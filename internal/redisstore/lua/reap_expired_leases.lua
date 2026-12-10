@@ -1,7 +1,7 @@
 -- reap_expired_leases.lua — fence off expired leases and mark them reconciling.
 --
 -- Expired 'offered' attempts become cancelled terminal outcomes with zero
--- measured usage and a settlement intent. Expired 'claimed'/'running'
+-- measured usage and durable budget-release work. Expired 'claimed'/'running'
 -- attempts go to 'reconciling' (never blindly back to 'queued') and get a fresh
 -- fence generation so a stale holder renew or complete fails with
 -- ERR_FENCE_MISMATCH.
@@ -17,11 +17,11 @@
 -- Single slot: every key shares the {pool:<pid>} hash tag.
 -- KEYS[1]   = {pool:<pid>}:ctr          hash: seq, inflight
 -- KEYS[2]   = {pool:<pid>}:leases       zset: attempt_id -> lease_exp_ms
--- KEYS[3]   = {pool:<pid>}:settle       zset: attempt_id -> due_ms for terminal settlement
+-- KEYS[3]   = {pool:<pid>}:budget_actions durable release work
 -- KEYS[3+i] = {pool:<pid>}:att:<aid_i>  hash for the attempt in ARGV[1+i]
 -- ARGV[1]   = now_ms
 -- ARGV[1+i] = aid_i                     candidate attempt id, i = 1..#KEYS-3
--- ARGV[#KEYS-1+j] = member_j            unaddressable lease member to drop
+-- ARGV[#KEYS-2+j] = member_j            unaddressable lease member to drop
 -- Returns array of reaped attempt ids.
 
 local now_ms = tonumber(ARGV[1])
@@ -46,7 +46,7 @@ if n < 0 or #ARGV < n + 1 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local base = strip_suffix(KEYS[2], ':leases')
-if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ctr' or KEYS[3] ~= base .. ':settle' then
+if not base or not base:match('^%{[^{}]+%}$') or (KEYS[1] ~= base .. ':ctr' or KEYS[3] ~= base .. ':budget_actions') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 for i = 1, n do
@@ -86,7 +86,6 @@ for i = 1, n do
         end
         redis.call('HDEL', KEYS[i + 3], 'capacity_reserved')
       end
-      redis.call('ZADD', KEYS[3], now_ms, aid)
       reaped[#reaped + 1] = aid
     elseif state == 'claimed' or state == 'running' then
       redis.call('HINCRBY', KEYS[1], 'seq', 1)
@@ -101,6 +100,16 @@ for i = 1, n do
         redis.call('HINCRBY', KEYS[1], 'inflight', -1)
       end
       reaped[#reaped + 1] = aid
+    end
+    if state == 'offered' then
+      redis.call('HSET', KEYS[i + 3], 'budget_action', 'release')
+      redis.call('ZADD', KEYS[3], now_ms, aid)
+    elseif state == 'claimed' or state == 'running' then
+      local budget_id = redis.call('HGET', KEYS[i + 3], 'budget_id')
+      if budget_id and budget_id ~= '' then
+        redis.call('HSET', KEYS[i + 3], 'budget_action', 'release')
+        redis.call('ZADD', KEYS[3], now_ms, aid)
+      end
     end
     redis.call('ZREM', KEYS[2], aid)
   end
