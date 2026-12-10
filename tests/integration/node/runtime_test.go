@@ -1119,6 +1119,10 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 		if err == nil {
 			t.Fatalf("partitioned runner exited successfully: %s", output.String())
 		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 125 {
+			t.Fatalf("partitioned runner exit=%v, want self-fence exit code 125: %s", err, output.String())
+		}
 	case <-time.After(1500 * time.Millisecond):
 		cancel()
 		waitErr := <-waited
