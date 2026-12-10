@@ -25,8 +25,8 @@ env:
   VERIFY_PROFILE: ${{ github.event.inputs.verify_profile || 'm4' }}
   # Cold M4 verification peaks near 8 GiB; keep extra headroom on small
   # persistent-runner root disks before writing into the shared Go cache.
-  VERIFY_RUNNER_CACHE_BUDGET_MIB: 12288
-  VERIFY_RUNNER_MIN_FREE_MIB: 8192
+  VERIFY_RUNNER_CACHE_BUDGET_MIB: "12288"
+  VERIFY_RUNNER_MIN_FREE_MIB: "8192"
 
 jobs:
   native-amd64:
