@@ -1,5 +1,5 @@
 {
-  "catalog_version": "ci03-o1-o3/v1",
+  "catalog_version": "ci03-o1-o3/v2",
   "counts": {
     "conditional": 0,
     "go-candidate": 1,
@@ -9,25 +9,12 @@
   "errors": [],
   "scope": "evidence snapshot only; no runtime cutover, deployment, secret, DNS, Cloudflare, or host mutation",
   "source_repositories": {
-    "-github": "origin/master",
-    "ChefFactory": "origin/main",
-    "Smart-load-orchestra": "origin/main",
-    "chef-hub": "origin/main",
-    "chefbar": "origin/main",
-    "chefgroep-auth": "origin/dev",
-    "chefgroep-commander": "origin/main",
-    "chefgroep-devin": "origin/main",
-    "chefgroep-learnboard": "origin/main",
-    "chefgroep-marketplace": "origin/main",
-    "chefgroep-nl": "origin/main",
-    "chefgroep-os": "origin/main",
-    "chefgroep-radio": "origin/main",
-    "chefgroep-skills": "origin/main",
-    "chefgroep-status": "origin/main",
-    "dreaming-sdk": "origin/main",
-    "factory-config": "origin/main",
-    "swarm-runtime": "origin/main",
-    "tailscale-gitops": "origin/main"
+    "GroepOnline/.github": {
+      "checkout": "-github",
+      "commit_sha": "bef4097a977d86942b4f14e778d627f1e130c76c",
+      "ref_input": "origin/master",
+      "tree_sha": "afaf7a0f67105723445a3b35043cf94c3992def4"
+    }
   },
   "workload_count": 1,
   "workloads": [
@@ -54,13 +41,14 @@
         "pool_id": "pool-ci-ephemeral-x64",
         "profile_id": "profile-ci-go+node-standard-x64"
       },
-      "repo": "-github",
+      "repo": "GroepOnline/.github",
       "runs_on": "ubuntu-latest",
       "secret_classes": [],
       "secret_ref_names": [],
       "services": [],
-      "source_ref": "origin/master",
-      "source_sha": "4d35c099d0debd34b57b7360f3521291200a58d9",
+      "source_commit_sha": "bef4097a977d86942b4f14e778d627f1e130c76c",
+      "source_ref_input": "origin/master",
+      "source_tree_sha": "afaf7a0f67105723445a3b35043cf94c3992def4",
       "timeout_minutes": 15,
       "uses": [
         "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",

@@ -1,8 +1,10 @@
 package bootstrap
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -13,11 +15,16 @@ func ParseACLRoles(raw []byte) ([]redisstore.ACLRole, error) {
 		SchemaVersion int                  `json:"schema_version"`
 		Roles         []redisstore.ACLRole `json:"roles"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: invalid JSON: %w", err)
 	}
-	if doc.SchemaVersion != 1 {
-		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: schema_version must be 1")
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: invalid JSON: trailing data")
+	}
+	if doc.SchemaVersion != 2 {
+		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: schema_version must be 2")
 	}
 	if len(doc.Roles) == 0 {
 		return nil, fmt.Errorf("bootstrap import: valkey-acl.json: roles must not be empty")

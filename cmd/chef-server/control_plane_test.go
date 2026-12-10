@@ -30,6 +30,9 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
 		t.Fatalf("mutation journal maintenance decoded as %+v", cfg)
 	}
+	if cfg.WAF.MaxEntries != 10000 {
+		t.Fatalf("WAF max entries decoded as %+v", cfg.WAF)
+	}
 	policy := controlILBPolicy(cfg)
 	if err := policy.Validate(); err != nil {
 		t.Fatal(err)
@@ -83,6 +86,11 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 		doc["waitaof"] = map[string]any{"local": 2, "replicas": 0, "timeout_ms": 1000}
 	})); err == nil {
 		t.Fatal("waitaof numlocal above the Pin cap accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["waf"].(map[string]any)["max_entries"] = 0
+	})); err == nil {
+		t.Fatal("zero WAF max entries accepted")
 	}
 }
 

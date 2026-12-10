@@ -29,8 +29,8 @@ func NewOutboxStore(pin SlotClientProvider, clock domain.Clock, shardCount int, 
 	if clock == nil {
 		return nil, errors.New("redisstore: nil Clock")
 	}
-	if shardCount < 1 {
-		return nil, fmt.Errorf("%w: shardCount %d must be >= 1", ErrBadInput, shardCount)
+	if !domain.ValidEventShardCount(shardCount) {
+		return nil, fmt.Errorf("%w: shardCount %d must be between 1 and %d", ErrBadInput, shardCount, domain.EventShardCount)
 	}
 	if err := writePin.validate(); err != nil {
 		return nil, err
