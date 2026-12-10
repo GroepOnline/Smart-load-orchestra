@@ -37,6 +37,57 @@ func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitS
 	return f.tree, nil
 }
 
+type fakeWorkflowClassifier struct {
+	report *workflowClassificationReport
+	err    error
+	calls  []string
+}
+
+func (f *fakeWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, headSHA, treeSHA string) (*workflowClassificationReport, error) {
+	f.calls = append(f.calls, repo+":"+headSHA+":"+treeSHA)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.report, nil
+}
+
+func directWorkflowClassificationReportForTests() *workflowClassificationReport {
+	return &workflowClassificationReport{
+		SchemaVersion:    ciRunnersClassificationSchemaVersion,
+		Mode:             ciRunnersClassificationMode,
+		ObservedAt:       "2026-12-10T22:00:00Z",
+		Repository:       "org/repo",
+		HeadSHA:          testDirectHeadSHA,
+		TreeSHA:          testDirectTreeSHA,
+		Status:           "OBSERVED",
+		AdmissionReady:   false,
+		FreshnessCheck:   "REQUIRED_BEFORE_EXECUTION",
+		RequiredControls: append([]string{}, requiredClassificationControls...),
+		Jobs: []workflowClassificationJob{
+			{
+				Workflow:                 ".github/workflows/ci.yml",
+				Job:                      "test",
+				Shape:                    "JOB",
+				SelectorState:            "STATIC",
+				TargetUntrustedEphemeral: true,
+				FindingCodes:             []string{},
+			},
+			{
+				Workflow:                 ".github/workflows/ci.yml",
+				Job:                      "lint",
+				Shape:                    "JOB",
+				SelectorState:            "STATIC",
+				TargetUntrustedEphemeral: true,
+				FindingCodes:             []string{},
+			},
+		},
+	}
+}
+
+func directWorkflowClassifierForTests(_ ...*testing.T) *fakeWorkflowClassifier {
+	return &fakeWorkflowClassifier{report: directWorkflowClassificationReportForTests()}
+}
+
 func directTriggerJSON() string {
 	return fmt.Sprintf(`{
 		"events":["push","pull_request"],
@@ -118,7 +169,7 @@ func directPushPayload() string {
 }
 
 func directPullRequestPayload(action string) string {
-	return fmt.Sprintf(`{"action":%q,"repository":{"full_name":"org/repo"},"pull_request":{"head":{"sha":%q,"ref":"feature","repo":{"full_name":"org/repo"}}}}`, action, testDirectHeadSHA)
+	return fmt.Sprintf(`{"action":%q,"number":7,"repository":{"full_name":"org/repo"},"pull_request":{"number":7,"head":{"sha":%q,"ref":"feature","repo":{"full_name":"org/repo"}}}}`, action, testDirectHeadSHA)
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
@@ -185,6 +236,40 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	}
 }
 
+func TestDecodeDirectTriggerEventPullRequestRequiresExactNumber(t *testing.T) {
+	withoutNumber := strings.Replace(directPullRequestPayload("opened"), `"number":7,`, "", 1)
+	withoutNumber = strings.Replace(withoutNumber, `"pull_request":{"number":7,`, `"pull_request":{`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(withoutNumber), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without exact number accepted")
+	}
+	conflicting := strings.Replace(directPullRequestPayload("opened"), `"pull_request":{"number":7,`, `"pull_request":{"number":8,`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(conflicting), "delivery-pr"); err == nil {
+		t.Fatal("pull_request with conflicting root/object numbers accepted")
+	}
+	objectOnly := strings.Replace(directPullRequestPayload("opened"), `"number":7,`, "", 1)
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(objectOnly), "delivery-pr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.PullNumber != 7 {
+		t.Fatalf("pull number=%d", event.PullNumber)
+	}
+}
+
+func TestDirectAdmissionIdempotencySeparatesSourceIdentity(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	push := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA}
+	pull := directTriggerEvent{Event: "pull_request", Repo: "org/repo", Ref: "feature", PullNumber: 7, HeadSHA: testDirectHeadSHA}
+	if directAdmissionIdempotencyKey(push, trigger) == directAdmissionIdempotencyKey(pull, trigger) {
+		t.Fatal("push and pull_request source identities collapsed into one idempotency key")
+	}
+	movedBranch := push
+	movedBranch.Ref = "refs/heads/other"
+	if directAdmissionIdempotencyKey(push, trigger) == directAdmissionIdempotencyKey(movedBranch, trigger) {
+		t.Fatal("push branch identity is absent from idempotency key")
+	}
+}
+
 func TestDecodeDirectTriggerEventPullRequestRequiresHeadRef(t *testing.T) {
 	payload := strings.Replace(directPullRequestPayload("opened"), `"ref":"feature",`, "", 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
@@ -247,14 +332,15 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
-		policy:         directPolicy(t),
-		secret:         []byte(testWebhookSecret),
-		target:         control.URL + "/v1/control/jobs",
-		directTrigger:  true,
-		treeResolver:   resolver,
-		routeInventory: directRouteInventoryForTests(t),
-		controlTimeout: time.Second,
-		stderr:         io.Discard,
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
 	}
 	payload := directPullRequestPayload("synchronize")
 
@@ -275,7 +361,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if len(rec.requests) != 2 {
 		t.Fatalf("control posts=%d, want 2 idempotent retries", len(rec.requests))
 	}
-	key := "github-direct:org/repo:" + testDirectHeadSHA + ":.github/workflows/ci.yml:test"
+	key := "github-direct:org/repo:pull_request:pull/7:" + testDirectHeadSHA + ":.github/workflows/ci.yml:test"
 	for i, req := range rec.requests {
 		if got := req.Header.Get("Idempotency-Key"); got != key {
 			t.Fatalf("request[%d] idempotency key=%q want %q", i, got, key)
@@ -326,14 +412,15 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
-		policy:         directTwoSelectorPolicy(t),
-		secret:         []byte(testWebhookSecret),
-		target:         control.URL + "/v1/control/jobs",
-		directTrigger:  true,
-		treeResolver:   resolver,
-		routeInventory: directRouteInventoryForTests(t),
-		controlTimeout: time.Second,
-		stderr:         io.Discard,
+		policy:             directTwoSelectorPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
 	}
 	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-fanout")
 	status, body := serveIngress(handler, req)
@@ -351,7 +438,7 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	for _, request := range rec.requests {
 		keys[request.Header.Get("Idempotency-Key")] = true
 	}
-	if !keys["github-direct:org/repo:"+testDirectHeadSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:"+testDirectHeadSHA+":.github/workflows/ci.yml:lint"] {
+	if !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectHeadSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectHeadSHA+":.github/workflows/ci.yml:lint"] {
 		t.Fatalf("fanout idempotency keys=%v", keys)
 	}
 	if len(resolver.calls) != 1 {
@@ -365,14 +452,15 @@ func TestWebhookIngressDirectPushVerifiesPayloadTreeByAuthenticatedReadback(t *t
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
-		policy:         directPolicy(t),
-		secret:         []byte(testWebhookSecret),
-		target:         control.URL + "/v1/control/jobs",
-		directTrigger:  true,
-		treeResolver:   resolver,
-		routeInventory: directRouteInventoryForTests(t),
-		controlTimeout: time.Second,
-		stderr:         io.Discard,
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
 	}
 	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-push")
 	status, body := serveIngress(handler, req)
@@ -393,14 +481,15 @@ func TestWebhookIngressDirectPushRejectsTreeReadbackMismatch(t *testing.T) {
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: strings.Repeat("9", 40)}
 	handler := &webhookIngressHandler{
-		policy:         directPolicy(t),
-		secret:         []byte(testWebhookSecret),
-		target:         control.URL + "/v1/control/jobs",
-		directTrigger:  true,
-		treeResolver:   resolver,
-		routeInventory: directRouteInventoryForTests(t),
-		controlTimeout: time.Second,
-		stderr:         io.Discard,
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
 	}
 	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-tree-mismatch")
 	status, body := serveIngress(handler, req)
@@ -507,12 +596,12 @@ func TestServeWebhookOptionsDirectRequirements(t *testing.T) {
 	control := newDispatchServer(t, &dispatchRecorder{status: http.StatusOK})
 	defer control.Close()
 	args := serveWebhookOptionArgs(control.URL)
-	args = append(args, "--direct-trigger", "--github-api-url", "https://api.github.com", "--github-token-file", "github-token", "--route-inventory", "workflow-routing.json")
+	args = append(args, "--direct-trigger", "--github-api-url", "https://api.github.com", "--github-token-file", "github-token", "--route-inventory", "workflow-routing.json", "--classifier-command", "/opt/ci-runners/classify-wrapper")
 	opts, code := parseServeWebhookOptions(args, io.Discard)
-	if code != -1 || !opts.directTrigger || opts.githubAPIURL != "https://api.github.com" || opts.routeInventory != "workflow-routing.json" {
+	if code != -1 || !opts.directTrigger || opts.githubAPIURL != "https://api.github.com" || opts.routeInventory != "workflow-routing.json" || opts.classifierCommand != "/opt/ci-runners/classify-wrapper" {
 		t.Fatalf("opts=%+v code=%d", opts, code)
 	}
-	for _, missing := range []string{"--github-api-url", "--github-token-file", "--route-inventory"} {
+	for _, missing := range []string{"--github-api-url", "--github-token-file", "--route-inventory", "--classifier-command"} {
 		bad := dropServeWebhookArgs(args, missing)
 		if _, code := parseServeWebhookOptions(bad, io.Discard); code == -1 {
 			t.Fatalf("%s accepted as missing", missing)

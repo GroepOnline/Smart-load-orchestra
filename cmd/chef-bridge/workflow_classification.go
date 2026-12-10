@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	ciRunnersClassificationMode          = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+	ciRunnersClassificationSchemaVersion = 1
+	maxClassificationReportBytes         = 8 << 20
+	maxClassificationStderrBytes         = 8 << 10
+)
+
+var requiredClassificationControls = []string{
+	"compare the classified head with the current branch/pull-request head immediately before execution",
+	"dedupe execution by repository, source type, ref or pull number and exact head SHA in Smart-load-orchestra",
+	"execute only within the admitted trust/capability class of the selected route",
+	"treat UNKNOWN or incomplete classification as red/unknown, never as permission to execute",
+	"publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks",
+}
+
+type workflowClassifier interface {
+	ClassifyWorkflow(ctx context.Context, repo, headSHA, treeSHA string) (*workflowClassificationReport, error)
+}
+
+type workflowClassificationReport struct {
+	SchemaVersion    int                         `json:"schema_version"`
+	Mode             string                      `json:"mode"`
+	ObservedAt       string                      `json:"observed_at"`
+	Repository       string                      `json:"repository"`
+	HeadSHA          string                      `json:"head_sha"`
+	TreeSHA          string                      `json:"tree_sha"`
+	Status           string                      `json:"status"`
+	AdmissionReady   bool                        `json:"admission_ready"`
+	FreshnessCheck   string                      `json:"freshness_check"`
+	RequiredControls []string                    `json:"required_controls"`
+	Jobs             []workflowClassificationJob `json:"jobs"`
+}
+
+type workflowClassificationJob struct {
+	Workflow                 string   `json:"workflow"`
+	Job                      string   `json:"job"`
+	Shape                    string   `json:"shape"`
+	SelectorState            string   `json:"selector_state"`
+	TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+	FindingCodes             []string `json:"finding_codes"`
+}
+
+type commandWorkflowClassifier struct {
+	command string
+	token   string
+}
+
+func validateClassifierCommandPath(path string) error {
+	if path == "" || strings.TrimSpace(path) != path || !filepath.IsAbs(path) {
+		return errors.New("classifier command must be an exact absolute path")
+	}
+	for _, r := range path {
+		if unicode.IsControl(r) {
+			return errors.New("classifier command must not contain control characters")
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("classifier command is not readable: %w", err)
+	}
+	if info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		return errors.New("classifier command must be an executable file")
+	}
+	return nil
+}
+
+func newCommandWorkflowClassifier(command, token string) (*commandWorkflowClassifier, error) {
+	if err := validateClassifierCommandPath(command); err != nil {
+		return nil, err
+	}
+	return &commandWorkflowClassifier{command: command, token: token}, nil
+}
+
+type boundedWriter struct {
+	limit    int
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (w *boundedWriter) Write(p []byte) (int, error) {
+	if w.buf.Len()+len(p) > w.limit {
+		w.overflow = true
+		return 0, fmt.Errorf("bounded output exceeds %d bytes", w.limit)
+	}
+	return w.buf.Write(p)
+}
+
+func (c *commandWorkflowClassifier) ClassifyWorkflow(ctx context.Context, repo, headSHA, treeSHA string) (*workflowClassificationReport, error) {
+	cmd := exec.CommandContext(ctx, c.command, "--repository", repo, "--head-sha", headSHA, "--tree-sha", treeSHA)
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, item := range os.Environ() {
+		if strings.HasPrefix(item, "GH_TOKEN=") || strings.HasPrefix(item, "GITHUB_TOKEN=") {
+			continue
+		}
+		env = append(env, item)
+	}
+	if c.token != "" {
+		env = append(env, "GH_TOKEN="+c.token)
+	}
+	cmd.Env = env
+	stdout := &boundedWriter{limit: maxClassificationReportBytes}
+	stderr := &boundedWriter{limit: maxClassificationStderrBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	runErr := cmd.Run()
+	stderrText := redact(strings.TrimSpace(stderr.buf.String()), c.token)
+	if stdout.overflow {
+		return nil, errors.New("workflow classifier stdout exceeded the bounded report size")
+	}
+	if stderr.overflow {
+		return nil, errors.New("workflow classifier stderr exceeded the bounded diagnostic size")
+	}
+	report, parseErr := parseWorkflowClassificationReport(stdout.buf.Bytes())
+	if parseErr == nil {
+		if runErr != nil && report.Status == "OBSERVED" {
+			if stderrText != "" {
+				return nil, fmt.Errorf("workflow classifier reported OBSERVED but failed: %w: %s", runErr, stderrText)
+			}
+			return nil, fmt.Errorf("workflow classifier reported OBSERVED but failed: %w", runErr)
+		}
+		return report, nil
+	}
+	if runErr != nil {
+		if stderrText != "" {
+			return nil, fmt.Errorf("workflow classifier failed: %w: %s", runErr, stderrText)
+		}
+		return nil, fmt.Errorf("workflow classifier failed: %w", runErr)
+	}
+	return nil, fmt.Errorf("parse workflow classifier output: %w", parseErr)
+}
+
+func parseWorkflowClassificationReport(data []byte) (*workflowClassificationReport, error) {
+	if len(data) == 0 || len(data) > maxClassificationReportBytes {
+		return nil, errors.New("classification report is empty or exceeds the bounded input size")
+	}
+	var report workflowClassificationReport
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(&report); err != nil {
+		return nil, err
+	}
+	var trailing struct{}
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("classification report has trailing data")
+		}
+		return nil, err
+	}
+	return &report, nil
+}
+
+func validateWorkflowClassificationReport(report *workflowClassificationReport, event directTriggerEvent) error {
+	if report == nil {
+		return errors.New("workflow classification report is missing")
+	}
+	if err := validateClassificationEnvelope(report, event); err != nil {
+		return err
+	}
+	if err := validateClassificationControls(report); err != nil {
+		return err
+	}
+	return validateClassificationJobs(report.Jobs)
+}
+
+func validateClassificationEnvelope(report *workflowClassificationReport, event directTriggerEvent) error {
+	if report.SchemaVersion != ciRunnersClassificationSchemaVersion {
+		return fmt.Errorf("classification schema_version must be %d", ciRunnersClassificationSchemaVersion)
+	}
+	if report.Mode != ciRunnersClassificationMode {
+		return errors.New("classification mode must be READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, report.ObservedAt); err != nil {
+		return errors.New("classification observed_at must be RFC3339")
+	}
+	if !strings.EqualFold(report.Repository, event.Repo) {
+		return errors.New("classification repository does not match the source event")
+	}
+	if report.HeadSHA != event.HeadSHA || report.TreeSHA != event.TreeSHA {
+		return errors.New("classification exact head/tree does not match the authenticated source readback")
+	}
+	if report.AdmissionReady {
+		return errors.New("classification admission_ready must remain false")
+	}
+	if report.FreshnessCheck != "REQUIRED_BEFORE_EXECUTION" {
+		return errors.New("classification freshness control marker is missing or changed")
+	}
+	return nil
+}
+
+func validateClassificationControls(report *workflowClassificationReport) error {
+	controls := map[string]bool{}
+	for _, control := range report.RequiredControls {
+		controls[control] = true
+	}
+	for _, required := range requiredClassificationControls {
+		if !controls[required] {
+			return errors.New("classification required_controls are incomplete")
+		}
+	}
+	return nil
+}
+
+func validateClassificationJobs(jobs []workflowClassificationJob) error {
+	seenJobs := map[string]bool{}
+	for _, job := range jobs {
+		key := job.Workflow + "\x00" + job.Job
+		if seenJobs[key] {
+			return fmt.Errorf("classification contains duplicate job %s %s", job.Workflow, job.Job)
+		}
+		seenJobs[key] = true
+		if !exactNonEmptyContractString(job.Workflow) || !exactNonEmptyContractString(job.Job) || !exactNonEmptyContractString(job.Shape) || !exactNonEmptyContractString(job.SelectorState) {
+			return errors.New("classification job identity and shape fields must be exact non-empty")
+		}
+		for _, code := range job.FindingCodes {
+			if !exactNonEmptyContractString(code) {
+				return errors.New("classification finding codes must be exact non-empty")
+			}
+		}
+	}
+	return nil
+}
+
+func directJobClassificationDecision(report *workflowClassificationReport, trigger *directTrigger) (*workflowClassificationJob, string) {
+	matches := make([]*workflowClassificationJob, 0, 1)
+	for i := range report.Jobs {
+		job := &report.Jobs[i]
+		if job.Workflow == trigger.WorkflowPath && job.Job == trigger.JobID {
+			matches = append(matches, job)
+		}
+	}
+	if len(matches) == 0 {
+		return nil, "workflow_classification_job_missing"
+	}
+	if len(matches) != 1 {
+		return nil, "workflow_classification_job_ambiguous"
+	}
+	job := matches[0]
+	if job.Shape != "JOB" {
+		return job, "workflow_classification_shape_blocked"
+	}
+	if job.SelectorState != "STATIC" {
+		return job, "workflow_classification_selector_unknown"
+	}
+	// ci-runners v1 only emits secret/write/deploy/artifact/host/provenance
+	// mismatch findings for jobs already targeting the untrusted ephemeral
+	// lane. Until upstream emits those capability findings independently of
+	// the current selector, any other selector has incomplete capability
+	// coverage and must fail closed for this artifact/cache-free local path.
+	if !job.TargetUntrustedEphemeral {
+		return job, "workflow_capability_coverage_missing"
+	}
+	if len(job.FindingCodes) != 0 {
+		return job, "workflow_capability_blocked"
+	}
+	return job, ""
+}
