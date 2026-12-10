@@ -361,19 +361,52 @@ func TestWebhookMuxExactPathOnly(t *testing.T) {
 	}
 }
 
-func TestParseServeWebhookOptions(t *testing.T) {
-	control := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer control.Close()
-	args := []string{
+func serveWebhookOptionArgs(endpoint string) []string {
+	return []string{
 		"--listen", "127.0.0.1:0",
 		"--path", "/github/workflow_job",
 		"--policy", "canary.json",
 		"--webhook-secret-file", "secret",
-		"--endpoint", control.URL,
-		"--server-timeout", "30s",
+		"--endpoint", endpoint,
+		"--read-timeout", "10s",
+		"--write-timeout", "2s",
+		"--idle-timeout", "30s",
 		"--control-timeout", "5s",
 		"--shutdown-timeout", "2s",
 	}
+}
+
+func replaceServeWebhookArg(in []string, flag, value string) []string {
+	out := append([]string(nil), in...)
+	for i := 0; i < len(out)-1; i++ {
+		if out[i] == flag {
+			out[i+1] = value
+			return out
+		}
+	}
+	return out
+}
+
+func dropServeWebhookArgs(in []string, flags ...string) []string {
+	drop := make(map[string]bool, len(flags))
+	for _, flag := range flags {
+		drop[flag] = true
+	}
+	out := make([]string, 0, len(in))
+	for i := 0; i < len(in); i++ {
+		if drop[in[i]] {
+			i++
+			continue
+		}
+		out = append(out, in[i])
+	}
+	return out
+}
+
+func TestParseServeWebhookOptions(t *testing.T) {
+	control := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer control.Close()
+	args := serveWebhookOptionArgs(control.URL)
 	opts, code := parseServeWebhookOptions(args, io.Discard)
 	if code != -1 {
 		t.Fatalf("parse code=%d", code)
@@ -386,23 +419,19 @@ func TestParseServeWebhookOptions(t *testing.T) {
 		name   string
 		mutate func([]string) []string
 	}{
-		{"missing timeouts", func(in []string) []string { return append(in[:len(in)-6], in[len(in)-2:]...) }},
-		{"root path", func(in []string) []string { out := append([]string(nil), in...); out[3] = "/"; return out }},
-		{"trailing slash path", func(in []string) []string { out := append([]string(nil), in...); out[3] = "/github/"; return out }},
-		{"unclean path", func(in []string) []string {
-			out := append([]string(nil), in...)
-			out[3] = "/github//workflow_job"
-			return out
+		{"missing timeouts", func(in []string) []string {
+			return dropServeWebhookArgs(in, "--read-timeout", "--write-timeout", "--idle-timeout")
 		}},
-		{"whitespace path", func(in []string) []string {
-			out := append([]string(nil), in...)
-			out[3] = "/github/workflow job"
-			return out
-		}},
+		{"root path", func(in []string) []string { return replaceServeWebhookArg(in, "--path", "/") }},
+		{"trailing slash path", func(in []string) []string { return replaceServeWebhookArg(in, "--path", "/github/") }},
+		{"unclean path", func(in []string) []string { return replaceServeWebhookArg(in, "--path", "/github//workflow_job") }},
+		{"whitespace path", func(in []string) []string { return replaceServeWebhookArg(in, "--path", "/github/workflow job") }},
+		{"wildcard path", func(in []string) []string { return replaceServeWebhookArg(in, "--path", "/github/{event}") }},
 		{"dry run endpoint", func(in []string) []string {
-			out := append([]string(nil), in...)
-			out[9] = control.URL + "/v1/control/jobs?dry_run=true"
-			return out
+			return replaceServeWebhookArg(in, "--endpoint", control.URL+"/v1/control/jobs?dry_run=true")
+		}},
+		{"overflowing write deadline", func(in []string) []string {
+			return replaceServeWebhookArg(in, "--read-timeout", "2562047h47m16.854775807s")
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -410,6 +439,25 @@ func TestParseServeWebhookOptions(t *testing.T) {
 				t.Fatal("invalid serve-webhook options accepted")
 			}
 		})
+	}
+}
+
+func TestNewWebhookHTTPServerReservesReadAndControlTime(t *testing.T) {
+	server := newWebhookHTTPServer(http.NewServeMux(), serveWebhookOptions{
+		listen:         "127.0.0.1:0",
+		readTimeout:    10 * time.Second,
+		writeTimeout:   2 * time.Second,
+		idleTimeout:    30 * time.Second,
+		controlTimeout: 5 * time.Second,
+	})
+	if server.ReadTimeout != 10*time.Second || server.ReadHeaderTimeout != 10*time.Second {
+		t.Fatalf("read timeouts=%s/%s", server.ReadTimeout, server.ReadHeaderTimeout)
+	}
+	if server.WriteTimeout != 17*time.Second {
+		t.Fatalf("write timeout=%s, want read+control+write budget 17s", server.WriteTimeout)
+	}
+	if server.IdleTimeout != 30*time.Second {
+		t.Fatalf("idle timeout=%s", server.IdleTimeout)
 	}
 }
 

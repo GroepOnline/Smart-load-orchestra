@@ -45,13 +45,15 @@ chef-bridge serve-webhook \
   --listen <host:port> \
   --path /github/workflow_job \
   --webhook-secret-file <secret-file> \
-  --server-timeout <dur> \
+  --read-timeout <dur> \
+  --write-timeout <dur> \
+  --idle-timeout <dur> \
   --control-timeout <dur> \
   --shutdown-timeout <dur> \
   --endpoint <control-plane-url>
 ```
 
-`serve-webhook` is the verified ingress form of the same admission path: the raw body is authenticated with `X-Hub-Signature-256` before parsing, the delivery id comes only from `X-GitHub-Delivery`, and non-`workflow_job` events are skipped without a control-plane POST. The exact path, listen address and all timers are explicit deployment input; `--control-timeout` must be lower than `--server-timeout` so the ingress can still write the upstream result. A retry may intentionally repeat the same canonical POST because the stable repo/run/job/attempt idempotency key, not process memory, is the duplicate barrier. The policy file is validated at startup and re-read/validated for each delivery so a rollback does not wait for process memory to age out; deploy policy changes with an atomic file replace, because an unreadable or invalid policy fails closed without a control-plane POST. TLS termination, GitHub webhook subscription configuration and fleet placement remain deployment concerns outside this binary contract.
+`serve-webhook` is the verified ingress form of the same admission path: the raw body is authenticated with `X-Hub-Signature-256` before parsing, the delivery id comes only from `X-GitHub-Delivery`, and non-`workflow_job` events are skipped without a control-plane POST. The exact path, listen address and all timers are explicit deployment input. `--read-timeout` bounds request header/body reads, `--control-timeout` bounds the upstream admission call, and `--write-timeout` is the response-write budget; the server reserves read plus control time inside Go's write deadline so a slow valid upload cannot consume the entire response budget before admission starts. A retry may intentionally repeat the same canonical POST because the stable repo/run/job/attempt idempotency key, not process memory, is the duplicate barrier. The policy file is validated at startup and re-read/validated for each delivery so a rollback does not wait for process memory to age out; deploy policy changes with an atomic file replace, because an unreadable or invalid policy fails closed without a control-plane POST. TLS termination, GitHub webhook subscription configuration and fleet placement remain deployment concerns outside this binary contract.
 
 ## Bootstrap validation
 

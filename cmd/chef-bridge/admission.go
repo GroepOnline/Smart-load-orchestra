@@ -113,11 +113,11 @@ func canonicalJobsEndpoint(target string) (string, error) {
 	return u.String(), nil
 }
 
-func precheckAdmission(policy *canaryPolicy, job webhookJob, report *admissionReport, stderr io.Writer) (*canarySelector, bool, int) {
+func precheckAdmission(component string, policy *canaryPolicy, job webhookJob, report *admissionReport, stderr io.Writer) (*canarySelector, bool, int) {
 	lifecycleReason, lifecycleErr := validateAdmissionLifecycle(job)
 	report.AdmissionReason = lifecycleReason
 	if lifecycleErr != nil {
-		warn(stderr, "chef-bridge dispatch-admission: %v\n", lifecycleErr)
+		warn(stderr, "chef-bridge %s: %v\n", component, lifecycleErr)
 		return nil, false, 1
 	}
 	if lifecycleReason != "" {
@@ -130,12 +130,12 @@ func precheckAdmission(policy *canaryPolicy, job webhookJob, report *admissionRe
 	selector := selectorByName(policy, report.Decision.Selector)
 	if selector == nil || selector.Admission == nil {
 		report.AdmissionReason = "admission_mapping_missing"
-		warn(stderr, "chef-bridge dispatch-admission: selected cohort has no canonical admission mapping\n")
+		warn(stderr, "chef-bridge %s: selected cohort has no canonical admission mapping\n", component)
 		return nil, false, 1
 	}
 	if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
 		report.AdmissionReason = "shadow_handoff_blocked"
-		warn(stderr, "chef-bridge dispatch-admission: shadow admission requires jit_ephemeral handoff, got %q\n", selector.Admission.HandoffMode)
+		warn(stderr, "chef-bridge %s: shadow admission requires jit_ephemeral handoff, got %q\n", component, selector.Admission.HandoffMode)
 		return nil, false, 1
 	}
 	return selector, true, 0
@@ -168,9 +168,9 @@ func admissionPostResult(status int, body string) (reason, jobID string, exitCod
 // executeAdmission performs the shared policy gate and canonical control-plane
 // POST for one normalized workflow_job delivery. The CLI prints the full
 // report; the webhook ingress maps the same report to fail-closed HTTP status.
-func executeAdmission(policy *canaryPolicy, job webhookJob, target string, timeout time.Duration, stderr io.Writer) (admissionReport, int) {
+func executeAdmission(component string, policy *canaryPolicy, job webhookJob, target string, timeout time.Duration, stderr io.Writer) (admissionReport, int) {
 	report := admissionReport{Decision: policy.decide(job)}
-	selector, proceed, exitCode := precheckAdmission(policy, job, &report, stderr)
+	selector, proceed, exitCode := precheckAdmission(component, policy, job, &report, stderr)
 	if !proceed {
 		return report, exitCode
 	}
@@ -217,7 +217,7 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
 		return 1
 	}
-	report, exitCode := executeAdmission(policy, job, opts.target, opts.timeout, stderr)
+	report, exitCode := executeAdmission("dispatch-admission", policy, job, opts.target, opts.timeout, stderr)
 	return printAdmissionReport(stdout, stderr, report, exitCode)
 }
 

@@ -131,16 +131,17 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 	job.DeliveryID = deliveryID
 
-	policy, err := h.admissionPolicy()
-	if err != nil {
-		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
-		return
-	}
 	stderr := h.stderr
 	if stderr == nil {
 		stderr = io.Discard
 	}
-	report, exitCode := executeAdmission(policy, job, h.target, h.controlTimeout, stderr)
+	policy, err := h.admissionPolicy()
+	if err != nil {
+		warn(stderr, "chef-bridge serve-webhook: invalid selector policy: %v\n", err)
+		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
+		return
+	}
+	report, exitCode := executeAdmission("serve-webhook", policy, job, h.target, h.controlTimeout, stderr)
 	result := "error"
 	if exitCode == 0 {
 		result = "skipped"
@@ -163,7 +164,9 @@ type serveWebhookOptions struct {
 	policyPath      string
 	secretFile      string
 	target          string
-	serverTimeout   time.Duration
+	readTimeout     time.Duration
+	writeTimeout    time.Duration
+	idleTimeout     time.Duration
 	controlTimeout  time.Duration
 	shutdownTimeout time.Duration
 }
@@ -185,11 +188,12 @@ func validateServeWebhookOptions(opts serveWebhookOptions) error {
 	if !validIngressPath(opts.path) {
 		return errors.New("--path must be a clean exact non-root slash path without whitespace, wildcard braces, query or fragment")
 	}
-	if opts.serverTimeout <= 0 || opts.controlTimeout <= 0 || opts.shutdownTimeout <= 0 {
-		return errors.New("--server-timeout, --control-timeout and --shutdown-timeout must be positive")
+	if opts.readTimeout <= 0 || opts.writeTimeout <= 0 || opts.idleTimeout <= 0 || opts.controlTimeout <= 0 || opts.shutdownTimeout <= 0 {
+		return errors.New("--read-timeout, --write-timeout, --idle-timeout, --control-timeout and --shutdown-timeout must be positive")
 	}
-	if opts.controlTimeout >= opts.serverTimeout {
-		return errors.New("--control-timeout must be lower than --server-timeout so the ingress can write the upstream result")
+	maxDuration := time.Duration(1<<63 - 1)
+	if opts.readTimeout > maxDuration-opts.controlTimeout-opts.writeTimeout {
+		return errors.New("--read-timeout plus --control-timeout plus --write-timeout overflows the write deadline")
 	}
 	return nil
 }
@@ -202,7 +206,9 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
 	secretFile := fs.String("webhook-secret-file", "", "path to the GitHub webhook HMAC secret file (required)")
 	endpointFlag := fs.String("endpoint", "", "control-plane base or jobs endpoint URL (overrides "+envControlEndpoint+")")
-	serverTimeout := fs.Duration("server-timeout", 0, "ingress read/header/write/idle timeout (required)")
+	readTimeout := fs.Duration("read-timeout", 0, "ingress header/body read timeout (required)")
+	writeTimeout := fs.Duration("write-timeout", 0, "response write budget after bounded read and control time (required)")
+	idleTimeout := fs.Duration("idle-timeout", 0, "keep-alive idle timeout (required)")
 	controlTimeout := fs.Duration("control-timeout", 0, "control-plane admission request timeout (required)")
 	shutdownTimeout := fs.Duration("shutdown-timeout", 0, "graceful shutdown timeout (required)")
 	if code := parseFlags(fs, args); code >= 0 {
@@ -216,7 +222,9 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	opts.path = strings.TrimSpace(*path)
 	opts.policyPath = strings.TrimSpace(*policyPath)
 	opts.secretFile = strings.TrimSpace(*secretFile)
-	opts.serverTimeout = *serverTimeout
+	opts.readTimeout = *readTimeout
+	opts.writeTimeout = *writeTimeout
+	opts.idleTimeout = *idleTimeout
 	opts.controlTimeout = *controlTimeout
 	opts.shutdownTimeout = *shutdownTimeout
 	if err := validateServeWebhookOptions(opts); err != nil {
@@ -247,6 +255,21 @@ func newWebhookMux(path string, handler http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
 	return mux
+}
+
+// newWebhookHTTPServer reserves the explicit bounded body-read and
+// control-plane admission time inside Go's write deadline. WriteTimeout in
+// net/http starts after request headers, so using only writeTimeout here could
+// expire before the upstream admission result can be written.
+func newWebhookHTTPServer(handler http.Handler, opts serveWebhookOptions) *http.Server {
+	return &http.Server{
+		Addr:              opts.listen,
+		Handler:           handler,
+		ReadHeaderTimeout: opts.readTimeout,
+		ReadTimeout:       opts.readTimeout,
+		WriteTimeout:      opts.readTimeout + opts.controlTimeout + opts.writeTimeout,
+		IdleTimeout:       opts.idleTimeout,
+	}
 }
 
 func readWebhookSecretFile(path string) ([]byte, error) {
@@ -311,14 +334,7 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		warn(stderr, "chef-bridge serve-webhook: listen: %v\n", err)
 		return 1
 	}
-	server := &http.Server{
-		Addr:              opts.listen,
-		Handler:           mux,
-		ReadHeaderTimeout: opts.serverTimeout,
-		ReadTimeout:       opts.serverTimeout,
-		WriteTimeout:      opts.serverTimeout,
-		IdleTimeout:       opts.serverTimeout,
-	}
+	server := newWebhookHTTPServer(mux, opts)
 	warn(stdout, "chef-bridge webhook ingress listening on %s path=%s\n", listener.Addr(), opts.path)
 	return runWebhookHTTPServer(server, listener, opts.shutdownTimeout, stderr)
 }
