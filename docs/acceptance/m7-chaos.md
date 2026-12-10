@@ -17,7 +17,7 @@ De relevante scenario's gebruiken geen random seed. Hun timing- en failoverconfi
 
 | Scenario | Primaire test | Bewezen eigenschap |
 | --- | --- | --- |
-| Herhaalde representative CI-workload | `TestM7RepresentativeWorkloadRepeatsEndToEnd` | Drie opeenvolgende jobs doorlaufen Control → ILB → Node → Runner → completion → telemetry-logreadback zonder stale offers. |
+| Herhaalde representative CI-workload | `TestM7RepresentativeWorkloadRepeatsEndToEnd` | Drie opeenvolgende jobs doorlaufen Control → ILB → Node → Runner → completion → telemetry-logreadback. |
 | Endpoint fallback | `TestM4RuntimeProcessEvidence` | De runner probeert eerst een onbereikbaar endpoint en valt deterministisch terug op het gezonde control-endpoint. |
 | Valkey replica takeover na primaire kill | `TestM7ValkeyReplicaTakeover` | Eén WAITAOF-bevestigde write overleeft de echte clusterfailover; de exacte replica die de AOF-write bevestigde wordt eigenaar en accepteert nieuwe writes. |
 | Valkey restart tijdens lease window | `TestM7ValkeyRestartRecovery` | Lease-, fence- en execution-state blijven consistent over een echte Valkey-containerrestart. |
