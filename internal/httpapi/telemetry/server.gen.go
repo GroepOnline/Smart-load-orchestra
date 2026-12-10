@@ -207,6 +207,78 @@ func (e ProblemCode) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeAttemptHandoffMode.
+const (
+	Cd           RuntimeAttemptHandoffMode = "cd"
+	ExternalCi   RuntimeAttemptHandoffMode = "external-ci"
+	HttpBurst    RuntimeAttemptHandoffMode = "http-burst"
+	JitEphemeral RuntimeAttemptHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeAttemptHandoffMode enum.
+func (e RuntimeAttemptHandoffMode) Valid() bool {
+	switch e {
+	case Cd:
+		return true
+	case ExternalCi:
+		return true
+	case HttpBurst:
+		return true
+	case JitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeAttemptSchemaVersion.
+const (
+	RuntimeAttemptSchemaVersionN10 RuntimeAttemptSchemaVersion = "1.0"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeAttemptSchemaVersion enum.
+func (e RuntimeAttemptSchemaVersion) Valid() bool {
+	switch e {
+	case RuntimeAttemptSchemaVersionN10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeAttemptState.
+const (
+	Cancelled   RuntimeAttemptState = "cancelled"
+	Claimed     RuntimeAttemptState = "claimed"
+	Failed      RuntimeAttemptState = "failed"
+	Offered     RuntimeAttemptState = "offered"
+	Reconciling RuntimeAttemptState = "reconciling"
+	Running     RuntimeAttemptState = "running"
+	Succeeded   RuntimeAttemptState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeAttemptState enum.
+func (e RuntimeAttemptState) Valid() bool {
+	switch e {
+	case Cancelled:
+		return true
+	case Claimed:
+		return true
+	case Failed:
+		return true
+	case Offered:
+		return true
+	case Reconciling:
+		return true
+	case Running:
+		return true
+	case Succeeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Accepted Asynchronous operation acceptance acknowledgment.
 type Accepted struct {
 	Id    string `json:"id"`
@@ -293,6 +365,33 @@ type Problem struct {
 
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
+
+// RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
+type RuntimeAttempt struct {
+	CreatedAt        time.Time                   `json:"created_at"`
+	EstimatedUnits   int64                       `json:"estimated_units"`
+	FenceToken       int64                       `json:"fence_token"`
+	HandoffMode      RuntimeAttemptHandoffMode   `json:"handoff_mode"`
+	Id               string                      `json:"id"`
+	IsolationClass   string                      `json:"isolation_class"`
+	JobId            string                      `json:"job_id"`
+	LeaseExpiresAtMs *int64                      `json:"lease_expires_at_ms,omitempty"`
+	MeasuredUsage    *int64                      `json:"measured_usage,omitempty"`
+	Revision         int64                       `json:"revision"`
+	SchemaVersion    RuntimeAttemptSchemaVersion `json:"schema_version"`
+	State            RuntimeAttemptState         `json:"state"`
+	SystemId         string                      `json:"system_id"`
+	UpdatedAt        time.Time                   `json:"updated_at"`
+}
+
+// RuntimeAttemptHandoffMode defines model for RuntimeAttempt.HandoffMode.
+type RuntimeAttemptHandoffMode string
+
+// RuntimeAttemptSchemaVersion defines model for RuntimeAttempt.SchemaVersion.
+type RuntimeAttemptSchemaVersion string
+
+// RuntimeAttemptState defines model for RuntimeAttempt.State.
+type RuntimeAttemptState string
 
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
@@ -382,6 +481,9 @@ type ReplayDeadLetterJSONRequestBody ReplayDeadLetterJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetAttempt Get Attempt
+	// (GET /v1/telemetry/attempts/{attId})
+	GetAttempt(w http.ResponseWriter, r *http.Request, attId string)
 	// GetAttemptLogs Get Attempt Logs
 	// (GET /v1/telemetry/attempts/{attId}/logs)
 	GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params GetAttemptLogsParams)
@@ -422,6 +524,32 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetAttempt operation middleware
+func (siw *ServerInterfaceWrapper) GetAttempt(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAttempt(w, r, attId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetAttemptLogs operation middleware
 func (siw *ServerInterfaceWrapper) GetAttemptLogs(w http.ResponseWriter, r *http.Request) {
@@ -883,6 +1011,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/ws-tickets", wrapper.IssueTelemetryTicket)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ws", wrapper.OpenTelemetryChannel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ilb/insights", wrapper.ListILBInsights)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}", wrapper.GetAttempt)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/attempts/{attId}/logs", wrapper.GetAttemptLogs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ledger", wrapper.ListLedger)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/audit", wrapper.ListAudit)
@@ -906,6 +1035,109 @@ type UnauthorizedApplicationProblemPlusJSONResponse Problem
 type UnexpectedErrorApplicationProblemPlusJSONResponse Problem
 
 type UnprocessableApplicationProblemPlusJSONResponse Problem
+
+type GetAttemptRequestObject struct {
+	AttId string `json:"attId"`
+}
+
+type GetAttemptResponseObject interface {
+	VisitGetAttemptResponse(w http.ResponseWriter) error
+}
+
+type GetAttempt200JSONResponse RuntimeAttempt
+
+func (response GetAttempt200JSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttempt400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttempt400ApplicationProblemPlusJSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttempt401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttempt401ApplicationProblemPlusJSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttempt403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttempt403ApplicationProblemPlusJSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttempt404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttempt404ApplicationProblemPlusJSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAttemptdefaultApplicationProblemPlusJSONResponse) VisitGetAttemptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetAttemptLogsRequestObject struct {
 	AttId  string `json:"attId"`
@@ -2074,6 +2306,9 @@ func (response IssueTelemetryTicketdefaultApplicationProblemPlusJSONResponse) Vi
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetAttempt Get Attempt
+	// (GET /v1/telemetry/attempts/{attId})
+	GetAttempt(ctx context.Context, request GetAttemptRequestObject) (GetAttemptResponseObject, error)
 	// GetAttemptLogs Get Attempt Logs
 	// (GET /v1/telemetry/attempts/{attId}/logs)
 	GetAttemptLogs(ctx context.Context, request GetAttemptLogsRequestObject) (GetAttemptLogsResponseObject, error)
@@ -2143,6 +2378,32 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetAttempt operation middleware
+func (sh *strictHandler) GetAttempt(w http.ResponseWriter, r *http.Request, attId string) {
+	var request GetAttemptRequestObject
+
+	request.AttId = attId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAttempt(ctx, request.(GetAttemptRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAttempt")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAttemptResponseObject); ok {
+		if err := validResponse.VisitGetAttemptResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetAttemptLogs operation middleware

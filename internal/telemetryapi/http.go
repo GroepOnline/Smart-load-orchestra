@@ -67,7 +67,9 @@ type transport struct {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -93,10 +95,20 @@ func writeProblem(w http.ResponseWriter, err error) {
 	if detail != "" {
 		problem.Detail = ptr(detail)
 	}
+	w.Header().Set("Content-Type", "application/problem+json")
 	writeJSON(w, status, problem)
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func (t *transport) GetAttempt(w http.ResponseWriter, r *http.Request, attId string) {
+	attempt, err := t.svc.GetAttempt(r.Context(), attId)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, attempt)
+}
 
 func (t *transport) GetAttemptLogs(w http.ResponseWriter, r *http.Request, attId string, params telemetryhttp.GetAttemptLogsParams) {
 	page, err := t.svc.GetAttemptLogs(r.Context(), attId, params.Cursor)

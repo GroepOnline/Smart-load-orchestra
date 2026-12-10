@@ -36,7 +36,7 @@ Historische componentbaseline: 2026-12-02 UTC op `main` `aba5107cbba1981b9f6182c
 | Object storage multipart/cache isolation | Ja | Ja | Nee | Componenttests | Nee | Nee | A4.3-componenten bestaan, maar zijn nog niet in workload execution bewezen. |
 | Telemetry shards, K-way merge, SSE/replay | Ja | Ja | Gedeeltelijk | M4-logreadback + componenttests | Nee | Nee | Het geteste attempt-logpad is gewired. Volledige shard-, SSE-/replay- en ChefStatus-deliveryacceptatie blijft M5. |
 | Outbound webhooks, SSRF defense, DLQ replay | Ja | Ja | Nee | Componenttests/runbooks | Nee | Nee | A5.2-componenten bestaan; geen end-to-end productiepad. |
-| Headless `chef-cli` | Ja | Ja | Gedeeltelijk | Offline validation | Nee | Nee | CLI kan version/whoami/apply/validate-primitives, maar heeft nog geen volledige `/v1` control-plane backend. |
+| Headless `chef-cli` | Ja | Ja | Ja | Unit + real-Valkey/JWKS integratiesmoke | Nee | Nee | CLI ondersteunt health/readiness, job/system/attempt/log/enrollment-inspectie, bootstrap-validatie en config import/export tegen de `/v1`-planes; productieacceptatie blijft release/chaos-scope. |
 | 3-vlakken E2E, 1GR-122 acceptatie en chaos-suite | Nee | Gedeeltelijk | Gedeeltelijk | Benoemde restart-, crash- en replaytests in M4 | Nee | Nee | Gerichte procestests op main geven deelbewijs, geen volledige M7-run, Wayfinder-proef of productieacceptatie. |
 | Controlled CD en org-brede workloadcutover | Nee | Nee | Nee | Nee | Nee | Nee | CI-03 O4 t/m O7 mogen pas starten na technische readiness en shadow parity. |
 
