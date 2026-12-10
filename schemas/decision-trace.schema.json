@@ -289,6 +289,66 @@
                   "minLength": 1,
                   "format": "date-time",
                   "pattern": "Z$"
+                },
+                "capabilities": {
+                  "type": "object",
+                  "properties": {
+                    "write_permissions": {
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^\\S+$"
+                      }
+                    },
+                    "environment": {
+                      "type": "boolean"
+                    },
+                    "secret_references": {
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^\\S+$"
+                      }
+                    },
+                    "secrets_inherit": {
+                      "type": "boolean"
+                    },
+                    "deploy_or_host_control_language": {
+                      "type": "boolean"
+                    },
+                    "sudo_or_docker_language": {
+                      "type": "boolean"
+                    },
+                    "actions_artifact_dependency": {
+                      "type": "boolean"
+                    },
+                    "actions_artifact_step_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1024
+                    },
+                    "provenance_attestation": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "write_permissions",
+                    "environment",
+                    "secret_references",
+                    "secrets_inherit",
+                    "deploy_or_host_control_language",
+                    "sudo_or_docker_language",
+                    "actions_artifact_dependency",
+                    "actions_artifact_step_count",
+                    "provenance_attestation"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -301,6 +361,7 @@
                 "execution_semantics",
                 "selector_state",
                 "target_untrusted_ephemeral",
+                "capabilities",
                 "finding_codes",
                 "classification_mode",
                 "classification_schema_version",

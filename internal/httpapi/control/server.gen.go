@@ -1329,6 +1329,17 @@ type DecisionTrace struct {
 			ScanFreshnessSec int       `json:"scan_freshness_sec"`
 			ScannedAt        time.Time `json:"scanned_at"`
 			SourceEvent      *struct {
+				Capabilities struct {
+					ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+					ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
+					DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+					Environment                 bool     `json:"environment"`
+					ProvenanceAttestation       bool     `json:"provenance_attestation"`
+					SecretReferences            []string `json:"secret_references"`
+					SecretsInherit              bool     `json:"secrets_inherit"`
+					SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+					WritePermissions            []string `json:"write_permissions"`
+				} `json:"capabilities"`
 				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
 				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
 				ClassificationSchemaVersion DecisionTraceImpactInputsSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
@@ -1452,6 +1463,17 @@ type Job struct {
 		ScanFreshnessSec int       `json:"scan_freshness_sec"`
 		ScannedAt        time.Time `json:"scanned_at"`
 		SourceEvent      *struct {
+			Capabilities struct {
+				ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+				Environment                 bool     `json:"environment"`
+				ProvenanceAttestation       bool     `json:"provenance_attestation"`
+				SecretReferences            []string `json:"secret_references"`
+				SecretsInherit              bool     `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+				WritePermissions            []string `json:"write_permissions"`
+			} `json:"capabilities"`
 			ClassificationMode          JobImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                       `json:"classification_observed_at"`
 			ClassificationSchemaVersion JobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
@@ -1535,6 +1557,17 @@ type JobAdmission struct {
 		ScanFreshnessSec int       `json:"scan_freshness_sec"`
 		ScannedAt        time.Time `json:"scanned_at"`
 		SourceEvent      *struct {
+			Capabilities struct {
+				ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+				Environment                 bool     `json:"environment"`
+				ProvenanceAttestation       bool     `json:"provenance_attestation"`
+				SecretReferences            []string `json:"secret_references"`
+				SecretsInherit              bool     `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+				WritePermissions            []string `json:"write_permissions"`
+			} `json:"capabilities"`
 			ClassificationMode          JobAdmissionImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                                `json:"classification_observed_at"`
 			ClassificationSchemaVersion JobAdmissionImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`

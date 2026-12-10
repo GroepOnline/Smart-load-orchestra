@@ -195,25 +195,41 @@ type ImpactDependency struct {
 	Digest string `json:"digest"`
 }
 
+// ImpactWorkflowCapabilities is the lane-independent static capability input
+// reported for a workflow job. It is evidence for admission policy, not
+// permission to execute.
+type ImpactWorkflowCapabilities struct {
+	WritePermissions            []string `json:"write_permissions"`
+	Environment                 bool     `json:"environment"`
+	SecretReferences            []string `json:"secret_references"`
+	SecretsInherit              bool     `json:"secrets_inherit"`
+	DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+	SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+	ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+	ActionsArtifactStepCount    int64    `json:"actions_artifact_step_count"`
+	ProvenanceAttestation       bool     `json:"provenance_attestation"`
+}
+
 // ImpactSourceEvent is the exact direct-source workflow manifest for a local
 // private/internal admission. Repo, head SHA and tree SHA remain on JobImpact;
 // this nested object carries the source-event and workflow classification
 // inputs that are not part of legacy workflow_job compatibility admissions.
 type ImpactSourceEvent struct {
-	EventType                   string    `json:"event_type"`
-	Ref                         string    `json:"ref"`
-	PullNumber                  int       `json:"pull_number,omitempty"`
-	WorkflowPath                string    `json:"workflow_path"`
-	WorkflowJobID               string    `json:"workflow_job_id"`
-	WorkflowBlobSHA             string    `json:"workflow_blob_sha"`
-	TriggerEvents               []string  `json:"trigger_events"`
-	ExecutionSemantics          string    `json:"execution_semantics"`
-	SelectorState               string    `json:"selector_state"`
-	TargetUntrustedEphemeral    bool      `json:"target_untrusted_ephemeral"`
-	FindingCodes                []string  `json:"finding_codes"`
-	ClassificationMode          string    `json:"classification_mode"`
-	ClassificationSchemaVersion int64     `json:"classification_schema_version"`
-	ClassificationObservedAt    time.Time `json:"classification_observed_at"`
+	EventType                   string                      `json:"event_type"`
+	Ref                         string                      `json:"ref"`
+	PullNumber                  int                         `json:"pull_number,omitempty"`
+	WorkflowPath                string                      `json:"workflow_path"`
+	WorkflowJobID               string                      `json:"workflow_job_id"`
+	WorkflowBlobSHA             string                      `json:"workflow_blob_sha"`
+	TriggerEvents               []string                    `json:"trigger_events"`
+	ExecutionSemantics          string                      `json:"execution_semantics"`
+	SelectorState               string                      `json:"selector_state"`
+	TargetUntrustedEphemeral    bool                        `json:"target_untrusted_ephemeral"`
+	Capabilities                *ImpactWorkflowCapabilities `json:"capabilities"`
+	FindingCodes                []string                    `json:"finding_codes"`
+	ClassificationMode          string                      `json:"classification_mode"`
+	ClassificationSchemaVersion int64                       `json:"classification_schema_version"`
+	ClassificationObservedAt    time.Time                   `json:"classification_observed_at"`
 }
 
 // JobImpact carries the verifiable workload identity inputs used for CI

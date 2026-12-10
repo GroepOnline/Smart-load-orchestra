@@ -141,15 +141,19 @@ func TestJobImpactValidationRejectsMalformedFreshnessRef(t *testing.T) {
 
 func testImpactSourceEvent() *ImpactSourceEvent {
 	return &ImpactSourceEvent{
-		EventType:                   "push",
-		Ref:                         "refs/heads/main",
-		WorkflowPath:                ".github/workflows/ci.yml",
-		WorkflowJobID:               "test",
-		WorkflowBlobSHA:             testImpactGitSHA('c'),
-		TriggerEvents:               []string{"push"},
-		ExecutionSemantics:          "EXACT_SOURCE_EVENT",
-		SelectorState:               "STATIC",
-		TargetUntrustedEphemeral:    true,
+		EventType:                "push",
+		Ref:                      "refs/heads/main",
+		WorkflowPath:             ".github/workflows/ci.yml",
+		WorkflowJobID:            "test",
+		WorkflowBlobSHA:          testImpactGitSHA('c'),
+		TriggerEvents:            []string{"push"},
+		ExecutionSemantics:       "EXACT_SOURCE_EVENT",
+		SelectorState:            "STATIC",
+		TargetUntrustedEphemeral: true,
+		Capabilities: &ImpactWorkflowCapabilities{
+			WritePermissions: []string{},
+			SecretReferences: []string{},
+		},
 		FindingCodes:                []string{},
 		ClassificationMode:          ImpactWorkflowClassificationMode,
 		ClassificationSchemaVersion: ImpactWorkflowClassificationSchemaVersion,
@@ -162,6 +166,13 @@ func TestImpactSourceEventValidationAndIdentity(t *testing.T) {
 	impact.SourceEvent = testImpactSourceEvent()
 	if err := ValidateJobImpact(impact); err != nil {
 		t.Fatalf("valid source event manifest rejected: %v", err)
+	}
+	hostedImpact := *impact
+	hostedSource := *impact.SourceEvent
+	hostedSource.TargetUntrustedEphemeral = false
+	hostedImpact.SourceEvent = &hostedSource
+	if err := ValidateJobImpact(&hostedImpact); err != nil {
+		t.Fatalf("hosted-origin clean capability manifest rejected: %v", err)
 	}
 	base := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: impact}
 	baseIdentity := base.ImpactIdentitySHA256()
@@ -191,7 +202,6 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 		"missing trigger":               func(s *ImpactSourceEvent) { s.TriggerEvents = []string{"pull_request"} },
 		"pull number on push":           func(s *ImpactSourceEvent) { s.PullNumber = 7 },
 		"dynamic selector":              func(s *ImpactSourceEvent) { s.SelectorState = "DYNAMIC_OR_UNRESOLVED" },
-		"incomplete coverage":           func(s *ImpactSourceEvent) { s.TargetUntrustedEphemeral = false },
 		"capability finding":            func(s *ImpactSourceEvent) { s.FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
 		"missing findings array":        func(s *ImpactSourceEvent) { s.FindingCodes = nil },
 		"wrong classification mode":     func(s *ImpactSourceEvent) { s.ClassificationMode = "READ_ONLY" },
@@ -199,6 +209,15 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 		"non-UTC classification time": func(s *ImpactSourceEvent) {
 			s.ClassificationObservedAt = s.ClassificationObservedAt.In(time.FixedZone("CET", 3600))
 		},
+		"missing capabilities":        func(s *ImpactSourceEvent) { s.Capabilities = nil },
+		"write permission capability": func(s *ImpactSourceEvent) { s.Capabilities.WritePermissions = []string{"contents"} },
+		"secret capability":           func(s *ImpactSourceEvent) { s.Capabilities.SecretReferences = []string{"DEPLOY_TOKEN"} },
+		"artifact capability": func(s *ImpactSourceEvent) {
+			s.Capabilities.ActionsArtifactDependency = true
+			s.Capabilities.ActionsArtifactStepCount = 1
+		},
+		"provenance capability":       func(s *ImpactSourceEvent) { s.Capabilities.ProvenanceAttestation = true },
+		"inconsistent artifact count": func(s *ImpactSourceEvent) { s.Capabilities.ActionsArtifactStepCount = 1 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

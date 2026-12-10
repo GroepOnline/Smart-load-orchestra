@@ -59,13 +59,26 @@ type workflowClassificationWorkflow struct {
 	BlobSHA            string            `json:"blob_sha"`
 }
 
+type workflowClassificationCapabilities struct {
+	WritePermissions            []string `json:"write_permissions"`
+	Environment                 bool     `json:"environment"`
+	SecretReferences            []string `json:"secret_references"`
+	SecretsInherit              bool     `json:"secrets_inherit"`
+	DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+	SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+	ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+	ActionsArtifactStepCount    int64    `json:"actions_artifact_step_count"`
+	ProvenanceAttestation       bool     `json:"provenance_attestation"`
+}
+
 type workflowClassificationJob struct {
-	Workflow                 string   `json:"workflow"`
-	Job                      string   `json:"job"`
-	Shape                    string   `json:"shape"`
-	SelectorState            string   `json:"selector_state"`
-	TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
-	FindingCodes             []string `json:"finding_codes"`
+	Workflow                 string                              `json:"workflow"`
+	Job                      string                              `json:"job"`
+	Shape                    string                              `json:"shape"`
+	SelectorState            string                              `json:"selector_state"`
+	TargetUntrustedEphemeral bool                                `json:"target_untrusted_ephemeral"`
+	Capabilities             *workflowClassificationCapabilities `json:"capabilities"`
+	FindingCodes             []string                            `json:"finding_codes"`
 }
 
 type commandWorkflowClassifier struct {
@@ -327,6 +340,45 @@ func validateClassificationJobs(jobs []workflowClassificationJob) error {
 				return errors.New("classification finding codes must be exact non-empty")
 			}
 		}
+		if err := validateClassificationCapabilities(job.Shape, job.Capabilities); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateClassificationCapabilities(shape string, capabilities *workflowClassificationCapabilities) error {
+	if capabilities == nil {
+		if shape == "INVALID_JOB" {
+			return nil
+		}
+		return errors.New("classification valid job capabilities must be present")
+	}
+	if capabilities.WritePermissions == nil || capabilities.SecretReferences == nil {
+		return errors.New("classification capabilities arrays must be present")
+	}
+	if err := validateExactStringSet("capability write_permissions", capabilities.WritePermissions); err != nil {
+		return err
+	}
+	if err := validateExactStringSet("capability secret_references", capabilities.SecretReferences); err != nil {
+		return err
+	}
+	if capabilities.ActionsArtifactStepCount < 0 || capabilities.ActionsArtifactStepCount > 1024 {
+		return errors.New("classification artifact step count must be bounded and non-negative")
+	}
+	if capabilities.ActionsArtifactDependency != (capabilities.ActionsArtifactStepCount != 0) {
+		return errors.New("classification artifact dependency and step count are inconsistent")
+	}
+	return nil
+}
+
+func validateExactStringSet(field string, values []string) error {
+	seen := map[string]bool{}
+	for _, value := range values {
+		if !exactNonEmptyContractString(value) || seen[value] {
+			return fmt.Errorf("classification %s must be exact and unique", field)
+		}
+		seen[value] = true
 	}
 	return nil
 }
@@ -354,6 +406,18 @@ func directJobClassificationDecision(report *workflowClassificationReport, trigg
 	}
 	job, reason = classifiedJobCapabilityDecision(job)
 	return job, workflow, reason
+}
+
+func classificationCapabilitiesClean(capabilities *workflowClassificationCapabilities) bool {
+	return len(capabilities.WritePermissions) == 0 &&
+		!capabilities.Environment &&
+		len(capabilities.SecretReferences) == 0 &&
+		!capabilities.SecretsInherit &&
+		!capabilities.DeployOrHostControlLanguage &&
+		!capabilities.SudoOrDockerLanguage &&
+		!capabilities.ActionsArtifactDependency &&
+		capabilities.ActionsArtifactStepCount == 0 &&
+		!capabilities.ProvenanceAttestation
 }
 
 func classifiedJobForTrigger(report *workflowClassificationReport, trigger *directTrigger) (*workflowClassificationJob, string) {
@@ -414,16 +478,22 @@ func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowC
 	if job.SelectorState != "STATIC" {
 		return job, "workflow_classification_selector_unknown"
 	}
-	// ci-runners v1 only emits secret/write/deploy/artifact/host/provenance
-	// mismatch findings for jobs already targeting the untrusted ephemeral
-	// lane. Until upstream emits those capability findings independently of
-	// the current selector, any other selector has incomplete capability
-	// coverage and must fail closed for this artifact/cache-free local path.
-	if !job.TargetUntrustedEphemeral {
+	// The original YAML lane is evidence, not the Smart execution lane. A
+	// hosted job can therefore be a valid migration candidate when its
+	// lane-independent capability profile is complete and clean. GITHUB_HOSTED
+	// is the expected informational origin marker; every other finding is
+	// either already represented by capability evidence or unknown future
+	// contract surface, so it remains fail-closed.
+	if job.Capabilities == nil {
 		return job, "workflow_capability_coverage_missing"
 	}
-	if len(job.FindingCodes) != 0 {
+	if !classificationCapabilitiesClean(job.Capabilities) {
 		return job, "workflow_capability_blocked"
+	}
+	for _, code := range job.FindingCodes {
+		if code != "GITHUB_HOSTED" {
+			return job, "workflow_capability_blocked"
+		}
 	}
 	return job, ""
 }

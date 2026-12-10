@@ -51,6 +51,13 @@ func (f *fakeWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, headS
 	return f.report, nil
 }
 
+func cleanWorkflowCapabilitiesForTests() *workflowClassificationCapabilities {
+	return &workflowClassificationCapabilities{
+		WritePermissions: []string{},
+		SecretReferences: []string{},
+	}
+}
+
 func directWorkflowClassificationReportForTests(events ...string) *workflowClassificationReport {
 	triggerEvent := "pull_request"
 	if len(events) != 0 {
@@ -81,6 +88,7 @@ func directWorkflowClassificationReportForTests(events ...string) *workflowClass
 				Shape:                    "JOB",
 				SelectorState:            "STATIC",
 				TargetUntrustedEphemeral: true,
+				Capabilities:             cleanWorkflowCapabilitiesForTests(),
 				FindingCodes:             []string{},
 			},
 			{
@@ -89,6 +97,7 @@ func directWorkflowClassificationReportForTests(events ...string) *workflowClass
 				Shape:                    "JOB",
 				SelectorState:            "STATIC",
 				TargetUntrustedEphemeral: true,
+				Capabilities:             cleanWorkflowCapabilitiesForTests(),
 				FindingCodes:             []string{},
 			},
 		},
@@ -414,6 +423,9 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if manifest.ExecutionSemantics != "CANDIDATE_MERGE_EVENT" || manifest.SelectorState != "STATIC" || !manifest.TargetUntrustedEphemeral || len(manifest.FindingCodes) != 0 {
 		t.Fatalf("source manifest classification=%+v", manifest)
 	}
+	if manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 || manifest.Capabilities.Environment || manifest.Capabilities.ActionsArtifactDependency || manifest.Capabilities.ProvenanceAttestation {
+		t.Fatalf("source manifest capabilities=%+v", manifest.Capabilities)
+	}
 	if manifest.ClassificationMode != domain.ImpactWorkflowClassificationMode || manifest.ClassificationSchemaVersion != 1 || manifest.ClassificationObservedAt.IsZero() {
 		t.Fatalf("source manifest classification provenance=%+v", manifest)
 	}
@@ -732,5 +744,44 @@ func TestDecodeDirectSourceQueueEventPullRequestKeepsResolverBoundary(t *testing
 	}
 	if event.Event != "pull_request" || event.Action != "synchronize" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" {
 		t.Fatalf("event=%+v", event)
+	}
+}
+
+func TestWebhookIngressDirectAcceptsCleanHostedMigrationCandidate(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	classification := directWorkflowClassificationReportForTests()
+	classification.Jobs[0].TargetUntrustedEphemeral = false
+	classification.Jobs[0].FindingCodes = []string{"GITHUB_HOSTED"}
+	handler := &webhookIngressHandler{
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       &fakeTreeResolver{tree: testDirectTreeSHA},
+		workflowClassifier: &fakeWorkflowClassifier{report: classification},
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-hosted-clean")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("control posts=%d, want 1", len(rec.requests))
+	}
+	var posted controlJobBody
+	if err := json.Unmarshal(rec.requests[0].Body, &posted); err != nil {
+		t.Fatal(err)
+	}
+	manifest := posted.Impact.SourceEvent
+	if manifest == nil || manifest.TargetUntrustedEphemeral || len(manifest.FindingCodes) != 1 || manifest.FindingCodes[0] != "GITHUB_HOSTED" {
+		t.Fatalf("hosted source manifest=%+v", manifest)
+	}
+	if manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 {
+		t.Fatalf("hosted capability manifest=%+v", manifest.Capabilities)
 	}
 }

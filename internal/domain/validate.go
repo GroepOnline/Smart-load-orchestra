@@ -670,7 +670,7 @@ func validateImpactSourceEventShape(kind EntityKind, field string, source *Impac
 			return invalid(kind, fmt.Sprintf("%s.finding_codes[%d]", field, i), "must be exact bounded contract text")
 		}
 	}
-	return nil
+	return validateImpactCapabilitiesShape(kind, field+".capabilities", source.Capabilities)
 }
 
 func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent) error {
@@ -704,11 +704,68 @@ func validateImpactSourceEventSemantics(kind EntityKind, field string, source *I
 	if source.SelectorState != "STATIC" {
 		return invalid(kind, field+".selector_state", "must be STATIC for direct local admission")
 	}
-	if !source.TargetUntrustedEphemeral {
-		return invalid(kind, field+".target_untrusted_ephemeral", "must be true while capability coverage is limited to the untrusted ephemeral contract")
+	for _, code := range source.FindingCodes {
+		if code != "GITHUB_HOSTED" {
+			return invalid(kind, field+".finding_codes", "must contain only the informational GITHUB_HOSTED origin marker for artifact/cache-free local admission")
+		}
 	}
-	if len(source.FindingCodes) != 0 {
-		return invalid(kind, field+".finding_codes", "must be empty for artifact/cache-free local admission")
+	return validateImpactCapabilitiesClean(kind, field+".capabilities", source.Capabilities)
+}
+
+func validateImpactCapabilitiesShape(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities) error {
+	if capabilities == nil {
+		return invalid(kind, field, "must be present for exact workflow capability classification")
+	}
+	if capabilities.WritePermissions == nil {
+		return invalid(kind, field+".write_permissions", "must be present (array, possibly empty)")
+	}
+	if err := validateImpactStringSet(kind, field+".write_permissions", capabilities.WritePermissions); err != nil {
+		return err
+	}
+	if capabilities.SecretReferences == nil {
+		return invalid(kind, field+".secret_references", "must be present (array, possibly empty)")
+	}
+	if err := validateImpactStringSet(kind, field+".secret_references", capabilities.SecretReferences); err != nil {
+		return err
+	}
+	if capabilities.ActionsArtifactStepCount < 0 || capabilities.ActionsArtifactStepCount > 1024 {
+		return invalid(kind, field+".actions_artifact_step_count", "must be between 0 and 1024")
+	}
+	if capabilities.ActionsArtifactDependency != (capabilities.ActionsArtifactStepCount != 0) {
+		return invalid(kind, field+".actions_artifact_dependency", "must exactly match whether artifact step count is non-zero")
+	}
+	return nil
+}
+
+func validateImpactStringSet(kind EntityKind, field string, values []string) error {
+	seen := map[string]bool{}
+	for i, value := range values {
+		if !validExactImpactString(value, 128) || seen[value] {
+			return invalid(kind, fmt.Sprintf("%s[%d]", field, i), "must be exact, bounded and unique")
+		}
+		seen[value] = true
+	}
+	return nil
+}
+
+func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities) error {
+	if len(capabilities.WritePermissions) != 0 {
+		return invalid(kind, field+".write_permissions", "must be empty for artifact/cache-free local admission")
+	}
+	if capabilities.Environment {
+		return invalid(kind, field+".environment", "must be false for artifact/cache-free local admission")
+	}
+	if len(capabilities.SecretReferences) != 0 || capabilities.SecretsInherit {
+		return invalid(kind, field+".secret_references", "must be empty without inherited secrets for artifact/cache-free local admission")
+	}
+	if capabilities.DeployOrHostControlLanguage || capabilities.SudoOrDockerLanguage {
+		return invalid(kind, field+".deploy_or_host_control_language", "must not contain deploy, host-control, sudo or docker language for artifact/cache-free local admission")
+	}
+	if capabilities.ActionsArtifactDependency || capabilities.ActionsArtifactStepCount != 0 {
+		return invalid(kind, field+".actions_artifact_dependency", "must be false with zero artifact steps for artifact/cache-free local admission")
+	}
+	if capabilities.ProvenanceAttestation {
+		return invalid(kind, field+".provenance_attestation", "must be false for artifact/cache-free local admission")
 	}
 	return nil
 }

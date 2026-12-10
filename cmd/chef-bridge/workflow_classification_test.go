@@ -38,6 +38,12 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 		"admission claim":  func(r *workflowClassificationReport) { r.AdmissionReady = true },
 		"missing controls": func(r *workflowClassificationReport) { r.RequiredControls = r.RequiredControls[:2] },
 		"duplicate jobs":   func(r *workflowClassificationReport) { r.Jobs = append(r.Jobs, r.Jobs[0]) },
+		"missing capabilities": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities = nil
+		},
+		"inconsistent artifact capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -63,19 +69,32 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 		"missing job":        func(r *workflowClassificationReport) { r.Jobs[0].Job = "other" },
 		"reusable":           func(r *workflowClassificationReport) { r.Jobs[0].Shape = "REUSABLE_WORKFLOW" },
 		"dynamic selector":   func(r *workflowClassificationReport) { r.Jobs[0].SelectorState = "DYNAMIC_OR_UNRESOLVED" },
-		"coverage missing":   func(r *workflowClassificationReport) { r.Jobs[0].TargetUntrustedEphemeral = false },
+		"coverage missing":   func(r *workflowClassificationReport) { r.Jobs[0].Capabilities = nil },
 		"capability finding": func(r *workflowClassificationReport) { r.Jobs[0].FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
+		"secret capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.SecretReferences = []string{"DEPLOY_TOKEN"}
+		},
+		"write capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.WritePermissions = []string{"id-token"}
+		},
+		"artifact capability": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.ActionsArtifactDependency = true
+			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
+		},
 		"artifact finding": func(r *workflowClassificationReport) {
 			r.Jobs[0].FindingCodes = []string{"ACTIONS_ARTIFACT_DEPENDENCY"}
 		},
 	}
 	want := map[string]string{
-		"missing job":        "workflow_classification_job_missing",
-		"reusable":           "workflow_classification_shape_blocked",
-		"dynamic selector":   "workflow_classification_selector_unknown",
-		"coverage missing":   "workflow_capability_coverage_missing",
-		"capability finding": "workflow_capability_blocked",
-		"artifact finding":   "workflow_capability_blocked",
+		"missing job":         "workflow_classification_job_missing",
+		"reusable":            "workflow_classification_shape_blocked",
+		"dynamic selector":    "workflow_classification_selector_unknown",
+		"coverage missing":    "workflow_capability_coverage_missing",
+		"capability finding":  "workflow_capability_blocked",
+		"secret capability":   "workflow_capability_blocked",
+		"write capability":    "workflow_capability_blocked",
+		"artifact capability": "workflow_capability_blocked",
+		"artifact finding":    "workflow_capability_blocked",
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -85,6 +104,22 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 				t.Fatalf("reason=%q want %q", reason, want[name])
 			}
 		})
+	}
+}
+
+func TestDirectJobClassificationDecisionAcceptsCleanHostedMigrationCandidate(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	report := directWorkflowClassificationReportForTests()
+	report.Jobs[0].TargetUntrustedEphemeral = false
+	report.Jobs[0].FindingCodes = []string{"GITHUB_HOSTED"}
+	if job, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "" || job == nil {
+		t.Fatalf("clean hosted migration candidate blocked: job=%+v reason=%q", job, reason)
+	}
+	report = directWorkflowClassificationReportForTests()
+	report.Jobs[0].TargetUntrustedEphemeral = false
+	report.Jobs[0].FindingCodes = []string{"GITHUB_HOSTED", "EXTERNAL_VENDOR"}
+	if _, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "workflow_capability_blocked" {
+		t.Fatalf("unknown additional finding reason=%q", reason)
 	}
 }
 

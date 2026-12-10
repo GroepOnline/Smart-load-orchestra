@@ -318,10 +318,28 @@ func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, c
 		ExecutionSemantics:          workflow.ExecutionSemantics,
 		SelectorState:               job.SelectorState,
 		TargetUntrustedEphemeral:    job.TargetUntrustedEphemeral,
+		Capabilities:                directImpactCapabilities(job.Capabilities),
 		FindingCodes:                findingCodes,
 		ClassificationMode:          classification.Mode,
 		ClassificationSchemaVersion: int64(classification.SchemaVersion),
 		ClassificationObservedAt:    observedAt.UTC(),
+	}
+}
+
+func directImpactCapabilities(capabilities *workflowClassificationCapabilities) *domain.ImpactWorkflowCapabilities {
+	if capabilities == nil {
+		return nil
+	}
+	return &domain.ImpactWorkflowCapabilities{
+		WritePermissions:            append([]string{}, capabilities.WritePermissions...),
+		Environment:                 capabilities.Environment,
+		SecretReferences:            append([]string{}, capabilities.SecretReferences...),
+		SecretsInherit:              capabilities.SecretsInherit,
+		DeployOrHostControlLanguage: capabilities.DeployOrHostControlLanguage,
+		SudoOrDockerLanguage:        capabilities.SudoOrDockerLanguage,
+		ActionsArtifactDependency:   capabilities.ActionsArtifactDependency,
+		ActionsArtifactStepCount:    capabilities.ActionsArtifactStepCount,
+		ProvenanceAttestation:       capabilities.ProvenanceAttestation,
 	}
 }
 
