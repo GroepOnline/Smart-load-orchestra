@@ -1,0 +1,65 @@
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "tools" / "check-ci03-shadow-canary.py"
+COHORT = REPO / "docs" / "ci03" / "shadow-cohort.json"
+POLICY = REPO / "configs" / "canary" / "chefgroep-status.json"
+
+
+class ShadowCanaryAlignmentTest(unittest.TestCase):
+    def run_check(self, policy):
+        return subprocess.run(
+            [
+                "python3",
+                str(SCRIPT),
+                "--cohort",
+                str(COHORT),
+                "--policy",
+                str(policy),
+            ],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
+
+    def mutate_policy(self, mutate):
+        tmp = Path(tempfile.mkdtemp(prefix="ci03-shadow-canary-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = tmp / "policy.json"
+        policy = json.loads(POLICY.read_text())
+        mutate(policy)
+        path.write_text(json.dumps(policy))
+        return path
+
+    def test_checked_in_policy_matches_shadow_cohort(self):
+        result = self.run_check(POLICY)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mode=shadow", result.stdout)
+        self.assertIn("percent=10", result.stdout)
+
+    def test_non_shadow_mode_fails_closed(self):
+        policy = self.mutate_policy(lambda data: data.update({"dispatch_mode": "canary"}))
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("dispatch_mode must remain shadow", result.stderr)
+
+    def test_label_drift_fails_closed(self):
+        policy = self.mutate_policy(lambda data: data["selectors"][0].update({"labels": ["wrong-label"]}))
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("labels must exactly match", result.stderr)
+
+    def test_unknown_policy_field_fails_closed(self):
+        policy = self.mutate_policy(lambda data: data.update({"unexpected": True}))
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown fields", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
