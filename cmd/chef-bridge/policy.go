@@ -219,6 +219,12 @@ func validateDirectTrigger(selectorIndex int, s *canarySelector, d *directTrigge
 	if len(s.Workflows) == 0 || len(s.Jobs) == 0 {
 		return fmt.Errorf("selectors[%d] with direct_trigger must also constrain workflows and jobs for workflow_job compatibility", selectorIndex)
 	}
+	if s.Admission == nil {
+		return fmt.Errorf("selectors[%d] with direct_trigger must declare admission mapping", selectorIndex)
+	}
+	if s.Admission.HandoffMode != "jit_ephemeral" {
+		return fmt.Errorf("selectors[%d] with direct_trigger must use jit_ephemeral handoff for artifact/cache-free local evidence", selectorIndex)
+	}
 	if err := validateDirectTriggerEvents(selectorIndex, d.Events); err != nil {
 		return err
 	}

@@ -25,12 +25,16 @@ type directTriggerEvent struct {
 	Action     string
 	Repo       string
 	DeliveryID string
+	Ref        string
+	Before     string
 	HeadSHA    string
 	TreeSHA    string
 }
 
 type directTriggerProbe struct {
 	Action     string             `json:"action"`
+	Ref        string             `json:"ref"`
+	Before     string             `json:"before"`
 	After      string             `json:"after"`
 	Repository *webhookRepository `json:"repository"`
 	HeadCommit *struct {
@@ -40,6 +44,7 @@ type directTriggerProbe struct {
 	PullRequest *struct {
 		Head struct {
 			SHA  string             `json:"sha"`
+			Ref  string             `json:"ref"`
 			Repo *webhookRepository `json:"repo"`
 		} `json:"head"`
 	} `json:"pull_request"`
@@ -50,6 +55,10 @@ type commitTreeResolver interface {
 }
 
 var errTreeResolverMissing = errors.New("direct pull_request admission requires a configured GitHub commit tree resolver")
+
+func exactNonEmptyContractString(value string) bool {
+	return value != "" && strings.TrimSpace(value) == value
+}
 
 func splitGitHubRepo(fullName string) (string, string, error) {
 	parts := strings.Split(fullName, "/")
@@ -106,6 +115,14 @@ func decodeDirectTriggerEvent(eventType string, data []byte, deliveryID string) 
 }
 
 func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe) error {
+	event.Ref = probe.Ref
+	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/") {
+		return errors.New("push ref must be exact refs/ provenance")
+	}
+	if !validBridgeGitSHA(probe.Before) {
+		return errors.New("push before SHA must be a lowercase 40-character hex SHA")
+	}
+	event.Before = probe.Before
 	event.HeadSHA = probe.After
 	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
 		return errors.New("push after SHA must be a non-zero lowercase 40-character hex SHA")
@@ -126,6 +143,10 @@ func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTrigge
 	}
 	if probe.PullRequest == nil {
 		return errors.New("pull_request object is required")
+	}
+	event.Ref = probe.PullRequest.Head.Ref
+	if !exactNonEmptyContractString(event.Ref) {
+		return errors.New("pull_request head ref must be exact event provenance")
 	}
 	event.HeadSHA = probe.PullRequest.Head.SHA
 	if !validNonZeroBridgeGitSHA(event.HeadSHA) {

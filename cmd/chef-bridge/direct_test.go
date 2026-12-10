@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	testDirectHeadSHA = "1111111111111111111111111111111111111111"
-	testDirectTreeSHA = "2222222222222222222222222222222222222222"
-	testLockDigest    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	testDirectBeforeSHA = "4444444444444444444444444444444444444444"
+	testDirectHeadSHA   = "1111111111111111111111111111111111111111"
+	testDirectTreeSHA   = "2222222222222222222222222222222222222222"
+	testLockDigest      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 )
 
 type fakeTreeResolver struct {
@@ -93,11 +94,11 @@ func directPolicy(t *testing.T) *canaryPolicy {
 }
 
 func directPushPayload() string {
-	return fmt.Sprintf(`{"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectHeadSHA, testDirectHeadSHA, testDirectTreeSHA)
+	return fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, testDirectHeadSHA, testDirectTreeSHA)
 }
 
 func directPullRequestPayload(action string) string {
-	return fmt.Sprintf(`{"action":%q,"repository":{"full_name":"org/repo"},"pull_request":{"head":{"sha":%q,"repo":{"full_name":"org/repo"}}}}`, action, testDirectHeadSHA)
+	return fmt.Sprintf(`{"action":%q,"repository":{"full_name":"org/repo"},"pull_request":{"head":{"sha":%q,"ref":"feature","repo":{"full_name":"org/repo"}}}}`, action, testDirectHeadSHA)
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
@@ -114,9 +115,29 @@ func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
 	}
 }
 
+func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
+	for name, payload := range map[string]string{
+		"missing ref":    strings.Replace(directPushPayload(), `"ref":"refs/heads/main",`, "", 1),
+		"non refs ref":   strings.Replace(directPushPayload(), `"ref":"refs/heads/main"`, `"ref":"main"`, 1),
+		"missing before": strings.Replace(directPushPayload(), `"before":"`+testDirectBeforeSHA+`",`, "", 1),
+	} {
+		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	created := strings.Replace(directPushPayload(), testDirectBeforeSHA, strings.Repeat("0", 40), 1)
+	event, err := decodeDirectTriggerEvent("push", []byte(created), "delivery-push")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Ref != "refs/heads/main" || event.Before != strings.Repeat("0", 40) {
+		t.Fatalf("event=%+v", event)
+	}
+}
+
 func TestDecodeDirectTriggerEventPushRejectsTreeFromDifferentHead(t *testing.T) {
 	otherHead := "3333333333333333333333333333333333333333"
-	payload := fmt.Sprintf(`{"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectHeadSHA, otherHead, testDirectTreeSHA)
+	payload := fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, otherHead, testDirectTreeSHA)
 	if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
 		t.Fatal("push accepted tree provenance from a different head commit")
 	}
@@ -143,6 +164,13 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	}
 }
 
+func TestDecodeDirectTriggerEventPullRequestRequiresHeadRef(t *testing.T) {
+	payload := strings.Replace(directPullRequestPayload("opened"), `"ref":"feature",`, "", 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without exact head ref accepted")
+	}
+}
+
 func TestDirectPolicyValidation(t *testing.T) {
 	if _, err := loadCanaryPolicy(directPolicyPath(t)); err != nil {
 		t.Fatalf("valid direct policy rejected: %v", err)
@@ -165,6 +193,25 @@ func TestDirectPolicyValidation(t *testing.T) {
 	badPath := writeFile(t, "direct-bad-scope.json", policyWithVersion("1.3", "shadow", 100, badScope))
 	if _, err := loadCanaryPolicy(badPath); err == nil {
 		t.Fatal("non artifact/cache-free direct evidence scope accepted")
+	}
+	var selectors []map[string]any
+	if err := json.Unmarshal([]byte(directSelectorsJSON()), &selectors); err != nil {
+		t.Fatal(err)
+	}
+	delete(selectors[0], "admission")
+	withoutAdmissionRaw, err := json.Marshal(selectors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withoutAdmission := string(withoutAdmissionRaw)
+	withoutAdmissionPath := writeFile(t, "direct-no-admission.json", policyWithVersion("1.3", "shadow", 100, withoutAdmission))
+	if _, err := loadCanaryPolicy(withoutAdmissionPath); err == nil {
+		t.Fatal("direct trigger without admission mapping accepted")
+	}
+	externalAdmission := strings.Replace(directSelectorsJSON(), `"handoff_mode":"jit_ephemeral"`, `"handoff_mode":"external-ci"`, 1)
+	externalAdmissionPath := writeFile(t, "direct-external-admission.json", policyWithVersion("1.3", "shadow", 100, externalAdmission))
+	if _, err := loadCanaryPolicy(externalAdmissionPath); err == nil {
+		t.Fatal("direct trigger with non-local handoff accepted")
 	}
 }
 
@@ -441,5 +488,73 @@ func TestGitHubCommitTreeResolverContract(t *testing.T) {
 	}
 	if gotPath != "/repos/org/repo/commits/"+testDirectHeadSHA || gotAuth != "Bearer token" || !strings.HasPrefix(gotUA, "chefgroep-exec-bridge/") {
 		t.Fatalf("path=%q auth=%q ua=%q", gotPath, gotAuth, gotUA)
+	}
+}
+
+func queueDigest(ch string) string {
+	return "sha256:" + strings.Repeat(ch, 64)
+}
+
+func directSourceQueuePayloadData(payload, eventType, deliveryID string) string {
+	inner := strings.TrimSuffix(strings.TrimPrefix(payload, "{"), "}")
+	return fmt.Sprintf(`{"x_github_event":%q,"delivery_id":%q,%s}`, eventType, deliveryID, inner)
+}
+
+func directSourceQueueEnvelopeJSON(data string) string {
+	return fmt.Sprintf(`{
+		"schema_version":%q,
+		"event_id":"delivery-push",
+		"idempotency_key":"github:delivery-push",
+		"source":"github",
+		"timestamp":"2026-12-10T20:00:00Z",
+		"edge_verification":{"hmac_sha256":"validated","raw_sha256":%q},
+		"raw_archive":{"bucket":"evidence","key":"github/delivery-push.json","sha256":%q},
+		"data":%s
+	}`, directSourceQueueSchemaVersion, queueDigest("a"), queueDigest("a"), data)
+}
+
+func TestDecodeDirectSourceQueueEventRequiresExactProvenanceContract(t *testing.T) {
+	data := directSourceQueuePayloadData(directPushPayload(), "push", "delivery-push")
+	event, err := decodeDirectSourceQueueEvent([]byte(directSourceQueueEnvelopeJSON(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "push" || event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.DeliveryID != "delivery-push" {
+		t.Fatalf("event=%+v", event)
+	}
+
+	valid := directSourceQueueEnvelopeJSON(data)
+	cases := map[string]string{
+		"schema drift":         strings.Replace(valid, directSourceQueueSchemaVersion, "other/v0", 1),
+		"source drift":         strings.Replace(valid, `"source":"github"`, `"source":"linear"`, 1),
+		"idempotency drift":    strings.Replace(valid, "github:delivery-push", "github:other", 1),
+		"non-UTC timestamp":    strings.Replace(valid, "2026-12-10T20:00:00Z", "2026-12-10T21:00:00+01:00", 1),
+		"missing archive":      strings.Replace(valid, `"bucket":"evidence"`, `"bucket":""`, 1),
+		"bad raw digest":       strings.Replace(valid, `"raw_sha256":"`+queueDigest("a")+`"`, `"raw_sha256":"sha256:nothex"`, 1),
+		"bad archive digest":   strings.Replace(valid, `"raw_archive":{"bucket":"evidence","key":"github/delivery-push.json","sha256":"`+queueDigest("a")+`"}`, `"raw_archive":{"bucket":"evidence","key":"github/delivery-push.json","sha256":"sha256:nothex"}`, 1),
+		"delivery mismatch":    strings.Replace(valid, `"delivery_id":"delivery-push"`, `"delivery_id":"other"`, 1),
+		"unknown envelope key": strings.Replace(valid, `"data":`, `"unexpected":true,"data":`, 1),
+		"trailing document":    valid + `{}`,
+	}
+	for name, raw := range cases {
+		if _, err := decodeDirectSourceQueueEvent([]byte(raw)); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+
+	missingTreeData := directSourceQueuePayloadData(strings.Replace(directPushPayload(), `"head_commit":{"id":"`+testDirectHeadSHA+`","tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1), "push", "delivery-push")
+	if _, err := decodeDirectSourceQueueEvent([]byte(directSourceQueueEnvelopeJSON(missingTreeData))); err == nil {
+		t.Fatal("queue envelope without exact push tree provenance accepted")
+	}
+}
+
+func TestDecodeDirectSourceQueueEventPullRequestKeepsResolverBoundary(t *testing.T) {
+	data := directSourceQueuePayloadData(directPullRequestPayload("synchronize"), "pull_request", "delivery-push")
+	event, err := decodeDirectSourceQueueEvent([]byte(directSourceQueueEnvelopeJSON(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "pull_request" || event.Action != "synchronize" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" {
+		t.Fatalf("event=%+v", event)
 	}
 }
