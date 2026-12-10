@@ -72,7 +72,6 @@ class ShadowCanaryAlignmentTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("schema_version must be 1.1 or 1.2", result.stderr)
 
-
     def test_admission_requires_schema_1_2(self):
         def mutate(data):
             data["selectors"][0]["admission"] = {"tenant_id": "chefgroep"}
