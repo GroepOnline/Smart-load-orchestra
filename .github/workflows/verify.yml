@@ -118,10 +118,10 @@ jobs:
   native-arm64:
     name: verify (arm64)
     # Group 25 is x86_64-only and hosted ubuntu-24.04-arm is billing-blocked
-    # (Linear 1GR-136). Route to the repo-scoped persistent ARM64 listener
-    # bcarm-slo-arm64 on bc-scan-arm (aarch64 + Docker; private repo,
-    # secretless job, no fork PRs).
-    runs-on: [self-hosted, Linux, ARM64, slo-arm64]
+    # (Linear 1GR-136). The shared slo-arm64 label also matches legacy
+    # disk-constrained singletons, so require the capacity-tested lane fleet
+    # explicitly (private repo, secretless job, no fork PRs).
+    runs-on: [self-hosted, Linux, ARM64, slo-arm64, lanes-arm64]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
