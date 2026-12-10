@@ -10,11 +10,14 @@ from pathlib import Path
 import yaml
 
 SECRET_RE = re.compile(r"\$\{\{\s*secrets\.([A-Za-z0-9_]+)")
-MUTATION_RE = re.compile(
+CONTROL_MUTATION_RE = re.compile(
     r"\b(deploy|deployment|release|publish|publication|rollout|reconcile|sync|apply|purge|configure|"
-    r"backup|automerge|notify|label|report|ledger|deliver|record|propose|diagnose|repair|dora|promote|delete|cleanup|migrate|migration)\b",
+    r"backup|automerge|notify|label|report|ledger|deliver|record|propose|diagnose|repair|dora|promote|delete|cleanup)\b",
     re.IGNORECASE,
 )
+MIGRATION_RE = re.compile(r"\b(migrate|migration)\b", re.IGNORECASE)
+LOCAL_DATA_PLANE_RE = re.compile(r"\b(127\.0\.0\.1|localhost)\b", re.IGNORECASE)
+EPHEMERAL_BOUNDARY_RE = re.compile(r"\b(rootless|disposable|ephemeral|fixture|test)\b", re.IGNORECASE)
 VERIFY_RE = re.compile(r"\b(ci|test|lint|validate|verify|scan|codeql|coverage|smoke|contract|quality|compat|proof|check)\b", re.IGNORECASE)
 
 REPOS = {
@@ -101,15 +104,19 @@ def secret_class(name):
     return "external-service"
 
 
-def classify(repo, workflow_name, job_id, job_name, runs_on, secrets, services, container, uses, runs):
+def classify(repo, workflow_name, job_id, job_name, runs_on, secrets, services, container, uses, runs, evidence_text):
     subject = f"{workflow_name} {job_id} {job_name}"
-    workflow_mutating = bool(MUTATION_RE.search(workflow_name))
-    job_mutating = bool(MUTATION_RE.search(f"{job_id} {job_name}"))
+    workflow_mutating = bool(CONTROL_MUTATION_RE.search(workflow_name) or MIGRATION_RE.search(workflow_name))
+    job_mutating = bool(CONTROL_MUTATION_RE.search(f"{job_id} {job_name}"))
+    job_schema_migration = bool(MIGRATION_RE.search(f"{job_id} {job_name}"))
     dynamic_runner = "${{" in runs_on or not runs_on
     explicit_verify = bool(VERIFY_RE.search(subject))
 
-    if job_mutating:
+    migration_boundary_proven = bool(LOCAL_DATA_PLANE_RE.search(evidence_text) and EPHEMERAL_BOUNDARY_RE.search(evidence_text))
+    if job_mutating or (job_schema_migration and not explicit_verify):
         return "no-go-excluded", "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it"
+    if job_schema_migration and not workflow_mutating and not migration_boundary_proven:
+        return "conditional", "schema/data migration boundary needs local ephemeral isolation proof before shadow execution"
     if workflow_mutating and explicit_verify:
         return "conditional", "verification job is coupled to a mutation pipeline; extract artifact/input contract before shadow execution"
     if workflow_mutating:
@@ -184,7 +191,8 @@ def scan(repos_root):
                 lang = language(uses, runs)
                 arch = "arm64" if "arm" in runs_on.lower() else "x64"
                 size = resource_size(runs_on, workflow_name, job_name)
-                fit, gap = classify(repo, workflow_name, str(job_id), job_name, runs_on, sorted(secrets), services, container, uses, runs)
+                evidence_text = " ".join(walk_strings(job))
+                fit, gap = classify(repo, workflow_name, str(job_id), job_name, runs_on, sorted(secrets), services, container, uses, runs, evidence_text)
                 timeout = job.get("timeout-minutes")
                 estimated_units = int(timeout or 30) * 60
                 secret_classes = sorted({secret_class(name) for name in secrets})
