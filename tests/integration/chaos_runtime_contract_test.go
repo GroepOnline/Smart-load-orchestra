@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
 )
@@ -34,6 +35,7 @@ func flushAndProveEmpty(ctx context.Context, node *redis.Client) error {
 type chaosHashes interface {
 	HSet(context.Context, string, ...any) *redis.IntCmd
 	HGetAll(context.Context, string) *redis.MapStringStringCmd
+	ZAdd(context.Context, string, ...redis.Z) *redis.IntCmd
 }
 
 func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redisstore.Store,
@@ -51,9 +53,18 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	if err := admin.HSet(ctx, sysKey, "status", "online", "err_streak", 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.HSet(ctx, zombieKey, "state", "offered", "kind", "ci", "lease_exp", clock.now.Add(2*time.Second).UnixMilli()).Err(); err != nil {
-		t.Fatal(err)
+	leasesKey := mk(redisstore.PoolLeasesKey(pool))
+	seedOffered := func(attemptKey, attemptID string, ttl time.Duration) {
+		t.Helper()
+		expiresAt := clock.now.Add(ttl).UnixMilli()
+		if err := admin.HSet(ctx, attemptKey, "state", "offered", "kind", "ci", "lease_exp", expiresAt).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.ZAdd(ctx, leasesKey, redis.Z{Score: float64(expiresAt), Member: attemptID}).Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
+	seedOffered(zombieKey, zombie, 2*time.Second)
 	zombieFence, _, err := store.ClaimAttempt(ctx, pool, system, zombie, 2*time.Second, pin)
 	if err != nil || zombieFence < 1 {
 		t.Fatalf("initial claim fence=%d err=%v", zombieFence, err)
@@ -79,9 +90,7 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	}
 	// Explicitly seed a separately offered attempt; this proves the fencing
 	// invariant across generations, not automatic retry policy.
-	if err := admin.HSet(ctx, nextKey, "state", "offered", "kind", "ci", "lease_exp", clock.now.Add(3*time.Second).UnixMilli()).Err(); err != nil {
-		t.Fatal(err)
-	}
+	seedOffered(nextKey, next, 3*time.Second)
 	newFence, _, err := store.ClaimAttempt(ctx, pool, system, next, 3*time.Second, pin)
 	if err != nil || newFence <= fence {
 		t.Fatalf("successor fence=%d err=%v; want new generation after %d", newFence, err, fence)
@@ -92,10 +101,10 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	if err := store.AppendAttemptLogs(ctx, pool, system, zombie, zombieFence, 0, []string{"stale"}, 10, time.Minute, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie log write=%v; want fence mismatch", err)
 	}
-	if err := store.CompleteAttempt(ctx, pool, system, zombie, zombieFence, redisstore.OutcomeSucceeded, "stale completion", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := store.CompleteAttempt(ctx, pool, system, zombie, zombieFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "stale completion", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie completion=%v; want fence mismatch", err)
 	}
-	if err := store.CompleteAttempt(ctx, pool, system, next, newFence, redisstore.OutcomeSucceeded, "replacement completed", 1, pin); err != nil {
+	if err := store.CompleteAttempt(ctx, pool, system, next, newFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "replacement completed", 1, pin); err != nil {
 		t.Fatal(err)
 	}
 	successor, err := admin.HGetAll(ctx, nextKey).Result()

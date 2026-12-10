@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
@@ -116,11 +118,14 @@ func TestRealValkey(t *testing.T) {
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, "boom", 1, Pin{}); err != nil {
+	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "boom", 1, Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
 		t.Fatalf("state=%q", got)
+	}
+	if got := client.HGet(ctx, attKey, "outcome_class").Val(); got != "failed" {
+		t.Fatalf("outcome_class=%q", got)
 	}
 	if got := client.HGet(ctx, sysKey, "err_streak").Val(); got != "1" {
 		t.Fatalf("err_streak=%q", got)
@@ -229,13 +234,13 @@ func TestRealValkey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, "0", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("stale completion = %v, want fence mismatch", err)
 		}
 		if err := client.HGet(ctx, att, "budget_id").Err(); !errors.Is(err, redis.Nil) {
 			t.Fatalf("stale completion wrote a budget snapshot: %v", err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
@@ -247,7 +252,7 @@ func TestRealValkey(t *testing.T) {
 		if err := store.AckBudgetAction(ctx, pool, attempt, Pin{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, "0", 1, "changed", Pin{}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, "changed", Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
@@ -285,7 +290,7 @@ func TestRealValkey(t *testing.T) {
 				t.Fatalf("monotonic expiry=%d want=%d err=%v", got, expiry, err)
 			}
 			if id == completed {
-				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, "0", 1, pin); err != nil {
+				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, pin); err != nil {
 					t.Fatal(err)
 				}
 			}

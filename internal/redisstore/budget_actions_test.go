@@ -139,13 +139,8 @@ func TestHasPoolRuntimeStateTracksLeaseAndBudgetActions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if active {
-		t.Fatal("unbudgeted reaped lease remained runtime state")
-	}
-	env.fake.zset("{pool:p1}:budget_actions")["a1"] = env.clock.Now().UnixMilli()
-	active, err = env.store.HasPoolRuntimeState(ctx, "p1")
-	if err != nil || !active {
-		t.Fatalf("pending action state=%v err=%v", active, err)
+	if !active {
+		t.Fatal("unbudgeted terminal recovery action missing from runtime state")
 	}
 	if err := env.store.AckBudgetAction(ctx, "p1", "a1", Pin{}); err != nil {
 		t.Fatal(err)

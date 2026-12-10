@@ -194,6 +194,27 @@ func (e CacheStoreSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactReuseDecision.
+const (
+	DecisionTraceImpactReuseDecisionDropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
+	DecisionTraceImpactReuseDecisionNone            DecisionTraceImpactReuseDecision = "none"
+	DecisionTraceImpactReuseDecisionSupersedeQueued DecisionTraceImpactReuseDecision = "supersede_queued"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactReuseDecision enum.
+func (e DecisionTraceImpactReuseDecision) Valid() bool {
+	switch e {
+	case DecisionTraceImpactReuseDecisionDropIfQueued:
+		return true
+	case DecisionTraceImpactReuseDecisionNone:
+		return true
+	case DecisionTraceImpactReuseDecisionSupersedeQueued:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceSchemaVersion.
 const (
 	DecisionTraceSchemaVersionN10 DecisionTraceSchemaVersion = "1.0"
@@ -313,19 +334,19 @@ func (e JobState) Valid() bool {
 
 // Defines values for PlatformPolicyDedupePolicy.
 const (
-	DropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
-	None            PlatformPolicyDedupePolicy = "none"
-	SupersedeQueued PlatformPolicyDedupePolicy = "supersede_queued"
+	PlatformPolicyDedupePolicyDropIfQueued    PlatformPolicyDedupePolicy = "drop_if_queued"
+	PlatformPolicyDedupePolicyNone            PlatformPolicyDedupePolicy = "none"
+	PlatformPolicyDedupePolicySupersedeQueued PlatformPolicyDedupePolicy = "supersede_queued"
 )
 
 // Valid indicates whether the value is a known member of the PlatformPolicyDedupePolicy enum.
 func (e PlatformPolicyDedupePolicy) Valid() bool {
 	switch e {
-	case DropIfQueued:
+	case PlatformPolicyDedupePolicyDropIfQueued:
 		return true
-	case None:
+	case PlatformPolicyDedupePolicyNone:
 		return true
-	case SupersedeQueued:
+	case PlatformPolicyDedupePolicySupersedeQueued:
 		return true
 	default:
 		return false
@@ -921,9 +942,36 @@ type DecisionTrace struct {
 		Subscores        map[string]int `json:"subscores"`
 		SystemId         string         `json:"system_id"`
 	} `json:"candidates"`
-	CreatedAt      time.Time                  `json:"created_at"`
-	FromSystemId   *string                    `json:"from_system_id"`
-	Id             string                     `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	FromSystemId *string   `json:"from_system_id"`
+	Id           string    `json:"id"`
+	Impact       *struct {
+		IdentitySha256 string `json:"identity_sha256"`
+		Inputs         struct {
+			Command           string  `json:"command"`
+			CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
+			DependencyClosure []struct {
+				Digest string `json:"digest"`
+				Name   string `json:"name"`
+			} `json:"dependency_closure"`
+			HeadSha          string    `json:"head_sha"`
+			LockfileDigest   string    `json:"lockfile_digest"`
+			Platform         string    `json:"platform"`
+			PolicyDigest     string    `json:"policy_digest"`
+			Repo             string    `json:"repo"`
+			ScanFreshnessSec int       `json:"scan_freshness_sec"`
+			ScannedAt        time.Time `json:"scanned_at"`
+			TreeSha          string    `json:"tree_sha"`
+			UnknownChanges   bool      `json:"unknown_changes"`
+			WorkloadId       string    `json:"workload_id"`
+			WorkloadVersion  string    `json:"workload_version"`
+		} `json:"inputs"`
+		Reason           string                           `json:"reason"`
+		ReuseDecision    DecisionTraceImpactReuseDecision `json:"reuse_decision"`
+		ReusedJobId      *string                          `json:"reused_job_id"`
+		ScanFresh        bool                             `json:"scan_fresh"`
+		SupersededJobIds []string                         `json:"superseded_job_ids"`
+	} `json:"impact,omitempty"`
 	JobId          string                     `json:"job_id"`
 	Revision       int                        `json:"revision"`
 	SchemaVersion  DecisionTraceSchemaVersion `json:"schema_version"`
@@ -931,6 +979,9 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
+type DecisionTraceImpactReuseDecision string
 
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
@@ -981,15 +1032,34 @@ type Identity struct {
 
 // Job Queued or dispatched workload request targeting a pool and execution profile.
 type Job struct {
-	BudgetId          *string        `json:"budget_id,omitempty"`
-	CreatedAt         time.Time      `json:"created_at"`
-	EstimatedUnits    int            `json:"estimated_units"`
-	HandoffMode       JobHandoffMode `json:"handoff_mode"`
-	Id                string         `json:"id"`
-	IdempotencyKey    string         `json:"idempotency_key"`
-	PoolId            string         `json:"pool_id"`
-	Priority          int            `json:"priority"`
-	ProfileId         string         `json:"profile_id"`
+	BudgetId       *string        `json:"budget_id,omitempty"`
+	CreatedAt      time.Time      `json:"created_at"`
+	EstimatedUnits int            `json:"estimated_units"`
+	HandoffMode    JobHandoffMode `json:"handoff_mode"`
+	Id             string         `json:"id"`
+	IdempotencyKey string         `json:"idempotency_key"`
+	Impact         *struct {
+		Command           string  `json:"command"`
+		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
+		DependencyClosure []struct {
+			Digest string `json:"digest"`
+			Name   string `json:"name"`
+		} `json:"dependency_closure"`
+		HeadSha          string    `json:"head_sha"`
+		LockfileDigest   string    `json:"lockfile_digest"`
+		Platform         string    `json:"platform"`
+		PolicyDigest     string    `json:"policy_digest"`
+		Repo             string    `json:"repo"`
+		ScanFreshnessSec int       `json:"scan_freshness_sec"`
+		ScannedAt        time.Time `json:"scanned_at"`
+		TreeSha          string    `json:"tree_sha"`
+		UnknownChanges   bool      `json:"unknown_changes"`
+		WorkloadId       string    `json:"workload_id"`
+		WorkloadVersion  string    `json:"workload_version"`
+	} `json:"impact,omitempty"`
+	PoolId            string `json:"pool_id"`
+	Priority          int    `json:"priority"`
+	ProfileId         string `json:"profile_id"`
 	ResourcesOverride *struct {
 		CpuMillis   int  `json:"cpu_millis"`
 		DiskBytes   *int `json:"disk_bytes,omitempty"`

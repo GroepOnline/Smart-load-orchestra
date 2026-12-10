@@ -135,8 +135,8 @@ func (c Config) validate() error {
 	if c.DefaultPageLimit < 1 || c.MaxPageLimit < c.DefaultPageLimit {
 		return errors.New("control: DefaultPageLimit >= 1 and MaxPageLimit >= DefaultPageLimit required")
 	}
-	if c.EventShardCount < 1 {
-		return errors.New("control: EventShardCount must be >= 1")
+	if !domain.ValidEventShardCount(c.EventShardCount) {
+		return fmt.Errorf("control: EventShardCount must be between 1 and %d", domain.EventShardCount)
 	}
 	if !c.DefaultDispatchMode.Valid() {
 		return fmt.Errorf("control: invalid DefaultDispatchMode %q", c.DefaultDispatchMode)

@@ -153,7 +153,7 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if err := admin.HSet(ctx, attNilFence, "state", "claimed", "sys", sysID, "lease_exp", clock.now.Add(time.Minute).UnixMilli()).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptNilFence, 1, redisstore.OutcomeSucceeded, "missing fence", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptNilFence, 1, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "missing fence", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("missing-fence complete error = %v, want ErrFenceMismatch", err)
 	}
 
@@ -184,10 +184,10 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if renewed != clock.now.Add(30*time.Second).UnixMilli() {
 		t.Fatalf("renew expiry = %d", renewed)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence+1, redisstore.OutcomeSucceeded, "wrong fence", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence+1, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "wrong fence", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("stale complete error = %v, want ErrFenceMismatch", err)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence, redisstore.OutcomeSucceeded, "proof", 1, pin); err != nil {
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptA, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "proof", 1, pin); err != nil {
 		t.Fatalf("complete: %v", err)
 	}
 	if state, err := admin.HGet(ctx, attA, "state").Result(); err != nil || state != "succeeded" {
@@ -208,7 +208,7 @@ func TestA14ScriptsDurabilityPinAndFencing(t *testing.T) {
 	if len(reaped) != 1 || reaped[0] != attemptB {
 		t.Fatalf("reaped = %v, want [%s]", reaped, attemptB)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, "stale holder", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := execStore.CompleteAttempt(ctx, poolID, sysID, attemptB, fenceB, redisstore.OutcomeFailed, domain.OutcomeClassFailed, "stale holder", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("reaped stale complete error = %v, want ErrFenceMismatch", err)
 	}
 
@@ -655,7 +655,7 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 	if expiry != clock.now.Add(20*time.Second).UnixMilli() {
 		t.Fatalf("ARGV-derived lease expiry = %d", expiry)
 	}
-	if err := execStore.CompleteAttempt(ctx, poolID, system.ID, attemptID, fence, redisstore.OutcomeSucceeded, "bootstrap proof", 1, pin); err != nil {
+	if err := execStore.CompleteAttempt(ctx, poolID, system.ID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "bootstrap proof", 1, pin); err != nil {
 		t.Fatalf("complete imported system attempt: %v", err)
 	}
 }
