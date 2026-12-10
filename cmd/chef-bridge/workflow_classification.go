@@ -13,10 +13,12 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 const (
-	ciRunnersClassificationMode          = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+	ciRunnersClassificationMode          = domain.ImpactWorkflowClassificationMode
 	ciRunnersClassificationSchemaVersion = 1
 	maxClassificationReportBytes         = 8 << 20
 	maxClassificationStderrBytes         = 8 << 10
@@ -338,19 +340,20 @@ func workflowTriggerEventPresent(workflow *workflowClassificationWorkflow, sourc
 	return false
 }
 
-func directJobClassificationDecision(report *workflowClassificationReport, trigger *directTrigger, sourceEvent string) (*workflowClassificationJob, string) {
+func directJobClassificationDecision(report *workflowClassificationReport, trigger *directTrigger, sourceEvent string) (*workflowClassificationJob, *workflowClassificationWorkflow, string) {
 	job, reason := classifiedJobForTrigger(report, trigger)
 	if reason != "" {
-		return job, reason
+		return job, nil, reason
 	}
 	workflow, reason := classifiedWorkflowForTrigger(report, trigger)
 	if reason != "" {
-		return job, reason
+		return job, workflow, reason
 	}
 	if reason := classifiedWorkflowEventDecision(workflow, sourceEvent); reason != "" {
-		return job, reason
+		return job, workflow, reason
 	}
-	return classifiedJobCapabilityDecision(job)
+	job, reason = classifiedJobCapabilityDecision(job)
+	return job, workflow, reason
 }
 
 func classifiedJobForTrigger(report *workflowClassificationReport, trigger *directTrigger) (*workflowClassificationJob, string) {

@@ -194,6 +194,120 @@ func (e CacheStoreSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationMode.
+const (
+	DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION DecisionTraceImpactInputsSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationMode enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationSchemaVersion.
+const (
+	DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1 DecisionTraceImpactInputsSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationSchemaVersion enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventEventType.
+const (
+	DecisionTraceImpactInputsSourceEventEventTypePullRequest DecisionTraceImpactInputsSourceEventEventType = "pull_request"
+	DecisionTraceImpactInputsSourceEventEventTypePush        DecisionTraceImpactInputsSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventEventType enum.
+func (e DecisionTraceImpactInputsSourceEventEventType) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventEventTypePullRequest:
+		return true
+	case DecisionTraceImpactInputsSourceEventEventTypePush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventExecutionSemantics.
+const (
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT         DecisionTraceImpactInputsSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS         DecisionTraceImpactInputsSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT       DecisionTraceImpactInputsSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN   DecisionTraceImpactInputsSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT           DecisionTraceImpactInputsSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT DecisionTraceImpactInputsSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS       DecisionTraceImpactInputsSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventExecutionSemantics enum.
+func (e DecisionTraceImpactInputsSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventSelectorState.
+const (
+	DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED     DecisionTraceImpactInputsSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON           DecisionTraceImpactInputsSourceEventSelectorState = "MISSING_RUNS_ON"
+	DecisionTraceImpactInputsSourceEventSelectorStateSTATIC                  DecisionTraceImpactInputsSourceEventSelectorState = "STATIC"
+	DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN                 DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN"
+	DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventSelectorState enum.
+func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateSTATIC:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactReuseDecision.
 const (
 	DecisionTraceImpactReuseDecisionDropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
@@ -284,6 +398,120 @@ func (e JobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactSourceEventClassificationMode.
+const (
+	JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION JobImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventClassificationMode enum.
+func (e JobImpactSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventClassificationSchemaVersion.
+const (
+	JobImpactSourceEventClassificationSchemaVersionN1 JobImpactSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventClassificationSchemaVersion enum.
+func (e JobImpactSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case JobImpactSourceEventClassificationSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventEventType.
+const (
+	JobImpactSourceEventEventTypePullRequest JobImpactSourceEventEventType = "pull_request"
+	JobImpactSourceEventEventTypePush        JobImpactSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventEventType enum.
+func (e JobImpactSourceEventEventType) Valid() bool {
+	switch e {
+	case JobImpactSourceEventEventTypePullRequest:
+		return true
+	case JobImpactSourceEventEventTypePush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventExecutionSemantics.
+const (
+	JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT         JobImpactSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT            JobImpactSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS         JobImpactSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT       JobImpactSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN   JobImpactSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT           JobImpactSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT JobImpactSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT            JobImpactSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS       JobImpactSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventExecutionSemantics enum.
+func (e JobImpactSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS:
+		return true
+	case JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN:
+		return true
+	case JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventSelectorState.
+const (
+	JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED     JobImpactSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	JobImpactSourceEventSelectorStateMISSINGRUNSON           JobImpactSourceEventSelectorState = "MISSING_RUNS_ON"
+	JobImpactSourceEventSelectorStateSTATIC                  JobImpactSourceEventSelectorState = "STATIC"
+	JobImpactSourceEventSelectorStateUNKNOWN                 JobImpactSourceEventSelectorState = "UNKNOWN"
+	JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW JobImpactSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventSelectorState enum.
+func (e JobImpactSourceEventSelectorState) Valid() bool {
+	switch e {
+	case JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED:
+		return true
+	case JobImpactSourceEventSelectorStateMISSINGRUNSON:
+		return true
+	case JobImpactSourceEventSelectorStateSTATIC:
+		return true
+	case JobImpactSourceEventSelectorStateUNKNOWN:
+		return true
+	case JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -350,6 +578,120 @@ func (e JobAdmissionHandoffMode) Valid() bool {
 	case JobAdmissionHandoffModeHttpBurst:
 		return true
 	case JobAdmissionHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventClassificationMode.
+const (
+	JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION JobAdmissionImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventClassificationMode enum.
+func (e JobAdmissionImpactSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventClassificationSchemaVersion.
+const (
+	JobAdmissionImpactSourceEventClassificationSchemaVersionN1 JobAdmissionImpactSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventClassificationSchemaVersion enum.
+func (e JobAdmissionImpactSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventClassificationSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventEventType.
+const (
+	JobAdmissionImpactSourceEventEventTypePullRequest JobAdmissionImpactSourceEventEventType = "pull_request"
+	JobAdmissionImpactSourceEventEventTypePush        JobAdmissionImpactSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventEventType enum.
+func (e JobAdmissionImpactSourceEventEventType) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventEventTypePullRequest:
+		return true
+	case JobAdmissionImpactSourceEventEventTypePush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventExecutionSemantics.
+const (
+	JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT         JobAdmissionImpactSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT            JobAdmissionImpactSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS         JobAdmissionImpactSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT       JobAdmissionImpactSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN   JobAdmissionImpactSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT           JobAdmissionImpactSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT JobAdmissionImpactSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT            JobAdmissionImpactSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS       JobAdmissionImpactSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventExecutionSemantics enum.
+func (e JobAdmissionImpactSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventSelectorState.
+const (
+	JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED     JobAdmissionImpactSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON           JobAdmissionImpactSourceEventSelectorState = "MISSING_RUNS_ON"
+	JobAdmissionImpactSourceEventSelectorStateSTATIC                  JobAdmissionImpactSourceEventSelectorState = "STATIC"
+	JobAdmissionImpactSourceEventSelectorStateUNKNOWN                 JobAdmissionImpactSourceEventSelectorState = "UNKNOWN"
+	JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW JobAdmissionImpactSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventSelectorState enum.
+func (e JobAdmissionImpactSourceEventSelectorState) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateSTATIC:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateUNKNOWN:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
 		return true
 	default:
 		return false
@@ -986,10 +1328,26 @@ type DecisionTrace struct {
 			Repo             string    `json:"repo"`
 			ScanFreshnessSec int       `json:"scan_freshness_sec"`
 			ScannedAt        time.Time `json:"scanned_at"`
-			TreeSha          string    `json:"tree_sha"`
-			UnknownChanges   bool      `json:"unknown_changes"`
-			WorkloadId       string    `json:"workload_id"`
-			WorkloadVersion  string    `json:"workload_version"`
+			SourceEvent      *struct {
+				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
+				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
+				ClassificationSchemaVersion DecisionTraceImpactInputsSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+				EventType                   DecisionTraceImpactInputsSourceEventEventType                   `json:"event_type"`
+				ExecutionSemantics          DecisionTraceImpactInputsSourceEventExecutionSemantics          `json:"execution_semantics"`
+				FindingCodes                []string                                                        `json:"finding_codes"`
+				PullNumber                  *int                                                            `json:"pull_number,omitempty"`
+				Ref                         string                                                          `json:"ref"`
+				SelectorState               DecisionTraceImpactInputsSourceEventSelectorState               `json:"selector_state"`
+				TargetUntrustedEphemeral    bool                                                            `json:"target_untrusted_ephemeral"`
+				TriggerEvents               []string                                                        `json:"trigger_events"`
+				WorkflowBlobSha             string                                                          `json:"workflow_blob_sha"`
+				WorkflowJobId               string                                                          `json:"workflow_job_id"`
+				WorkflowPath                string                                                          `json:"workflow_path"`
+			} `json:"source_event,omitempty"`
+			TreeSha         string `json:"tree_sha"`
+			UnknownChanges  bool   `json:"unknown_changes"`
+			WorkloadId      string `json:"workload_id"`
+			WorkloadVersion string `json:"workload_version"`
 		} `json:"inputs"`
 		Reason           string                           `json:"reason"`
 		ReuseDecision    DecisionTraceImpactReuseDecision `json:"reuse_decision"`
@@ -1004,6 +1362,21 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactInputsSourceEventClassificationMode defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationMode.
+type DecisionTraceImpactInputsSourceEventClassificationMode string
+
+// DecisionTraceImpactInputsSourceEventClassificationSchemaVersion defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationSchemaVersion.
+type DecisionTraceImpactInputsSourceEventClassificationSchemaVersion int
+
+// DecisionTraceImpactInputsSourceEventEventType defines model for DecisionTrace.Impact.Inputs.SourceEvent.EventType.
+type DecisionTraceImpactInputsSourceEventEventType string
+
+// DecisionTraceImpactInputsSourceEventExecutionSemantics defines model for DecisionTrace.Impact.Inputs.SourceEvent.ExecutionSemantics.
+type DecisionTraceImpactInputsSourceEventExecutionSemantics string
+
+// DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
+type DecisionTraceImpactInputsSourceEventSelectorState string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
@@ -1078,10 +1451,26 @@ type Job struct {
 		Repo             string    `json:"repo"`
 		ScanFreshnessSec int       `json:"scan_freshness_sec"`
 		ScannedAt        time.Time `json:"scanned_at"`
-		TreeSha          string    `json:"tree_sha"`
-		UnknownChanges   bool      `json:"unknown_changes"`
-		WorkloadId       string    `json:"workload_id"`
-		WorkloadVersion  string    `json:"workload_version"`
+		SourceEvent      *struct {
+			ClassificationMode          JobImpactSourceEventClassificationMode          `json:"classification_mode"`
+			ClassificationObservedAt    time.Time                                       `json:"classification_observed_at"`
+			ClassificationSchemaVersion JobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+			EventType                   JobImpactSourceEventEventType                   `json:"event_type"`
+			ExecutionSemantics          JobImpactSourceEventExecutionSemantics          `json:"execution_semantics"`
+			FindingCodes                []string                                        `json:"finding_codes"`
+			PullNumber                  *int                                            `json:"pull_number,omitempty"`
+			Ref                         string                                          `json:"ref"`
+			SelectorState               JobImpactSourceEventSelectorState               `json:"selector_state"`
+			TargetUntrustedEphemeral    bool                                            `json:"target_untrusted_ephemeral"`
+			TriggerEvents               []string                                        `json:"trigger_events"`
+			WorkflowBlobSha             string                                          `json:"workflow_blob_sha"`
+			WorkflowJobId               string                                          `json:"workflow_job_id"`
+			WorkflowPath                string                                          `json:"workflow_path"`
+		} `json:"source_event,omitempty"`
+		TreeSha         string `json:"tree_sha"`
+		UnknownChanges  bool   `json:"unknown_changes"`
+		WorkloadId      string `json:"workload_id"`
+		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
 	PoolId            string `json:"pool_id"`
 	Priority          int    `json:"priority"`
@@ -1102,6 +1491,21 @@ type Job struct {
 
 // JobHandoffMode defines model for Job.HandoffMode.
 type JobHandoffMode string
+
+// JobImpactSourceEventClassificationMode defines model for Job.Impact.SourceEvent.ClassificationMode.
+type JobImpactSourceEventClassificationMode string
+
+// JobImpactSourceEventClassificationSchemaVersion defines model for Job.Impact.SourceEvent.ClassificationSchemaVersion.
+type JobImpactSourceEventClassificationSchemaVersion int
+
+// JobImpactSourceEventEventType defines model for Job.Impact.SourceEvent.EventType.
+type JobImpactSourceEventEventType string
+
+// JobImpactSourceEventExecutionSemantics defines model for Job.Impact.SourceEvent.ExecutionSemantics.
+type JobImpactSourceEventExecutionSemantics string
+
+// JobImpactSourceEventSelectorState defines model for Job.Impact.SourceEvent.SelectorState.
+type JobImpactSourceEventSelectorState string
 
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
@@ -1130,10 +1534,26 @@ type JobAdmission struct {
 		Repo             string    `json:"repo"`
 		ScanFreshnessSec int       `json:"scan_freshness_sec"`
 		ScannedAt        time.Time `json:"scanned_at"`
-		TreeSha          string    `json:"tree_sha"`
-		UnknownChanges   bool      `json:"unknown_changes"`
-		WorkloadId       string    `json:"workload_id"`
-		WorkloadVersion  string    `json:"workload_version"`
+		SourceEvent      *struct {
+			ClassificationMode          JobAdmissionImpactSourceEventClassificationMode          `json:"classification_mode"`
+			ClassificationObservedAt    time.Time                                                `json:"classification_observed_at"`
+			ClassificationSchemaVersion JobAdmissionImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+			EventType                   JobAdmissionImpactSourceEventEventType                   `json:"event_type"`
+			ExecutionSemantics          JobAdmissionImpactSourceEventExecutionSemantics          `json:"execution_semantics"`
+			FindingCodes                []string                                                 `json:"finding_codes"`
+			PullNumber                  *int                                                     `json:"pull_number,omitempty"`
+			Ref                         string                                                   `json:"ref"`
+			SelectorState               JobAdmissionImpactSourceEventSelectorState               `json:"selector_state"`
+			TargetUntrustedEphemeral    bool                                                     `json:"target_untrusted_ephemeral"`
+			TriggerEvents               []string                                                 `json:"trigger_events"`
+			WorkflowBlobSha             string                                                   `json:"workflow_blob_sha"`
+			WorkflowJobId               string                                                   `json:"workflow_job_id"`
+			WorkflowPath                string                                                   `json:"workflow_path"`
+		} `json:"source_event,omitempty"`
+		TreeSha         string `json:"tree_sha"`
+		UnknownChanges  bool   `json:"unknown_changes"`
+		WorkloadId      string `json:"workload_id"`
+		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
 	PoolId            string `json:"pool_id"`
 	Priority          int    `json:"priority"`
@@ -1150,6 +1570,21 @@ type JobAdmission struct {
 
 // JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
 type JobAdmissionHandoffMode string
+
+// JobAdmissionImpactSourceEventClassificationMode defines model for JobAdmission.Impact.SourceEvent.ClassificationMode.
+type JobAdmissionImpactSourceEventClassificationMode string
+
+// JobAdmissionImpactSourceEventClassificationSchemaVersion defines model for JobAdmission.Impact.SourceEvent.ClassificationSchemaVersion.
+type JobAdmissionImpactSourceEventClassificationSchemaVersion int
+
+// JobAdmissionImpactSourceEventEventType defines model for JobAdmission.Impact.SourceEvent.EventType.
+type JobAdmissionImpactSourceEventEventType string
+
+// JobAdmissionImpactSourceEventExecutionSemantics defines model for JobAdmission.Impact.SourceEvent.ExecutionSemantics.
+type JobAdmissionImpactSourceEventExecutionSemantics string
+
+// JobAdmissionImpactSourceEventSelectorState defines model for JobAdmission.Impact.SourceEvent.SelectorState.
+type JobAdmissionImpactSourceEventSelectorState string
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {

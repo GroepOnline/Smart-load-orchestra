@@ -12,22 +12,69 @@ import (
 
 const impactIdentityVersion = "1.0"
 
+const (
+	ImpactWorkflowClassificationMode          = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+	ImpactWorkflowClassificationSchemaVersion = 1
+)
+
+type impactSourceEventIdentity struct {
+	EventType                   string   `json:"event_type"`
+	Ref                         string   `json:"ref"`
+	PullNumber                  int      `json:"pull_number,omitempty"`
+	WorkflowPath                string   `json:"workflow_path"`
+	WorkflowJobID               string   `json:"workflow_job_id"`
+	WorkflowBlobSHA             string   `json:"workflow_blob_sha"`
+	TriggerEvents               []string `json:"trigger_events"`
+	ExecutionSemantics          string   `json:"execution_semantics"`
+	SelectorState               string   `json:"selector_state"`
+	TargetUntrustedEphemeral    bool     `json:"target_untrusted_ephemeral"`
+	FindingCodes                []string `json:"finding_codes"`
+	ClassificationMode          string   `json:"classification_mode"`
+	ClassificationSchemaVersion int64    `json:"classification_schema_version"`
+}
+
 type impactIdentityCanonical struct {
-	IdentityVersion   string             `json:"identity_version"`
-	WorkloadID        string             `json:"workload_id"`
-	WorkloadVersion   string             `json:"workload_version"`
-	Repo              string             `json:"repo"`
-	SourceID          string             `json:"source_id"`
-	HeadSHA           string             `json:"head_sha"`
-	TreeSHA           string             `json:"tree_sha"`
-	Command           string             `json:"command"`
-	LockfileDigest    string             `json:"lockfile_digest"`
-	Platform          string             `json:"platform"`
-	TrustTier         string             `json:"trust_tier"`
-	PolicyDigest      string             `json:"policy_digest"`
-	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
-	DependencyClosure []ImpactDependency `json:"dependency_closure"`
-	UnknownChanges    bool               `json:"unknown_changes"`
+	IdentityVersion   string                     `json:"identity_version"`
+	WorkloadID        string                     `json:"workload_id"`
+	WorkloadVersion   string                     `json:"workload_version"`
+	Repo              string                     `json:"repo"`
+	SourceID          string                     `json:"source_id"`
+	HeadSHA           string                     `json:"head_sha"`
+	TreeSHA           string                     `json:"tree_sha"`
+	Command           string                     `json:"command"`
+	LockfileDigest    string                     `json:"lockfile_digest"`
+	Platform          string                     `json:"platform"`
+	TrustTier         string                     `json:"trust_tier"`
+	PolicyDigest      string                     `json:"policy_digest"`
+	ScanFreshnessSec  int64                      `json:"scan_freshness_sec"`
+	DependencyClosure []ImpactDependency         `json:"dependency_closure"`
+	UnknownChanges    bool                       `json:"unknown_changes"`
+	SourceEvent       *impactSourceEventIdentity `json:"source_event,omitempty"`
+}
+
+func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIdentity {
+	if source == nil {
+		return nil
+	}
+	triggers := append([]string(nil), source.TriggerEvents...)
+	sort.Strings(triggers)
+	findings := append([]string(nil), source.FindingCodes...)
+	sort.Strings(findings)
+	return &impactSourceEventIdentity{
+		EventType:                   source.EventType,
+		Ref:                         source.Ref,
+		PullNumber:                  source.PullNumber,
+		WorkflowPath:                source.WorkflowPath,
+		WorkflowJobID:               source.WorkflowJobID,
+		WorkflowBlobSHA:             source.WorkflowBlobSHA,
+		TriggerEvents:               triggers,
+		ExecutionSemantics:          source.ExecutionSemantics,
+		SelectorState:               source.SelectorState,
+		TargetUntrustedEphemeral:    source.TargetUntrustedEphemeral,
+		FindingCodes:                findings,
+		ClassificationMode:          source.ClassificationMode,
+		ClassificationSchemaVersion: source.ClassificationSchemaVersion,
+	}
 }
 
 // ImpactIdentitySHA256 is the canonical queued-work identity for impact-aware
@@ -60,6 +107,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		ScanFreshnessSec:  j.Impact.ScanFreshnessSec,
 		DependencyClosure: closure,
 		UnknownChanges:    j.Impact.UnknownChanges,
+		SourceEvent:       canonicalImpactSourceEvent(j.Impact.SourceEvent),
 	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {

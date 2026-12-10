@@ -276,7 +276,7 @@ func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) strin
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, now time.Time) *domain.JobImpact {
+func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, now time.Time) *domain.JobImpact {
 	closure := make([]domain.ImpactDependency, 0, len(trigger.DependencyClosure))
 	for _, dep := range trigger.DependencyClosure {
 		closure = append(closure, domain.ImpactDependency{Name: dep.Name, Digest: dep.Digest})
@@ -299,6 +299,29 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		// input unknown is deliberately conservative: it prevents silent reuse
 		// while still recording exact head/tree workload identity.
 		UnknownChanges: true,
+		SourceEvent:    directImpactSourceEvent(event, trigger, classification, job, workflow),
+	}
+}
+
+func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow) *domain.ImpactSourceEvent {
+	observedAt, _ := time.Parse(time.RFC3339Nano, classification.ObservedAt)
+	triggerEvents := append([]string(nil), workflow.TriggerEvents...)
+	findingCodes := append([]string{}, job.FindingCodes...)
+	return &domain.ImpactSourceEvent{
+		EventType:                   event.Event,
+		Ref:                         event.Ref,
+		PullNumber:                  event.PullNumber,
+		WorkflowPath:                trigger.WorkflowPath,
+		WorkflowJobID:               trigger.JobID,
+		WorkflowBlobSHA:             workflow.BlobSHA,
+		TriggerEvents:               triggerEvents,
+		ExecutionSemantics:          workflow.ExecutionSemantics,
+		SelectorState:               job.SelectorState,
+		TargetUntrustedEphemeral:    job.TargetUntrustedEphemeral,
+		FindingCodes:                findingCodes,
+		ClassificationMode:          classification.Mode,
+		ClassificationSchemaVersion: int64(classification.SchemaVersion),
+		ClassificationObservedAt:    observedAt.UTC(),
 	}
 }
 
@@ -451,7 +474,8 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		if _, classificationReason := directJobClassificationDecision(preflight.classification, trigger, event.Event); classificationReason != "" {
+		classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(preflight.classification, trigger, event.Event)
+		if classificationReason != "" {
 			report.AdmissionReason = classificationReason
 			warn(stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", component, trigger.JobID, classificationReason)
 			reports = append(reports, report)
@@ -467,7 +491,13 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		key := directAdmissionIdempotencyKey(event, trigger)
 		report.IdempotencyKey = key
 		body := admissionJobBody(selector.Admission, key)
-		body.Impact = directJobImpact(event, trigger, selector.Admission, time.Now())
+		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, time.Now())
+		if err := domain.ValidateJobImpact(body.Impact); err != nil {
+			report.AdmissionReason = "workflow_manifest_invalid"
+			warn(stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", component, trigger.JobID, err)
+			reports = append(reports, report)
+			continue
+		}
 		resp, err := postControlJSONWithContext(ctx, target, body, key, timeout, stderr)
 		report.HTTPStatus = resp.status
 		if err != nil {

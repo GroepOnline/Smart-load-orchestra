@@ -195,6 +195,27 @@ type ImpactDependency struct {
 	Digest string `json:"digest"`
 }
 
+// ImpactSourceEvent is the exact direct-source workflow manifest for a local
+// private/internal admission. Repo, head SHA and tree SHA remain on JobImpact;
+// this nested object carries the source-event and workflow classification
+// inputs that are not part of legacy workflow_job compatibility admissions.
+type ImpactSourceEvent struct {
+	EventType                   string    `json:"event_type"`
+	Ref                         string    `json:"ref"`
+	PullNumber                  int       `json:"pull_number,omitempty"`
+	WorkflowPath                string    `json:"workflow_path"`
+	WorkflowJobID               string    `json:"workflow_job_id"`
+	WorkflowBlobSHA             string    `json:"workflow_blob_sha"`
+	TriggerEvents               []string  `json:"trigger_events"`
+	ExecutionSemantics          string    `json:"execution_semantics"`
+	SelectorState               string    `json:"selector_state"`
+	TargetUntrustedEphemeral    bool      `json:"target_untrusted_ephemeral"`
+	FindingCodes                []string  `json:"finding_codes"`
+	ClassificationMode          string    `json:"classification_mode"`
+	ClassificationSchemaVersion int64     `json:"classification_schema_version"`
+	ClassificationObservedAt    time.Time `json:"classification_observed_at"`
+}
+
 // JobImpact carries the verifiable workload identity inputs used for CI
 // impact selection and queued-work reuse. It is optional for legacy jobs.
 type JobImpact struct {
@@ -213,6 +234,7 @@ type JobImpact struct {
 	ScannedAt         time.Time          `json:"scanned_at"`
 	DependencyClosure []ImpactDependency `json:"dependency_closure"`
 	UnknownChanges    bool               `json:"unknown_changes"`
+	SourceEvent       *ImpactSourceEvent `json:"source_event,omitempty"`
 }
 
 // Attempt is one dispatch try of a Job on a System (att_).

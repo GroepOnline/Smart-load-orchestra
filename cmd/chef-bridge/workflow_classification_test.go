@@ -56,7 +56,7 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 	trigger := directPolicy(t).Selectors[0].DirectTrigger
 	base := directWorkflowClassificationReportForTests()
-	if job, reason := directJobClassificationDecision(base, trigger, "pull_request"); reason != "" || job == nil {
+	if job, _, reason := directJobClassificationDecision(base, trigger, "pull_request"); reason != "" || job == nil {
 		t.Fatalf("valid classification blocked: job=%+v reason=%q", job, reason)
 	}
 	cases := map[string]func(*workflowClassificationReport){
@@ -81,7 +81,7 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			report := directWorkflowClassificationReportForTests()
 			mutate(report)
-			if _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != want[name] {
+			if _, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != want[name] {
 				t.Fatalf("reason=%q want %q", reason, want[name])
 			}
 		})
@@ -91,10 +91,10 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 func TestDirectJobClassificationDecisionUsesConcretePushSemantics(t *testing.T) {
 	trigger := directPolicy(t).Selectors[0].DirectTrigger
 	report := directWorkflowClassificationReportForTests("push")
-	if job, reason := directJobClassificationDecision(report, trigger, "push"); reason != "" || job == nil {
+	if job, _, reason := directJobClassificationDecision(report, trigger, "push"); reason != "" || job == nil {
 		t.Fatalf("valid push classification blocked: job=%+v reason=%q", job, reason)
 	}
-	if _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "workflow_trigger_event_missing" {
+	if _, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "workflow_trigger_event_missing" {
 		t.Fatalf("pull_request against push-only workflow reason=%q", reason)
 	}
 }

@@ -401,6 +401,22 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if !impact.UnknownChanges || impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
 		t.Fatalf("impact conservative closure=%+v", impact)
 	}
+	if impact.SourceEvent == nil {
+		t.Fatal("direct admission omitted canonical source-event workflow manifest")
+	}
+	manifest := impact.SourceEvent
+	if manifest.EventType != "pull_request" || manifest.Ref != "feature" || manifest.PullNumber != 7 {
+		t.Fatalf("source manifest event=%+v", manifest)
+	}
+	if manifest.WorkflowPath != ".github/workflows/ci.yml" || manifest.WorkflowJobID != "test" || manifest.WorkflowBlobSHA != strings.Repeat("c", 40) {
+		t.Fatalf("source manifest workflow=%+v", manifest)
+	}
+	if manifest.ExecutionSemantics != "CANDIDATE_MERGE_EVENT" || manifest.SelectorState != "STATIC" || !manifest.TargetUntrustedEphemeral || len(manifest.FindingCodes) != 0 {
+		t.Fatalf("source manifest classification=%+v", manifest)
+	}
+	if manifest.ClassificationMode != domain.ImpactWorkflowClassificationMode || manifest.ClassificationSchemaVersion != 1 || manifest.ClassificationObservedAt.IsZero() {
+		t.Fatalf("source manifest classification provenance=%+v", manifest)
+	}
 	now := time.Now().UTC()
 	canonical := domain.Job{
 		Envelope: domain.Envelope{

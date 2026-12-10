@@ -145,6 +145,120 @@ func (e AttemptJobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for AttemptJobImpactSourceEventClassificationMode.
+const (
+	READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION AttemptJobImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventClassificationMode enum.
+func (e AttemptJobImpactSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventClassificationSchemaVersion.
+const (
+	N1 AttemptJobImpactSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventClassificationSchemaVersion enum.
+func (e AttemptJobImpactSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventEventType.
+const (
+	PullRequest AttemptJobImpactSourceEventEventType = "pull_request"
+	Push        AttemptJobImpactSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventEventType enum.
+func (e AttemptJobImpactSourceEventEventType) Valid() bool {
+	switch e {
+	case PullRequest:
+		return true
+	case Push:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventExecutionSemantics.
+const (
+	CANDIDATEMERGEEVENT         AttemptJobImpactSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	EXACTSOURCEEVENT            AttemptJobImpactSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	MIXEDEVENTSEMANTICS         AttemptJobImpactSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	OPERATORDISPATCHEVENT       AttemptJobImpactSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	REPOSITORYEVENTREFUNKNOWN   AttemptJobImpactSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	REUSABLECALLEVENT           AttemptJobImpactSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	SCHEDULEDDEFAULTBRANCHEVENT AttemptJobImpactSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	TRUSTEDBASEEVENT            AttemptJobImpactSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	UNKNOWNEVENTSEMANTICS       AttemptJobImpactSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventExecutionSemantics enum.
+func (e AttemptJobImpactSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case CANDIDATEMERGEEVENT:
+		return true
+	case EXACTSOURCEEVENT:
+		return true
+	case MIXEDEVENTSEMANTICS:
+		return true
+	case OPERATORDISPATCHEVENT:
+		return true
+	case REPOSITORYEVENTREFUNKNOWN:
+		return true
+	case REUSABLECALLEVENT:
+		return true
+	case SCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case TRUSTEDBASEEVENT:
+		return true
+	case UNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventSelectorState.
+const (
+	DYNAMICORUNRESOLVED     AttemptJobImpactSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	MISSINGRUNSON           AttemptJobImpactSourceEventSelectorState = "MISSING_RUNS_ON"
+	STATIC                  AttemptJobImpactSourceEventSelectorState = "STATIC"
+	UNKNOWN                 AttemptJobImpactSourceEventSelectorState = "UNKNOWN"
+	UNKNOWNREUSABLEWORKFLOW AttemptJobImpactSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventSelectorState enum.
+func (e AttemptJobImpactSourceEventSelectorState) Valid() bool {
+	switch e {
+	case DYNAMICORUNRESOLVED:
+		return true
+	case MISSINGRUNSON:
+		return true
+	case STATIC:
+		return true
+	case UNKNOWN:
+		return true
+	case UNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompletionOutcomeClass.
 const (
 	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
@@ -448,10 +562,26 @@ type AttemptJob struct {
 		Repo             string    `json:"repo"`
 		ScanFreshnessSec int       `json:"scan_freshness_sec"`
 		ScannedAt        time.Time `json:"scanned_at"`
-		TreeSha          string    `json:"tree_sha"`
-		UnknownChanges   bool      `json:"unknown_changes"`
-		WorkloadId       string    `json:"workload_id"`
-		WorkloadVersion  string    `json:"workload_version"`
+		SourceEvent      *struct {
+			ClassificationMode          AttemptJobImpactSourceEventClassificationMode          `json:"classification_mode"`
+			ClassificationObservedAt    time.Time                                              `json:"classification_observed_at"`
+			ClassificationSchemaVersion AttemptJobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+			EventType                   AttemptJobImpactSourceEventEventType                   `json:"event_type"`
+			ExecutionSemantics          AttemptJobImpactSourceEventExecutionSemantics          `json:"execution_semantics"`
+			FindingCodes                []string                                               `json:"finding_codes"`
+			PullNumber                  *int                                                   `json:"pull_number,omitempty"`
+			Ref                         string                                                 `json:"ref"`
+			SelectorState               AttemptJobImpactSourceEventSelectorState               `json:"selector_state"`
+			TargetUntrustedEphemeral    bool                                                   `json:"target_untrusted_ephemeral"`
+			TriggerEvents               []string                                               `json:"trigger_events"`
+			WorkflowBlobSha             string                                                 `json:"workflow_blob_sha"`
+			WorkflowJobId               string                                                 `json:"workflow_job_id"`
+			WorkflowPath                string                                                 `json:"workflow_path"`
+		} `json:"source_event,omitempty"`
+		TreeSha         string `json:"tree_sha"`
+		UnknownChanges  bool   `json:"unknown_changes"`
+		WorkloadId      string `json:"workload_id"`
+		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact"`
 	JobId     string `json:"job_id"`
 	ProfileId string `json:"profile_id"`
@@ -461,6 +591,21 @@ type AttemptJob struct {
 
 // AttemptJobHandoffMode defines model for AttemptJob.HandoffMode.
 type AttemptJobHandoffMode string
+
+// AttemptJobImpactSourceEventClassificationMode defines model for AttemptJob.Impact.SourceEvent.ClassificationMode.
+type AttemptJobImpactSourceEventClassificationMode string
+
+// AttemptJobImpactSourceEventClassificationSchemaVersion defines model for AttemptJob.Impact.SourceEvent.ClassificationSchemaVersion.
+type AttemptJobImpactSourceEventClassificationSchemaVersion int
+
+// AttemptJobImpactSourceEventEventType defines model for AttemptJob.Impact.SourceEvent.EventType.
+type AttemptJobImpactSourceEventEventType string
+
+// AttemptJobImpactSourceEventExecutionSemantics defines model for AttemptJob.Impact.SourceEvent.ExecutionSemantics.
+type AttemptJobImpactSourceEventExecutionSemantics string
+
+// AttemptJobImpactSourceEventSelectorState defines model for AttemptJob.Impact.SourceEvent.SelectorState.
+type AttemptJobImpactSourceEventSelectorState string
 
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
 type Completion struct {
