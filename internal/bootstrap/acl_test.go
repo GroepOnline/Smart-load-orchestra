@@ -52,7 +52,7 @@ func TestParseACLRolesRejectsPrivilegeEscalationFragments(t *testing.T) {
 		raw  string
 	}{
 		{"unquoted key token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\" ~*","commands":"\"+ping\""}]}`},
-		{"legacy universal key selector", `{"schema_version":1,"roles":[{"name":"x","cey_patterns":"\"~*\"","commands":"\"+ping\""}]}`},
+		{"legacy universal key selector", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"~*\"","commands":"\"+ping\""}]}`},
 		{"command category", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" \"+@all\""}]}`},
 		{"unquoted command token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" +set"}]}`},
 	}

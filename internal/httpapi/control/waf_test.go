@@ -66,14 +66,13 @@ func TestWAFRateLimiterSweepsExpiredBeforeEvictingActive(t *testing.T) {
 	}
 }
 
-func TestWAFRateLimiterDefaultMaxEntriesAndValidation(t *testing.T) {
-	limiter := newWAFRateLimiter(WAFConfig{
+func TestWAFRateLimiterMaxEntriesValidation(t *testing.T) {
+	if _, err := NewWAFMiddleware(WAFConfig{
 		MaxBodyBytes:      1024,
 		RateLimitRequests: 5,
 		RateLimitWindow:   time.Minute,
-	})
-	if limiter.maxEntries != defaultWAFMaxEntries {
-		t.Fatalf("default maxEntries=%d, want %d", limiter.maxEntries, defaultWAFMaxEntries)
+	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {})); err == nil {
+		t.Fatal("expected error for missing MaxEntries")
 	}
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

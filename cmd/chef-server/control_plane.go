@@ -75,6 +75,7 @@ type controlPlaneFile struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
+		MaxEntries        int   `json:"max_entries"`
 	} `json:"waf"`
 	Node struct {
 		LogBatchMaxMessages int   `json:"log_batch_max_messages"`
@@ -152,6 +153,9 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	// be exactly 1; standalone runs legitimately have no replicas.
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return cfg, fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
+	}
+	if cfg.WAF.MaxEntries < 1 {
+		return cfg, fmt.Errorf("control plane config waf requires max_entries >= 1")
 	}
 	return cfg, nil
 }
@@ -246,6 +250,7 @@ func buildControlPlaneRuntime(configPath, schemaDir string, pin redisstore.SlotC
 			MaxBodyBytes:      cfg.WAF.MaxBodyBytes,
 			RateLimitRequests: cfg.WAF.RateLimitRequests,
 			RateLimitWindow:   time.Duration(cfg.WAF.RateLimitWindowMS) * time.Millisecond,
+			MaxEntries:        cfg.WAF.MaxEntries,
 		},
 	})
 	if err != nil {
