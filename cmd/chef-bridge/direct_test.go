@@ -93,7 +93,7 @@ func directPolicy(t *testing.T) *canaryPolicy {
 }
 
 func directPushPayload() string {
-	return fmt.Sprintf(`{"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"tree_id":%q}}`, testDirectHeadSHA, testDirectTreeSHA)
+	return fmt.Sprintf(`{"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectHeadSHA, testDirectHeadSHA, testDirectTreeSHA)
 }
 
 func directPullRequestPayload(action string) string {
@@ -108,9 +108,24 @@ func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
 	if event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.DeliveryID != "delivery-push" {
 		t.Fatalf("event=%+v", event)
 	}
-	missingTree := strings.Replace(directPushPayload(), `"head_commit":{"tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1)
+	missingTree := strings.Replace(directPushPayload(), `"head_commit":{"id":"`+testDirectHeadSHA+`","tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1)
 	if _, err := decodeDirectTriggerEvent("push", []byte(missingTree), "delivery-push"); err == nil {
 		t.Fatal("push without head_commit.tree_id accepted")
+	}
+}
+
+func TestDecodeDirectTriggerEventPushRejectsTreeFromDifferentHead(t *testing.T) {
+	otherHead := "3333333333333333333333333333333333333333"
+	payload := fmt.Sprintf(`{"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectHeadSHA, otherHead, testDirectTreeSHA)
+	if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
+		t.Fatal("push accepted tree provenance from a different head commit")
+	}
+}
+
+func TestDecodeDirectTriggerEventPullRequestRequiresActionProvenance(t *testing.T) {
+	payload := strings.Replace(directPullRequestPayload("opened"), `"action":"opened",`, "", 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without action accepted")
 	}
 }
 

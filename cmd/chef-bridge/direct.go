@@ -34,6 +34,7 @@ type directTriggerProbe struct {
 	After      string             `json:"after"`
 	Repository *webhookRepository `json:"repository"`
 	HeadCommit *struct {
+		ID     string `json:"id"`
 		TreeID string `json:"tree_id"`
 	} `json:"head_commit"`
 	PullRequest *struct {
@@ -109,7 +110,10 @@ func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe)
 	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
 		return errors.New("push after SHA must be a non-zero lowercase 40-character hex SHA")
 	}
-	if probe.HeadCommit == nil || !validNonZeroBridgeGitSHA(probe.HeadCommit.TreeID) {
+	if probe.HeadCommit == nil || !validNonZeroBridgeGitSHA(probe.HeadCommit.ID) || probe.HeadCommit.ID != event.HeadSHA {
+		return errors.New("push head_commit.id must equal after for exact head provenance")
+	}
+	if !validNonZeroBridgeGitSHA(probe.HeadCommit.TreeID) {
 		return errors.New("push head_commit.tree_id is required for exact tree provenance")
 	}
 	event.TreeSHA = probe.HeadCommit.TreeID
@@ -117,6 +121,9 @@ func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe)
 }
 
 func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTriggerProbe) error {
+	if strings.TrimSpace(probe.Action) == "" || probe.Action != strings.TrimSpace(probe.Action) {
+		return errors.New("pull_request action must be exact event provenance")
+	}
 	if probe.PullRequest == nil {
 		return errors.New("pull_request object is required")
 	}
