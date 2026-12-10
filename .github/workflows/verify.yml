@@ -296,7 +296,11 @@ jobs:
               json.dump(evidence, handle, indent=2, sort_keys=True)
               handle.write("\n")
           PYEOF
+      # Publication-only signal: org-level Actions artifact storage quota must not
+      # fail the required verify gate (release.yml depends on a green run). The
+      # milestone-evidence artifact is best-effort, mirroring the coverage upload.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
           name: milestone-evidence
