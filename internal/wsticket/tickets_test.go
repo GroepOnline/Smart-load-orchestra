@@ -21,9 +21,10 @@ type testClock struct{}
 func (testClock) Now() time.Time { return time.UnixMilli(1700000000000).UTC() }
 
 type miniRedis struct {
-	mu     sync.Mutex
-	values map[string]string
-	ln     net.Listener
+	mu        sync.Mutex
+	values    map[string]string
+	getDelErr string
+	ln        net.Listener
 }
 
 func newMiniRedis(t *testing.T) (*miniRedis, func()) {
@@ -127,9 +128,16 @@ func (m *miniRedis) conn(conn net.Conn) {
 				continue
 			}
 			m.mu.Lock()
+			forcedErr := m.getDelErr
 			value, ok := m.values[cmd[1]]
-			delete(m.values, cmd[1])
+			if forcedErr == "" {
+				delete(m.values, cmd[1])
+			}
 			m.mu.Unlock()
+			if forcedErr != "" {
+				_, _ = conn.Write([]byte("-" + forcedErr + "\r\n"))
+				continue
+			}
 			if !ok {
 				_, _ = conn.Write([]byte("$-1\r\n"))
 				continue
@@ -174,5 +182,34 @@ func TestRedisTicketStoreIssueConsumeValidation(t *testing.T) {
 	}
 	if _, err := store.Issue(ctx, "", time.Minute); err == nil {
 		t.Fatal("empty subject accepted")
+	}
+}
+
+func TestRedisTicketStoreConsumeErrorHandling(t *testing.T) {
+	mini, closeMini := newMiniRedis(t)
+	defer closeMini()
+	client := redis.NewClient(&redis.Options{Addr: mini.ln.Addr().String(), Protocol: 2})
+	defer func() { _ = client.Close() }()
+	pin := redisstore.NewStandalonePin(client)
+	store, err := NewRedisStore(pin, "telemetry-ws", testClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := store.Consume(ctx, "missing-ticket"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing ticket err=%v, want ErrNotFound", err)
+	}
+	mini.mu.Lock()
+	mini.getDelErr = "NOPERM this user has no permissions to run the 'getdel' command"
+	mini.mu.Unlock()
+	_, err = store.Consume(ctx, "any-ticket")
+	if err == nil {
+		t.Fatal("expected NOPERM error, got nil")
+	}
+	if errors.Is(err, ErrNotFound) {
+		t.Fatalf("NOPERM error must not map to ErrNotFound: %v", err)
+	}
+	if !strings.Contains(err.Error(), "NOPERM") {
+		t.Fatalf("expected wrapped NOPERM error, got %v", err)
 	}
 }

@@ -452,11 +452,31 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 				if err := c.XAck(ctx, eventKey, telemetryGroup, streams[0].Messages[0].ID).Err(); err != nil {
 					return err
 				}
-				return c.XAdd(ctx, &redis.XAddArgs{Stream: dlqKey, Values: map[string]any{"kind": "dlq-probe"}}).Err()
+				if err := c.XAdd(ctx, &redis.XAddArgs{Stream: dlqKey, Values: map[string]any{"kind": "dlq-probe"}}).Err(); err != nil {
+					return err
+				}
+				ticketKey := "{tenant:acl-probe}:ws-ticket:probe"
+				if err := c.Set(ctx, ticketKey, "ticket", 0).Err(); err != nil {
+					return err
+				}
+				ticket, err := c.GetDel(ctx, ticketKey).Result()
+				if err != nil {
+					return err
+				}
+				if ticket != "ticket" {
+					return fmt.Errorf("ticket readback = %q", ticket)
+				}
+				return nil
 			},
 			negatives: []func(context.Context, *redis.ClusterClient) error{
 				func(ctx context.Context, c *redis.ClusterClient) error { return c.HSet(ctx, poolKey, "seq", 3).Err() },
 				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, authKey, "kid").Err() },
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.Set(ctx, eventKey, "overwrite", 0).Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.Set(ctx, dlqKey, "overwrite", 0).Err()
+				},
 			},
 		},
 		{
