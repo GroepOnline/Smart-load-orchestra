@@ -69,6 +69,12 @@ func (j Job) ImpactIdentitySHA256() string {
 }
 
 // ScanFreshAt reports whether the scan evidence may authorize reuse at now.
+// Note: ScanFreshnessSec and ScannedAt are producer-asserted values, not
+// control-plane verified facts. The control plane enforces only the pair
+// against each other (age < scan_freshness_sec); it deliberately does not
+// bound the magnitude, because freshness policy is Class-C data owned by
+// the admission policy, not by this type. Callers must treat a huge
+// scan_freshness_sec as trusted-producer input, not as verified freshness.
 func (i JobImpact) ScanFreshAt(now time.Time) bool {
 	age := now.Unix() - i.ScannedAt.Unix()
 	return age >= 0 && age < i.ScanFreshnessSec

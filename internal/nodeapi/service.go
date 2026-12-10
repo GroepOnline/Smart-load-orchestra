@@ -65,7 +65,7 @@ func (c Config) validate() error {
 		{c.MaxLogMessageBytes < 1, "nodeapi: max log message bytes must be positive"},
 		{c.MaxStoredLogLines < 1, "nodeapi: max stored log lines must be positive"},
 		{c.LogRetentionTTL < time.Millisecond, "nodeapi: log retention TTL must be positive"},
-		{c.EventShardCount < 1, "nodeapi: event shard count must be positive"},
+		{!domain.ValidEventShardCount(c.EventShardCount), fmt.Sprintf("nodeapi: event shard count must be between 1 and %d", domain.EventShardCount)},
 	}
 	for _, check := range checks {
 		if check.invalid {

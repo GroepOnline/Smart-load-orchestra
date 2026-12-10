@@ -47,5 +47,6 @@ Elke impact-aware admission schrijft een eigen impact-DecisionTrace, ook in `sha
 ## Grenzen
 
 - De control plane maakt het contract deterministisch en fail-closed, maar bewijst nog niet dat een externe scanner de inputs waarachtig heeft berekend. Een vertrouwde scanner/producerkoppeling is aparte O2/O4-scope.
+- `scan_freshness_sec` is een producent-geasserteerde waarde. De control plane dwingt alleen intern consistente freshness af (`age < scan_freshness_sec`); er is bewust géén bovengrens in de code. Een enorme waarde betekent dus "de producer vraagt (vertrouwen) om onbeperkt reuse", geen geverifieerde waarheid. Bind deze waarde per bron/profiel in de Class-C policy waar reuse-toestemming aan is gekoppeld; behandel een ontbrekende of enorme freshness bij niet-vertrouwde producers als ongeldig.
 - Legacy jobs zonder `impact` krijgen geen impactverklaring; ze blijven expliciet legacy en mogen niet als CI-03 paritybewijs tellen.
 - Als recovery na een crash de oorspronkelijke dedupecontext niet meer kan reconstructureren, gebruikt de trace de eerlijke reden `recovered_without_dedupe_context` in plaats van een verzonnen reuseverklaring.

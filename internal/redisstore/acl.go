@@ -10,7 +10,15 @@ import (
 // for one service lane. Passwords stay Class-B secrets; only names, key
 // patterns and command families live in the Class-C ACL policy document.
 type ACLRole struct {
-	Name        string `json:"name"`
+	Name        string        `json:"name"`
+	KeyPatterns string        `json:"key_patterns"`
+	Commands    string        `json:"commands"`
+	Selectors   []ACLSelector `json:"selectors,omitempty"`
+}
+
+// ACLSelector is one Valkey ACL selector: an additional command/key permission
+// set that is evaluated independently from the role's root permissions.
+type ACLSelector struct {
 	KeyPatterns string `json:"key_patterns"`
 	Commands    string `json:"commands"`
 }
@@ -24,6 +32,9 @@ type ACLRole struct {
 // applying this role's grants: re-provisioning a user is idempotent and
 // cannot leave stale credentials or privileges active. Valkey 9 does not
 // implement the Redis resetcommands modifier, so reset is the portable form.
+// Validated tokens are single-quoted for the provisioning shell and each
+// selector is emitted as one shell argument; unvalidated input never reaches
+// the command line.
 func ACLSetUserRule(role ACLRole, password string) (string, error) {
 	if err := ValidateACLRole(role); err != nil {
 		return "", err
@@ -31,7 +42,48 @@ func ACLSetUserRule(role ACLRole, password string) (string, error) {
 	if password == "" || strings.ContainsAny(password, " \t\r\n\v\f\"'\\") {
 		return "", fmt.Errorf("%w: unsafe ACL password encoding", ErrBadInput)
 	}
-	return fmt.Sprintf(`reset on ">%s" resetkeys %s %s`, password, role.KeyPatterns, role.Commands), nil
+	keyPatterns, err := renderACLRuleTokens(role.KeyPatterns)
+	if err != nil {
+		return "", err
+	}
+	commands, err := renderACLRuleTokens(role.Commands)
+	if err != nil {
+		return "", err
+	}
+	rule := fmt.Sprintf(`reset on '>%s' resetkeys %s %s`, password, keyPatterns, commands)
+	for _, selector := range role.Selectors {
+		rendered, err := renderACLSelector(selector)
+		if err != nil {
+			return "", err
+		}
+		rule += " " + rendered
+	}
+	return rule, nil
+}
+
+func renderACLRuleTokens(raw string) (string, error) {
+	tokens, err := aclRuleTokens(raw)
+	if err != nil {
+		return "", err
+	}
+	quoted := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		quoted = append(quoted, "'"+token+"'")
+	}
+	return strings.Join(quoted, " "), nil
+}
+
+func renderACLSelector(selector ACLSelector) (string, error) {
+	keyTokens, err := aclRuleTokens(selector.KeyPatterns)
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid selector key patterns: %v", ErrBadInput, err)
+	}
+	commandTokens, err := aclRuleTokens(selector.Commands)
+	if err != nil {
+		return "", fmt.Errorf("%w: invalid selector commands: %v", ErrBadInput, err)
+	}
+	parts := append(keyTokens, commandTokens...)
+	return "'(" + strings.Join(parts, " ") + ")'", nil
 }
 
 // ValidateACLRole fail-closed validates the limited ACL rule grammar this
@@ -58,6 +110,33 @@ func ValidateACLRole(role ACLRole) error {
 	for _, token := range commandTokens {
 		if err := validateACLCommandToken(token); err != nil {
 			return fmt.Errorf("%w: invalid ACL command token %q: %v", ErrBadInput, token, err)
+		}
+	}
+	for i, selector := range role.Selectors {
+		if err := validateACLSelector(selector); err != nil {
+			return fmt.Errorf("%w: invalid ACL selector %d: %v", ErrBadInput, i, err)
+		}
+	}
+	return nil
+}
+
+func validateACLSelector(selector ACLSelector) error {
+	keyTokens, err := aclRuleTokens(selector.KeyPatterns)
+	if err != nil {
+		return fmt.Errorf("invalid key patterns: %v", err)
+	}
+	for _, token := range keyTokens {
+		if err := validateACLKeyToken(token); err != nil {
+			return fmt.Errorf("invalid key token %q: %v", token, err)
+		}
+	}
+	commandTokens, err := aclRuleTokens(selector.Commands)
+	if err != nil {
+		return fmt.Errorf("invalid commands: %v", err)
+	}
+	for _, token := range commandTokens {
+		if err := validateACLCommandToken(token); err != nil {
+			return fmt.Errorf("invalid command token %q: %v", token, err)
 		}
 	}
 	return nil
@@ -109,7 +188,7 @@ func validateACLKeyToken(token string) error {
 	if pattern == "*" {
 		return fmt.Errorf("universal key pattern is not a least-privilege lane")
 	}
-	if strings.ContainsAny(pattern, "\"'\\") || strings.ContainsFunc(pattern, unicode.IsControl) {
+	if strings.ContainsAny(pattern, "\"'\\()") || strings.ContainsFunc(pattern, unicode.IsControl) {
 		return fmt.Errorf("pattern contains unsafe characters")
 	}
 	if !strings.HasPrefix(pattern, "{") || !strings.ContainsAny(pattern, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {

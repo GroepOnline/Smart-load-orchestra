@@ -67,6 +67,12 @@ func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID strin
 		return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)
 	}
 	if att.budgetID == nil {
+		if terminalAttemptState(att.State) {
+			// Pre-budget-tracking attempts have no reservation to
+			// settle or release; reconciliation above is the
+			// whole obligation, so the queued action can be acked.
+			return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)
+		}
 		return fmt.Errorf("nodeapi: missing budget ownership for queued action")
 	}
 	switch att.budgetAction {

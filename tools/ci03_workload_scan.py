@@ -21,30 +21,40 @@ EPHEMERAL_BOUNDARY_RE = re.compile(r"\b(rootless|disposable|ephemeral|fixture|te
 VERIFY_RE = re.compile(r"\b(ci|test|lint|validate|verify|scan|codeql|coverage|smoke|contract|quality|compat|proof|check)\b", re.IGNORECASE)
 
 REPOS = {
-    "-github": "origin/master",
-    "ChefFactory": "origin/main",
-    "Smart-load-orchestra": "origin/main",
-    "chef-hub": "origin/main",
-    "chefbar": "origin/main",
-    "chefgroep-auth": "origin/dev",
-    "chefgroep-commander": "origin/main",
-    "chefgroep-devin": "origin/main",
-    "chefgroep-learnboard": "origin/main",
-    "chefgroep-marketplace": "origin/main",
-    "chefgroep-nl": "origin/main",
-    "chefgroep-os": "origin/main",
-    "chefgroep-radio": "origin/main",
-    "chefgroep-skills": "origin/main",
-    "chefgroep-status": "origin/main",
-    "dreaming-sdk": "origin/main",
-    "factory-config": "origin/main",
-    "swarm-runtime": "origin/main",
-    "tailscale-gitops": "origin/main",
+    "GroepOnline/.github": {"checkout": "-github", "ref_input": "origin/master"},
+    "GroepOnline/ChefFactory": {"checkout": "ChefFactory", "ref_input": "origin/main"},
+    "GroepOnline/Smart-load-orchestra": {"checkout": "Smart-load-orchestra", "ref_input": "origin/main"},
+    "GroepOnline/chef-hub": {"checkout": "chef-hub", "ref_input": "origin/main"},
+    "GroepOnline/chefbar": {"checkout": "chefbar", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-auth": {"checkout": "chefgroep-auth", "ref_input": "origin/dev"},
+    "GroepOnline/chefgroep-commander": {"checkout": "chefgroep-commander", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-devin": {"checkout": "chefgroep-devin", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-learnboard": {"checkout": "chefgroep-learnboard", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-marketplace": {"checkout": "chefgroep-marketplace", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep.nl": {"checkout": "chefgroep-nl", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-os": {"checkout": "chefgroep-os", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-radio": {"checkout": "chefgroep-radio", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-skills": {"checkout": "chefgroep-skills", "ref_input": "origin/main"},
+    "GroepOnline/chefgroep-status": {"checkout": "chefgroep-status", "ref_input": "origin/main"},
+    "GroepOnline/dreaming-sdk": {"checkout": "dreaming-sdk", "ref_input": "origin/main"},
+    "GroepOnline/factory-config": {"checkout": "factory-config", "ref_input": "origin/main"},
+    "GroepOnline/swarm-runtime": {"checkout": "swarm-runtime", "ref_input": "origin/main"},
+    "GroepOnline/tailscale-gitops": {"checkout": "tailscale-gitops", "ref_input": "origin/main"},
 }
 
 
 def git(repo_path, *args):
     return subprocess.check_output(["git", "-C", str(repo_path), *args], text=True, stderr=subprocess.DEVNULL)
+
+
+def canonical_repo_from_remote(url):
+    trimmed = url.strip().removesuffix(".git")
+    if trimmed.startswith("git@github.com:"):
+        return trimmed.split(":", 1)[1]
+    marker = "github.com/"
+    if marker in trimmed:
+        return trimmed.split(marker, 1)[1]
+    return ""
 
 
 def compact(value):
@@ -142,17 +152,36 @@ def resource_size(runs_on, workflow_name, job_name):
 def scan(repos_root):
     rows = []
     errors = []
-    for repo, ref in REPOS.items():
-        repo_path = repos_root / repo
+    source_repositories = {}
+    for repo, source in REPOS.items():
+        checkout = source["checkout"]
+        ref = source["ref_input"]
+        repo_path = repos_root / checkout
         if not repo_path.exists():
-            errors.append({"repo": repo, "ref": ref, "error": "checkout missing"})
+            errors.append({"repo": repo, "checkout": checkout, "ref_input": ref, "error": "checkout missing"})
             continue
         try:
-            sha = git(repo_path, "rev-parse", ref).strip()
+            remote_url = git(repo_path, "config", "--get", "remote.origin.url").strip()
+            actual_repo = canonical_repo_from_remote(remote_url)
+        except Exception as exc:
+            errors.append({"repo": repo, "checkout": checkout, "ref_input": ref, "error": f"remote origin unreadable: {exc}"})
+            continue
+        if actual_repo != repo:
+            errors.append({"repo": repo, "checkout": checkout, "ref_input": ref, "error": f"checkout remote is {actual_repo or remote_url!r}"})
+            continue
+        try:
+            commit_sha = git(repo_path, "rev-parse", ref).strip()
+            tree_sha = git(repo_path, "rev-parse", f"{ref}^{{tree}}").strip()
             paths = git(repo_path, "ls-tree", "-r", "--name-only", ref, ".github/workflows").splitlines()
         except Exception as exc:
-            errors.append({"repo": repo, "ref": ref, "error": str(exc)})
+            errors.append({"repo": repo, "checkout": checkout, "ref_input": ref, "error": str(exc)})
             continue
+        source_repositories[repo] = {
+            "checkout": checkout,
+            "ref_input": ref,
+            "commit_sha": commit_sha,
+            "tree_sha": tree_sha,
+        }
         for path in paths:
             if not path.endswith((".yml", ".yaml")):
                 continue
@@ -160,7 +189,7 @@ def scan(repos_root):
                 raw = git(repo_path, "show", f"{ref}:{path}")
                 data = yaml.safe_load(raw) or {}
             except Exception as exc:
-                errors.append({"repo": repo, "ref": ref, "path": path, "error": str(exc)})
+                errors.append({"repo": repo, "checkout": checkout, "ref_input": ref, "path": path, "error": str(exc)})
                 continue
             jobs = data.get("jobs") or {}
             if not isinstance(jobs, dict):
@@ -198,8 +227,9 @@ def scan(repos_root):
                 secret_classes = sorted({secret_class(name) for name in secrets})
                 entry = {
                     "repo": repo,
-                    "source_ref": ref,
-                    "source_sha": sha,
+                    "source_ref_input": ref,
+                    "source_commit_sha": commit_sha,
+                    "source_tree_sha": tree_sha,
                     "workflow_path": path,
                     "workflow_name": workflow_name,
                     "job_id": str(job_id),
@@ -229,7 +259,7 @@ def scan(repos_root):
                     },
                 }
                 rows.append(entry)
-    return rows, errors
+    return rows, errors, source_repositories
 
 
 def main():
@@ -237,12 +267,13 @@ def main():
     parser.add_argument("--repos-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    rows, errors = scan(args.repos_root)
-    counts = Counter(row["fit"] for row in rows)
+    rows, errors, source_repositories = scan(args.repos_root)
+    observed_counts = Counter(row["fit"] for row in rows)
+    counts = {fit: observed_counts.get(fit, 0) for fit in ("conditional", "go-candidate", "no-go-excluded", "review-gap")}
     catalog = {
-        "catalog_version": "ci03-o1-o3/v1",
+        "catalog_version": "ci03-o1-o3/v2",
         "scope": "evidence snapshot only; no runtime cutover, deployment, secret, DNS, Cloudflare, or host mutation",
-        "source_repositories": {repo: ref for repo, ref in REPOS.items()},
+        "source_repositories": source_repositories,
         "counts": dict(sorted(counts.items())),
         "workload_count": len(rows),
         "errors": errors,
