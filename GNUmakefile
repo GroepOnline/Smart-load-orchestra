@@ -61,7 +61,7 @@ coverage-report:
 	  mv "$$tmp" coverage.xml
 
 verify-cluster:
-	bash tools/verify-cluster-profile.sh "$(VERIFY_PROFILE)"
+	tools/verify-cluster-profile.sh "$(VERIFY_PROFILE)"
 
 verify-security:
 	go tool govulncheck ./...
