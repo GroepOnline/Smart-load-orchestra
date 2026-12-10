@@ -390,33 +390,60 @@ func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error 
 	return nil
 }
 
-// OfferedAttempts scans the canonical attempt entities for work assigned to
-// this system. The scan is bounded by Class-C page settings; the channel uses
-// it as a recoverable projection rather than a second scheduler queue.
-func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]domain.Attempt, error) {
-	out := make([]domain.Attempt, 0)
-	cursor := ""
+// OfferedAttempts reads the active unexpired pool lease projection for work
+// assigned to this system. The canonical entity record is dispatch evidence,
+// not the live lease state; using it here would re-offer terminal attempts forever.
+func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt, error) {
+	sys, err := s.systemAndPool(ctx, sysID)
+	if err != nil {
+		return nil, err
+	}
+	leasesKey, err := redisstore.PoolLeasesKey(sys.PoolID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.cmd(ctx, leasesKey)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Attempt, 0)
+	offset := int64(0)
+	nowMs := s.deps.Clock.Now().UnixMilli()
 	for len(out) < s.cfg.ChannelPageLimit {
-		raws, next, err := s.deps.Entities.Scan(ctx, domain.KindAttempt, cursor, s.cfg.ChannelPageLimit)
+		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+			Key:     leasesKey,
+			Start:   "(" + strconv.FormatInt(nowMs, 10),
+			Stop:    "+inf",
+			ByScore: true,
+			Offset:  offset,
+			Count:   int64(s.cfg.ChannelPageLimit),
+		}).Result()
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("nodeapi: scan active leases: %w", err)
 		}
-		for _, raw := range raws {
-			var att domain.Attempt
-			if err := json.Unmarshal(raw, &att); err != nil {
-				return nil, fmt.Errorf("nodeapi: decode attempt entity: %w", err)
-			}
-			if att.SystemID == sysID && att.State == domain.AttemptOffered {
-				out = append(out, att)
-				if len(out) >= s.cfg.ChannelPageLimit {
-					break
-				}
-			}
-		}
-		if next == "" || len(raws) == 0 {
+		if len(ids) == 0 {
 			break
 		}
-		cursor = next
+		offset += int64(len(ids))
+		for _, attemptID := range ids {
+			projection, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if projection.SystemID != sysID || projection.State != domain.AttemptOffered {
+				continue
+			}
+			out = append(out, projection)
+			if len(out) >= s.cfg.ChannelPageLimit {
+				break
+			}
+		}
+		if len(ids) < s.cfg.ChannelPageLimit {
+			break
+		}
 	}
 	return out, nil
 }

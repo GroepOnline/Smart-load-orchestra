@@ -440,6 +440,15 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 	return 126, err
 }
 
+func (r *AttemptRunner) finishStartedCommandFailure(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, pipes *commandOutputPipes, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, err error) (int, error) {
+	cancel()
+	_ = cmd.Wait()
+	pipes.closeFiles()
+	return r.completeStartFailure(ctx, attemptID, fenceToken, fenceEpoch, err)
+}
+
+var errOutputDrainDeadline = errors.New("command output drain deadline exceeded")
+
 func joinCommandErrors(waitErr, copyErr error) error {
 	if copyErr == nil {
 		return waitErr
@@ -448,6 +457,38 @@ func joinCommandErrors(waitErr, copyErr error) error {
 		return copyErr
 	}
 	return errors.Join(waitErr, copyErr)
+}
+
+// waitForProcessAndCopies bounds only the post-exit output drain. A descendant
+// that inherits the command pipes must not keep renewing the attempt lease
+// after the direct workload process has exited.
+func (r *AttemptRunner) waitForProcessAndCopies(processDone <-chan error, cmd *exec.Cmd, pipes *commandOutputPipes) error {
+	waitErr := <-processDone
+	copiesDone := make(chan error, 1)
+	go func() { copiesDone <- pipes.waitForCopies() }()
+	timer := time.NewTimer(msDuration(r.cfg.Policy.SelfFenceMarginMs))
+	defer timer.Stop()
+	select {
+	case copyErr := <-copiesDone:
+		return joinCommandErrors(waitErr, copyErr)
+	case <-timer.C:
+		select {
+		case copyErr := <-copiesDone:
+			return joinCommandErrors(waitErr, copyErr)
+		default:
+		}
+	}
+
+	drainErr := errOutputDrainDeadline
+	if err := killProcessGroup(cmd); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		drainErr = errors.Join(drainErr, fmt.Errorf("kill command process group: %w", err))
+	}
+	pipes.closeReaders()
+	copyErr := <-copiesDone
+	if copyErr != nil {
+		drainErr = errors.Join(drainErr, copyErr)
+	}
+	return joinCommandErrors(waitErr, drainErr)
 }
 
 func commandExitCode(waitErr error, cancelled bool) int {
@@ -494,19 +535,13 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	}
 
 	if err := pipes.closeWriters(); err != nil {
-		cancel()
-		_ = cmd.Wait()
-		pipes.closeReaders()
-		return 1, fmt.Errorf("runtime: close command output pipes: %w", err)
+		return r.finishStartedCommandFailure(ctx, cancel, cmd, pipes, attemptID, att.FenceToken, fenceEpoch, fmt.Errorf("runtime: close command output pipes: %w", err))
 	}
 	pipes.startCopies(stdout, stderr)
 	processDone := make(chan error, 1)
 	go func() { processDone <- cmd.Wait() }()
 	done := make(chan error, 1)
-	go func() {
-		waitErr := <-processDone
-		done <- joinCommandErrors(waitErr, pipes.waitForCopies())
-	}()
+	go func() { done <- r.waitForProcessAndCopies(processDone, cmd, pipes) }()
 	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, pipes, fenceEpoch)
 	stdout.Flush()
 	stderr.Flush()
@@ -524,7 +559,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	if err := finishError(errFlush, errComplete); err != nil {
 		return exitCode, err
 	}
-	if result.waitErr != nil && exitCode == 0 {
+	if errors.Is(result.waitErr, errOutputDrainDeadline) || (result.waitErr != nil && exitCode == 0) {
 		return exitCode, fmt.Errorf("runtime: wait command: %w", result.waitErr)
 	}
 	return exitCode, nil
