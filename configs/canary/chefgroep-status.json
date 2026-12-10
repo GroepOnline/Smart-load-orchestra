@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "dispatch_mode": "shadow",
   "canary_percent": 10,
   "selectors": [
@@ -11,7 +11,14 @@
       "labels": [
         "chefgroep-ci-oci"
       ],
-      "label_mode": "all"
+      "label_mode": "all",
+      "workflows": [
+        "ChefStatus CI"
+      ],
+      "jobs": [
+        "test-build",
+        "migration-postgres-18"
+      ]
     }
   ]
 }

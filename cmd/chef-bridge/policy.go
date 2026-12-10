@@ -16,7 +16,7 @@ import (
 // policySchemaVersion is the only canary policy document version this
 // binary understands; newer documents fail closed instead of being
 // silently reinterpreted.
-const policySchemaVersion = "1.0"
+const policySchemaVersion = "1.1"
 
 // dispatchMode is the rollout mode declared by the Class-C policy data.
 type dispatchMode string
@@ -28,14 +28,18 @@ const (
 )
 
 // canarySelector is one ordered routing rule. An empty Repos list matches
-// every repository; an empty Labels list imposes no label constraint.
-// LabelMode "all" (the default) requires every listed label on the job,
-// "any" requires at least one.
+// every repository; an empty Labels, Workflows or Jobs list imposes no
+// constraint for that dimension. LabelMode "all" (the default) requires
+// every listed label on the job, "any" requires at least one. Workflow and
+// job names are exact because GitHub matrix job display names are the only
+// stable job identity exposed by workflow_job webhooks.
 type canarySelector struct {
 	Name      string   `json:"name"`
 	Repos     []string `json:"repos"`
 	Labels    []string `json:"labels"`
 	LabelMode string   `json:"label_mode"`
+	Workflows []string `json:"workflows"`
+	Jobs      []string `json:"jobs"`
 }
 
 // canaryPolicy is the Class-C JSON document loaded via --policy. It is
@@ -135,6 +139,16 @@ func (p *canaryPolicy) validateSelector(i int, s *canarySelector, seen map[strin
 			return fmt.Errorf("selectors[%d].labels contains an empty entry", i)
 		}
 	}
+	for _, workflow := range s.Workflows {
+		if strings.TrimSpace(workflow) == "" {
+			return fmt.Errorf("selectors[%d].workflows contains an empty entry", i)
+		}
+	}
+	for _, job := range s.Jobs {
+		if strings.TrimSpace(job) == "" {
+			return fmt.Errorf("selectors[%d].jobs contains an empty entry", i)
+		}
+	}
 	return nil
 }
 
@@ -187,6 +201,29 @@ func (s *canarySelector) matchesLabels(labels []string) bool {
 	return true
 }
 
+func matchesExactName(candidates []string, actual string) bool {
+	if len(candidates) == 0 {
+		return true
+	}
+	if actual == "" {
+		return false
+	}
+	for _, candidate := range candidates {
+		if candidate == actual {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *canarySelector) matchesJobIdentity(job webhookJob) bool {
+	return matchesExactName(s.Workflows, job.Workflow) && matchesExactName(s.Jobs, job.JobName)
+}
+
+func (s *canarySelector) missingJobIdentity(job webhookJob) bool {
+	return (len(s.Workflows) > 0 && job.Workflow == "") || (len(s.Jobs) > 0 && job.JobName == "")
+}
+
 func validBridgeGitSHA(v string) bool {
 	if len(v) != 40 || v != strings.ToLower(v) {
 		return false
@@ -198,11 +235,21 @@ func validBridgeGitSHA(v string) bool {
 func (p *canaryPolicy) matchSelector(job webhookJob) *canarySelector {
 	for i := range p.Selectors {
 		s := &p.Selectors[i]
-		if s.matchesRepo(job.Repo) && s.matchesLabels(job.Labels) {
+		if s.matchesRepo(job.Repo) && s.matchesLabels(job.Labels) && s.matchesJobIdentity(job) {
 			return s
 		}
 	}
 	return nil
+}
+
+func (p *canaryPolicy) missingJobIdentity(job webhookJob) bool {
+	for i := range p.Selectors {
+		s := &p.Selectors[i]
+		if s.matchesRepo(job.Repo) && s.matchesLabels(job.Labels) && s.missingJobIdentity(job) {
+			return true
+		}
+	}
+	return false
 }
 
 // decide evaluates one delivery. Selected reports whether the delivery is
@@ -217,7 +264,11 @@ func (p *canaryPolicy) decide(job webhookJob) routeDecision {
 	}
 	sel := p.matchSelector(job)
 	if sel == nil {
-		d.Reason = "no_selector_match"
+		if p.missingJobIdentity(job) {
+			d.Reason = "job_identity_missing"
+		} else {
+			d.Reason = "no_selector_match"
+		}
 		return d
 	}
 	d.Selector = sel.Name
