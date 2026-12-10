@@ -1413,6 +1413,29 @@ func newTestControlHarness(t *testing.T, opts ...func(*Config, *Dependencies)) *
 	return &testControlHarness{svc: svc, store: st, clock: clock, ids: ids, cfg: cfg}
 }
 
+func persistJobFixture(t *testing.T, h *testControlHarness, poolID, sourceID, profileID, key string) domain.Job {
+	t.Helper()
+	id, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	job := domain.Job{
+		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID: "t1", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: key, State: domain.JobQueued,
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(context.Background(), domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
 func seedPolicy(t *testing.T, h *testControlHarness, dispatch domain.DispatchMode, dedupe domain.DedupePolicy) domain.PlatformPolicy {
 	t.Helper()
 	id, err := h.ids.NewEntityID(domain.KindPlatformPolicy)

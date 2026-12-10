@@ -60,7 +60,13 @@ func listImpactTraces(t *testing.T, h *testControlHarness) []domain.DecisionTrac
 	if err != nil {
 		t.Fatal(err)
 	}
-	return page.Items
+	out := make([]domain.DecisionTrace, 0, len(page.Items))
+	for _, trace := range page.Items {
+		if trace.Impact != nil && len(trace.Candidates) == 0 && trace.ToSystemID == nil {
+			out = append(out, trace)
+		}
+	}
+	return out
 }
 
 func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {

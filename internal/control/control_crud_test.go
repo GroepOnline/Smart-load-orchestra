@@ -149,6 +149,7 @@ func TestSchemaDualPreconditionContract(t *testing.T) {
 func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 	now := h.clock.Now().UTC()
 
 	// Seed an AdapterType (read-only via GetAdapterType)
@@ -447,7 +448,15 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 		t.Fatalf("ListWebhookDestinations err=%v", err)
 	}
 
-	// Deletes across all 13 families
+	// Deletes across all 13 families. The admitted job now creates live runtime
+	// state in its own pool, so DeletePool is exercised on a separate empty pool;
+	// rejecting a pool with active runtime state is covered by TestDeletePoolRejectsRuntimeState.
+	deletablePool, _, err := h.svc.CreatePool(ctx, MutateOptions{IdempotencyKey: "k-pool-delete"}, domain.Pool{
+		Name: "ci-amd64-delete", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rev2 := Precondition{IfMatch: ptrStr(`"rev-2"`)}
 	for _, fn := range []func() error{
 		func() error { return h.svc.DeleteWebhookDestination(ctx, wh.ID, MutateOptions{Precondition: rev2}) },
@@ -462,7 +471,9 @@ func TestAllThirteenCRUDFamiliesAndAdapterType(t *testing.T) {
 		func() error { return h.svc.DeleteExecutionProfile(ctx, prf.ID, MutateOptions{Precondition: rev2}) },
 		func() error { return h.svc.DeleteCacheStore(ctx, csh.ID, MutateOptions{Precondition: rev2}) },
 		func() error { return h.svc.DeleteSecretRef(ctx, sec.ID, MutateOptions{Precondition: rev2}) },
-		func() error { return h.svc.DeletePool(ctx, pool.ID, MutateOptions{Precondition: rev2}) },
+		func() error {
+			return h.svc.DeletePool(ctx, deletablePool.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}})
+		},
 	} {
 		if err := fn(); err != nil {
 			t.Fatalf("Delete failed: %v", err)
@@ -974,6 +985,7 @@ func TestPublishMutationJournalsReplaysRuleVersionProjection(t *testing.T) {
 func TestDryRunDoesNotRecoverOrPublishJobMutationJournal(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "journal-job-dryrun-create", TenantID: "t1"}, domain.Job{
 		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID, Priority: 1,

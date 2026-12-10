@@ -21,19 +21,31 @@ func seedAttemptBudgetFixture(t *testing.T, h *testControlHarness) (domain.Budge
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "seed-job", TenantID: "tenant-budget"}, domain.Job{
+	jobID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	job := domain.Job{
+		Envelope: domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		TenantID: "tenant-budget", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
 		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
-		EstimatedUnits: 4, IdempotencyKey: "job-budget", BudgetID: &bud.ID,
-	})
+		EstimatedUnits: 4, IdempotencyKey: "job-budget", BudgetID: &bud.ID, State: domain.JobQueued,
+	}
+	jobRaw, err := json.Marshal(job)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Budget recovery tests own the attempt fixture directly; admitting through
+	// CreateJob would already dispatch and reserve the budget before the unit
+	// under test starts.
+	if err := h.store.Create(ctx, domain.KindJob, jobRaw); err != nil {
 		t.Fatal(err)
 	}
 	attID, err := h.ids.NewEntityID(domain.KindAttempt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := h.clock.Now().UTC()
 	attempt := domain.Attempt{
 		Envelope: domain.Envelope{ID: attID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		JobID:    job.ID, SystemID: sys.ID, FenceToken: 1, LeaseExpiresAtMs: now.Add(time.Minute).UnixMilli(),

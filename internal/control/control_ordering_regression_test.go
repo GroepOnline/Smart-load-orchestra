@@ -18,6 +18,7 @@ import (
 func TestConcurrentJobAdmissionCannotExceedTenantQuota(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 	if _, _, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "q-race"}, domain.TenantQuota{
 		TenantID: "t-race", MaxConcurrentJobs: 10, MaxQueuedJobs: 1,
@@ -416,13 +417,7 @@ func TestApprovalRequiredAbortsIdempotencyInflight(t *testing.T) {
 	})
 	ctx := context.Background()
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "approval-abort-job"}, domain.Job{
-		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "approval-abort-job-key",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	job := persistJobFixture(t, h, pool.ID, src.ID, prf.ID, "approval-abort-job-key")
 	opts := MutateOptions{IdempotencyKey: "dlq-needs-approval"}
 	for i := 0; i < 2; i++ {
 		_, err := h.svc.ReplayDLQ(ctx, opts, job.ID)
