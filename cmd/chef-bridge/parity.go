@@ -117,6 +117,83 @@ type parityReport struct {
 	Entries             []parityEntry `json:"entries"`
 }
 
+// parityJSONFrame tracks one open JSON object or array while scanning.
+type parityJSONFrame struct {
+	isObj     bool
+	expectKey bool
+	keys      map[string]struct{}
+}
+
+// rejectDuplicateObjectKeys rejects JSON objects with a repeated key, which
+// encoding/json would silently collapse with last-write-wins semantics.
+func rejectDuplicateObjectKeys(raw []byte) error {
+	stack := []parityJSONFrame{}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		tok, err := decoder.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case json.Delim:
+			switch t {
+			case '{':
+				stack = append(stack, parityJSONFrame{isObj: true, expectKey: true, keys: map[string]struct{}{}})
+			case '[':
+				stack = append(stack, parityJSONFrame{})
+			case '}', ']':
+				if len(stack) == 0 {
+					return fmt.Errorf("unbalanced delimiter %q", string(t))
+				}
+				stack = stack[:len(stack)-1]
+				markValueComplete(stack)
+			}
+		default:
+			if err := markValue(stack, t); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func markValueComplete(stack []parityJSONFrame) {
+	if len(stack) == 0 {
+		return
+	}
+	top := &stack[len(stack)-1]
+	if top.isObj {
+		top.expectKey = true
+	}
+}
+
+func markValue(stack []parityJSONFrame, value any) error {
+	if len(stack) == 0 {
+		return nil
+	}
+	top := &stack[len(stack)-1]
+	if !top.isObj {
+		// A scalar element of an array changes nothing.
+		return nil
+	}
+	if top.expectKey {
+		key, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("object key must be a string")
+		}
+		if _, duplicate := top.keys[key]; duplicate {
+			return fmt.Errorf("duplicate object key %q", key)
+		}
+		top.keys[key] = struct{}{}
+		top.expectKey = false
+		return nil
+	}
+	top.expectKey = true
+	return nil
+}
+
 func loadParityJSONL(path string) (map[parityKey]parityRecord, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -133,6 +210,9 @@ func loadParityJSONL(path string) (map[parityKey]parityRecord, error) {
 			line := bytes.TrimSpace(rawLine)
 			if len(line) == 0 {
 				return nil, fmt.Errorf("%s:%d: blank JSONL line", path, lineNumber)
+			}
+			if err := rejectDuplicateObjectKeys(line); err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", path, lineNumber, err)
 			}
 			var record parityRecord
 			decoder := json.NewDecoder(bytes.NewReader(line))
@@ -366,6 +446,9 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 	} else if incumbent.Outcome != orchestrator.Outcome && stabilityIssue == "" {
 		entry.Issues = append(entry.Issues, "outcome_mismatch")
 	}
+	if incumbent.CacheState != orchestrator.CacheState {
+		entry.Issues = append(entry.Issues, "cache_state_mismatch")
+	}
 	if !*incumbent.LogComplete {
 		entry.Issues = append(entry.Issues, "uncomparable_incumbent_log")
 	} else if !*orchestrator.LogComplete {
@@ -405,7 +488,7 @@ func compareParityStability(incumbent, orchestrator string) string {
 func hasUncomparableParityIssue(issues []string) bool {
 	for _, issue := range issues {
 		switch issue {
-		case "uncomparable_incumbent_log", "stability_unclassified", "flaky_incumbent", "flaky_orchestrator", "flaky_both":
+		case "uncomparable_incumbent_log", "stability_unclassified", "flaky_incumbent", "flaky_orchestrator", "flaky_both", "artifact_evidence_missing":
 			return true
 		}
 	}
@@ -413,6 +496,10 @@ func hasUncomparableParityIssue(issues []string) bool {
 }
 
 func compareArtifactHashes(incumbent, orchestrator map[string]string) []string {
+	if len(incumbent) == 0 && len(orchestrator) == 0 {
+		// Two empty artifact maps prove nothing; never read as parity.
+		return []string{"artifact_evidence_missing"}
+	}
 	issues := []string{}
 	for name, incumbentHash := range incumbent {
 		orchestratorHash, ok := orchestrator[name]

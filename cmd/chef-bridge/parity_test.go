@@ -277,6 +277,7 @@ func TestLoadParityJSONLValidation(t *testing.T) {
 		{"bad head sha", strings.Replace(string(validRaw), "0123456789abcdef0123456789abcdef01234567", "not-a-sha", 1), "40 lowercase hex"},
 		{"bad ref", strings.Replace(string(validRaw), "refs/pull/1/merge", "pull/1/merge", 1), "refs/ form"},
 		{"duplicate", string(validRaw) + "\n" + string(validRaw) + "\n", "duplicate parity key"},
+		{"duplicate object key", `{"event_id":"a","event_id":"b","repo":"o/r"}` + "\n", "duplicate object key"},
 		{"trailing json", string(validRaw) + " {}\n", "trailing data"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -285,6 +286,43 @@ func TestLoadParityJSONLValidation(t *testing.T) {
 				t.Fatalf("err=%v; want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestCompareParityEmptyArtifactsAreUncomparable(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	orchestrator := incumbent
+	incumbent.ArtifactHashes = map[string]string{}
+	orchestrator.ArtifactHashes = map[string]string{}
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{MaxDurationIncreasePercent: 10, MaxCostIncreasePercent: 10},
+	)
+	entry := report.Entries[0]
+	if entry.Status != "uncomparable" {
+		t.Fatalf("status = %q, want uncomparable; issues = %v", entry.Status, entry.Issues)
+	}
+	if !slices.Contains(entry.Issues, "artifact_evidence_missing") {
+		t.Fatalf("issues %v missing artifact_evidence_missing", entry.Issues)
+	}
+}
+
+func TestCompareParityCacheStateMismatchFails(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	orchestrator := incumbent
+	orchestrator.CacheState = "miss"
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{MaxDurationIncreasePercent: 10, MaxCostIncreasePercent: 10},
+	)
+	entry := report.Entries[0]
+	if !slices.Contains(entry.Issues, "cache_state_mismatch") {
+		t.Fatalf("issues %v missing cache_state_mismatch", entry.Issues)
+	}
+	if entry.Status != "fail" {
+		t.Fatalf("status = %q, want fail", entry.Status)
 	}
 }
 
