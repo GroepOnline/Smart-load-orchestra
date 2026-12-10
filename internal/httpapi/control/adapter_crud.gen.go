@@ -37,7 +37,6 @@ func domainApprovalFromGenerated(item Approval) (domain.Approval, error) {
 	return convertJSON[Approval, domain.Approval](item)
 }
 
-
 func (a *ApprovalTransport) ListApproval(ctx context.Context, request ListApprovalRequestObject) (ListApprovalResponseObject, error) {
 	page, err := a.svc.ListApprovals(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -142,7 +141,6 @@ func generatedBudgetFromDomain(item domain.Budget) (Budget, error) {
 func domainBudgetFromGenerated(item Budget) (domain.Budget, error) {
 	return convertJSON[Budget, domain.Budget](item)
 }
-
 
 func (a *BudgetTransport) ListBudget(ctx context.Context, request ListBudgetRequestObject) (ListBudgetResponseObject, error) {
 	page, err := a.svc.ListBudgets(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
@@ -249,7 +247,6 @@ func domainCacheStoreFromGenerated(item CacheStore) (domain.CacheStore, error) {
 	return convertJSON[CacheStore, domain.CacheStore](item)
 }
 
-
 func (a *CacheStoreTransport) ListCacheStore(ctx context.Context, request ListCacheStoreRequestObject) (ListCacheStoreResponseObject, error) {
 	page, err := a.svc.ListCacheStores(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -355,7 +352,6 @@ func domainExclusiveLeaseFromGenerated(item ExclusiveLease) (domain.ExclusiveLea
 	return convertJSON[ExclusiveLease, domain.ExclusiveLease](item)
 }
 
-
 func (a *ExclusiveLeaseTransport) ListExclusiveLease(ctx context.Context, request ListExclusiveLeaseRequestObject) (ListExclusiveLeaseResponseObject, error) {
 	page, err := a.svc.ListExclusiveLeases(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -460,7 +456,6 @@ func generatedExecutionProfileFromDomain(item domain.ExecutionProfile) (Executio
 func domainExecutionProfileFromGenerated(item ExecutionProfile) (domain.ExecutionProfile, error) {
 	return convertJSON[ExecutionProfile, domain.ExecutionProfile](item)
 }
-
 
 func (a *ExecutionProfileTransport) ListExecutionProfile(ctx context.Context, request ListExecutionProfileRequestObject) (ListExecutionProfileResponseObject, error) {
 	page, err := a.svc.ListExecutionProfiles(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
@@ -571,7 +566,6 @@ func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
 	return convertJSON[JobAdmission, domain.Job](item)
 }
 
-
 func (a *JobTransport) ListJob(ctx context.Context, request ListJobRequestObject) (ListJobResponseObject, error) {
 	page, err := a.svc.ListJobs(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -676,7 +670,6 @@ func generatedPoolFromDomain(item domain.Pool) (Pool, error) {
 func domainPoolFromGenerated(item Pool) (domain.Pool, error) {
 	return convertJSON[Pool, domain.Pool](item)
 }
-
 
 func (a *PoolTransport) ListPool(ctx context.Context, request ListPoolRequestObject) (ListPoolResponseObject, error) {
 	page, err := a.svc.ListPools(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
@@ -783,7 +776,6 @@ func domainRuleFromGenerated(item Rule) (domain.Rule, error) {
 	return convertJSON[Rule, domain.Rule](item)
 }
 
-
 func (a *RuleTransport) ListRule(ctx context.Context, request ListRuleRequestObject) (ListRuleResponseObject, error) {
 	page, err := a.svc.ListRules(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -888,7 +880,6 @@ func generatedSecretRefFromDomain(item domain.SecretRef) (SecretRef, error) {
 func domainSecretRefFromGenerated(item SecretRef) (domain.SecretRef, error) {
 	return convertJSON[SecretRef, domain.SecretRef](item)
 }
-
 
 func (a *SecretRefTransport) ListSecretRef(ctx context.Context, request ListSecretRefRequestObject) (ListSecretRefResponseObject, error) {
 	page, err := a.svc.ListSecretRefs(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
@@ -995,7 +986,6 @@ func domainSourceFromGenerated(item Source) (domain.Source, error) {
 	return convertJSON[Source, domain.Source](item)
 }
 
-
 func (a *SourceTransport) ListSource(ctx context.Context, request ListSourceRequestObject) (ListSourceResponseObject, error) {
 	page, err := a.svc.ListSources(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -1100,7 +1090,6 @@ func generatedSystemFromDomain(item domain.System) (System, error) {
 func domainSystemFromGenerated(item System) (domain.System, error) {
 	return convertJSON[System, domain.System](item)
 }
-
 
 func (a *SystemTransport) ListSystem(ctx context.Context, request ListSystemRequestObject) (ListSystemResponseObject, error) {
 	page, err := a.svc.ListSystems(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
@@ -1207,7 +1196,6 @@ func domainTenantQuotaFromGenerated(item TenantQuota) (domain.TenantQuota, error
 	return convertJSON[TenantQuota, domain.TenantQuota](item)
 }
 
-
 func (a *TenantQuotaTransport) ListTenantQuota(ctx context.Context, request ListTenantQuotaRequestObject) (ListTenantQuotaResponseObject, error) {
 	page, err := a.svc.ListTenantQuotas(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -1312,7 +1300,6 @@ func generatedWebhookDestinationFromDomain(item domain.WebhookDestination) (Webh
 func domainWebhookDestinationFromGenerated(item WebhookDestination) (domain.WebhookDestination, error) {
 	return convertJSON[WebhookDestination, domain.WebhookDestination](item)
 }
-
 
 func (a *WebhookDestinationTransport) ListWebhookDestination(ctx context.Context, request ListWebhookDestinationRequestObject) (ListWebhookDestinationResponseObject, error) {
 	page, err := a.svc.ListWebhookDestinations(ctx, listCursor(request.Params.Cursor), a.defaultLimit)

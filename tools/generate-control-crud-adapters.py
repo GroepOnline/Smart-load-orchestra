@@ -100,7 +100,6 @@ func domain{name}FromGenerated(item {name}) (domain.{name}, error) {{
 	return convertJSON[{name}, domain.{name}](item)
 }}
 {create_conversion}
-
 func (a *{name}Transport) List{name}(ctx context.Context, request List{name}RequestObject) (List{name}ResponseObject, error) {{
 	page, err := a.svc.List{plural}(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {{
