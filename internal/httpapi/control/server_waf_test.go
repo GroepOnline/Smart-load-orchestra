@@ -13,7 +13,7 @@ import (
 )
 
 func testWAFConfig(now func() time.Time) WAFConfig {
-	return WAFConfig{MaxBodyBytes: 4096, RateLimitRequests: 100, RateLimitWindow: time.Minute, Now: now}
+	return WAFConfig{MaxBodyBytes: 4096, RateLimitRequests: 100, RateLimitWindow: time.Minute, MaxEntries: 1024, Now: now}
 }
 
 func testControlChain(t *testing.T, cfg WAFConfig) (http.Handler, *customStubService) {
