@@ -22,36 +22,81 @@ type webhookJob struct {
 	JobName        string
 }
 
+type webhookRepository struct {
+	FullName string `json:"full_name"`
+}
+
+type webhookWorkflowJob struct {
+	HeadSHA      string          `json:"head_sha"`
+	WorkflowName string          `json:"workflow_name"`
+	Name         string          `json:"name"`
+	Labels       json.RawMessage `json:"labels"`
+}
+
+type webhookProbe struct {
+	Repo           json.RawMessage     `json:"repo"`
+	Repository     *webhookRepository  `json:"repository"`
+	Labels         json.RawMessage     `json:"labels"`
+	DeliveryID     string              `json:"delivery_id"`
+	DeliveryIDV2   string              `json:"deliveryId"`
+	HeadSHA        string              `json:"head_sha"`
+	HeadSHAV2      string              `json:"headSha"`
+	CurrentHeadSHA string              `json:"current_head_sha"`
+	Workflow       string              `json:"workflow"`
+	WorkflowName   string              `json:"workflow_name"`
+	Job            string              `json:"job"`
+	JobName        string              `json:"job_name"`
+	WorkflowJob    *webhookWorkflowJob `json:"workflow_job"`
+	CheckRun       *struct {
+		HeadSHA string `json:"head_sha"`
+	} `json:"check_run"`
+}
+
+func (p *webhookProbe) labels() ([]string, error) {
+	labels, err := decodeLabels(p.Labels)
+	if err != nil || len(labels) > 0 || p.WorkflowJob == nil {
+		return labels, err
+	}
+	return decodeLabels(p.WorkflowJob.Labels)
+}
+
+func (p *webhookProbe) deliveryID() string {
+	return firstNonEmpty(p.DeliveryID, p.DeliveryIDV2)
+}
+
+func (p *webhookProbe) headSHA() string {
+	head := firstNonEmpty(p.HeadSHA, p.HeadSHAV2)
+	if head == "" && p.WorkflowJob != nil {
+		head = p.WorkflowJob.HeadSHA
+	}
+	if head == "" && p.CheckRun != nil {
+		head = p.CheckRun.HeadSHA
+	}
+	return head
+}
+
+func (p *webhookProbe) workflow() string {
+	workflow := firstNonEmpty(p.Workflow, p.WorkflowName)
+	if workflow == "" && p.WorkflowJob != nil {
+		workflow = p.WorkflowJob.WorkflowName
+	}
+	return workflow
+}
+
+func (p *webhookProbe) jobName() string {
+	job := firstNonEmpty(p.Job, p.JobName)
+	if job == "" && p.WorkflowJob != nil {
+		job = p.WorkflowJob.Name
+	}
+	return job
+}
+
 // UnmarshalJSON accepts the canonical bridge payload
 // {"repo": "...", "labels": [...], "delivery_id": "..."} plus common
 // GitHub shapes: "repository.full_name", label objects {"name": ...},
 // workflow_job labels/workflow_name/name, and the "deliveryId" alias.
 func (j *webhookJob) UnmarshalJSON(data []byte) error {
-	var probe struct {
-		Repo       json.RawMessage `json:"repo"`
-		Repository *struct {
-			FullName string `json:"full_name"`
-		} `json:"repository"`
-		Labels         json.RawMessage `json:"labels"`
-		DeliveryID     string          `json:"delivery_id"`
-		DeliveryIDV2   string          `json:"deliveryId"`
-		HeadSHA        string          `json:"head_sha"`
-		HeadSHAV2      string          `json:"headSha"`
-		CurrentHeadSHA string          `json:"current_head_sha"`
-		Workflow       string          `json:"workflow"`
-		WorkflowName   string          `json:"workflow_name"`
-		Job            string          `json:"job"`
-		JobName        string          `json:"job_name"`
-		WorkflowJob    *struct {
-			HeadSHA      string          `json:"head_sha"`
-			WorkflowName string          `json:"workflow_name"`
-			Name         string          `json:"name"`
-			Labels       json.RawMessage `json:"labels"`
-		} `json:"workflow_job"`
-		CheckRun *struct {
-			HeadSHA string `json:"head_sha"`
-		} `json:"check_run"`
-	}
+	var probe webhookProbe
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return err
 	}
@@ -59,44 +104,17 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	j.Repo = repo
-	labels, err := decodeLabels(probe.Labels)
+	labels, err := probe.labels()
 	if err != nil {
 		return err
 	}
+	j.Repo = repo
 	j.Labels = labels
-	if len(j.Labels) == 0 && probe.WorkflowJob != nil && len(probe.WorkflowJob.Labels) > 0 {
-		workflowLabels, err := decodeLabels(probe.WorkflowJob.Labels)
-		if err != nil {
-			return err
-		}
-		j.Labels = workflowLabels
-	}
-	j.DeliveryID = probe.DeliveryID
-	if j.DeliveryID == "" {
-		j.DeliveryID = probe.DeliveryIDV2
-	}
-	j.HeadSHA = probe.HeadSHA
-	if j.HeadSHA == "" {
-		j.HeadSHA = probe.HeadSHAV2
-	}
-	if j.HeadSHA == "" && probe.WorkflowJob != nil {
-		j.HeadSHA = probe.WorkflowJob.HeadSHA
-	}
-	if j.HeadSHA == "" && probe.CheckRun != nil {
-		j.HeadSHA = probe.CheckRun.HeadSHA
-	}
+	j.DeliveryID = probe.deliveryID()
+	j.HeadSHA = probe.headSHA()
 	j.CurrentHeadSHA = probe.CurrentHeadSHA
-	j.Workflow = firstNonEmpty(probe.Workflow, probe.WorkflowName)
-	j.JobName = firstNonEmpty(probe.Job, probe.JobName)
-	if probe.WorkflowJob != nil {
-		if j.Workflow == "" {
-			j.Workflow = probe.WorkflowJob.WorkflowName
-		}
-		if j.JobName == "" {
-			j.JobName = probe.WorkflowJob.Name
-		}
-	}
+	j.Workflow = probe.workflow()
+	j.JobName = probe.jobName()
 	return nil
 }
 
@@ -111,9 +129,7 @@ func firstNonEmpty(values ...string) string {
 
 // decodeRepo accepts a repo string, a {"full_name": ...} object, or the
 // GitHub "repository" wrapper.
-func decodeRepo(raw json.RawMessage, repository *struct {
-	FullName string `json:"full_name"`
-}) (string, error) {
+func decodeRepo(raw json.RawMessage, repository *webhookRepository) (string, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		if repository != nil {
 			return repository.FullName, nil
