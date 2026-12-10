@@ -1,0 +1,430 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+const (
+	testDirectHeadSHA = "1111111111111111111111111111111111111111"
+	testDirectTreeSHA = "2222222222222222222222222222222222222222"
+	testLockDigest    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+)
+
+type fakeTreeResolver struct {
+	tree  string
+	err   error
+	calls []string
+}
+
+func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitSHA string) (string, error) {
+	f.calls = append(f.calls, owner+"/"+repo+":"+commitSHA)
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.tree, nil
+}
+
+func directTriggerJSON() string {
+	return fmt.Sprintf(`{
+		"events":["push","pull_request"],
+		"workflow_path":".github/workflows/ci.yml",
+		"job_id":"test",
+		"evidence_scope":%q,
+		"workload_id":"groep.online/test-verify",
+		"workload_version":"v1",
+		"command":"go test ./...",
+		"platform":"linux/amd64",
+		"lockfile_digest":%q,
+		"scan_freshness_sec":0,
+		"dependency_closure":[]
+	}`, directEvidenceScopeArtifactCacheFreeLocal, testLockDigest)
+}
+
+func directSelectorsJSON() string {
+	selector := admissionSelectors("jit_ephemeral")
+	selector = strings.TrimSuffix(selector, "}]")
+	return selector + fmt.Sprintf(`,"workflows":["CI"],"jobs":["test-build"],"direct_trigger":%s}]`, directTriggerJSON())
+}
+
+func directTwoSelectorPolicyPath(t *testing.T) string {
+	t.Helper()
+	array := directSelectorsJSON()
+	first := strings.TrimSuffix(strings.TrimPrefix(array, "["), "]")
+	second := strings.Replace(first, `"name":"ci"`, `"name":"ci-second"`, 1)
+	second = strings.Replace(second, `"job_id":"test"`, `"job_id":"lint"`, 1)
+	second = strings.Replace(second, `"workload_id":"groep.online/test-verify"`, `"workload_id":"groep.online/lint-verify"`, 1)
+	return writeFile(t, "canary-direct-two.json", policyWithVersion("1.3", "shadow", 100, "["+first+","+second+"]"))
+}
+
+func directTwoSelectorPolicy(t *testing.T) *canaryPolicy {
+	t.Helper()
+	policy, err := loadCanaryPolicy(directTwoSelectorPolicyPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+func directPolicyPath(t *testing.T) string {
+	t.Helper()
+	return writeFile(t, "canary-direct.json", policyWithVersion("1.3", "shadow", 100, directSelectorsJSON()))
+}
+
+func directPolicy(t *testing.T) *canaryPolicy {
+	t.Helper()
+	policy, err := loadCanaryPolicy(directPolicyPath(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+func directPushPayload() string {
+	return fmt.Sprintf(`{"repository":{"full_name":"org/repo"},"after":%q,"head_commit":{"tree_id":%q}}`, testDirectHeadSHA, testDirectTreeSHA)
+}
+
+func directPullRequestPayload(action string) string {
+	return fmt.Sprintf(`{"action":%q,"repository":{"full_name":"org/repo"},"pull_request":{"head":{"sha":%q,"repo":{"full_name":"org/repo"}}}}`, action, testDirectHeadSHA)
+}
+
+func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
+	event, err := decodeDirectTriggerEvent("push", []byte(directPushPayload()), "delivery-push")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.DeliveryID != "delivery-push" {
+		t.Fatalf("event=%+v", event)
+	}
+	missingTree := strings.Replace(directPushPayload(), `"head_commit":{"tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1)
+	if _, err := decodeDirectTriggerEvent("push", []byte(missingTree), "delivery-push"); err == nil {
+		t.Fatal("push without head_commit.tree_id accepted")
+	}
+}
+
+func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("synchronize")), "delivery-pr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" || event.Action != "synchronize" {
+		t.Fatalf("event=%+v", event)
+	}
+	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":{"full_name":"org/repo"}`, `"repo":{"full_name":"other/repo"}`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "delivery-pr"); err == nil {
+		t.Fatal("forked pull_request head accepted in direct trigger scope")
+	}
+}
+
+func TestDirectPolicyValidation(t *testing.T) {
+	if _, err := loadCanaryPolicy(directPolicyPath(t)); err != nil {
+		t.Fatalf("valid direct policy rejected: %v", err)
+	}
+	oldSchema := writeFile(t, "direct-old-schema.json", policyWithVersion("1.2", "shadow", 100, directSelectorsJSON()))
+	if _, err := loadCanaryPolicy(oldSchema); err == nil {
+		t.Fatal("direct trigger accepted without schema 1.3")
+	}
+	unscoped := strings.Replace(directSelectorsJSON(), `,"workflows":["CI"],"jobs":["test-build"]`, "", 1)
+	unscopedPath := writeFile(t, "direct-unscoped.json", policyWithVersion("1.3", "shadow", 100, unscoped))
+	if _, err := loadCanaryPolicy(unscopedPath); err == nil {
+		t.Fatal("direct trigger without workflow/job compatibility constraints accepted")
+	}
+	upperDigest := strings.Replace(directSelectorsJSON(), testLockDigest, strings.ToUpper(testLockDigest), 1)
+	upperPath := writeFile(t, "direct-upper-digest.json", policyWithVersion("1.3", "shadow", 100, upperDigest))
+	if _, err := loadCanaryPolicy(upperPath); err == nil {
+		t.Fatal("uppercase sha256 lockfile digest accepted")
+	}
+	badScope := strings.Replace(directSelectorsJSON(), directEvidenceScopeArtifactCacheFreeLocal, "full-artifact-cache", 1)
+	badPath := writeFile(t, "direct-bad-scope.json", policyWithVersion("1.3", "shadow", 100, badScope))
+	if _, err := loadCanaryPolicy(badPath); err == nil {
+		t.Fatal("non artifact/cache-free direct evidence scope accepted")
+	}
+}
+
+func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
+	handler := &webhookIngressHandler{
+		policy:         directPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		treeResolver:   resolver,
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	payload := directPullRequestPayload("synchronize")
+
+	for _, deliveryID := range []string{"delivery-direct-first", "delivery-direct-retry"} {
+		req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "pull_request", deliveryID)
+		status, body := serveIngress(handler, req)
+		if status != http.StatusOK {
+			t.Fatalf("status=%d body=%q", status, body)
+		}
+		response := decodeIngressResponse(t, body)
+		if response.Result != "admitted" || len(response.Results) != 1 || response.Results[0].AdmissionReason != "admission_posted" {
+			t.Fatalf("response=%+v", response)
+		}
+	}
+	if len(resolver.calls) != 2 || resolver.calls[0] != "org/repo:"+testDirectHeadSHA {
+		t.Fatalf("resolver calls=%v", resolver.calls)
+	}
+	if len(rec.requests) != 2 {
+		t.Fatalf("control posts=%d, want 2 idempotent retries", len(rec.requests))
+	}
+	key := "github-direct:org/repo:" + testDirectHeadSHA + ":.github/workflows/ci.yml:test"
+	for i, req := range rec.requests {
+		if got := req.Header.Get("Idempotency-Key"); got != key {
+			t.Fatalf("request[%d] idempotency key=%q want %q", i, got, key)
+		}
+	}
+	var body controlJobBody
+	if err := json.Unmarshal(rec.requests[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Impact == nil {
+		t.Fatal("direct admission did not submit canonical impact evidence")
+	}
+	impact := body.Impact
+	if impact.Repo != "org/repo" || impact.HeadSHA != testDirectHeadSHA || impact.TreeSHA != testDirectTreeSHA {
+		t.Fatalf("impact provenance=%+v", impact)
+	}
+	if impact.CurrentHeadSHA != "" {
+		t.Fatalf("direct admission falsely asserted current branch freshness: %+v", impact)
+	}
+	if impact.Command != "go test ./..." || impact.Platform != "linux/amd64" || impact.LockfileDigest != testLockDigest {
+		t.Fatalf("impact workload=%+v", impact)
+	}
+	if !impact.UnknownChanges || impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
+		t.Fatalf("impact conservative closure=%+v", impact)
+	}
+	now := time.Now().UTC()
+	canonical := domain.Job{
+		Envelope: domain.Envelope{
+			ID: "job_01KE5Q8600YP1F1M7WM20HANKA", SchemaVersion: domain.SchemaV1, Revision: 1,
+			CreatedAt: now, UpdatedAt: now,
+		},
+		TenantID: body.TenantID, PoolID: body.PoolID, SourceID: body.SourceID, ProfileID: body.ProfileID,
+		Priority: body.Priority, TrustTier: body.TrustTier, HandoffMode: domain.HandoffMode(body.HandoffMode),
+		EstimatedUnits: body.EstimatedUnits, IdempotencyKey: body.IdempotencyKey, State: domain.JobQueued,
+		Impact: impact,
+	}
+	if err := canonical.Validate(); err != nil {
+		t.Fatalf("direct admission impact is not canonically valid: %v", err)
+	}
+}
+
+func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
+	handler := &webhookIngressHandler{
+		policy:         directTwoSelectorPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		treeResolver:   resolver,
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-fanout")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 2 || response.Result != "admitted" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 2 {
+		t.Fatalf("control posts=%d, want 2", len(rec.requests))
+	}
+	keys := map[string]bool{}
+	for _, request := range rec.requests {
+		keys[request.Header.Get("Idempotency-Key")] = true
+	}
+	if !keys["github-direct:org/repo:"+testDirectHeadSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:"+testDirectHeadSHA+":.github/workflows/ci.yml:lint"] {
+		t.Fatalf("fanout idempotency keys=%v", keys)
+	}
+	if len(resolver.calls) != 1 {
+		t.Fatalf("tree resolution calls=%v, want one shared exact resolution", resolver.calls)
+	}
+}
+
+func TestWebhookIngressDirectPushUsesPayloadTreeWithoutResolver(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{err: errors.New("must not resolve push")}
+	handler := &webhookIngressHandler{
+		policy:         directPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		treeResolver:   resolver,
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-push")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	if len(resolver.calls) != 0 {
+		t.Fatalf("push unexpectedly used resolver: %v", resolver.calls)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("control posts=%d, want 1", len(rec.requests))
+	}
+}
+
+func TestWebhookIngressDirectUnmatchedEventDoesNotResolveTree(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	handler := &webhookIngressHandler{
+		policy:         directPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	payload := strings.ReplaceAll(directPushPayload(), "org/repo", "org/other")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "push", "delivery-unmatched")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	if response := decodeIngressResponse(t, body); response.AdmissionReason != "no_selector_match" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("unmatched direct event reached control plane")
+	}
+}
+
+func TestWebhookIngressDirectFailClosedWithoutTreeResolver(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	handler := &webhookIngressHandler{
+		policy:         directPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-no-resolver")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 1 || response.Results[0].AdmissionReason != "tree_resolver_missing" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("missing tree resolver reached control plane")
+	}
+}
+
+func TestWebhookIngressDirectUnsupportedAndDisabledEventsDoNotPost(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	handler := &webhookIngressHandler{
+		policy:         directPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		treeResolver:   &fakeTreeResolver{tree: testDirectTreeSHA},
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("labeled"), "pull_request", "delivery-labeled")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	if response := decodeIngressResponse(t, body); response.AdmissionReason != "lifecycle_not_triggered" {
+		t.Fatalf("response=%+v", response)
+	}
+
+	handler.directTrigger = false
+	req = signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-disabled")
+	status, body = serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("disabled status=%d body=%q", status, body)
+	}
+	if response := decodeIngressResponse(t, body); response.AdmissionReason != "event_ignored" {
+		t.Fatalf("disabled response=%+v", response)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("unsupported/disabled direct event reached control plane")
+	}
+}
+
+func TestServeWebhookOptionsDirectRequirements(t *testing.T) {
+	control := newDispatchServer(t, &dispatchRecorder{status: http.StatusOK})
+	defer control.Close()
+	args := serveWebhookOptionArgs(control.URL)
+	args = append(args, "--direct-trigger", "--github-api-url", "https://api.github.com", "--github-token-file", "github-token")
+	opts, code := parseServeWebhookOptions(args, io.Discard)
+	if code != -1 || !opts.directTrigger || opts.githubAPIURL != "https://api.github.com" {
+		t.Fatalf("opts=%+v code=%d", opts, code)
+	}
+	for _, missing := range []string{"--github-api-url", "--github-token-file"} {
+		bad := dropServeWebhookArgs(args, missing)
+		if _, code := parseServeWebhookOptions(bad, io.Discard); code == -1 {
+			t.Fatalf("%s accepted as missing", missing)
+		}
+	}
+	insecure := replaceServeWebhookArg(args, "--github-api-url", "http://api.github.example")
+	if _, code := parseServeWebhookOptions(insecure, io.Discard); code == -1 {
+		t.Fatal("non-loopback plaintext GitHub API URL accepted for token use")
+	}
+	loopback := replaceServeWebhookArg(args, "--github-api-url", "http://127.0.0.1:9443")
+	if _, code := parseServeWebhookOptions(loopback, io.Discard); code != -1 {
+		t.Fatal("loopback test GitHub API URL rejected")
+	}
+}
+
+func TestGitHubCommitTreeResolverContract(t *testing.T) {
+	var gotPath, gotAuth, gotUA string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotUA = r.Header.Get("User-Agent")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"commit":{"tree":{"sha":"` + testDirectTreeSHA + `"}}}`))
+	}))
+	defer server.Close()
+	resolver, err := githubbridge.NewChecksClient(server.URL, "token", "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := resolver.GetCommitTree(context.Background(), "org", "repo", testDirectHeadSHA)
+	if err != nil || tree != testDirectTreeSHA {
+		t.Fatalf("tree=%q err=%v", tree, err)
+	}
+	if gotPath != "/repos/org/repo/commits/"+testDirectHeadSHA || gotAuth != "Bearer token" || !strings.HasPrefix(gotUA, "chefgroep-exec-bridge/") {
+		t.Fatalf("path=%q auth=%q ua=%q", gotPath, gotAuth, gotUA)
+	}
+}

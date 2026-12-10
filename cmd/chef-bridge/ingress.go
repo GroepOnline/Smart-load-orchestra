@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	pathpkg "path"
@@ -22,12 +23,13 @@ import (
 // HMAC-authenticated webhook sender. It deliberately omits upstream response
 // bodies; job id, idempotency key and machine reason are the evidence.
 type webhookIngressResponse struct {
-	Result          string         `json:"result"`
-	Error           string         `json:"error,omitempty"`
-	AdmissionReason string         `json:"admission_reason,omitempty"`
-	JobID           string         `json:"job_id,omitempty"`
-	IdempotencyKey  string         `json:"idempotency_key,omitempty"`
-	Decision        *routeDecision `json:"decision,omitempty"`
+	Result          string                  `json:"result"`
+	Error           string                  `json:"error,omitempty"`
+	AdmissionReason string                  `json:"admission_reason,omitempty"`
+	JobID           string                  `json:"job_id,omitempty"`
+	IdempotencyKey  string                  `json:"idempotency_key,omitempty"`
+	Decision        *routeDecision          `json:"decision,omitempty"`
+	Results         []directAdmissionReport `json:"results,omitempty"`
 }
 
 type webhookIngressHandler struct {
@@ -35,6 +37,9 @@ type webhookIngressHandler struct {
 	policyPath string
 	secret     []byte
 	target     string
+
+	directTrigger bool
+	treeResolver  commitTreeResolver
 
 	controlTimeout time.Duration
 	stderr         io.Writer
@@ -93,10 +98,10 @@ func admissionIngressStatus(report admissionReport, exitCode int) int {
 }
 
 // ServeHTTP authenticates the raw GitHub delivery before parsing it, injects
-// the delivery id from the transport headers, and reuses the
-// exact admission path as dispatch-admission. Stable canonical idempotency is
-// intentional: a retried delivery may POST again after a crash, but the
-// control plane converges it to the same job instead of creating a duplicate.
+// the delivery id from the transport headers, and routes workflow_job plus
+// explicitly enabled direct source events through their canonical admission
+// paths. Stable canonical idempotency is intentional: a retried delivery may
+// POST again after a crash, but the control plane converges it to the same job.
 func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -113,13 +118,25 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		writeIngressError(w, http.StatusBadRequest, "delivery_id_missing")
 		return
 	}
-	if githubbridge.EventType(r) != githubbridge.EventWorkflowJob {
+	stderr := h.stderr
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	eventType := githubbridge.EventType(r)
+	switch {
+	case eventType == githubbridge.EventWorkflowJob:
+		h.serveWorkflowJob(w, payload, deliveryID, stderr)
+	case h.directTrigger && (eventType == "push" || eventType == "pull_request"):
+		h.serveDirectTrigger(w, r, eventType, payload, deliveryID, stderr)
+	default:
 		writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
 			Result:          "skipped",
 			AdmissionReason: "event_ignored",
 		})
-		return
 	}
+}
+
+func (h *webhookIngressHandler) serveWorkflowJob(w http.ResponseWriter, payload []byte, deliveryID string, stderr io.Writer) {
 	job, err := decodeWebhookJob(payload)
 	if err != nil {
 		writeIngressError(w, http.StatusBadRequest, "payload_invalid")
@@ -130,11 +147,6 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 	job.DeliveryID = deliveryID
-
-	stderr := h.stderr
-	if stderr == nil {
-		stderr = io.Discard
-	}
 	policy, err := h.admissionPolicy()
 	if err != nil {
 		warn(stderr, "chef-bridge serve-webhook: invalid selector policy: %v\n", err)
@@ -158,12 +170,84 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func directIngressStatus(reports []directAdmissionReport, exitCode int) int {
+	if exitCode == 0 {
+		for _, report := range reports {
+			if report.AdmissionReason == "admission_posted" {
+				return http.StatusOK
+			}
+		}
+		return http.StatusAccepted
+	}
+	for _, report := range reports {
+		switch report.AdmissionReason {
+		case "admission_mapping_missing", "shadow_handoff_blocked", "tree_resolver_missing":
+			return http.StatusInternalServerError
+		}
+	}
+	return http.StatusBadGateway
+}
+
+func directIngressResult(reports []directAdmissionReport, exitCode int) (string, string) {
+	if exitCode != 0 {
+		for _, report := range reports {
+			if report.AdmissionReason != "" {
+				return "error", report.AdmissionReason
+			}
+		}
+		return "error", ""
+	}
+	for _, report := range reports {
+		if report.AdmissionReason == "admission_posted" {
+			return "admitted", "admission_posted"
+		}
+	}
+	if len(reports) > 0 && reports[0].AdmissionReason != "" {
+		return "skipped", reports[0].AdmissionReason
+	}
+	return "skipped", "no_selector_match"
+}
+
+func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *http.Request, eventType string, payload []byte, deliveryID string, stderr io.Writer) {
+	event, err := decodeDirectTriggerEvent(eventType, payload, deliveryID)
+	if err != nil {
+		warn(stderr, "chef-bridge serve-webhook: invalid direct trigger payload: %v\n", err)
+		writeIngressError(w, http.StatusBadRequest, "direct_payload_invalid")
+		return
+	}
+	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
+		writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
+			Result:          "skipped",
+			AdmissionReason: "lifecycle_not_triggered",
+		})
+		return
+	}
+	policy, err := h.admissionPolicy()
+	if err != nil {
+		warn(stderr, "chef-bridge serve-webhook: invalid selector policy: %v\n", err)
+		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.controlTimeout)
+	defer cancel()
+	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, h.target, h.controlTimeout, stderr)
+	result, reason := directIngressResult(reports, exitCode)
+	writeIngressJSON(w, directIngressStatus(reports, exitCode), webhookIngressResponse{
+		Result:          result,
+		AdmissionReason: reason,
+		Results:         reports,
+	})
+}
+
 type serveWebhookOptions struct {
 	listen          string
 	path            string
 	policyPath      string
 	secretFile      string
 	target          string
+	directTrigger   bool
+	githubAPIURL    string
+	githubTokenFile string
 	readTimeout     time.Duration
 	writeTimeout    time.Duration
 	idleTimeout     time.Duration
@@ -181,6 +265,34 @@ func validIngressPath(path string) bool {
 	return strings.IndexFunc(path, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
 }
 
+func secureGitHubAPIURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" {
+		return false
+	}
+	if parsed.Scheme == "https" {
+		return true
+	}
+	if parsed.Scheme != "http" {
+		return false
+	}
+	host := parsed.Hostname()
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func validateDirectTriggerOptions(opts serveWebhookOptions) error {
+	if !opts.directTrigger {
+		return nil
+	}
+	if opts.githubAPIURL == "" || opts.githubTokenFile == "" {
+		return errors.New("--direct-trigger requires --github-api-url and --github-token-file")
+	}
+	if !secureGitHubAPIURL(opts.githubAPIURL) {
+		return errors.New("--github-api-url must use https, or http only on loopback for tests")
+	}
+	return nil
+}
+
 func validateServeWebhookOptions(opts serveWebhookOptions) error {
 	if opts.listen == "" || opts.path == "" || opts.policyPath == "" || opts.secretFile == "" {
 		return errors.New("--listen, --path, --policy and --webhook-secret-file are required")
@@ -190,6 +302,9 @@ func validateServeWebhookOptions(opts serveWebhookOptions) error {
 	}
 	if opts.readTimeout <= 0 || opts.writeTimeout <= 0 || opts.idleTimeout <= 0 || opts.controlTimeout <= 0 || opts.shutdownTimeout <= 0 {
 		return errors.New("--read-timeout, --write-timeout, --idle-timeout, --control-timeout and --shutdown-timeout must be positive")
+	}
+	if err := validateDirectTriggerOptions(opts); err != nil {
+		return err
 	}
 	maxDuration := time.Duration(1<<63 - 1)
 	if opts.readTimeout > maxDuration-opts.controlTimeout-opts.writeTimeout {
@@ -209,8 +324,11 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	readTimeout := fs.Duration("read-timeout", 0, "ingress header/body read timeout (required)")
 	writeTimeout := fs.Duration("write-timeout", 0, "response write budget after bounded read and control time (required)")
 	idleTimeout := fs.Duration("idle-timeout", 0, "keep-alive idle timeout (required)")
-	controlTimeout := fs.Duration("control-timeout", 0, "control-plane admission request timeout (required)")
+	controlTimeout := fs.Duration("control-timeout", 0, "total upstream admission timeout, including direct commit-tree resolution (required)")
 	shutdownTimeout := fs.Duration("shutdown-timeout", 0, "graceful shutdown timeout (required)")
+	directTrigger := fs.Bool("direct-trigger", false, "enable signed push/pull_request admission for artifact/cache-free local evidence")
+	githubAPIURL := fs.String("github-api-url", "", "GitHub REST API base URL used to resolve exact commit trees for direct triggers")
+	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub API token used for direct commit-tree resolution")
 	if code := parseFlags(fs, args); code >= 0 {
 		return opts, code
 	}
@@ -227,6 +345,9 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	opts.idleTimeout = *idleTimeout
 	opts.controlTimeout = *controlTimeout
 	opts.shutdownTimeout = *shutdownTimeout
+	opts.directTrigger = *directTrigger
+	opts.githubAPIURL = strings.TrimSpace(*githubAPIURL)
+	opts.githubTokenFile = strings.TrimSpace(*githubTokenFile)
 	if err := validateServeWebhookOptions(opts); err != nil {
 		warn(stderr, "chef-bridge serve-webhook: %v\n", err)
 		return opts, 1
@@ -321,10 +442,25 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		warn(stderr, "chef-bridge serve-webhook: %v\n", err)
 		return 1
 	}
+	var resolver commitTreeResolver
+	if opts.directTrigger {
+		token, tokenErr := readWebhookSecretFile(opts.githubTokenFile)
+		if tokenErr != nil {
+			warn(stderr, "chef-bridge serve-webhook: read github token file: %v\n", tokenErr)
+			return 1
+		}
+		resolver, err = githubbridge.NewChecksClient(opts.githubAPIURL, string(token), version, opts.controlTimeout)
+		if err != nil {
+			warn(stderr, "chef-bridge serve-webhook: configure github commit tree resolver: %v\n", err)
+			return 1
+		}
+	}
 	handler := &webhookIngressHandler{
 		policyPath:     opts.policyPath,
 		secret:         secret,
 		target:         opts.target,
+		directTrigger:  opts.directTrigger,
+		treeResolver:   resolver,
 		controlTimeout: opts.controlTimeout,
 		stderr:         stderr,
 	}

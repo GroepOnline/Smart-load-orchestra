@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -207,12 +208,16 @@ type controlResponse struct {
 // shared bridge HTTP identity, auth header and bounded/redacted response
 // handling. Errors written to stderr are redacted before they leave the process.
 func postControlJSON(target string, payload any, idempotencyKey string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
+	return postControlJSONWithContext(context.Background(), target, payload, idempotencyKey, timeout, stderr)
+}
+
+func postControlJSONWithContext(ctx context.Context, target string, payload any, idempotencyKey string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
 		warn(stderr, "chef-bridge: encode control request body: %v\n", err)
 		return controlResponse{}, err
 	}
-	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(rawPayload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(rawPayload))
 	if err != nil {
 		warn(stderr, "chef-bridge: build control request: %v\n", err)
 		return controlResponse{}, err

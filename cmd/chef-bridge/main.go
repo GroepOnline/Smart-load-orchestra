@@ -67,7 +67,7 @@ Usage:
   chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>])
   chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>]) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge dispatch-admission --policy <path> --payload <path|-> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
-  chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
+  chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT) [--direct-trigger --github-api-url <url> --github-token-file <path>]
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)
 }

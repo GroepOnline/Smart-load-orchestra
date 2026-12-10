@@ -16,11 +16,13 @@ import (
 )
 
 // policySchemaVersionV1 is the original routing-only document version.
-// policySchemaVersionV2 adds explicit canonical admission mappings. Newer
-// documents fail closed instead of being silently reinterpreted.
+// policySchemaVersionV2 adds explicit canonical admission mappings.
+// policySchemaVersionV3 adds explicit direct source-event workload mappings.
+// Newer documents fail closed instead of being silently reinterpreted.
 const (
 	policySchemaVersionV1 = "1.1"
 	policySchemaVersionV2 = "1.2"
+	policySchemaVersionV3 = "1.3"
 )
 
 // dispatchMode is the rollout mode declared by the Class-C policy data.
@@ -39,13 +41,14 @@ const (
 // job names are exact because GitHub matrix job display names are the only
 // stable job identity exposed by workflow_job webhooks.
 type canarySelector struct {
-	Name      string            `json:"name"`
-	Repos     []string          `json:"repos"`
-	Labels    []string          `json:"labels"`
-	LabelMode string            `json:"label_mode"`
-	Workflows []string          `json:"workflows"`
-	Jobs      []string          `json:"jobs"`
-	Admission *admissionMapping `json:"admission"`
+	Name          string            `json:"name"`
+	Repos         []string          `json:"repos"`
+	Labels        []string          `json:"labels"`
+	LabelMode     string            `json:"label_mode"`
+	Workflows     []string          `json:"workflows"`
+	Jobs          []string          `json:"jobs"`
+	Admission     *admissionMapping `json:"admission"`
+	DirectTrigger *directTrigger    `json:"direct_trigger,omitempty"`
 }
 
 // admissionMapping is the explicit Class-C binding from one selected
@@ -62,6 +65,29 @@ type admissionMapping struct {
 	HandoffMode    string `json:"handoff_mode"`
 	EstimatedUnits int64  `json:"estimated_units"`
 	BudgetID       string `json:"budget_id,omitempty"`
+}
+
+// directTrigger is the explicit Class-C binding from a signed push or
+// pull_request source event to one exact workflow/job workload. It is used
+// only for artifact/cache-free local evidence runs; the scope value makes
+// that boundary machine-checkable instead of implicit in prose.
+type directTrigger struct {
+	Events            []string           `json:"events"`
+	WorkflowPath      string             `json:"workflow_path"`
+	JobID             string             `json:"job_id"`
+	EvidenceScope     string             `json:"evidence_scope"`
+	WorkloadID        string             `json:"workload_id"`
+	WorkloadVersion   string             `json:"workload_version"`
+	Command           string             `json:"command"`
+	Platform          string             `json:"platform"`
+	LockfileDigest    string             `json:"lockfile_digest"`
+	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
+	DependencyClosure []impactDependency `json:"dependency_closure"`
+}
+
+type impactDependency struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
 }
 
 // canaryPolicy is the Class-C JSON document loaded via --policy. It is
@@ -117,8 +143,8 @@ func (p *canaryPolicy) validate() error {
 	if p.CanaryPercent < 0 || p.CanaryPercent > 100 {
 		return fmt.Errorf("canary_percent %d is outside 0-100", p.CanaryPercent)
 	}
-	if p.SchemaVersion != "" && p.SchemaVersion != policySchemaVersionV1 && p.SchemaVersion != policySchemaVersionV2 {
-		return fmt.Errorf("schema_version %q is not supported (want %q or %q)", p.SchemaVersion, policySchemaVersionV1, policySchemaVersionV2)
+	if p.SchemaVersion != "" && p.SchemaVersion != policySchemaVersionV1 && p.SchemaVersion != policySchemaVersionV2 && p.SchemaVersion != policySchemaVersionV3 {
+		return fmt.Errorf("schema_version %q is not supported (want %q, %q or %q)", p.SchemaVersion, policySchemaVersionV1, policySchemaVersionV2, policySchemaVersionV3)
 	}
 	if len(p.Selectors) == 0 {
 		return errors.New("selectors must contain at least one entry")
@@ -167,10 +193,113 @@ func (p *canaryPolicy) validateSelector(i int, s *canarySelector, seen map[strin
 	if err := validateAdmissionMapping(i, s.Admission); err != nil {
 		return err
 	}
-	if s.Admission != nil && p.SchemaVersion != policySchemaVersionV2 {
-		return fmt.Errorf("selectors[%d].admission requires schema_version %q", i, policySchemaVersionV2)
+	if s.Admission != nil && p.SchemaVersion != policySchemaVersionV2 && p.SchemaVersion != policySchemaVersionV3 {
+		return fmt.Errorf("selectors[%d].admission requires schema_version %q or %q", i, policySchemaVersionV2, policySchemaVersionV3)
+	}
+	if err := validateDirectTrigger(i, s, s.DirectTrigger); err != nil {
+		return err
+	}
+	if s.DirectTrigger != nil && p.SchemaVersion != policySchemaVersionV3 {
+		return fmt.Errorf("selectors[%d].direct_trigger requires schema_version %q", i, policySchemaVersionV3)
 	}
 	return nil
+}
+
+func validateDirectTrigger(selectorIndex int, s *canarySelector, d *directTrigger) error {
+	if d == nil {
+		return nil
+	}
+	// A direct-trigger selector may also match workflow_job compat traffic.
+	// Without exact display-name constraints it would silently widen that compat
+	// cohort to every job in the repository, so fail closed at policy load time.
+	// Direct source admission itself still uses workflow_path/job_id below.
+	if len(d.Events) == 0 {
+		return fmt.Errorf("selectors[%d].direct_trigger.events must contain push and/or pull_request", selectorIndex)
+	}
+	if len(s.Workflows) == 0 || len(s.Jobs) == 0 {
+		return fmt.Errorf("selectors[%d] with direct_trigger must also constrain workflows and jobs for workflow_job compatibility", selectorIndex)
+	}
+	if err := validateDirectTriggerEvents(selectorIndex, d.Events); err != nil {
+		return err
+	}
+	if err := validateDirectTriggerWorkload(selectorIndex, d); err != nil {
+		return err
+	}
+	return validateDirectTriggerDependencies(selectorIndex, d.DependencyClosure)
+}
+
+func validateDirectTriggerEvents(selectorIndex int, events []string) error {
+	seenEvents := map[string]bool{}
+	for _, event := range events {
+		if event != "push" && event != "pull_request" {
+			return fmt.Errorf("selectors[%d].direct_trigger.events entry %q is not push or pull_request", selectorIndex, event)
+		}
+		if seenEvents[event] {
+			return fmt.Errorf("selectors[%d].direct_trigger.events entry %q is duplicated", selectorIndex, event)
+		}
+		seenEvents[event] = true
+	}
+	return nil
+}
+
+func validateDirectTriggerWorkload(selectorIndex int, d *directTrigger) error {
+	for _, required := range []struct {
+		field string
+		value string
+	}{
+		{"workflow_path", d.WorkflowPath},
+		{"job_id", d.JobID},
+		{"evidence_scope", d.EvidenceScope},
+		{"workload_id", d.WorkloadID},
+		{"workload_version", d.WorkloadVersion},
+		{"command", d.Command},
+		{"platform", d.Platform},
+	} {
+		if strings.TrimSpace(required.value) == "" {
+			return fmt.Errorf("selectors[%d].direct_trigger.%s must be non-empty", selectorIndex, required.field)
+		}
+	}
+	if strings.ContainsRune(d.Command, '\x00') {
+		return fmt.Errorf("selectors[%d].direct_trigger.command contains NUL", selectorIndex)
+	}
+	if d.EvidenceScope != directEvidenceScopeArtifactCacheFreeLocal {
+		return fmt.Errorf("selectors[%d].direct_trigger.evidence_scope %q is not %q", selectorIndex, d.EvidenceScope, directEvidenceScopeArtifactCacheFreeLocal)
+	}
+	if !validSHA256DigestString(d.LockfileDigest) {
+		return fmt.Errorf("selectors[%d].direct_trigger.lockfile_digest must use sha256:<64 lowercase hex>", selectorIndex)
+	}
+	if d.ScanFreshnessSec < 0 {
+		return fmt.Errorf("selectors[%d].direct_trigger.scan_freshness_sec must be non-negative", selectorIndex)
+	}
+	return nil
+}
+
+func validateDirectTriggerDependencies(selectorIndex int, closure []impactDependency) error {
+	if closure == nil {
+		return fmt.Errorf("selectors[%d].direct_trigger.dependency_closure must be present (array, possibly empty)", selectorIndex)
+	}
+	seenDeps := map[string]bool{}
+	for depIndex, dep := range closure {
+		if strings.TrimSpace(dep.Name) == "" {
+			return fmt.Errorf("selectors[%d].direct_trigger.dependency_closure[%d].name must be non-empty", selectorIndex, depIndex)
+		}
+		if seenDeps[dep.Name] {
+			return fmt.Errorf("selectors[%d].direct_trigger.dependency_closure[%d].name %q is duplicated", selectorIndex, depIndex, dep.Name)
+		}
+		seenDeps[dep.Name] = true
+		if !validSHA256DigestString(dep.Digest) {
+			return fmt.Errorf("selectors[%d].direct_trigger.dependency_closure[%d].digest must use sha256:<64 lowercase hex>", selectorIndex, depIndex)
+		}
+	}
+	return nil
+}
+
+func validSHA256DigestString(value string) bool {
+	if len(value) != len("sha256:")+64 || !strings.HasPrefix(value, "sha256:") || value != strings.ToLower(value) {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
+	return err == nil
 }
 
 func validateSelectorList(selectorIndex int, field string, values []string) error {

@@ -53,7 +53,20 @@ chef-bridge serve-webhook \
   --endpoint <control-plane-url>
 ```
 
-`serve-webhook` is the verified ingress form of the same admission path: the raw body is authenticated with `X-Hub-Signature-256` before parsing, the delivery id comes only from `X-GitHub-Delivery`, and non-`workflow_job` events are skipped without a control-plane POST. The exact path, listen address and all timers are explicit deployment input. `--read-timeout` bounds request header/body reads, `--control-timeout` bounds the upstream admission call, and `--write-timeout` is the response-write budget; the server reserves read plus control time inside Go's write deadline so a slow valid upload cannot consume the entire response budget before admission starts. A retry may intentionally repeat the same canonical POST because the stable repo/run/job/attempt idempotency key, not process memory, is the duplicate barrier. The policy file is validated at startup and re-read/validated for each delivery so a rollback does not wait for process memory to age out; deploy policy changes with an atomic file replace, because an unreadable or invalid policy fails closed without a control-plane POST. TLS termination, GitHub webhook subscription configuration and fleet placement remain deployment concerns outside this binary contract.
+Optional direct source-event admission for private/internal repositories adds:
+
+```sh
+  --direct-trigger \
+  --github-api-url <github-api-url> \
+  --github-token-file <github-token-file>
+```
+
+`serve-webhook` is the verified ingress form of the same admission path: the raw body is authenticated with `X-Hub-Signature-256` before parsing, the delivery id comes only from `X-GitHub-Delivery`, and events outside the enabled set are skipped without a control-plane POST. The exact path, listen address and all timers are explicit deployment input. `--read-timeout` bounds request header/body reads, `--control-timeout` bounds the complete upstream admission budget (including direct commit-tree resolution), and `--write-timeout` is the response-write budget; the server reserves read plus control time inside Go's write deadline so a slow valid upload cannot consume the entire response budget before admission starts. A retry may intentionally repeat the same canonical POST because the stable repo/run/job/attempt or repo/head/workflow/job idempotency key, not process memory, is the duplicate barrier. The policy file is validated at startup and re-read/validated for each delivery so a rollback does not wait for process memory to age out; deploy policy changes with an atomic file replace, because an unreadable or invalid policy fails closed without a control-plane POST. TLS termination, GitHub webhook subscription configuration and fleet placement remain deployment concerns outside this binary contract.
+
+Direct trigger scope is deliberately narrow: schema `1.3` selectors may bind signed `push` events and same-repository `pull_request` actions `opened`/`reopened`/`synchronize` to explicit artifact/cache-free local workloads. A `push` must carry `after` plus `head_commit.tree_id`; a `pull_request` carries the head SHA and the bridge resolves its exact tree through the configured GitHub API before admission. Missing or malformed head/tree/event provenance fails closed without a control-plane POST. The selector declares `workflow_path`, `job_id`, the portable command, platform, lockfile digest, dependency closure and scan freshness as Class-C data; the bridge does not pretend to discover the whole workflow graph in this slice. `workflow_job` remains the compatibility/parity input for public or post-billing GitHub Actions, not the migration trigger for billing-stopped private repositories.
+
+
+The bridge does not publish success evidence at admission time. Local CI evidence may only be published by a later terminal-execution component under an explicitly namespaced context such as `local/smart-ci`, with exact head/tree, host/pool, executor digest, command/profile, outcome and log/receipt links; it must never reuse a GitHub Actions required-check context or weaken branch protection. Review output remains COMMENT-only and independent review requirements are unchanged.
 
 ## Bootstrap validation
 
