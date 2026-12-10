@@ -142,6 +142,74 @@ def resource_size(runs_on, workflow_name, job_name):
     return "standard"
 
 
+def job_step_fields(steps):
+    uses = []
+    runs = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if step.get("uses"):
+            uses.append(str(step["uses"]))
+        if step.get("run"):
+            runs.append(str(step["run"]))
+    return uses, runs
+
+
+def build_workload_row(repo, ref, commit_sha, tree_sha, path, workflow_name, job_id, job):
+    if not isinstance(job, dict):
+        return None
+    uses, runs = job_step_fields(job.get("steps") or [])
+    secrets = set()
+    for text in walk_strings(job):
+        secrets.update(SECRET_RE.findall(text))
+    runs_on = compact(job.get("runs-on"))
+    job_name = str(job.get("name") or job_id)
+    services = job.get("services") or {}
+    container = bool(job.get("container"))
+    artifact = any("upload-artifact" in use or "download-artifact" in use for use in uses)
+    cache = any("actions/cache" in use or "setup-node" in use or "setup-go" in use or "setup-python" in use for use in uses)
+    lang = language(uses, runs)
+    arch = "arm64" if "arm" in runs_on.lower() else "x64"
+    size = resource_size(runs_on, workflow_name, job_name)
+    fit, gap = classify(repo, workflow_name, str(job_id), job_name, runs_on, sorted(secrets), services, container, uses, runs)
+    timeout = job.get("timeout-minutes")
+    estimated_units = int(timeout or 30) * 60
+    secret_classes = sorted({secret_class(name) for name in secrets})
+    return {
+        "repo": repo,
+        "source_ref_input": ref,
+        "source_commit_sha": commit_sha,
+        "source_tree_sha": tree_sha,
+        "workflow_path": path,
+        "workflow_name": workflow_name,
+        "job_id": str(job_id),
+        "job_name": job_name,
+        "runs_on": runs_on,
+        "needs": sorted(str(item) for item in (job.get("needs") or [])) if not isinstance(job.get("needs"), str) else [str(job.get("needs"))],
+        "language": lang,
+        "arch": arch,
+        "timeout_minutes": timeout,
+        "artifact": artifact,
+        "cache": cache,
+        "services": sorted(services) if isinstance(services, dict) else services,
+        "container": container,
+        "secret_classes": secret_classes,
+        "secret_ref_names": sorted(secrets),
+        "uses": uses,
+        "fit": fit,
+        "gap": gap,
+        "orchestrator_mapping": {
+            "pool_id": f"pool-ci-ephemeral-{arch}",
+            "profile_id": f"profile-ci-{lang}-{size}-{arch}",
+            "handoff_mode": "jit_ephemeral",
+            "isolation": "jit_ephemeral",
+            "artifact_mode": "artifact-contract-required" if artifact else "logs-only",
+            "cache_mode": "namespaced-cachestore-required" if cache else "no-cache",
+            "budget": {"rate_card_id": "rate-ci-seconds", "estimated_units": estimated_units},
+        },
+    }
+
+
 def scan(repos_root):
     rows = []
     errors = []
@@ -189,68 +257,9 @@ def scan(repos_root):
                 continue
             workflow_name = str(data.get("name") or Path(path).stem)
             for job_id, job in jobs.items():
-                if not isinstance(job, dict):
-                    continue
-                steps = job.get("steps") or []
-                uses = []
-                runs = []
-                secrets = set()
-                for step in steps:
-                    if not isinstance(step, dict):
-                        continue
-                    if step.get("uses"):
-                        uses.append(str(step["uses"]))
-                    if step.get("run"):
-                        runs.append(str(step["run"]))
-                for text in walk_strings(job):
-                    secrets.update(SECRET_RE.findall(text))
-                runs_on = compact(job.get("runs-on"))
-                job_name = str(job.get("name") or job_id)
-                services = job.get("services") or {}
-                container = bool(job.get("container"))
-                artifact = any("upload-artifact" in use or "download-artifact" in use for use in uses)
-                cache = any("actions/cache" in use or "setup-node" in use or "setup-go" in use or "setup-python" in use for use in uses)
-                lang = language(uses, runs)
-                arch = "arm64" if "arm" in runs_on.lower() else "x64"
-                size = resource_size(runs_on, workflow_name, job_name)
-                fit, gap = classify(repo, workflow_name, str(job_id), job_name, runs_on, sorted(secrets), services, container, uses, runs)
-                timeout = job.get("timeout-minutes")
-                estimated_units = int(timeout or 30) * 60
-                secret_classes = sorted({secret_class(name) for name in secrets})
-                entry = {
-                    "repo": repo,
-                    "source_ref_input": ref,
-                    "source_commit_sha": commit_sha,
-                    "source_tree_sha": tree_sha,
-                    "workflow_path": path,
-                    "workflow_name": workflow_name,
-                    "job_id": str(job_id),
-                    "job_name": job_name,
-                    "runs_on": runs_on,
-                    "needs": sorted(str(item) for item in (job.get("needs") or [])) if not isinstance(job.get("needs"), str) else [str(job.get("needs"))],
-                    "language": lang,
-                    "arch": arch,
-                    "timeout_minutes": timeout,
-                    "artifact": artifact,
-                    "cache": cache,
-                    "services": sorted(services) if isinstance(services, dict) else services,
-                    "container": container,
-                    "secret_classes": secret_classes,
-                    "secret_ref_names": sorted(secrets),
-                    "uses": uses,
-                    "fit": fit,
-                    "gap": gap,
-                    "orchestrator_mapping": {
-                        "pool_id": f"pool-ci-ephemeral-{arch}",
-                        "profile_id": f"profile-ci-{lang}-{size}-{arch}",
-                        "handoff_mode": "jit_ephemeral",
-                        "isolation": "jit_ephemeral",
-                        "artifact_mode": "artifact-contract-required" if artifact else "logs-only",
-                        "cache_mode": "namespaced-cachestore-required" if cache else "no-cache",
-                        "budget": {"rate_card_id": "rate-ci-seconds", "estimated_units": estimated_units},
-                    },
-                }
-                rows.append(entry)
+                entry = build_workload_row(repo, ref, commit_sha, tree_sha, path, workflow_name, job_id, job)
+                if entry is not None:
+                    rows.append(entry)
     return rows, errors, source_repositories
 
 
