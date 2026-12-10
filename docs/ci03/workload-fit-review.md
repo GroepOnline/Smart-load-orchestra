@@ -8,9 +8,9 @@ Dit is een evidence snapshot voor O1-O3. Het is geen runtimeconfig en geen cutov
 
 | Fit | Aantal | Betekenis |
 | --- | ---: | --- |
-| `go-candidate` | 97 | eerste shadowinput nadat O4 start |
+| `go-candidate` | 98 | eerste shadowinput nadat O4 start |
 | `conditional` | 42 | eerst secret/service/artifact/pipelinevoorwaarden bewijzen |
-| `no-go-excluded` | 84 | mutation/release/deploy/sync/reconcile/long-running grens |
+| `no-go-excluded` | 83 | mutation/release/deploy/sync/reconcile/long-running grens |
 | `review-gap` | 25 | dynamische of onvoldoende expliciete runner/workloadvorm |
 
 Architectuur: 235 x64-jobs en 13 arm64-jobs. Artifactcontracten zijn relevant voor 80 jobs; cachemapping voor 123 jobs. De scan vond geen GitHub `services:`-blokken in deze set; container-/dependencyondersteuning blijft daarom vooral zichtbaar via action- en commandgebruik.
@@ -33,7 +33,7 @@ Architectuur: 235 x64-jobs en 13 arm64-jobs. Artifactcontracten zijn relevant vo
 | `chefgroep-os` | 21 | 9 | 2 | 9 | 1 |
 | `chefgroep-radio` | 1 | 1 | 0 | 0 | 0 |
 | `chefgroep-skills` | 8 | 6 | 1 | 1 | 0 |
-| `chefgroep-status` | 9 | 5 | 0 | 3 | 1 |
+| `chefgroep-status` | 9 | 6 | 0 | 2 | 1 |
 | `dreaming-sdk` | 7 | 4 | 0 | 3 | 0 |
 | `factory-config` | 1 | 1 | 0 | 0 | 0 |
 | `swarm-runtime` | 2 | 2 | 0 | 0 | 0 |
@@ -43,7 +43,7 @@ Architectuur: 235 x64-jobs en 13 arm64-jobs. Artifactcontracten zijn relevant vo
 
 ### Geschikte eerste shadowgroep
 
-De 97 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde secret-, service- of mutatieblokkade. Voorbeelden van clusters die als eerste parityset nuttig zijn:
+De 98 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde secret-, service- of mutatieblokkade. Voorbeelden van clusters die als eerste parityset nuttig zijn:
 
 - `Smart-load-orchestra` verify/unit/cluster-adjacent jobs, omdat deze repo zelf de orchestratorsemantiek al als verificationcontract heeft.
 - `chefgroep-os` CI/test/policy/codeql/designcontractjobs, omdat die grotendeels geen hostmutatie doen.
@@ -51,6 +51,8 @@ De 97 `go-candidate`-jobs zijn eindige verificationjobs zonder gedetecteerde sec
 - `chefgroep-auth` workflow-lint, designparity, ancestry, DORA-prepare en driftjobs, maar alleen nadat per workflow gecontroleerd is dat artifact/inputdependencies uit de bestaande pipeline correct geëxtraheerd zijn.
 
 `go-candidate` betekent nog geen runtime-go. Het betekent alleen dat de catalog geen blokkerende O1-O3-gap ziet. O4 moet duration, success/failure, artifacthash/log completeness en cost/budgetsignalen vergelijken.
+
+Classificatiecorrectie in deze snapshot: `migration` in een jobnaam is niet op zichzelf een release/deploy/control-plane-mutatie. Een migrationjob binnen een expliciete verificationworkflow wordt alleen dan niet als mutatie uitgesloten wanneer de workflow zelf geen mutationlane is én de job lokale ephemeral-isolate bewijsbaar maakt, bijvoorbeeld een `127.0.0.1`/`localhost` testdataplane plus rootless/disposable/testfixture-uitvoering. `chefgroep-status` `migration-postgres-18` heeft die vorm en is daarom nu `go-candidate`. Zonder dat bewijs blijft zo'n job `conditional`; een migrationworkflow zoals `Linear target-only migration`, of een migrationjob buiten verificationcontext, blijft juist `no-go-excluded`. Dit maakt de eerder conservatieve false positive expliciet zonder echte control-plane migraties vrij te geven.
 
 ### Conditional jobs
 
@@ -65,7 +67,7 @@ De juiste behandeling is niet "secret meenemen in jobconfig". De juiste behandel
 
 ### No-go voor CI-shadow
 
-De 84 `no-go-excluded`-jobs zijn geen CI-cutoverinput. Ze omvatten deployment, releasepublicatie, sync/reconcile, cleanup, Tailscale-/Cloudflare-/hostcontrole, rollback/promotie of muterende fleet/statusoperaties. Die workloads kunnen later controlled CD worden, maar pas na O4/O5 evidence en expliciete go/no-go buiten dit catalogartifact.
+De 83 `no-go-excluded`-jobs zijn geen CI-cutoverinput. Ze omvatten deployment, releasepublicatie, sync/reconcile, cleanup, Tailscale-/Cloudflare-/hostcontrole, rollback/promotie of muterende fleet/statusoperaties. Die workloads kunnen later controlled CD worden, maar pas na O4/O5 evidence en expliciete go/no-go buiten dit catalogartifact.
 
 Long-running services zijn per definitie uitgesloten. Ook als zo'n service technisch in een CI-runner kan starten, is hij geen finite workload met een completion boundary.
 
@@ -77,7 +79,7 @@ De 25 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of o
 
 **Go voor shadowvoorbereiding, niet voor cutover.** De catalog bewijst dat er een voldoende grote set finite verificationworkloads bestaat om O4 shadow/parity zinvol te starten. De eerste cohort moet klein zijn en alleen uit `go-candidate`-jobs zonder artifactdependency buiten de eigen job komen.
 
-**No-go voor brede cutover.** 84 mutatiejobs en 25 review-gaps maken een brede CI-overname op basis van deze scan onverantwoord. Conditional jobs mogen pas meedoen nadat hun secret-, service- en artifactcontracten bewezen zijn.
+**No-go voor brede cutover.** 83 mutatiejobs en 25 review-gaps maken een brede CI-overname op basis van deze scan onverantwoord. Conditional jobs mogen pas meedoen nadat hun secret-, service- en artifactcontracten bewezen zijn.
 
 ## Validatie
 
@@ -87,7 +89,7 @@ De catalog en het bijgeleverde sample-manifest zijn gevalideerd tegen [`workload
 python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
 ```
 
-Resultaat op deze snapshot: `ci03 catalog ok: workloads=248 counts={'conditional': 42, 'go-candidate': 97, 'no-go-excluded': 84, 'review-gap': 25}`.
+Resultaat op deze snapshot: `ci03 catalog ok: workloads=248 counts={'conditional': 42, 'go-candidate': 98, 'no-go-excluded': 83, 'review-gap': 25}`.
 
 De schema-check controleert verplichte velden, enumwaarden en mappingvorm. De validator controleert daarnaast dat elke workload een pool/profile/isolation/artifact/cache/budget-mapping heeft, dat niet-go workloads een expliciete gap hebben, dat secret/service/containerworkloads niet onvoorwaardelijk go zijn en dat er geen waarschijnlijke secretwaarden in de catalog staan.
 
