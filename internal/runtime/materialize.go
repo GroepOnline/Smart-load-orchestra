@@ -163,36 +163,37 @@ func workspacePrefix(attemptID string) string {
 	return b.String() + "-"
 }
 
-func setEnv(env []string, key, value string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
-	for _, item := range env {
-		if !strings.HasPrefix(item, prefix) {
-			out = append(out, item)
-		}
-	}
-	return append(out, prefix+value)
-}
-
-func (m *ExactRepoMaterializer) gitEnv(workspace string) ([]string, error) {
+func (m *ExactRepoMaterializer) gitEnv(workspace, remote string) ([]string, error) {
 	home := filepath.Join(workspace, "home")
+	tmp := filepath.Join(workspace, "tmp")
 	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return nil, err
 	}
 	emptyConfig := filepath.Join(workspace, "gitconfig")
 	if err := os.WriteFile(emptyConfig, nil, 0o600); err != nil {
 		return nil, err
 	}
-	env := os.Environ()
-	env = setEnv(env, "HOME", home)
-	env = setEnv(env, "GIT_CONFIG_NOSYSTEM", "1")
-	env = setEnv(env, "GIT_CONFIG_GLOBAL", emptyConfig)
-	env = setEnv(env, "GIT_TERMINAL_PROMPT", "0")
+	env := make([]string, 0, 8)
+	if path, ok := os.LookupEnv("PATH"); ok {
+		env = append(env, "PATH="+path)
+	}
+	env = append(env,
+		"HOME="+home,
+		"TMPDIR="+tmp,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+emptyConfig,
+		"GIT_TERMINAL_PROMPT=0",
+	)
 	if m.gitToken != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + m.gitToken))
-		env = setEnv(env, "GIT_CONFIG_COUNT", "1")
-		env = setEnv(env, "GIT_CONFIG_KEY_0", "http.extraheader")
-		env = setEnv(env, "GIT_CONFIG_VALUE_0", "AUTHORIZATION: basic "+basic)
+		env = append(env,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http."+remote+".extraheader",
+			"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+basic,
+		)
 	}
 	return env, nil
 }
@@ -263,7 +264,7 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	env, err := m.gitEnv(workspace)
+	env, err := m.gitEnv(workspace, remote)
 	if err != nil {
 		return fail(fmt.Errorf("runtime: prepare git environment: %w", err))
 	}

@@ -601,6 +601,9 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if fenceFired(fenceEpoch) {
+		return 125, nil
+	}
 	process, err := r.newPreparedProcess(runCtx, prepared)
 	if err != nil {
 		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)

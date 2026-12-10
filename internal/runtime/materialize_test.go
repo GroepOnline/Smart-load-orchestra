@@ -138,3 +138,27 @@ func TestExactRepoMaterializerValidation(t *testing.T) {
 		t.Fatal("repository traversal accepted")
 	}
 }
+
+func TestExactRepoMaterializerIgnoresInheritedGitEnvironment(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	poison := filepath.Join(t.TempDir(), "missing.git")
+	t.Setenv("GIT_DIR", poison)
+	t.Setenv("GIT_WORK_TREE", filepath.Join(t.TempDir(), "worktree"))
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "http.extraheader")
+	t.Setenv("GIT_CONFIG_VALUE_0", "AUTHORIZATION: basic poison")
+	m := newTestExactMaterializer(t, remoteBase)
+
+	checkout, err := m.Materialize(context.Background(), "att_test", testExactImpact("org/repo", sha, tree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = checkout.Cleanup() }()
+	content, err := os.ReadFile(filepath.Join(checkout.Dir, "checked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "exact-content\n" {
+		t.Fatalf("content=%q", content)
+	}
+}

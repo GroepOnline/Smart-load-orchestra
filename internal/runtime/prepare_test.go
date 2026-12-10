@@ -161,7 +161,6 @@ func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner.cfg.Policy.SelfFenceMarginMs = 100
 	code, err := runner.Run(context.Background(), "att_test")
 	if err != nil {
 		t.Fatal(err)
@@ -180,9 +179,7 @@ func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
 
 func TestAttemptRunnerCancelsPreparationAtSelfFence(t *testing.T) {
 	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
-	prepareStarted := make(chan struct{})
 	prepare := func(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
-		close(prepareStarted)
 		<-ctx.Done()
 		return PreparedCommand{}, ctx.Err()
 	}
@@ -216,5 +213,42 @@ func TestAttemptRunnerCancelsPreparationAtSelfFence(t *testing.T) {
 	node.mu.Unlock()
 	if completed != nil {
 		t.Fatalf("fenced preparation completed attempt: %+v", completed)
+	}
+}
+
+func TestAttemptRunnerDoesNotStartAfterFenceEvenIfPrepareReturnsSuccess(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
+	marker := filepath.Join(t.TempDir(), "started")
+	prepare := func(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
+		<-ctx.Done()
+		return PreparedCommand{Argv: []string{"sh", "-c", "printf started > \"$1\"", "sh", marker}}, nil
+	}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Prepare:        prepare,
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := runner.Run(context.Background(), "att_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit=%d, want self-fence cancellation 125", code)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("command started after self-fence stat err=%v", err)
 	}
 }
