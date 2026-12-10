@@ -105,7 +105,7 @@ De catalog voegt geen 21e canonieke entity toe. Ze gebruikt alleen bestaande sch
 
 ## Go/no-go betekenis
 
-- `go-candidate`: finite verification zonder secret-, service-, artifact-, cache- of mutatieblokkade; geschikt als eerste shadowinput.
+- `go-candidate`: finite verification zonder secret-, service-, artifact-, cache- of mutatieblokkade; geschikt als eerste shadowinput. Fit is de sterkste primaire blokkade: een artifact/cachejob die tevens een mutation- of review-gapreden heeft blijft `no-go-excluded`/`review-gap`, maar artifact/cache voorkomt in elk geval een onvoorwaardelijke `go-candidate` en de validator handhaaft die grens.
 - `conditional`: technisch finite, maar eerst secrets, services, artifact/inputcontract, cache-isolatie of pipeline-extractie bewijzen.
 - `no-go-excluded`: mutatie, release/deploy, sync/reconcile, host/netwerkcontrole of long-running karakter; niet gebruiken voor CI-shadow.
 - `review-gap`: runnerlabel of jobvorm is dynamisch/onvoldoende expliciet; eerst workloadspecificatie aanscherpen.
