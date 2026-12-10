@@ -17,8 +17,8 @@ COHORT_PATH = FIXTURE_DIR.parent / "shadow-cohort.json"
 
 def load_cohort() -> tuple[dict[str, object], tuple[tuple[str, str, int], ...]]:
     cohort = json.loads(COHORT_PATH.read_text())
-    if cohort.get("schema_version") != "ci03-shadow-cohort/v1":
-        raise ValueError("shadow cohort schema_version must be ci03-shadow-cohort/v1")
+    if cohort.get("schema_version") != "ci03-shadow-cohort/v2":
+        raise ValueError("shadow cohort schema_version must be ci03-shadow-cohort/v2")
     if not isinstance(cohort.get("repo"), str) or not isinstance(cohort.get("workflow"), str):
         raise ValueError("shadow cohort must define repo and workflow")
     for name in ("required_event_types", "required_injections"):

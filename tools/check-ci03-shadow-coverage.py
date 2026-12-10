@@ -35,12 +35,14 @@ def validate_cohort(cohort: dict) -> list[str]:
     problems = []
     if not isinstance(cohort, dict):
         return ["cohort manifest must be a JSON object"]
-    if cohort.get("schema_version") != "ci03-shadow-cohort/v1":
-        problems.append("schema_version must be ci03-shadow-cohort/v1")
+    if cohort.get("schema_version") != "ci03-shadow-cohort/v2":
+        problems.append("schema_version must be ci03-shadow-cohort/v2")
     if not isinstance(cohort.get("repo"), str) or not REPO_RE.match(cohort["repo"]):
         problems.append("repo must be owner/name")
     if not isinstance(cohort.get("workflow"), str) or not cohort["workflow"].startswith(".github/workflows/"):
         problems.append("workflow must be a .github/workflows path")
+    if not isinstance(cohort.get("workflow_name"), str) or not cohort["workflow_name"]:
+        problems.append("workflow_name must be the non-empty GitHub workflow display name")
     labels = cohort.get("runner_labels")
     if not isinstance(labels, list) or not labels or not all(isinstance(item, str) and item for item in labels):
         problems.append("runner_labels must be a non-empty string list")

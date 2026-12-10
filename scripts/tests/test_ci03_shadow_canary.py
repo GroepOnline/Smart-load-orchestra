@@ -54,6 +54,24 @@ class ShadowCanaryAlignmentTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("labels must exactly match", result.stderr)
 
+    def test_workflow_drift_fails_closed(self):
+        policy = self.mutate_policy(lambda data: data["selectors"][0].update({"workflows": ["Other CI"]}))
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("workflows must exactly contain", result.stderr)
+
+    def test_job_drift_fails_closed(self):
+        policy = self.mutate_policy(lambda data: data["selectors"][0].update({"jobs": ["test-build"]}))
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("jobs must exactly match", result.stderr)
+
+    def test_schema_drift_fails_closed(self):
+        policy = self.mutate_policy(lambda data: data.update({"schema_version": "1.0"}))
+        result = self.run_check(policy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("schema_version must be 1.1", result.stderr)
+
     def test_unknown_policy_field_fails_closed(self):
         policy = self.mutate_policy(lambda data: data.update({"unexpected": True}))
         result = self.run_check(policy)

@@ -48,7 +48,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 
 ## Fixturecorpus
 
-`docs/ci03/shadow-cohort.json` legt de eerste cohort vast: `chefgroep-status` `.github/workflows/ci.yml` met vereiste gates `test-build` en `migration-postgres-18`. De manifestwaarden komen uit gedocumenteerd required-checkbewijs op source SHA `5142227aee6d37d1dcd349ecfa1684aff152b67f`; live branch protection is in deze evidence-laag bewust als `not-verified` gemarkeerd.
+`docs/ci03/shadow-cohort.json` legt de eerste cohort vast: `chefgroep-status` `.github/workflows/ci.yml` met GitHub workflow display name `ChefStatus CI` en vereiste gates `test-build` en `migration-postgres-18`. De manifestwaarden komen uit gedocumenteerd required-checkbewijs op source SHA `5142227aee6d37d1dcd349ecfa1684aff152b67f`; live branch protection is in deze evidence-laag bewust als `not-verified` gemarkeerd.
 
 `docs/ci03/shadow-fixture/` bevat een deterministische synthetische corpus van 20 gate-vergelijkingen voor die cohort: tien gedeelde inputs worden voor beide vereiste gates vergeleken. De inputs beslaan `pull_request`, `push` naar main en `merge_group`, alle zeven injectieklassen en outcomes voor success, failure, timeout en cancellation. De head-SHA's en artifacthashes zijn deterministisch uit de event-ID's afgeleid, zodat de corpus byte-voor-byte reproduceerbaar blijft. De artifactnamen zijn harnessvoorbeelden en claimen niet dat de huidige workflow die artifacts al publiceert.
 
@@ -63,7 +63,7 @@ python3 tools/check-ci03-shadow-coverage.py
 
 Verwacht resultaat: `coverage=100%` met `live_branch_protection=not-verified`. Die tweede waarde is opzettelijk geen claim dat de actuele GitHub-branchbescherming al live is bewezen.
 
-`configs/canary/chefgroep-status.json` is de shadow-only rolloutpolicy voor dezelfde cohort. De alignment-validator faalt fail-closed zodra die policy van repo, runnerlabels, shadowmode of de maximale 10 procent cohortslice afwijkt:
+`configs/canary/chefgroep-status.json` is de shadow-only rolloutpolicy voor dezelfde cohort. De alignment-validator faalt fail-closed zodra die policy van repo, runnerlabels, workflow display name, exacte gate/jobset, shadowmode of de maximale 10 procent cohortslice afwijkt:
 
 ```sh
 python3 tools/check-ci03-shadow-canary.py

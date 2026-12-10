@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 POLICY_KEYS = {"schema_version", "dispatch_mode", "canary_percent", "selectors"}
-SELECTOR_KEYS = {"name", "repos", "labels", "label_mode"}
+SELECTOR_KEYS = {"name", "repos", "labels", "label_mode", "workflows", "jobs"}
 
 
 def load_json(path: Path) -> tuple[object, str]:
@@ -41,8 +41,8 @@ def main() -> int:
     unknown_policy = sorted(set(policy) - POLICY_KEYS)
     if unknown_policy:
         problems.append(f"canary policy has unknown fields {unknown_policy}")
-    if policy.get("schema_version") != "1.0":
-        problems.append("canary policy schema_version must be 1.0")
+    if policy.get("schema_version") != "1.1":
+        problems.append("canary policy schema_version must be 1.1")
     if policy.get("dispatch_mode") != "shadow":
         problems.append("canary policy dispatch_mode must remain shadow before explicit GO")
     percent = policy.get("canary_percent")
@@ -67,6 +67,13 @@ def main() -> int:
         problems.append(f"canary selector labels must exactly match cohort runner_labels {labels}")
     if selector.get("label_mode") != "all":
         problems.append("canary selector label_mode must be all")
+    workflow_name = cohort.get("workflow_name")
+    if selector.get("workflows") != [workflow_name]:
+        problems.append(f"canary selector workflows must exactly contain cohort workflow_name {workflow_name}")
+    required_gates = cohort.get("required_gates") or []
+    expected_jobs = sorted(gate.get("gate") for gate in required_gates if isinstance(gate, dict))
+    if sorted(selector.get("jobs") or []) != expected_jobs:
+        problems.append(f"canary selector jobs must exactly match cohort required gate names {expected_jobs}")
 
     if problems:
         for problem in problems:
@@ -74,7 +81,8 @@ def main() -> int:
         return 1
     print(
         "ci03 shadow canary alignment ok: "
-        f"repo={repo} labels={','.join(labels or [])} mode=shadow percent={percent}"
+        f"repo={repo} workflow={workflow_name} jobs={','.join(sorted(selector.get('jobs') or []))} "
+        f"labels={','.join(labels or [])} mode=shadow percent={percent}"
     )
     return 0
 
