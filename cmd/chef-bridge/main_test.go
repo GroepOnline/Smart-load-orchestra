@@ -189,6 +189,55 @@ func TestValidateCanary(t *testing.T) {
 	}
 }
 
+func TestCheckedInChefStatusCanaryPolicy(t *testing.T) {
+	path := filepath.Join("..", "..", "configs", "canary", "chefgroep-status.json")
+	policy, err := loadCanaryPolicy(path)
+	if err != nil {
+		t.Fatalf("checked-in canary policy invalid: %v", err)
+	}
+	if policy.DispatchMode != modeShadow {
+		t.Fatalf("checked-in policy dispatch_mode = %q, want shadow", policy.DispatchMode)
+	}
+	if policy.CanaryPercent != 10 {
+		t.Fatalf("checked-in policy canary_percent = %d, want 10", policy.CanaryPercent)
+	}
+	if len(policy.Selectors) != 1 {
+		t.Fatalf("checked-in policy selectors = %d, want 1", len(policy.Selectors))
+	}
+	selector := policy.Selectors[0]
+	if selector.Name != "chefgroep-status-oci" {
+		t.Fatalf("selector name = %q", selector.Name)
+	}
+	if len(selector.Repos) != 1 || selector.Repos[0] != "GroepOnline/chefgroep-status" {
+		t.Fatalf("selector repos = %#v", selector.Repos)
+	}
+	if len(selector.Labels) != 1 || selector.Labels[0] != "chefgroep-ci-oci" {
+		t.Fatalf("selector labels = %#v", selector.Labels)
+	}
+
+	code, out, _ := invoke(t, []string{"validate-canary", "--policy", path}, nil)
+	if code != 0 || !strings.Contains(out, "valid canary policy") {
+		t.Fatalf("validate-canary checked-in policy code=%d out=%q", code, out)
+	}
+
+	matched := policy.decide(webhookJob{
+		Repo:       "groeponline/ChefGroep-Status",
+		Labels:     []string{"CHEFGROEP-CI-OCI"},
+		DeliveryID: "checked-in-policy",
+	})
+	if matched.Mode != string(modeShadow) || matched.Selector != selector.Name {
+		t.Fatalf("matching decision = %+v", matched)
+	}
+	unmatched := policy.decide(webhookJob{
+		Repo:       "GroepOnline/other-repository",
+		Labels:     []string{"chefgroep-ci-oci"},
+		DeliveryID: "checked-in-policy",
+	})
+	if unmatched.Selector != "" || unmatched.Reason != "no_selector_match" {
+		t.Fatalf("unmatched decision = %+v", unmatched)
+	}
+}
+
 func TestBucketFor(t *testing.T) {
 	first := bucketFor(testRepo, "delivery-1")
 	for i := 0; i < 100; i++ {
