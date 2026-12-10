@@ -85,6 +85,19 @@ class WorkloadClassificationTest(unittest.TestCase):
         self.assertEqual(fit, "conditional")
         self.assertIn("write permissions", gap)
 
+    def test_artifact_and_cache_are_conditional_even_without_other_blockers(self):
+        fit, gap = classify("CI", "test", "test")
+        self.assertEqual(fit, "go-candidate")
+        self.assertIsNone(gap)
+
+        fit, gap = scanner.classify(
+            "GroepOnline/example", "CI", "test", "test", "ubuntu-latest",
+            [], {}, False, [], [], "", artifact=True, cache=True,
+        )
+        self.assertEqual(fit, "conditional")
+        self.assertIn("artifact contract", gap)
+        self.assertIn("CacheStore isolation", gap)
+
     def test_write_permission_scopes_and_inheritance_shape(self):
         self.assertEqual(scanner.write_permission_scopes({"contents": "read", "id-token": "write"}), ["id-token"])
         self.assertEqual(scanner.write_permission_scopes("read-all"), [])
@@ -109,6 +122,31 @@ class WorkloadClassificationTest(unittest.TestCase):
         )
         self.assertEqual(row["write_permissions"], ["attestations"])
         self.assertEqual(row["fit"], "conditional")
+
+    def test_catalog_rows_make_artifact_and_cache_explicit_conditional_contracts(self):
+        job = {
+            "runs-on": "chefgroep-ci-oci",
+            "steps": [
+                {"uses": "actions/upload-artifact@v4"},
+                {"uses": "actions/cache@v4"},
+                {"run": "make test"},
+            ],
+        }
+        row = scanner.build_workload_row(
+            "GroepOnline/example",
+            "origin/main",
+            "0" * 40,
+            "1" * 40,
+            ".github/workflows/ci.yml",
+            "ci",
+            "test",
+            job,
+        )
+        self.assertEqual(row["fit"], "conditional")
+        self.assertIn("artifact contract", row["gap"])
+        self.assertIn("CacheStore isolation", row["gap"])
+        self.assertEqual(row["orchestrator_mapping"]["artifact_mode"], "artifact-contract-required")
+        self.assertEqual(row["orchestrator_mapping"]["cache_mode"], "namespaced-cachestore-required")
 
     def test_remote_urls_resolve_to_canonical_repository_identity(self):
         cases = {
@@ -249,12 +287,25 @@ class CatalogValidationTest(unittest.TestCase):
         self.assertIn("source_tree_sha does not match", result.stderr)
 
     def test_counts_must_match_workload_tally(self):
-        self.catalog["counts"]["go-candidate"] = 0
+        self.catalog["counts"]["conditional"] = 0
         result = self.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match observed workload tally", result.stderr)
 
+    def make_workload_go_candidate(self):
+        row = self.catalog["workloads"][0]
+        row["fit"] = "go-candidate"
+        row["gap"] = None
+        row["artifact"] = False
+        row["cache"] = False
+        row["orchestrator_mapping"]["artifact_mode"] = "logs-only"
+        row["orchestrator_mapping"]["cache_mode"] = "no-cache"
+        self.catalog["counts"]["conditional"] = 0
+        self.catalog["counts"]["go-candidate"] = 1
+        return row
+
     def test_long_running_go_candidate_is_rejected(self):
+        self.make_workload_go_candidate()
         self.catalog["workloads"][0]["orchestrator_mapping"]["handoff_mode"] = "long-running"
         result = self.run_checker()
         self.assertNotEqual(result.returncode, 0)
@@ -295,10 +346,31 @@ class CatalogValidationTest(unittest.TestCase):
         self.assertIn("coverage regression repositories not declared required", result.stderr)
 
     def test_go_candidate_with_write_permission_or_host_capability_is_rejected(self):
-        self.catalog["workloads"][0]["write_permissions"] = ["id-token"]
+        row = self.make_workload_go_candidate()
+        row["write_permissions"] = ["id-token"]
         result = self.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("write-permission or host-capability workload cannot be unconditional go", result.stderr)
+
+    def test_go_candidate_with_artifact_or_cache_is_rejected(self):
+        row = self.make_workload_go_candidate()
+        row["cache"] = True
+        row["orchestrator_mapping"]["cache_mode"] = "namespaced-cachestore-required"
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("artifact or cache workload cannot be unconditional go", result.stderr)
+
+    def test_artifact_cache_mapping_must_match_evidence(self):
+        self.catalog["workloads"][0]["orchestrator_mapping"]["cache_mode"] = "no-cache"
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cache_mode does not match cache evidence", result.stderr)
+
+    def test_admission_semantics_boundary_is_required(self):
+        self.catalog["admission_semantics"]["event_semantics_duplicated"] = True
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("event_semantics_duplicated", result.stderr)
 
 
 if __name__ == "__main__":

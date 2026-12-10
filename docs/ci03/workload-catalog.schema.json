@@ -6,6 +6,7 @@
   "required": [
     "catalog_version",
     "scope",
+    "admission_semantics",
     "source_repositories",
     "required_source_repositories",
     "counts",
@@ -20,6 +21,31 @@
     "scope": {
       "type": "string",
       "minLength": 1
+    },
+    "admission_semantics": {
+      "type": "object",
+      "required": [
+        "catalog_role",
+        "runtime_authority",
+        "required_contract",
+        "event_semantics_duplicated"
+      ],
+      "properties": {
+        "catalog_role": {
+          "const": "workload_inventory_only"
+        },
+        "runtime_authority": {
+          "const": "ci-runners exact-head workflow trust/capability classification"
+        },
+        "required_contract": {
+          "const": "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+        },
+        "event_semantics_duplicated": {
+          "const": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Explicit boundary: this catalog does not duplicate workflow event/trust/capability admission semantics; exact-head ci-runners classification remains runtime-authoritative."
     },
     "source_repositories": {
       "type": "object",

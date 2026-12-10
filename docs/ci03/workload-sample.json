@@ -1,8 +1,14 @@
 {
+  "admission_semantics": {
+    "catalog_role": "workload_inventory_only",
+    "event_semantics_duplicated": false,
+    "required_contract": "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION",
+    "runtime_authority": "ci-runners exact-head workflow trust/capability classification"
+  },
   "catalog_version": "ci03-o1-o3/v3",
   "counts": {
-    "conditional": 0,
-    "go-candidate": 1,
+    "conditional": 1,
+    "go-candidate": 0,
     "no-go-excluded": 0,
     "review-gap": 0
   },
@@ -214,8 +220,8 @@
       "artifact": false,
       "cache": true,
       "container": false,
-      "fit": "go-candidate",
-      "gap": null,
+      "fit": "conditional",
+      "gap": "uses dependency/build cache; namespaced CacheStore isolation for tenant, repo, workflow and architecture must be proven before shadow execution",
       "host_capabilities": [],
       "job_id": "ci",
       "job_name": "ci",

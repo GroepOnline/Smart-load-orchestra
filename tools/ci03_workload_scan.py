@@ -354,7 +354,7 @@ def without_github_expressions(value):
     return GITHUB_EXPRESSION_RE.sub("", value)
 
 
-def classify(repo, workflow_name, job_id, job_name, runs_on, secrets, services, container, uses, runs, evidence_text, write_permissions=None, host_capabilities=None):
+def classify(repo, workflow_name, job_id, job_name, runs_on, secrets, services, container, uses, runs, evidence_text, write_permissions=None, host_capabilities=None, artifact=False, cache=False):
     subject = without_github_expressions(f"{workflow_name} {job_id} {job_name}")
     workflow_mutating = bool(CONTROL_MUTATION_RE.search(workflow_name) or MIGRATION_RE.search(workflow_name))
     job_subject = without_github_expressions(f"{job_id} {job_name}")
@@ -384,7 +384,19 @@ def classify(repo, workflow_name, job_id, job_name, runs_on, secrets, services, 
         return "conditional", "requires least-privilege SecretRef bindings and proven secret isolation"
     if services or container:
         return "conditional", "requires service/container isolation proof in the selected isolation class"
+    artifact_cache_gap = artifact_or_cache_gap(artifact, cache)
+    if artifact_cache_gap:
+        return "conditional", artifact_cache_gap
     return "go-candidate", None
+
+
+def artifact_or_cache_gap(artifact, cache):
+    requirements = []
+    if artifact:
+        requirements.append("uses GitHub Actions artifact upload/download; artifact contract must prove name, hash, size, retention and log completeness before shadow execution")
+    if cache:
+        requirements.append("uses dependency/build cache; namespaced CacheStore isolation for tenant, repo, workflow and architecture must be proven before shadow execution")
+    return "; ".join(requirements)
 
 
 def resource_size(runs_on, workflow_name, job_name):
@@ -433,7 +445,10 @@ def build_workload_row(repo, ref, commit_sha, tree_sha, path, workflow_name, job
     # rely on narrowing semantics when either layer grants a write scope.
     write_permissions = sorted(set(write_permission_scopes(workflow_permissions)) | set(write_permission_scopes(job.get("permissions"))))
     host_capabilities = host_capability_hits(uses, runs)
-    fit, gap = classify(repo, workflow_name, str(job_id), job_name, runs_on, sorted(secrets), services, container, uses, runs, evidence_text, write_permissions, host_capabilities)
+    fit, gap = classify(
+        repo, workflow_name, str(job_id), job_name, runs_on, sorted(secrets), services, container, uses, runs, evidence_text,
+        write_permissions, host_capabilities, artifact=artifact, cache=cache,
+    )
     timeout = job.get("timeout-minutes")
     estimated_units = int(timeout or 30) * 60
     secret_classes = sorted({secret_class(name) for name in secrets})
@@ -542,6 +557,12 @@ def main():
     catalog = {
         "catalog_version": "ci03-o1-o3/v3",
         "scope": "evidence snapshot only; no runtime cutover, deployment, secret, DNS, Cloudflare, or host mutation",
+        "admission_semantics": {
+            "catalog_role": "workload_inventory_only",
+            "runtime_authority": "ci-runners exact-head workflow trust/capability classification",
+            "required_contract": "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION",
+            "event_semantics_duplicated": False,
+        },
         "required_source_repositories": required_source_repositories,
         "source_repositories": source_repositories,
         "counts": dict(sorted(counts.items())),

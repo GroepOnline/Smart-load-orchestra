@@ -158,6 +158,14 @@ def validate(path, schema_path):
             errors.append(f"{label}: secret/service/container workload cannot be unconditional go")
         if workload.get("fit") == "go-candidate" and (workload.get("write_permissions") or workload.get("host_capabilities")):
             errors.append(f"{label}: write-permission or host-capability workload cannot be unconditional go")
+        if workload.get("fit") == "go-candidate" and (workload.get("artifact") or workload.get("cache")):
+            errors.append(f"{label}: artifact or cache workload cannot be unconditional go")
+        expected_artifact_mode = "artifact-contract-required" if workload.get("artifact") else "logs-only"
+        if mapping.get("artifact_mode") != expected_artifact_mode:
+            errors.append(f"{label}: artifact_mode does not match artifact evidence")
+        expected_cache_mode = "namespaced-cachestore-required" if workload.get("cache") else "no-cache"
+        if mapping.get("cache_mode") != expected_cache_mode:
+            errors.append(f"{label}: cache_mode does not match cache evidence")
         if workload.get("fit") == "go-candidate" and mapping.get("handoff_mode") == "long-running":
             errors.append(f"{label}: long-running service workload must be excluded")
         for text in strings(workload):

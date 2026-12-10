@@ -62,6 +62,8 @@ Voorbeeld: `GroepOnline/spoor` job `spoor.yml:web-check` gebruikt `oven-sh/setup
 
 Deze catalogus classificeert workloadfit; hij is geen runner-trustautorisatie. Selector-only migratie naar een `isolated OCI` of ander ephemeral label is onvoldoende en onveilig. Jobs met secrets, write/deploy-capabilities, sudo, Docker/sockettoegang, artifactprovenance, signing of productie-admission mogen niet alleen op basis van een runnerlabel naar untrusted ephemeral CI worden verplaatst.
 
+De catalog dupliceert bewust geen workflow-eventsemantiek. Of een concrete workflow voor `push`, same-repository `pull_request`, trusted-base `pull_request_target`, dispatch, reusable-call of een andere eventsemantiek geldt, is runtime-authoritative exact-head classificatie van ci-runners (`READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION`). Het machineleesbare `admission_semantics` object in de catalog legt die scheiding vast; catalogrows zijn dus nooit op zichzelf een admissionpayload.
+
 Voor elke concrete lane moet een aparte deterministische trust/capability/artifact gate bewijzen dat repository, workflow, job, trustklasse, artifactcontract en toegestane execution plane samen passen. De org-brede generic-private-ci admission/route SSOT en de ci-runners trustgate blijven daarvoor leidend. `go-candidate` in deze catalog betekent daarom uitsluitend dat de O1-O3-scan geen blokkerende workloadfit-gap ziet; het is geen bewijs dat de workload op een untrusted ephemeral runner mag landen.
 
 ## Secretklassen
@@ -83,9 +85,9 @@ De catalog bevat secret-namen als inventarismetadata, nooit secret-waarden. Voor
 
 ## Artifacts en cache
 
-- Jobs met `actions/upload-artifact` of `actions/download-artifact` krijgen `artifact-contract-required`. Shadow/parity moet artifactnaam, hash, grootte, retentie en logcompleteness vergelijken.
-- Jobs met dependency- of buildcache krijgen `namespaced-cachestore-required`. Cachemagneten mogen tenant, repo, workflow en arch niet mengen.
-- Jobs zonder artifact/cache blijven `logs-only` respectievelijk `no-cache`; dat is geen automatische fit als secrets, services of mutaties aanwezig zijn.
+- Jobs met `actions/upload-artifact` of `actions/download-artifact` krijgen `artifact-contract-required` en zijn daardoor `conditional`, ook als er verder geen secret-, service- of mutatieblokkade is. Shadow/parity moet artifactnaam, hash, grootte, retentie en logcompleteness vergelijken.
+- Jobs met dependency- of buildcache krijgen `namespaced-cachestore-required` en zijn eveneens `conditional`. Cachemagneten mogen tenant, repo, workflow en arch niet mengen. De catalog-boolean `cache` is bewust een conservatieve scanindicator van cache-relevante actions/setup- of dependencyflow; hij is geen bewijs dat een concrete run werkelijk een remote cache hit had, maar hij is wel voldoende om cache-isolatie eerst te vereisen.
+- Jobs zonder artifact/cache blijven `logs-only` respectievelijk `no-cache`; dat is geen automatische fit als secrets, services of mutaties aanwezig zijn. `artifact_mode` en `cache_mode` zijn daarmee geen vrij interpreteerbare tweede fit-as, maar het machineleesbare contractbewijs dat bij de conditional gap hoort.
 - Hostspecifieke paden, runnerhome, publieke netwerktoegang of impliciete GitHub-hosted toolcaches zijn geen harde contractwaarden. Ze moeten via `ExecutionProfile`, adapterconfig of expliciete gap worden vertaald.
 
 ## Schema- en entityaansluiting
@@ -103,8 +105,8 @@ De catalog voegt geen 21e canonieke entity toe. Ze gebruikt alleen bestaande sch
 
 ## Go/no-go betekenis
 
-- `go-candidate`: finite verification zonder secret-, service- of mutatieblokkade; geschikt als eerste shadowinput.
-- `conditional`: technisch finite, maar eerst secrets, services, artifact/inputcontract of pipeline-extractie bewijzen.
+- `go-candidate`: finite verification zonder secret-, service-, artifact-, cache- of mutatieblokkade; geschikt als eerste shadowinput.
+- `conditional`: technisch finite, maar eerst secrets, services, artifact/inputcontract, cache-isolatie of pipeline-extractie bewijzen.
 - `no-go-excluded`: mutatie, release/deploy, sync/reconcile, host/netwerkcontrole of long-running karakter; niet gebruiken voor CI-shadow.
 - `review-gap`: runnerlabel of jobvorm is dynamisch/onvoldoende expliciet; eerst workloadspecificatie aanscherpen.
 
