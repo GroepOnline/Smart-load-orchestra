@@ -1111,7 +1111,10 @@ func TestM7PartitionSelfFencesWithinPolicyDeadline(t *testing.T) {
 	redisClient := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = redisClient.Close() }()
 	attemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, attemptID)
-	_ = waitRedisAttemptState(t, redisClient, attemptKey, "claimed", "running")
+	// Wait for "running" specifically: "claimed" is written by the server before the
+	// claim response reaches the runner, so pausing the proxy then can cut the
+	// response and the runner exits 1 (claim EOF) instead of self-fencing with 125.
+	_ = waitRedisAttemptState(t, redisClient, attemptKey, "running")
 	partitionedAt := time.Now()
 	proxy.Pause()
 	select {
