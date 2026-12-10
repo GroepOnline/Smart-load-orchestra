@@ -186,11 +186,13 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 	} else {
 		report.AdmissionReason = "admission_rejected"
 	}
-	var created struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(resp.body), &created); err == nil {
-		report.JobID = created.ID
+	if resp.status >= 200 && resp.status < 300 {
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(resp.body), &created); err == nil {
+			report.JobID = created.ID
+		}
 	}
 	postExitCode := 0
 	if resp.status < 200 || resp.status >= 300 {
