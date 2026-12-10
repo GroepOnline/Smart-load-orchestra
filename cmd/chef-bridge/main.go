@@ -44,6 +44,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdDispatchDryRun(args[1:], stdin, stdout, stderr)
 	case "dispatch-admission":
 		return cmdDispatchAdmission(args[1:], stdin, stdout, stderr)
+	case "serve-webhook":
+		return cmdServeWebhook(args[1:], stdout, stderr)
 	case "parity-report":
 		return cmdParityReport(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -65,6 +67,7 @@ Usage:
   chef-bridge route-check --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>])
   chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>]) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge dispatch-admission --policy <path> --payload <path|-> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
+  chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --server-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)
 }

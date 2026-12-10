@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
@@ -164,6 +165,33 @@ func admissionPostResult(status int, body string) (reason, jobID string, exitCod
 	return "admission_posted", jobID, 0
 }
 
+// executeAdmission performs the shared policy gate and canonical control-plane
+// POST for one normalized workflow_job delivery. The CLI prints the full
+// report; the webhook ingress maps the same report to fail-closed HTTP status.
+func executeAdmission(policy *canaryPolicy, job webhookJob, target string, timeout time.Duration, stderr io.Writer) (admissionReport, int) {
+	report := admissionReport{Decision: policy.decide(job)}
+	selector, proceed, exitCode := precheckAdmission(policy, job, &report, stderr)
+	if !proceed {
+		return report, exitCode
+	}
+
+	key := admissionIdempotencyKey(job)
+	report.IdempotencyKey = key
+	resp, err := postControlJSON(target, admissionJobBody(selector.Admission, key), key, timeout, stderr)
+	report.HTTPStatus = resp.status
+	report.ResponseBody = resp.body
+	report.ResponseTruncated = resp.truncated
+	if err != nil {
+		report.AdmissionReason = "admission_post_unverified"
+		return report, 1
+	}
+	report.Posted = true
+	reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
+	report.AdmissionReason = reason
+	report.JobID = jobID
+	return report, postExitCode
+}
+
 func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, code := parseControlOptions("dispatch-admission", args, false, stderr)
 	if code >= 0 {
@@ -189,27 +217,8 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
 		return 1
 	}
-	report := admissionReport{Decision: policy.decide(job)}
-	selector, proceed, exitCode := precheckAdmission(policy, job, &report, stderr)
-	if !proceed {
-		return printAdmissionReport(stdout, stderr, report, exitCode)
-	}
-
-	key := admissionIdempotencyKey(job)
-	report.IdempotencyKey = key
-	resp, err := postControlJSON(opts.target, admissionJobBody(selector.Admission, key), key, opts.timeout, stderr)
-	report.HTTPStatus = resp.status
-	report.ResponseBody = resp.body
-	report.ResponseTruncated = resp.truncated
-	if err != nil {
-		report.AdmissionReason = "admission_post_unverified"
-		return printAdmissionReport(stdout, stderr, report, 1)
-	}
-	report.Posted = true
-	reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
-	report.AdmissionReason = reason
-	report.JobID = jobID
-	return printAdmissionReport(stdout, stderr, report, postExitCode)
+	report, exitCode := executeAdmission(policy, job, opts.target, opts.timeout, stderr)
+	return printAdmissionReport(stdout, stderr, report, exitCode)
 }
 
 func printAdmissionReport(stdout, stderr io.Writer, report admissionReport, exitCode int) int {

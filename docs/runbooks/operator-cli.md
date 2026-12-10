@@ -37,6 +37,22 @@ chef-bridge dispatch-admission --policy <canary-policy.json> --payload <workflow
 
 `dispatch-admission` is the real admission path, not a dry-run: it accepts only a `workflow_job` payload with action `queued` and stable `run_id`/`workflow_job.id`/`run_attempt` identity, then posts the selector's explicit canonical entity mapping to `POST /v1/control/jobs`. A bare `CHEF_CONTROL_ENDPOINT` such as `http://127.0.0.1:8080` is canonicalised to that path; an explicit endpoint path is preserved for proxies. `dispatch-dryrun` remains the non-mutating compatibility probe. A 2xx response is accepted as evidence only when it contains a canonical job id; a malformed success response exits nonzero as `admission_response_invalid` because the idempotent admission may already be committed and must be reconciled before it is treated as proven.
 
+## Bridge webhook ingress
+
+```sh
+chef-bridge serve-webhook \
+  --policy <canary-policy.json> \
+  --listen <host:port> \
+  --path /github/workflow_job \
+  --webhook-secret-file <secret-file> \
+  --server-timeout <dur> \
+  --control-timeout <dur> \
+  --shutdown-timeout <dur> \
+  --endpoint <control-plane-url>
+```
+
+`serve-webhook` is the verified ingress form of the same admission path: the raw body is authenticated with `X-Hub-Signature-256` before parsing, the delivery id comes only from `X-GitHub-Delivery`, and non-`workflow_job` events are skipped without a control-plane POST. The exact path, listen address and all timers are explicit deployment input; `--control-timeout` must be lower than `--server-timeout` so the ingress can still write the upstream result. A retry may intentionally repeat the same canonical POST because the stable repo/run/job/attempt idempotency key, not process memory, is the duplicate barrier. The policy file is validated at startup and re-read/validated for each delivery so a rollback does not wait for process memory to age out; deploy policy changes with an atomic file replace, because an unreadable or invalid policy fails closed without a control-plane POST. TLS termination, GitHub webhook subscription configuration and fleet placement remain deployment concerns outside this binary contract.
+
 ## Bootstrap validation
 
 ```sh
