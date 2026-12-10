@@ -23,6 +23,10 @@ permissions:
 
 env:
   VERIFY_PROFILE: ${{ github.event.inputs.verify_profile || 'm4' }}
+  # Cold M4 verification peaks near 8 GiB; keep extra headroom on small
+  # persistent-runner root disks before writing into the shared Go cache.
+  VERIFY_RUNNER_CACHE_BUDGET_MIB: 12288
+  VERIFY_RUNNER_MIN_FREE_MIB: 8192
 
 jobs:
   native-amd64:
@@ -50,12 +54,12 @@ jobs:
       - name: Keep Go cache inside runner disk budget
         run: |
           avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt 12288 ]; then
-            echo "available disk ${avail_mib} MiB is below the 12288 MiB verification budget; cleaning shared Go build cache"
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
             go clean -cache
             avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
           fi
-          if [ "$avail_mib" -lt 8192 ]; then
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
             echo "::error::only ${avail_mib} MiB available after Go build-cache cleanup; runner disk pressure is outside the workflow cache"
             exit 1
           fi
@@ -121,12 +125,12 @@ jobs:
       - name: Keep Go cache inside runner disk budget
         run: |
           avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt 12288 ]; then
-            echo "available disk ${avail_mib} MiB is below the 12288 MiB verification budget; cleaning shared Go build cache"
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
             go clean -cache
             avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
           fi
-          if [ "$avail_mib" -lt 8192 ]; then
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
             echo "::error::only ${avail_mib} MiB available after Go build-cache cleanup; runner disk pressure is outside the workflow cache"
             exit 1
           fi
@@ -167,12 +171,12 @@ jobs:
       - name: Keep Go cache inside runner disk budget
         run: |
           avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt 12288 ]; then
-            echo "available disk ${avail_mib} MiB is below the 12288 MiB verification budget; cleaning shared Go build cache"
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
+            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning shared Go build cache"
             go clean -cache
             avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
           fi
-          if [ "$avail_mib" -lt 8192 ]; then
+          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
             echo "::error::only ${avail_mib} MiB available after Go build-cache cleanup; runner disk pressure is outside the workflow cache"
             exit 1
           fi
