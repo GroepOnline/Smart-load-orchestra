@@ -268,6 +268,9 @@ func validateDirectTriggerWorkload(selectorIndex int, d *directTrigger) error {
 	if strings.ContainsRune(d.Command, '\x00') {
 		return fmt.Errorf("selectors[%d].direct_trigger.command contains NUL", selectorIndex)
 	}
+	if !validRunnerPlatform(d.Platform) {
+		return fmt.Errorf("selectors[%d].direct_trigger.platform must use lowercase <goos>/<goarch>", selectorIndex)
+	}
 	if d.EvidenceScope != directEvidenceScopeArtifactCacheFreeLocal {
 		return fmt.Errorf("selectors[%d].direct_trigger.evidence_scope %q is not %q", selectorIndex, d.EvidenceScope, directEvidenceScopeArtifactCacheFreeLocal)
 	}
@@ -278,6 +281,21 @@ func validateDirectTriggerWorkload(selectorIndex int, d *directTrigger) error {
 		return fmt.Errorf("selectors[%d].direct_trigger.scan_freshness_sec must be non-negative", selectorIndex)
 	}
 	return nil
+}
+
+func validRunnerPlatform(platform string) bool {
+	parts := strings.Split(platform, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || platform != strings.ToLower(platform) {
+		return false
+	}
+	for _, part := range parts {
+		for _, r := range part {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validateDirectTriggerDependencies(selectorIndex int, closure []impactDependency) error {

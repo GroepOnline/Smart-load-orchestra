@@ -189,6 +189,11 @@ func TestDirectPolicyValidation(t *testing.T) {
 	if _, err := loadCanaryPolicy(upperPath); err == nil {
 		t.Fatal("uppercase sha256 lockfile digest accepted")
 	}
+	badPlatform := strings.Replace(directSelectorsJSON(), `"platform":"linux/amd64"`, `"platform":"Linux amd64"`, 1)
+	badPlatformPath := writeFile(t, "direct-bad-platform.json", policyWithVersion("1.3", "shadow", 100, badPlatform))
+	if _, err := loadCanaryPolicy(badPlatformPath); err == nil {
+		t.Fatal("non GOOS/GOARCH direct platform accepted")
+	}
 	badScope := strings.Replace(directSelectorsJSON(), directEvidenceScopeArtifactCacheFreeLocal, "full-artifact-cache", 1)
 	badPath := writeFile(t, "direct-bad-scope.json", policyWithVersion("1.3", "shadow", 100, badScope))
 	if _, err := loadCanaryPolicy(badPath); err == nil {

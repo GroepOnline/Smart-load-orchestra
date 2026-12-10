@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // NodePlane is the node-plane surface the execution loop needs. It is narrow
@@ -24,13 +26,16 @@ type NodePlane interface {
 }
 
 // RunnerConfig carries the Class-C runtime policy plus the capacity this
-// runner reports. Command is the conservative first supported handoff: the
-// operator/adapter supplies an exact argv for one explicitly assigned attempt.
+// runner reports. Exactly one execution input is configured: Command is the
+// legacy operator-supplied exact argv for one explicitly assigned attempt,
+// while Prepare derives execution from canonical job impact after the lease is
+// claimed.
 type RunnerConfig struct {
 	Policy         RuntimePolicy
 	Capacity       Capacity
 	AvailableSlots int64
 	Command        []string
+	Prepare        PrepareCommand
 }
 
 func (c RunnerConfig) validate() error {
@@ -41,12 +46,17 @@ func (c RunnerConfig) validate() error {
 	if err := hb.validate(); err != nil {
 		return err
 	}
-	if len(c.Command) == 0 || strings.TrimSpace(c.Command[0]) == "" {
-		return errors.New("runtime: execution command is required")
+	if (len(c.Command) == 0) == (c.Prepare == nil) {
+		return errors.New("runtime: exactly one execution input is required")
 	}
-	for _, part := range c.Command {
-		if strings.ContainsRune(part, '\x00') {
-			return errors.New("runtime: execution command contains NUL")
+	if len(c.Command) > 0 {
+		if strings.TrimSpace(c.Command[0]) == "" {
+			return errors.New("runtime: execution command is required")
+		}
+		for _, part := range c.Command {
+			if strings.ContainsRune(part, '\x00') {
+				return errors.New("runtime: execution command contains NUL")
+			}
 		}
 	}
 	return nil
@@ -369,6 +379,11 @@ func ptrZeroInt64() *int64 {
 	return &zero
 }
 
+func ptrOutcomeClass(class domain.OutcomeClass) *string {
+	value := string(class)
+	return &value
+}
+
 // flushAndComplete drains the buffered logs and completes the attempt once,
 // retrying transient failures once per heartbeat interval until the fence
 // epoch or the context ends. Completion is only attempted when the flush
@@ -432,10 +447,11 @@ func finishError(errFlush, errComplete error) error {
 }
 
 func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, err error) (int, error) {
-	if !fenceFired(fenceEpoch) {
-		if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start", MeasuredUsage: ptrZeroInt64()}); errComplete != nil {
-			err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
-		}
+	if fenceFired(fenceEpoch) {
+		return 125, nil
+	}
+	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: 126, CompletionID: attemptID + ":start", MeasuredUsage: ptrZeroInt64(), OutcomeClass: ptrOutcomeClass(domain.OutcomeClassInfraError)}); errComplete != nil {
+		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return 126, err
 }
@@ -499,10 +515,73 @@ func commandExitCode(waitErr error, cancelled bool) int {
 	return code
 }
 
+func (r *AttemptRunner) prepareExecutionCommand(ctx context.Context, att Attempt, fenceEpoch <-chan struct{}) (PreparedCommand, error) {
+	prepared := PreparedCommand{Argv: append([]string(nil), r.cfg.Command...)}
+	if r.cfg.Prepare != nil {
+		prepareCtx, prepareCancel := contextUntilFence(ctx, fenceEpoch)
+		derived, err := r.cfg.Prepare(prepareCtx, att)
+		prepareCancel()
+		if err != nil {
+			return PreparedCommand{}, fmt.Errorf("runtime: prepare command: %w", err)
+		}
+		prepared = derived
+	}
+	if len(prepared.Argv) == 0 || strings.TrimSpace(prepared.Argv[0]) == "" {
+		return PreparedCommand{}, errors.New("runtime: prepared execution command is empty")
+	}
+	return prepared, nil
+}
+
+type preparedProcess struct {
+	cmd    *exec.Cmd
+	pipes  *commandOutputPipes
+	stdout *lineWriter
+	stderr *lineWriter
+}
+
+func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared PreparedCommand) (*preparedProcess, error) {
+	cmd := exec.CommandContext(ctx, prepared.Argv[0], prepared.Argv[1:]...)
+	cmd.Dir = prepared.Dir
+	if prepared.Env != nil {
+		cmd.Env = append([]string(nil), prepared.Env...)
+	}
+	configureProcessGroup(cmd)
+	cmd.Cancel = func() error { return killProcessGroup(cmd) }
+	pipes, err := newCommandOutputPipes()
+	if err != nil {
+		return nil, fmt.Errorf("runtime: create command output pipes: %w", err)
+	}
+	cmd.Stdout = pipes.stdoutWriter
+	cmd.Stderr = pipes.stderrWriter
+	appendLine := func(line string) { r.logbuf.Append([]byte(line)) }
+	pendingLimit := byteCountForInt64(r.cfg.Policy.OfflineLogBufferBytes)
+	return &preparedProcess{
+		cmd:    cmd,
+		pipes:  pipes,
+		stdout: &lineWriter{append: appendLine, maxPending: pendingLimit},
+		stderr: &lineWriter{append: appendLine, maxPending: pendingLimit},
+	}, nil
+}
+
+func (p *preparedProcess) start(cancel context.CancelFunc) error {
+	if err := p.cmd.Start(); err != nil {
+		p.pipes.closeFiles()
+		return fmt.Errorf("runtime: start command: %w", err)
+	}
+	if err := p.pipes.closeWriters(); err != nil {
+		cancel()
+		_ = p.cmd.Wait()
+		p.pipes.closeFiles()
+		return fmt.Errorf("runtime: close command output pipes: %w", err)
+	}
+	p.pipes.startCopies(p.stdout, p.stderr)
+	return nil
+}
+
 // Run executes cfg.Command under the attempt lease. It returns the process
 // exit code when completion reached the control plane; cancellation by the
 // self-fence is reported as 125 and is intentionally not completed back.
-func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) {
+func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int, runErr error) {
 	hb := Heartbeat{Capacity: r.cfg.Capacity, AvailableSlots: r.cfg.AvailableSlots}
 	if err := r.node.Heartbeat(ctx, hb); err != nil {
 		return 1, fmt.Errorf("runtime: initial heartbeat: %w", err)
@@ -514,45 +593,49 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (int, error) 
 	fenceEpoch := r.fence.Arm(att.LeaseExpiresAtMs)
 	defer r.fence.Disarm()
 
+	prepared, err := r.prepareExecutionCommand(ctx, att, fenceEpoch)
+	if err != nil {
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
+	}
+	defer cleanupPreparedCommand(prepared.Cleanup, &runErr)
+
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, r.cfg.Command[0], r.cfg.Command[1:]...)
-	configureProcessGroup(cmd)
-	cmd.Cancel = func() error { return killProcessGroup(cmd) }
-	appendLine := func(line string) { r.logbuf.Append([]byte(line)) }
-	pendingLimit := byteCountForInt64(r.cfg.Policy.OfflineLogBufferBytes)
-	stdout := &lineWriter{append: appendLine, maxPending: pendingLimit}
-	stderr := &lineWriter{append: appendLine, maxPending: pendingLimit}
-	pipes, err := newCommandOutputPipes()
+	process, err := r.newPreparedProcess(runCtx, prepared)
 	if err != nil {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, fmt.Errorf("runtime: create command output pipes: %w", err))
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
 	}
-	cmd.Stdout = pipes.stdoutWriter
-	cmd.Stderr = pipes.stderrWriter
-	if err := cmd.Start(); err != nil {
-		pipes.closeFiles()
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, fmt.Errorf("runtime: start command: %w", err))
+	if err := process.start(cancel); err != nil {
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
 	}
-
-	if err := pipes.closeWriters(); err != nil {
-		return r.finishStartedCommandFailure(ctx, cancel, cmd, pipes, attemptID, att.FenceToken, fenceEpoch, fmt.Errorf("runtime: close command output pipes: %w", err))
-	}
-	pipes.startCopies(stdout, stderr)
 	processDone := make(chan error, 1)
-	go func() { processDone <- cmd.Wait() }()
+	go func() { processDone <- process.cmd.Wait() }()
 	done := make(chan error, 1)
-	go func() { done <- r.waitForProcessAndCopies(processDone, cmd, pipes) }()
-	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, pipes, fenceEpoch)
-	stdout.Flush()
-	stderr.Flush()
+	go func() { done <- r.waitForProcessAndCopies(processDone, process.cmd, process.pipes) }()
+	result := r.waitForCommand(ctx, cancel, attemptID, att.FenceToken, hb, done, process.pipes, fenceEpoch)
+	process.stdout.Flush()
+	process.stderr.Flush()
 	if result.cancelledByFence || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}
 
+	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result)
+}
+
+func cleanupPreparedCommand(cleanup func() error, runErr *error) {
+	if cleanup == nil {
+		return
+	}
+	if err := cleanup(); err != nil && *runErr == nil {
+		*runErr = fmt.Errorf("runtime: cleanup execution workspace: %w", err)
+	}
+}
+
+func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult) (int, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, att.FenceToken, result, exitCode)
+	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}

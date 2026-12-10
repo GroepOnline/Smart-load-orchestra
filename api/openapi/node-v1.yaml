@@ -270,6 +270,41 @@ paths:
           $ref: '#/components/responses/Unprocessable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/node/attempts/{attId}/job:
+    get:
+      operationId: GetAttemptJob
+      summary: Get Attempt Job
+      description: Read the canonical Job impact for the current attempt holder. The authenticated JWT subject must match the system assigned to attId; the attempt must hold a live claimed or running lease. This is execution metadata for local derivation, not a mutation and not evidence publication.
+      tags:
+        - node
+      parameters:
+        - name: attId
+          in: path
+          description: Identifier for attId.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttemptJob'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/node/attempts/{attId}/lease/renew:
     post:
       operationId: RenewLease
@@ -793,6 +828,114 @@ components:
         - isolation_class
         - estimated_units
         - state
+      additionalProperties: false
+    AttemptJob:
+      description: Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
+      type: object
+      properties:
+        job_id:
+          type: string
+          minLength: 1
+          pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        source_id:
+          type: string
+          minLength: 1
+          pattern: ^src_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        profile_id:
+          type: string
+          minLength: 1
+          pattern: ^prf_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+        trust_tier:
+          type: string
+          minLength: 1
+        handoff_mode:
+          type: string
+          enum:
+            - jit_ephemeral
+            - external-ci
+            - http-burst
+            - cd
+        impact:
+          type: object
+          properties:
+            workload_id:
+              type: string
+              minLength: 1
+            workload_version:
+              type: string
+              minLength: 1
+            repo:
+              type: string
+              minLength: 1
+              pattern: ^[^/\s]+/[^/\s]+$
+            head_sha:
+              type: string
+              pattern: ^[0-9a-f]{40}$
+            current_head_sha:
+              type: string
+              pattern: ^[0-9a-f]{40}$
+            tree_sha:
+              type: string
+              pattern: ^[0-9a-f]{40}$
+            command:
+              type: string
+              minLength: 1
+            lockfile_digest:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+            platform:
+              type: string
+              minLength: 1
+            policy_digest:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+            scan_freshness_sec:
+              type: integer
+              minimum: 0
+            scanned_at:
+              type: string
+              minLength: 1
+              format: date-time
+              pattern: Z$
+            dependency_closure:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                    minLength: 1
+                  digest:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                required:
+                - name
+                - digest
+                additionalProperties: false
+            unknown_changes:
+              type: boolean
+          required:
+          - workload_id
+          - workload_version
+          - repo
+          - head_sha
+          - tree_sha
+          - command
+          - lockfile_digest
+          - platform
+          - policy_digest
+          - scan_freshness_sec
+          - scanned_at
+          - dependency_closure
+          - unknown_changes
+          additionalProperties: false
+      required:
+        - job_id
+        - source_id
+        - profile_id
+        - trust_tier
+        - handoff_mode
+        - impact
       additionalProperties: false
     Enrollment:
       description: Node enrollment request advertising hardware resources and isolation capabilities.

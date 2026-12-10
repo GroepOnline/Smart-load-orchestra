@@ -18,22 +18,22 @@ import (
 
 // Defines values for AttemptHandoffMode.
 const (
-	Cd           AttemptHandoffMode = "cd"
-	ExternalCi   AttemptHandoffMode = "external-ci"
-	HttpBurst    AttemptHandoffMode = "http-burst"
-	JitEphemeral AttemptHandoffMode = "jit_ephemeral"
+	AttemptHandoffModeCd           AttemptHandoffMode = "cd"
+	AttemptHandoffModeExternalCi   AttemptHandoffMode = "external-ci"
+	AttemptHandoffModeHttpBurst    AttemptHandoffMode = "http-burst"
+	AttemptHandoffModeJitEphemeral AttemptHandoffMode = "jit_ephemeral"
 )
 
 // Valid indicates whether the value is a known member of the AttemptHandoffMode enum.
 func (e AttemptHandoffMode) Valid() bool {
 	switch e {
-	case Cd:
+	case AttemptHandoffModeCd:
 		return true
-	case ExternalCi:
+	case AttemptHandoffModeExternalCi:
 		return true
-	case HttpBurst:
+	case AttemptHandoffModeHttpBurst:
 		return true
-	case JitEphemeral:
+	case AttemptHandoffModeJitEphemeral:
 		return true
 	default:
 		return false
@@ -115,6 +115,30 @@ func (e AttemptState) Valid() bool {
 	case AttemptStateRunning:
 		return true
 	case AttemptStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobHandoffMode.
+const (
+	AttemptJobHandoffModeCd           AttemptJobHandoffMode = "cd"
+	AttemptJobHandoffModeExternalCi   AttemptJobHandoffMode = "external-ci"
+	AttemptJobHandoffModeHttpBurst    AttemptJobHandoffMode = "http-burst"
+	AttemptJobHandoffModeJitEphemeral AttemptJobHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobHandoffMode enum.
+func (e AttemptJobHandoffMode) Valid() bool {
+	switch e {
+	case AttemptJobHandoffModeCd:
+		return true
+	case AttemptJobHandoffModeExternalCi:
+		return true
+	case AttemptJobHandoffModeHttpBurst:
+		return true
+	case AttemptJobHandoffModeJitEphemeral:
 		return true
 	default:
 		return false
@@ -406,6 +430,37 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
+// AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
+type AttemptJob struct {
+	HandoffMode AttemptJobHandoffMode `json:"handoff_mode"`
+	Impact      struct {
+		Command           string  `json:"command"`
+		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
+		DependencyClosure []struct {
+			Digest string `json:"digest"`
+			Name   string `json:"name"`
+		} `json:"dependency_closure"`
+		HeadSha          string    `json:"head_sha"`
+		LockfileDigest   string    `json:"lockfile_digest"`
+		Platform         string    `json:"platform"`
+		PolicyDigest     string    `json:"policy_digest"`
+		Repo             string    `json:"repo"`
+		ScanFreshnessSec int       `json:"scan_freshness_sec"`
+		ScannedAt        time.Time `json:"scanned_at"`
+		TreeSha          string    `json:"tree_sha"`
+		UnknownChanges   bool      `json:"unknown_changes"`
+		WorkloadId       string    `json:"workload_id"`
+		WorkloadVersion  string    `json:"workload_version"`
+	} `json:"impact"`
+	JobId     string `json:"job_id"`
+	ProfileId string `json:"profile_id"`
+	SourceId  string `json:"source_id"`
+	TrustTier string `json:"trust_tier"`
+}
+
+// AttemptJobHandoffMode defines model for AttemptJob.HandoffMode.
+type AttemptJobHandoffMode string
+
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
 type Completion struct {
 	CompletionId  string `json:"completion_id"`
@@ -632,6 +687,9 @@ type ServerInterface interface {
 	// IssueAttemptCredentials Issue Attempt Credentials
 	// (POST /v1/node/attempts/{attId}/credentials)
 	IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params IssueAttemptCredentialsParams)
+	// GetAttemptJob Get Attempt Job
+	// (GET /v1/node/attempts/{attId}/job)
+	GetAttemptJob(w http.ResponseWriter, r *http.Request, attId string)
 	// RenewLease Renew Lease
 	// (POST /v1/node/attempts/{attId}/lease/renew)
 	RenewLease(w http.ResponseWriter, r *http.Request, attId string, params RenewLeaseParams)
@@ -889,6 +947,32 @@ func (siw *ServerInterfaceWrapper) IssueAttemptCredentials(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IssueAttemptCredentials(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAttemptJob operation middleware
+func (siw *ServerInterfaceWrapper) GetAttemptJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAttemptJob(w, r, attId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1437,6 +1521,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/node/{sysId}/channel", wrapper.OpenNodeChannel)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/{sysId}/heartbeat", wrapper.Heartbeat)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/{sysId}/leases/claim", wrapper.ClaimLease)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/node/attempts/{attId}/job", wrapper.GetAttemptJob)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/lease/renew", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
@@ -1859,6 +1944,141 @@ type IssueAttemptCredentialsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response IssueAttemptCredentialsdefaultApplicationProblemPlusJSONResponse) VisitIssueAttemptCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJobRequestObject struct {
+	AttId string `json:"attId"`
+}
+
+type GetAttemptJobResponseObject interface {
+	VisitGetAttemptJobResponse(w http.ResponseWriter) error
+}
+
+type GetAttemptJob200JSONResponse AttemptJob
+
+func (response GetAttemptJob200JSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob400ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob401ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob403ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob404ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob409ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob422ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJobdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAttemptJobdefaultApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -2900,6 +3120,9 @@ type StrictServerInterface interface {
 	// IssueAttemptCredentials Issue Attempt Credentials
 	// (POST /v1/node/attempts/{attId}/credentials)
 	IssueAttemptCredentials(ctx context.Context, request IssueAttemptCredentialsRequestObject) (IssueAttemptCredentialsResponseObject, error)
+	// GetAttemptJob Get Attempt Job
+	// (GET /v1/node/attempts/{attId}/job)
+	GetAttemptJob(ctx context.Context, request GetAttemptJobRequestObject) (GetAttemptJobResponseObject, error)
 	// RenewLease Renew Lease
 	// (POST /v1/node/attempts/{attId}/lease/renew)
 	RenewLease(ctx context.Context, request RenewLeaseRequestObject) (RenewLeaseResponseObject, error)
@@ -3053,6 +3276,32 @@ func (sh *strictHandler) IssueAttemptCredentials(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueAttemptCredentialsResponseObject); ok {
 		if err := validResponse.VisitIssueAttemptCredentialsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAttemptJob operation middleware
+func (sh *strictHandler) GetAttemptJob(w http.ResponseWriter, r *http.Request, attId string) {
+	var request GetAttemptJobRequestObject
+
+	request.AttId = attId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAttemptJob(ctx, request.(GetAttemptJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAttemptJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAttemptJobResponseObject); ok {
+		if err := validResponse.VisitGetAttemptJobResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

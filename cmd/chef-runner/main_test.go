@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -289,7 +291,7 @@ func TestRunAttemptEndToEndAgainstNodePlane(t *testing.T) {
 	attempt := map[string]any{
 		"id": "att_1", "schema_version": "v1", "revision": 1,
 		"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
-		"job_id": "job_1", "system_id": "sys_1", "fence_token": 1,
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "system_id": "sys_1", "fence_token": 1,
 		"lease_expires_at_ms": 4102444800000, "handoff_mode": "process", "isolation_class": "process",
 		"estimated_units": 1, "measured_usage": 0, "state": "CLAIMED",
 	}
@@ -339,11 +341,173 @@ func TestRunAttemptValidation(t *testing.T) {
 	}
 }
 
+func runCLITestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		"GIT_CONFIG_NOSYSTEM=1",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func createRunnerCLIExactGitRemote(t *testing.T) (base, sha, tree string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runCLITestGit(t, src, "init", "--quiet")
+	if err := os.WriteFile(filepath.Join(src, "checked.txt"), []byte("exact-content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runCLITestGit(t, src, "add", "checked.txt")
+	runCLITestGit(t, src, "commit", "--quiet", "-m", "initial")
+	sha = runCLITestGit(t, src, "rev-parse", "HEAD")
+	tree = runCLITestGit(t, src, "rev-parse", "HEAD^{tree}")
+	remote := filepath.Join(root, "remotes", "org", "repo")
+	if err := os.MkdirAll(filepath.Dir(remote), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runCLITestGit(t, root, "clone", "--quiet", "--bare", src, remote)
+	return "file://" + filepath.Join(root, "remotes"), sha, tree
+}
+
+func runnerAttemptArgs(tokenFile, endpoint string) []string {
+	return []string{
+		"--node-endpoints", endpoint,
+		"--system-id", "sys_1",
+		"--token-file", tokenFile,
+		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
+		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "1000",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
+	}
+}
+
+func TestRunAttemptDerivesAndExecutesJobImpactEndToEnd(t *testing.T) {
+	remoteBase, sha, tree := createRunnerCLIExactGitRemote(t)
+	attempt := map[string]any{
+		"id": "att_1", "schema_version": "v1", "revision": 1,
+		"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "system_id": "sys_1", "fence_token": 1,
+		"lease_expires_at_ms": 4102444800000, "handoff_mode": "process", "isolation_class": "process",
+		"estimated_units": 1, "measured_usage": 0, "state": "CLAIMED",
+	}
+	impact := map[string]any{
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "source_id": "src_01HF7YAT00WBSRZFD8Z37HR6B7", "profile_id": "prf_01HF7YAT01JKA4Y4FW9RWGNGW3", "trust_tier": "trusted", "handoff_mode": "jit_ephemeral",
+		"impact": map[string]any{
+			"workload_id": "workload", "workload_version": "v1", "repo": "org/repo",
+			"head_sha": sha, "tree_sha": tree, "command": "test \"$(cat checked.txt)\" = exact-content",
+			"lockfile_digest":    "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+			"platform":           goruntime.GOOS + "/" + goruntime.GOARCH,
+			"policy_digest":      "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+			"scan_freshness_sec": 60, "scanned_at": "2026-01-01T00:00:00Z", "dependency_closure": []any{}, "unknown_changes": true,
+		},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(202)
+		case strings.HasSuffix(r.URL.Path, "/job"):
+			_ = json.NewEncoder(w).Encode(impact)
+		case strings.HasSuffix(r.URL.Path, "/leases/claim"), strings.HasSuffix(r.URL.Path, "/lease/renew"), strings.HasSuffix(r.URL.Path, "/complete"):
+			_ = json.NewEncoder(w).Encode(attempt)
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.WriteHeader(202)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	args := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgs(tokenFile, srv.URL)...)
+	args = append(args,
+		"--workspace-root", workspaceRoot,
+		"--git-base-url", remoteBase,
+		"--repo-materialize-timeout-ms", "500",
+		"--exec-env-allow", "PATH",
+	)
+	code, out, errOut := runCLI(t, args...)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
+	}
+	if !strings.Contains(out, `"ok":true`) {
+		t.Fatalf("out=%q", out)
+	}
+	entries, err := os.ReadDir(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("workspace leak=%v", entries)
+	}
+}
+
+func TestRunAttemptDerivationValidation(t *testing.T) {
+	code, _, errOut := runCLI(t, "--run-attempt", "att_1", "--derive-job-command", "/bin/true")
+	if code != 2 || !strings.Contains(errOut, "mutually exclusive") {
+		t.Fatalf("positional derive code=%d err=%q", code, errOut)
+	}
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgs(tokenFile, "http://127.0.0.1:1")...)
+	code, _, errOut = runCLI(t, base...)
+	if code != 2 || !strings.Contains(errOut, "--workspace-root") {
+		t.Fatalf("missing derive input code=%d err=%q", code, errOut)
+	}
+	workspaceRoot := t.TempDir()
+	configuredWithoutMode := append([]string{"--run-attempt", "att_1"}, runnerAttemptArgs(tokenFile, "http://127.0.0.1:1")...)
+	configuredWithoutMode = append(configuredWithoutMode, "--workspace-root", workspaceRoot, "/bin/true")
+	code, _, errOut = runCLI(t, configuredWithoutMode...)
+	if code != 2 || !strings.Contains(errOut, "require --derive-job-command") {
+		t.Fatalf("derivation without mode code=%d err=%q", code, errOut)
+	}
+	cacheArgs := append([]string{}, base...)
+	cacheArgs = append(cacheArgs,
+		"--workspace-root", workspaceRoot,
+		"--git-base-url", "file:///tmp",
+		"--repo-materialize-timeout-ms", "500",
+		"--exec-env-allow", "PATH,GOCACHE",
+	)
+	code, _, errOut = runCLI(t, cacheArgs...)
+	if code != 2 || !strings.Contains(errOut, "cache or home override") {
+		t.Fatalf("cache env code=%d err=%q", code, errOut)
+	}
+	timeoutArgs := append([]string{}, base...)
+	timeoutArgs = append(timeoutArgs,
+		"--workspace-root", workspaceRoot,
+		"--git-base-url", "file:///tmp",
+		"--repo-materialize-timeout-ms", "1000",
+		"--exec-env-allow", "PATH",
+	)
+	code, _, errOut = runCLI(t, timeoutArgs...)
+	if code != 2 || !strings.Contains(errOut, "lower than running_lease_ttl_ms") {
+		t.Fatalf("timeout code=%d err=%q", code, errOut)
+	}
+}
+
 func TestRunNextDiscoversOfferThroughNodeChannel(t *testing.T) {
 	attempt := map[string]any{
 		"id": "att_offer", "schema_version": "v1", "revision": 1,
 		"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
-		"job_id": "job_1", "system_id": "sys_1", "fence_token": 1,
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "system_id": "sys_1", "fence_token": 1,
 		"lease_expires_at_ms": 4102444800000, "handoff_mode": "process", "isolation_class": "process",
 		"estimated_units": 1, "measured_usage": 0, "state": "CLAIMED",
 	}

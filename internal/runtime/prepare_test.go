@@ -1,0 +1,220 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+type fakeAttemptJobPlane struct {
+	job       AttemptJob
+	err       error
+	attemptID string
+}
+
+func (f *fakeAttemptJobPlane) GetAttemptJob(_ context.Context, attemptID string) (AttemptJob, error) {
+	f.attemptID = attemptID
+	return f.job, f.err
+}
+
+func validPrepareImpact(headSHA, treeSHA, command string) domain.JobImpact {
+	return domain.JobImpact{
+		WorkloadID:       "workload-test",
+		WorkloadVersion:  "v1",
+		Repo:             "org/repo",
+		HeadSHA:          headSHA,
+		TreeSHA:          treeSHA,
+		Command:          command,
+		LockfileDigest:   "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+		Platform:         goruntime.GOOS + "/" + goruntime.GOARCH,
+		PolicyDigest:     "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+		ScanFreshnessSec: 60,
+		ScannedAt:        time.Unix(1700000000, 0).UTC(),
+		DependencyClosure: []domain.ImpactDependency{
+			{Name: "dep", Digest: "sha256:5555555555555555555555555555555555555555555555555555555555555555"},
+		},
+		UnknownChanges: true,
+	}
+}
+
+func newTestJobImpactPrepare(t *testing.T, remoteBase string, job AttemptJob) (PrepareCommand, string) {
+	t.Helper()
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	materializer, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{
+		WorkspaceRoot:      workspaceRoot,
+		RemoteBase:         remoteBase,
+		MaterializeTimeout: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{job: job}, materializer, []string{"PATH"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prepare, workspaceRoot
+}
+
+func TestJobImpactPrepareMaterializesExactTreeAndSanitizesEnvironment(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "cat checked.txt")}
+	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
+
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared.Argv) != 3 || prepared.Argv[0] != "sh" || prepared.Argv[1] != "-c" || prepared.Argv[2] != "cat checked.txt" {
+		t.Fatalf("argv=%v", prepared.Argv)
+	}
+	if _, err := os.Stat(filepath.Join(prepared.Dir, "checked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	joinedEnv := strings.Join(prepared.Env, "\n")
+	workspace := filepath.Dir(prepared.Dir)
+	if !strings.Contains(joinedEnv, "HOME="+workspace+"/home") || !strings.Contains(joinedEnv, "XDG_CACHE_HOME="+workspace+"/cache") {
+		t.Fatalf("environment missing ephemeral home/cache: %q", joinedEnv)
+	}
+	if strings.Contains(joinedEnv, "GOPATH=") {
+		t.Fatalf("environment carries GOPATH: %q", joinedEnv)
+	}
+	if err := prepared.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(workspaceRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("workspace entries after cleanup=%v", entries)
+	}
+}
+
+func TestJobImpactPrepareFailsClosedOnIdentityOrPlatformMismatch(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "true")}
+	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_other"}); err == nil {
+		t.Fatal("job identity mismatch accepted")
+	}
+
+	job.Impact.Platform = "other/os"
+	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+		t.Fatal("platform mismatch accepted")
+	}
+	entries, err := os.ReadDir(workspaceRoot)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("mismatch materialized workspace entries=%v", entries)
+	}
+}
+
+func TestJobImpactPreparePropagatesReadFailure(t *testing.T) {
+	materializer, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{
+		WorkspaceRoot:      t.TempDir(),
+		RemoteBase:         "file:///tmp",
+		MaterializeTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := errors.New("read failed")
+	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{err: want}, materializer, []string{"PATH"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); !errors.Is(err, want) {
+		t.Fatalf("err=%v, want read failure", err)
+	}
+}
+
+func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "test \"$(cat checked.txt)\" = exact-content")}
+	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
+	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Prepare:        prepare,
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.cfg.Policy.SelfFenceMarginMs = 100
+	code, err := runner.Run(context.Background(), "att_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 0 {
+		t.Fatalf("exit=%d", code)
+	}
+	entries, readErr := os.ReadDir(workspaceRoot)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("derived workspace leaked entries=%v", entries)
+	}
+}
+
+func TestAttemptRunnerCancelsPreparationAtSelfFence(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(30 * time.Millisecond).UnixMilli()}}
+	prepareStarted := make(chan struct{})
+	prepare := func(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
+		close(prepareStarted)
+		<-ctx.Done()
+		return PreparedCommand{}, ctx.Err()
+	}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Prepare:        prepare,
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := runner.Run(context.Background(), "att_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit=%d, want self-fence cancellation 125", code)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	node.mu.Unlock()
+	if completed != nil {
+		t.Fatalf("fenced preparation completed attempt: %+v", completed)
+	}
+}

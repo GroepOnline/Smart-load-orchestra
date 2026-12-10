@@ -541,6 +541,13 @@ func (r *Rule) Validate() error {
 	return checkOptRef(kind, "burst_budget_ref", r.BurstBudgetRef, KindBudget)
 }
 
+// ValidateJobImpact validates impact as execution input when it is read back
+// across a service boundary. The entity validators keep their field context;
+// this wrapper uses the canonical Job impact context.
+func ValidateJobImpact(impact *JobImpact) error {
+	return validateJobImpact(KindJob, "impact", impact)
+}
+
 func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if impact == nil {
 		return nil

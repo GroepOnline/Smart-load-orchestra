@@ -40,6 +40,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	validateTimers := fs.Bool("validate-timers", false, "validate Class-C timer policy and exit")
 	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
 	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
+	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
+	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
+	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
+	gitTokenFile := fs.String("git-token-file", "", "optional file containing the git authentication token for private repositories")
+	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
+	execEnvAllow := fs.String("exec-env-allow", "", "comma-separated environment variable allowlist for artifact/cache-free execution")
 
 	psiRoot := fs.String("psi-root", "", "pressure file root (default /proc/pressure)")
 
@@ -69,7 +75,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *showVersion, *checkPSI, *validateTimers, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, stderr); done {
 		return code
 	}
 
@@ -82,7 +88,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
-			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes, *runNext, fs.Args())
+			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes, *runNext,
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, repoMaterializeMS: *repoMaterializeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes,
@@ -90,23 +97,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
-	if fs.NArg() > 0 && runAttempt == "" && !runNext {
-		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
-		fs.Usage()
-		return 2, true
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, deriveJobCommand, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
+	if code, done := validateRunnerPositionalCommand(fs, runAttempt, runNext, deriveJobCommand, stderr); done {
+		return code, true
 	}
-	if (runAttempt != "" || runNext) && fs.NArg() == 0 {
-		report(stderr, "chef-runner: execution command is required after flags\n")
-		fs.Usage()
-		return 2, true
-	}
-	actions := 0
-	for _, set := range []bool{showVersion, checkPSI, validateTimers, runAttempt != "", runNext} {
-		if set {
-			actions++
-		}
-	}
+	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext)
 	if actions == 0 {
 		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers or --run-attempt/--run-next\n")
 		fs.Usage()
@@ -118,6 +113,32 @@ func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, show
 		return 2, true
 	}
 	return 0, false
+}
+
+func validateRunnerPositionalCommand(fs *flag.FlagSet, runAttempt string, runNext, deriveJobCommand bool, stderr io.Writer) (int, bool) {
+	executes := runAttempt != "" || runNext
+	switch {
+	case fs.NArg() > 0 && !executes:
+		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
+	case executes && !deriveJobCommand && fs.NArg() == 0:
+		report(stderr, "chef-runner: execution command is required after flags\n")
+	case executes && deriveJobCommand && fs.NArg() != 0:
+		report(stderr, "chef-runner: positional execution command is mutually exclusive with --derive-job-command\n")
+	default:
+		return 0, false
+	}
+	fs.Usage()
+	return 2, true
+}
+
+func countRunnerActions(actions ...bool) int {
+	count := 0
+	for _, set := range actions {
+		if set {
+			count++
+		}
+	}
+	return count
 }
 
 func checkPSIAction(root string, stdout, stderr io.Writer) int {
@@ -272,11 +293,19 @@ type runnerClock struct{}
 
 func (runnerClock) Now() time.Time { return time.Now().UTC() }
 
+type derivationCLIInput struct {
+	enabled                                 bool
+	workspaceRoot, gitBaseURL, gitTokenFile string
+	execEnvAllow                            string
+	repoMaterializeMS                       int64
+}
+
 type attemptCLIInput struct {
 	policy                                            runtime.RuntimePolicy
 	attemptID, endpointsRaw, systemID, tokenFile      string
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64
 	command                                           []string
+	derivation                                        derivationCLIInput
 }
 
 func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
@@ -284,9 +313,9 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64,
-	command []string) (attemptCLIInput, error) {
+	derivation derivationCLIInput, command []string) (attemptCLIInput, error) {
 	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile,
-		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command}
+		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command, derivation: derivation}
 	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
 		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes)
 	if err != nil {
@@ -299,7 +328,27 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	if endpointsRaw == "" || systemID == "" || tokenFile == "" {
 		return in, fmt.Errorf("--node-endpoints, --system-id and --token-file are required")
 	}
+	if err := validateDerivationInput(derivation, policy); err != nil {
+		return in, err
+	}
 	return in, nil
+}
+
+func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy) error {
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0
+	if !in.enabled {
+		if configured {
+			return fmt.Errorf("job derivation flags require --derive-job-command")
+		}
+		return nil
+	}
+	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 {
+		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow and --repo-materialize-timeout-ms are required with --derive-job-command")
+	}
+	if in.repoMaterializeMS < 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
+		return fmt.Errorf("--repo-materialize-timeout-ms must be positive and lower than running_lease_ttl_ms")
+	}
+	return nil
 }
 
 func endpointsFromCSV(raw string) []string {
@@ -334,16 +383,61 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 	if err != nil {
 		return nil, nil, fmt.Errorf("log buffer: %w", err)
 	}
-	runner, err := runtime.NewAttemptRunner(client, runtime.RunnerConfig{
+	runnerConfig := runtime.RunnerConfig{
 		Policy:         in.policy,
 		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
 		AvailableSlots: in.availableSlots,
 		Command:        in.command,
-	}, fence, logbuf)
+	}
+	if in.derivation.enabled {
+		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
+		if err != nil {
+			return nil, nil, err
+		}
+		runnerConfig.Command = nil
+		runnerConfig.Prepare = prepare
+	}
+	runner, err := runtime.NewAttemptRunner(client, runnerConfig, fence, logbuf)
 	if err != nil {
 		return nil, nil, fmt.Errorf("runner config: %w", err)
 	}
 	return runner, client, nil
+}
+
+func csvValues(raw string) []string {
+	values := make([]string, 0)
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item != "" {
+			values = append(values, item)
+		}
+	}
+	return values
+}
+
+func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, error) {
+	gitToken := ""
+	if in.gitTokenFile != "" {
+		raw, err := os.ReadFile(in.gitTokenFile)
+		if err != nil {
+			return nil, fmt.Errorf("read git token file: %w", err)
+		}
+		gitToken = strings.TrimSpace(string(raw))
+	}
+	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
+		WorkspaceRoot:      in.workspaceRoot,
+		RemoteBase:         in.gitBaseURL,
+		GitToken:           gitToken,
+		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("repository materializer: %w", err)
+	}
+	prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.execEnvAllow))
+	if err != nil {
+		return nil, fmt.Errorf("job impact execution: %w", err)
+	}
+	return prepare, nil
 }
 
 func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
@@ -351,11 +445,11 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64, discover bool,
-	command []string) int {
+	derivation derivationCLIInput, command []string) int {
 
 	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes, command)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes, derivation, command)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2

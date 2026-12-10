@@ -1,0 +1,297 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// ExactRepoMaterializerConfig carries the Class-C local repository source and
+// workspace inputs needed to materialize an exact commit tree. GitToken is a
+// Class-B secret value read by the CLI boundary; it is never written to the
+// checkout or to git config.
+type ExactRepoMaterializerConfig struct {
+	WorkspaceRoot      string
+	RemoteBase         string
+	GitToken           string
+	MaterializeTimeout time.Duration
+}
+
+// ExactRepoMaterializer materializes one exact commit tree into a fresh
+// per-attempt workspace. No repository, module cache or artifact directory is
+// shared with another attempt.
+type ExactRepoMaterializer struct {
+	workspaceRoot string
+	remoteBase    string
+	gitToken      string
+	timeout       time.Duration
+}
+
+type ExactRepoCheckout struct {
+	Workspace string
+	Dir       string
+	cleanup   func() error
+}
+
+func (c *ExactRepoCheckout) Cleanup() error {
+	if c == nil || c.cleanup == nil {
+		return nil
+	}
+	return c.cleanup()
+}
+
+func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMaterializer, error) {
+	if !filepath.IsAbs(cfg.WorkspaceRoot) {
+		return nil, errors.New("runtime: workspace root must be an absolute path")
+	}
+	if strings.ContainsAny(cfg.WorkspaceRoot, "\x00\r\n") {
+		return nil, errors.New("runtime: workspace root contains a control character")
+	}
+	if err := validateRemoteBase(cfg.RemoteBase); err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(cfg.GitToken, "\x00\r\n\t ") {
+		return nil, errors.New("runtime: git token contains whitespace or a control character")
+	}
+	if cfg.GitToken != "" && !strings.HasPrefix(strings.ToLower(cfg.RemoteBase), "https://") {
+		return nil, errors.New("runtime: git token requires an https remote base")
+	}
+	if cfg.MaterializeTimeout <= 0 {
+		return nil, errors.New("runtime: repository materialize timeout must be positive")
+	}
+	return &ExactRepoMaterializer{
+		workspaceRoot: cfg.WorkspaceRoot,
+		remoteBase:    strings.TrimSuffix(cfg.RemoteBase, "/"),
+		gitToken:      cfg.GitToken,
+		timeout:       cfg.MaterializeTimeout,
+	}, nil
+}
+
+func validateRemoteBase(raw string) error {
+	if raw == "" {
+		return errors.New("runtime: git remote base is required")
+	}
+	if strings.ContainsAny(raw, " \t\r\n\x00") {
+		return errors.New("runtime: git remote base contains whitespace or a control character")
+	}
+	if strings.Contains(raw, "://") {
+		return validateRemoteBaseURL(raw)
+	}
+	if !filepath.IsAbs(raw) {
+		return errors.New("runtime: local git remote base must be an absolute path")
+	}
+	return nil
+}
+
+func validateRemoteBaseURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" || (parsed.Scheme != "file" && parsed.Host == "") {
+		return errors.New("runtime: git remote base is not a valid URL")
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "file" {
+		return errors.New("runtime: git remote base must use https, file, or an absolute local path")
+	}
+	if parsed.Scheme == "file" && parsed.Host != "" && parsed.Host != "localhost" {
+		return errors.New("runtime: file git remote base must be local")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("runtime: git remote base must not carry credentials, query, or fragment")
+	}
+	return nil
+}
+
+func validExactSHA(sha string) bool {
+	if len(sha) != 40 {
+		return false
+	}
+	for _, r := range sha {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validRepoSlug(repo string) bool {
+	parts := strings.Split(repo, "/")
+	return len(parts) == 2 && validRepoSlugPart(parts[0]) && validRepoSlugPart(parts[1])
+}
+
+func validRepoSlugPart(part string) bool {
+	if part == "" || part == "." || part == ".." || len(part) > 100 {
+		return false
+	}
+	for _, r := range part {
+		if !validRepoSlugRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validRepoSlugRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.'
+}
+
+func (m *ExactRepoMaterializer) remote(repo string) (string, error) {
+	if !validRepoSlug(repo) {
+		return "", fmt.Errorf("runtime: invalid repository slug %q", repo)
+	}
+	return strings.TrimSuffix(m.remoteBase, "/") + "/" + repo, nil
+}
+
+func workspacePrefix(attemptID string) string {
+	var b strings.Builder
+	for _, r := range attemptID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "attempt-"
+	}
+	return b.String() + "-"
+}
+
+func setEnv(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, item := range env {
+		if !strings.HasPrefix(item, prefix) {
+			out = append(out, item)
+		}
+	}
+	return append(out, prefix+value)
+}
+
+func (m *ExactRepoMaterializer) gitEnv(workspace string) ([]string, error) {
+	home := filepath.Join(workspace, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	emptyConfig := filepath.Join(workspace, "gitconfig")
+	if err := os.WriteFile(emptyConfig, nil, 0o600); err != nil {
+		return nil, err
+	}
+	env := os.Environ()
+	env = setEnv(env, "HOME", home)
+	env = setEnv(env, "GIT_CONFIG_NOSYSTEM", "1")
+	env = setEnv(env, "GIT_CONFIG_GLOBAL", emptyConfig)
+	env = setEnv(env, "GIT_TERMINAL_PROMPT", "0")
+	if m.gitToken != "" {
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + m.gitToken))
+		env = setEnv(env, "GIT_CONFIG_COUNT", "1")
+		env = setEnv(env, "GIT_CONFIG_KEY_0", "http.extraheader")
+		env = setEnv(env, "GIT_CONFIG_VALUE_0", "AUTHORIZATION: basic "+basic)
+	}
+	return env, nil
+}
+
+func (m *ExactRepoMaterializer) runGit(ctx context.Context, env []string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = env
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Run(); err != nil {
+		text := strings.TrimSpace(output.String())
+		if len(text) > 512 {
+			text = text[:512]
+		}
+		if text == "" {
+			return fmt.Errorf("git %s: %w", args[0], err)
+		}
+		return fmt.Errorf("git %s: %w: %s", args[0], err, text)
+	}
+	return nil
+}
+
+func (m *ExactRepoMaterializer) gitOutput(ctx context.Context, env []string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, string, error) {
+	if err := os.MkdirAll(m.workspaceRoot, 0o700); err != nil {
+		return "", "", fmt.Errorf("runtime: create workspace root: %w", err)
+	}
+	workspace, err := os.MkdirTemp(m.workspaceRoot, workspacePrefix(attemptID))
+	if err != nil {
+		return "", "", fmt.Errorf("runtime: create attempt workspace: %w", err)
+	}
+	repoDir := filepath.Join(workspace, "repo")
+	if err := os.Mkdir(repoDir, 0o700); err != nil {
+		_ = os.RemoveAll(workspace)
+		return "", "", fmt.Errorf("runtime: create repository workspace: %w", err)
+	}
+	return workspace, repoDir, nil
+}
+
+// Materialize fetches exactly impact.HeadSHA and proves that the checked-out
+// commit object has exactly impact.TreeSHA before returning the worktree.
+func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID string, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+	if !validExactSHA(impact.HeadSHA) || !validExactSHA(impact.TreeSHA) {
+		return nil, errors.New("runtime: impact head/tree must be lowercase 40-character hex SHA values")
+	}
+	remote, err := m.remote(impact.Repo)
+	if err != nil {
+		return nil, err
+	}
+	workspace, repoDir, err := m.prepareWorkspace(attemptID)
+	if err != nil {
+		return nil, err
+	}
+	checkout := &ExactRepoCheckout{Workspace: workspace, Dir: repoDir, cleanup: func() error { return os.RemoveAll(workspace) }}
+	fail := func(err error) (*ExactRepoCheckout, error) {
+		_ = checkout.Cleanup()
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	env, err := m.gitEnv(workspace)
+	if err != nil {
+		return fail(fmt.Errorf("runtime: prepare git environment: %w", err))
+	}
+	if err := m.runGit(ctx, env, "init", "--quiet", repoDir); err != nil {
+		return fail(fmt.Errorf("runtime: initialize repository workspace: %w", err))
+	}
+	if err := m.runGit(ctx, env, "-C", repoDir, "remote", "add", "origin", remote); err != nil {
+		return fail(fmt.Errorf("runtime: configure repository remote: %w", err))
+	}
+	if err := m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", impact.HeadSHA); err != nil {
+		return fail(fmt.Errorf("runtime: fetch exact head: %w", err))
+	}
+	if err := m.runGit(ctx, env, "-C", repoDir, "checkout", "--quiet", "--detach", impact.HeadSHA); err != nil {
+		return fail(fmt.Errorf("runtime: checkout exact head: %w", err))
+	}
+	head, err := m.gitOutput(ctx, env, "-C", repoDir, "rev-parse", "HEAD")
+	if err != nil {
+		return fail(fmt.Errorf("runtime: resolve checked-out head: %w", err))
+	}
+	if head != impact.HeadSHA {
+		return fail(errors.New("runtime: checked-out head does not match impact head"))
+	}
+	tree, err := m.gitOutput(ctx, env, "-C", repoDir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return fail(fmt.Errorf("runtime: resolve checked-out tree: %w", err))
+	}
+	if tree != impact.TreeSHA {
+		return fail(errors.New("runtime: checked-out tree does not match impact tree"))
+	}
+	return checkout, nil
+}

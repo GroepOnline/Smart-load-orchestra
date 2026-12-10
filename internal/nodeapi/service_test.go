@@ -122,6 +122,11 @@ func (e *nodeTestEnv) id(t *testing.T, kind domain.EntityKind) string {
 func (e *nodeTestEnv) createSystem(t *testing.T, status domain.SystemStatus) (string, string) {
 	t.Helper()
 	poolID := e.id(t, domain.KindPool)
+	return poolID, e.createSystemInPool(t, status, poolID)
+}
+
+func (e *nodeTestEnv) createSystemInPool(t *testing.T, status domain.SystemStatus, poolID string) string {
+	t.Helper()
 	sysID := e.id(t, domain.KindSystem)
 	now := e.clock.Now().UTC()
 	sys := domain.System{
@@ -143,7 +148,7 @@ func (e *nodeTestEnv) createSystem(t *testing.T, status domain.SystemStatus) (st
 	if err := e.entities.SyncPoolSystem(context.Background(), sys, 1); err != nil {
 		t.Fatalf("sync system projection: %v", err)
 	}
-	return poolID, sysID
+	return sysID
 }
 
 func offerTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID string) {
@@ -161,6 +166,99 @@ func offerBudgetedTestAttempt(t *testing.T, store *redisstore.Store, poolID, sys
 	}, redisstore.Pin{})
 	if err != nil {
 		t.Fatalf("offer attempt: %v", err)
+	}
+}
+
+func createNodeTestJob(t *testing.T, env *nodeTestEnv, poolID, jobID string, impact *domain.JobImpact) {
+	t.Helper()
+	now := env.clock.Now().UTC()
+	job := domain.Job{
+		Envelope:       domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID:       "tenant-a",
+		PoolID:         poolID,
+		SourceID:       env.id(t, domain.KindSource),
+		ProfileID:      env.id(t, domain.KindExecutionProfile),
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffJITEphemeral,
+		EstimatedUnits: 1,
+		IdempotencyKey: "job-impact-test",
+		State:          domain.JobRunning,
+		Impact:         impact,
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(context.Background(), domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testJobImpact(scannedAt time.Time) *domain.JobImpact {
+	return &domain.JobImpact{
+		WorkloadID:       "workload-test",
+		WorkloadVersion:  "v1",
+		Repo:             "org/repo",
+		HeadSHA:          "1111111111111111111111111111111111111111",
+		TreeSHA:          "2222222222222222222222222222222222222222",
+		Command:          "go test ./...",
+		LockfileDigest:   "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+		Platform:         "linux/amd64",
+		PolicyDigest:     "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+		ScanFreshnessSec: 60,
+		ScannedAt:        scannedAt,
+		DependencyClosure: []domain.ImpactDependency{{
+			Name:   "dep",
+			Digest: "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+		}},
+		UnknownChanges: true,
+	}
+}
+
+func TestGetAttemptJobReturnsImpactOnlyForLiveHolder(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	want := testJobImpact(env.clock.Now().UTC())
+	createNodeTestJob(t, env, poolID, jobID, want)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	if _, status, _, err := env.svc.ClaimLease(ctx, sysID, "claim-impact", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID); err != nil || status != 200 {
+		t.Fatalf("claim status=%d err=%v", status, err)
+	}
+
+	got, err := env.svc.GetAttemptJob(ctx, sysID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.JobID != jobID || got.SourceID == "" || got.ProfileID == "" || got.TrustTier != "trusted" || got.HandoffMode != domain.HandoffJITEphemeral || got.Impact.HeadSHA != want.HeadSHA || got.Impact.TreeSHA != want.TreeSHA || got.Impact.Command != want.Command {
+		t.Fatalf("attempt job=%+v", got)
+	}
+
+	otherSysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	if _, err := env.svc.GetAttemptJob(ctx, otherSysID, attemptID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("wrong holder err=%v, want forbidden", err)
+	}
+
+	env.clock.Advance(46 * time.Second)
+	if _, err := env.svc.GetAttemptJob(ctx, sysID, attemptID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expired lease err=%v, want conflict", err)
+	}
+}
+
+func TestGetAttemptJobFailsClosedWithoutImpactEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	createNodeTestJob(t, env, poolID, jobID, nil)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	if _, status, _, err := env.svc.ClaimLease(ctx, sysID, "claim-no-impact", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID); err != nil || status != 200 {
+		t.Fatalf("claim status=%d err=%v", status, err)
+	}
+	if _, err := env.svc.GetAttemptJob(ctx, sysID, attemptID); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("missing impact err=%v, want unprocessable", err)
 	}
 }
 

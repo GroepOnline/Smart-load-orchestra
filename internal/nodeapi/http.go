@@ -252,6 +252,20 @@ func (t *transport) ClaimLease(w http.ResponseWriter, r *http.Request, sysId str
 	writeRaw(w, status, out)
 }
 
+func (t *transport) GetAttemptJob(w http.ResponseWriter, r *http.Request, attId string) {
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	job, err := t.svc.GetAttemptJob(r.Context(), sub, attId)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
 func (t *transport) RenewLease(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.RenewLeaseParams) {
 	sub, err := principalSubject(r)
 	if err != nil {

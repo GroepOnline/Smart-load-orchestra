@@ -70,6 +70,28 @@ The existing ChefFactory event-mesh edge/queue is a convergence candidate rather
 
 The bridge does not publish success evidence at admission time. Local CI evidence may only be published by a later terminal-execution component under an explicitly namespaced context such as `local/smart-ci`, with exact head/tree, host/pool, executor digest, command/profile, outcome and log/receipt links; it must never reuse a GitHub Actions required-check context or weaken branch protection. Review output remains COMMENT-only and independent review requirements are unchanged.
 
+
+## Runner job-impact derivation
+
+```sh
+chef-runner --run-attempt <attempt-id> \
+  --derive-job-command \
+  --workspace-root <absolute-workspace-root> \
+  --git-base-url <https-or-file-remote-base> \
+  --repo-materialize-timeout-ms <ms> \
+  --exec-env-allow PATH[,VAR...] \
+  --node-endpoints <control-endpoints> \
+  --system-id <system-id> \
+  --token-file <node-jwt-file> \
+  [timer and capacity flags]
+```
+
+For private repositories add `--git-token-file <git-token-file>`. The token is passed to git only through per-process environment configuration; it is never embedded in the remote URL, written to `.git/config`, logged, or treated as evidence. The same derivation mode is valid for `run-next`. Positional argv and `--derive-job-command` are mutually exclusive: positional argv remains the legacy explicit-executor primitive, while derivation binds execution to the claimed lease's canonical job impact.
+
+Derivation is fail-closed. `GET /v1/node/attempts/{attId}/job` returns input provenance only for the live claimed/running holder and carries `job_id`, `source_id`, `profile_id`, trust tier, handoff mode and `Job.impact`; terminal, expired or foreign attempts do not expose it. The runner refuses mismatched job identity, missing impact, invalid impact and a platform other than the runner's exact `GOOS/GOARCH`. It materializes `impact.head_sha` into a fresh per-attempt workspace through the explicit git remote base, checks out that commit and proves `HEAD^{tree}` equals `impact.tree_sha` before starting work. `repo-materialize-timeout-ms` must be lower than `running_lease_ttl_ms`; preparation is also cancelled by the monotonic self-fence, so an expired lease cannot continue into execution.
+
+The portable command is executed exactly as `sh -c <impact.command>` in that checkout. Execution receives only the explicit `--exec-env-allow` variables plus runner-enforced ephemeral `HOME`, `XDG_CACHE_HOME`, `GOCACHE`, `GOMODCACHE`, `TMPDIR` and `GIT_TERMINAL_PROMPT=0`. Cache/home override variables such as `GOCACHE`, `GOMODCACHE`, `GOPATH`, `XDG_CACHE_HOME`, `CARGO_HOME` and `RUSTUP_HOME` are rejected in the allowlist. Every attempt uses a fresh workspace and removes it after execution, so artifacts, dependency caches and repository state are not reused between attempts. This is a local execution primitive, not yet a deployed private-repo chain and not commit-status evidence.
+
 ## Bootstrap validation
 
 ```sh

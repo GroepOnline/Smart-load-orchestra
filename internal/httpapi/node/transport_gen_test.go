@@ -30,6 +30,9 @@ func (f strictFixture) Heartbeat(_ context.Context, _ HeartbeatRequestObject) (H
 func (f strictFixture) ClaimLease(_ context.Context, _ ClaimLeaseRequestObject) (ClaimLeaseResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) GetAttemptJob(_ context.Context, _ GetAttemptJobRequestObject) (GetAttemptJobResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) RenewLease(_ context.Context, _ RenewLeaseRequestObject) (RenewLeaseResponseObject, error) {
 	return nil, f.err
 }
@@ -170,6 +173,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/node/attempts/m0/credentials", "IssueAttemptCredentials", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return IssueAttemptCredentialsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/node/attempts/m0/lease/renew", "RenewLease", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -595,17 +638,17 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if AttemptHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptHandoffMode should be rejected")
 	}
-	if !Cd.Valid() {
-		t.Errorf("Cd should be valid")
+	if !AttemptHandoffModeCd.Valid() {
+		t.Errorf("AttemptHandoffModeCd should be valid")
 	}
-	if !ExternalCi.Valid() {
-		t.Errorf("ExternalCi should be valid")
+	if !AttemptHandoffModeExternalCi.Valid() {
+		t.Errorf("AttemptHandoffModeExternalCi should be valid")
 	}
-	if !HttpBurst.Valid() {
-		t.Errorf("HttpBurst should be valid")
+	if !AttemptHandoffModeHttpBurst.Valid() {
+		t.Errorf("AttemptHandoffModeHttpBurst should be valid")
 	}
-	if !JitEphemeral.Valid() {
-		t.Errorf("JitEphemeral should be valid")
+	if !AttemptHandoffModeJitEphemeral.Valid() {
+		t.Errorf("AttemptHandoffModeJitEphemeral should be valid")
 	}
 	if AttemptOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptOutcomeClass should be rejected")
@@ -660,6 +703,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !AttemptStateSucceeded.Valid() {
 		t.Errorf("AttemptStateSucceeded should be valid")
+	}
+	if AttemptJobHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobHandoffMode should be rejected")
+	}
+	if !AttemptJobHandoffModeCd.Valid() {
+		t.Errorf("AttemptJobHandoffModeCd should be valid")
+	}
+	if !AttemptJobHandoffModeExternalCi.Valid() {
+		t.Errorf("AttemptJobHandoffModeExternalCi should be valid")
+	}
+	if !AttemptJobHandoffModeHttpBurst.Valid() {
+		t.Errorf("AttemptJobHandoffModeHttpBurst should be valid")
+	}
+	if !AttemptJobHandoffModeJitEphemeral.Valid() {
+		t.Errorf("AttemptJobHandoffModeJitEphemeral should be valid")
 	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")

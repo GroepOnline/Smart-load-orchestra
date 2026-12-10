@@ -157,6 +157,18 @@ type Enrollment struct {
 	Revision     int64                     `json:"revision"`
 }
 
+// AttemptJob is the exact execution identity exposed to the current lease
+// holder. It deliberately carries no secret material and no execution result;
+// it is input provenance only.
+type AttemptJob struct {
+	JobID       string             `json:"job_id"`
+	SourceID    string             `json:"source_id"`
+	ProfileID   string             `json:"profile_id"`
+	TrustTier   string             `json:"trust_tier"`
+	HandoffMode domain.HandoffMode `json:"handoff_mode"`
+	Impact      domain.JobImpact   `json:"impact"`
+}
+
 type Attempt struct {
 	budgetAction     string
 	budgetID         *string              // Nil denotes a legacy attempt without reservation ownership.
@@ -289,6 +301,48 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		}
 	}
 	return out, nil
+}
+
+// GetAttemptJob returns the canonical job impact for a live claimed or
+// running attempt held by systemID. Terminal or expired attempts do not expose
+// execution input because a stale holder must not start or restart work from
+// it.
+func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (AttemptJob, error) {
+	sys, err := s.systemAndPool(ctx, sysID)
+	if err != nil {
+		return AttemptJob{}, err
+	}
+	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		return AttemptJob{}, err
+	}
+	if att.SystemID != sysID {
+		return AttemptJob{}, fmt.Errorf("%w: attempt %q is not held by system %q", ErrForbidden, attemptID, sysID)
+	}
+	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
+		return AttemptJob{}, fmt.Errorf("%w: attempt %q is not claimed or running", ErrConflict, attemptID)
+	}
+	if att.LeaseExpiresAtMs <= s.deps.Store.NowMs() {
+		return AttemptJob{}, fmt.Errorf("%w: attempt %q lease is expired", ErrConflict, attemptID)
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return AttemptJob{}, fmt.Errorf("%w: job %q", ErrNotFound, att.JobID)
+	}
+	if err != nil {
+		return AttemptJob{}, fmt.Errorf("nodeapi: load job %q: %w", att.JobID, err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return AttemptJob{}, fmt.Errorf("nodeapi: decode job %q: %w", att.JobID, err)
+	}
+	if job.ID != att.JobID {
+		return AttemptJob{}, fmt.Errorf("nodeapi: job identity mismatch for attempt %q", attemptID)
+	}
+	if job.Impact == nil {
+		return AttemptJob{}, fmt.Errorf("%w: job %q has no impact evidence", ErrUnprocessable, att.JobID)
+	}
+	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, Impact: *job.Impact}, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

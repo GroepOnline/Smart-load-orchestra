@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/controlendpoint"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 	"github.com/coder/websocket"
 )
@@ -200,11 +201,24 @@ type Attempt struct {
 	State            string `json:"state"`
 }
 
+// AttemptJob is the exact execution identity exposed for a live claimed or
+// running attempt. It is input provenance for local derivation, never a
+// credential or result.
+type AttemptJob struct {
+	JobID       string           `json:"job_id"`
+	SourceID    string           `json:"source_id"`
+	ProfileID   string           `json:"profile_id"`
+	TrustTier   string           `json:"trust_tier"`
+	HandoffMode string           `json:"handoff_mode"`
+	Impact      domain.JobImpact `json:"impact"`
+}
+
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode      int64  `json:"exit_code"`
-	CompletionID  string `json:"completion_id"`
-	MeasuredUsage *int64 `json:"measured_usage,omitempty"`
+	ExitCode      int64   `json:"exit_code"`
+	CompletionID  string  `json:"completion_id"`
+	MeasuredUsage *int64  `json:"measured_usage,omitempty"`
+	OutcomeClass  *string `json:"outcome_class,omitempty"`
 }
 
 type claimRequest struct {
@@ -347,6 +361,36 @@ func (c *NodeClient) ClaimLease(ctx context.Context, attemptID string) (Attempt,
 	return att, err
 }
 
+// GetAttemptJob reads the canonical job impact for a live lease holder;
+// expected status 200. This GET does not carry an Idempotency-Key because it
+// is not a mutation.
+func (c *NodeClient) GetAttemptJob(ctx context.Context, attemptID string) (AttemptJob, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return AttemptJob{}, err
+	}
+	var out AttemptJob
+	err := c.doRead(ctx, http.MethodGet, "/v1/node/attempts/"+attemptID+"/job", &out, http.StatusOK)
+	if err != nil {
+		return AttemptJob{}, err
+	}
+	if out.JobID == "" || out.SourceID == "" || out.ProfileID == "" || out.TrustTier == "" || out.HandoffMode == "" {
+		return AttemptJob{}, errors.New("runtime: attempt job response missing canonical execution identity")
+	}
+	if err := domain.ValidateEntityID(domain.KindJob, out.JobID); err != nil {
+		return AttemptJob{}, fmt.Errorf("runtime: attempt job response job id: %w", err)
+	}
+	if err := domain.ValidateEntityID(domain.KindSource, out.SourceID); err != nil {
+		return AttemptJob{}, fmt.Errorf("runtime: attempt job response source id: %w", err)
+	}
+	if err := domain.ValidateEntityID(domain.KindExecutionProfile, out.ProfileID); err != nil {
+		return AttemptJob{}, fmt.Errorf("runtime: attempt job response profile id: %w", err)
+	}
+	if !domain.HandoffMode(out.HandoffMode).Valid() {
+		return AttemptJob{}, fmt.Errorf("runtime: attempt job response invalid handoff mode %q", out.HandoffMode)
+	}
+	return out, nil
+}
+
 // RenewLease renews the attempt lease under the presented fence token;
 // expected status 200 with the refreshed Attempt.
 func (c *NodeClient) RenewLease(ctx context.Context, attemptID string, fenceToken int64) (Attempt, error) {
@@ -406,6 +450,16 @@ func (c *NodeClient) do(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return fmt.Errorf("runtime: idempotency key: %w", err)
 	}
+	return c.roundTripDecode(ctx, method, path, raw, key, out, wantStatus, fenceToken)
+}
+
+func (c *NodeClient) doRead(ctx context.Context, method, path string, out any, wantStatus int) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	return c.roundTripDecode(ctx, method, path, nil, "", out, wantStatus, nil)
+}
+
+func (c *NodeClient) roundTripDecode(ctx context.Context, method, path string, raw []byte, key string, out any, wantStatus int, fenceToken *int64) error {
 	res, err := c.roundTrip(ctx, method, path, raw, key, fenceToken)
 	if err != nil {
 		return err
@@ -454,7 +508,9 @@ func (c *NodeClient) newRequest(ctx context.Context, method, target string, raw 
 	if fenceToken != nil {
 		req.Header.Set("X-Fence-Token", strconv.FormatInt(*fenceToken, 10))
 	}
-	req.Header.Set("Idempotency-Key", key)
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	return req, nil
 }
 
