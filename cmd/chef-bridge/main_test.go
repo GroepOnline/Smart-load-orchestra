@@ -751,7 +751,7 @@ func workflowJobAdmissionPayload(action, status, extra string) string {
 }
 
 func TestWorkflowJobConflictingIdentityFailsClosed(t *testing.T) {
-	payload := strings.Replace(workflowJobAdmissionPayload("queued", "", `,"run_id":999`), `"workflow_job_id"`, `"workflow_job_id"`, 1)
+	payload := workflowJobAdmissionPayload("queued", "", `,"run_id":999`)
 	var j webhookJob
 	if err := json.Unmarshal([]byte(payload), &j); err == nil || !strings.Contains(err.Error(), "conflicting workflow_job run_id") {
 		t.Fatalf("err=%v, want conflicting run_id rejection", err)
