@@ -879,6 +879,25 @@ func TestDispatchAdmissionBaseEndpointUsesCanonicalJobsPath(t *testing.T) {
 	}
 }
 
+func TestDispatchAdmissionRejectsDryRunEndpoint(t *testing.T) {
+	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
+
+	code, _, errb := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL + "/v1/control/jobs?dry_run=true", "--payload", payload}, nil)
+	if code == 0 {
+		t.Fatal("expected dry_run endpoint rejection")
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("dry_run endpoint must not receive admission POST")
+	}
+	if !strings.Contains(errb, "dry_run") {
+		t.Fatalf("stderr=%q, want dry_run rejection", errb)
+	}
+}
+
 func TestDispatchAdmissionSkipsNonQueuedLifecycle(t *testing.T) {
 	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
 	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}

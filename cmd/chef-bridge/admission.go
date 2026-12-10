@@ -102,6 +102,9 @@ func canonicalJobsEndpoint(target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if u.Query().Has("dry_run") {
+		return "", errors.New("admission endpoint must not contain a dry_run query parameter")
+	}
 	if u.Path == "" || u.Path == "/" {
 		u.Path = "/v1/control/jobs"
 	}
