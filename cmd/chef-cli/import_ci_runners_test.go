@@ -30,7 +30,7 @@ func TestImportCIRunnersDryRun(t *testing.T) {
 	if !strings.Contains(stdout, "dry-run: "+testRouting+" + "+testPolicy+" + "+testMapping+" at "+testAt) {
 		t.Errorf("output missing dry-run summary: %s", stdout)
 	}
-	for _, want := range []string{"7 pools, 4 systems, 7 rules", `"pools"`, `"systems"`, `"rules"`} {
+	for _, want := range []string{"7 pools, 4 systems, 4 execution_profiles, 7 rules", `"pools"`, `"systems"`, `"execution_profiles"`, `"rules"`} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output missing %q:\n%s", want, stdout)
 		}
