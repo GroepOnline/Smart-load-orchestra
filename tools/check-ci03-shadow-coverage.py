@@ -41,6 +41,11 @@ def validate_cohort(cohort: dict) -> list[str]:
         problems.append("repo must be owner/name")
     if not isinstance(cohort.get("workflow"), str) or not cohort["workflow"].startswith(".github/workflows/"):
         problems.append("workflow must be a .github/workflows path")
+    labels = cohort.get("runner_labels")
+    if not isinstance(labels, list) or not labels or not all(isinstance(item, str) and item for item in labels):
+        problems.append("runner_labels must be a non-empty string list")
+    elif len(set(labels)) != len(labels):
+        problems.append("runner_labels must not contain duplicates")
     for name in ("minimum_events", "minimum_comparisons"):
         if not isinstance(cohort.get(name), int) or cohort[name] <= 0:
             problems.append(f"{name} must be a positive integer")

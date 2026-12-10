@@ -61,7 +61,13 @@ python3 tools/check-ci03-shadow-coverage.py
 
 Verwacht resultaat: `coverage=100%` met `live_branch_protection=not-verified`. Die tweede waarde is opzettelijk geen claim dat de actuele GitHub-branchbescherming al live is bewezen.
 
-Deze fixtures bewijzen alleen dat de comparator de vereiste foutklassen detecteert en dat de harnesscohort volledig gemapt is. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
+`configs/canary/chefgroep-status.json` is de shadow-only rolloutpolicy voor dezelfde cohort. De alignment-validator faalt fail-closed zodra die policy van repo, runnerlabels, shadowmode of de maximale 10 procent cohortslice afwijkt:
+
+```sh
+python3 tools/check-ci03-shadow-canary.py
+```
+
+Deze fixtures en policyvalidatie bewijzen alleen dat de comparator de vereiste foutklassen detecteert, dat de harnesscohort volledig gemapt is en dat de checked-in rolloutpolicy niet breder is dan de eerste shadowcohort. Ze zijn geen echte shadow-run, bewijzen geen workloadparity en geven geen go voor canary.
 
 ## Commando
 

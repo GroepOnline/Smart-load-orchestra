@@ -2,6 +2,9 @@
   "schema_version": "ci03-shadow-cohort/v1",
   "repo": "GroepOnline/chefgroep-status",
   "workflow": ".github/workflows/ci.yml",
+  "runner_labels": [
+    "chefgroep-ci-oci"
+  ],
   "minimum_events": 10,
   "minimum_comparisons": 20,
   "required_event_types": [
