@@ -183,7 +183,8 @@ def adapter_test(name: str, plural: str) -> str:
     var = lower_first(name)
     body_init = f"{name}{{}}"
     create_body_init = body_init
-    create_body_var = "createBody"
+    create_body_decl = ""
+    create_body_var = "body"
     tenant_assert = ""
     if name in {"Job", "TenantQuota"}:
         body_init = f'{name}{{TenantId: "tenant-test"}}'
@@ -194,6 +195,7 @@ def adapter_test(name: str, plural: str) -> str:
 	}'''
     if name == "Job":
         create_body_init = 'JobAdmission{TenantId: "tenant-test"}'
+        create_body_decl = f"\n\tcreateBody := {create_body_init}"
         create_body_var = "createBody"
     return f'''
 type stub{name}Service struct {{
@@ -256,8 +258,7 @@ func Test{name}TransportCRUDMapping(t *testing.T) {{
 		t.Fatalf("list cursor/limit=%q/%d", stub.lastCursor, stub.lastLimit)
 	}}
 
-	body := {body_init}
-	createBody := {create_body_init}
+	body := {body_init}{create_body_decl}
 	createRes, err := adapter.Create{name}(ctx, Create{name}RequestObject{{
 		Params: Create{name}Params{{IdempotencyKey: "idem-{var}", DryRun: &dry}},
 		Body:   &{create_body_var},

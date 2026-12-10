@@ -71,10 +71,9 @@ func TestApprovalTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := Approval{}
-	createBody := Approval{}
 	createRes, err := adapter.CreateApproval(ctx, CreateApprovalRequestObject{
 		Params: CreateApprovalParams{IdempotencyKey: "idem-approval", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -193,10 +192,9 @@ func TestBudgetTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := Budget{}
-	createBody := Budget{}
 	createRes, err := adapter.CreateBudget(ctx, CreateBudgetRequestObject{
 		Params: CreateBudgetParams{IdempotencyKey: "idem-budget", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -315,10 +313,9 @@ func TestCacheStoreTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := CacheStore{}
-	createBody := CacheStore{}
 	createRes, err := adapter.CreateCacheStore(ctx, CreateCacheStoreRequestObject{
 		Params: CreateCacheStoreParams{IdempotencyKey: "idem-cacheStore", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -437,10 +434,9 @@ func TestExclusiveLeaseTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := ExclusiveLease{}
-	createBody := ExclusiveLease{}
 	createRes, err := adapter.CreateExclusiveLease(ctx, CreateExclusiveLeaseRequestObject{
 		Params: CreateExclusiveLeaseParams{IdempotencyKey: "idem-exclusiveLease", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -559,10 +555,9 @@ func TestExecutionProfileTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := ExecutionProfile{}
-	createBody := ExecutionProfile{}
 	createRes, err := adapter.CreateExecutionProfile(ctx, CreateExecutionProfileRequestObject{
 		Params: CreateExecutionProfileParams{IdempotencyKey: "idem-executionProfile", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -806,10 +801,9 @@ func TestPoolTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := Pool{}
-	createBody := Pool{}
 	createRes, err := adapter.CreatePool(ctx, CreatePoolRequestObject{
 		Params: CreatePoolParams{IdempotencyKey: "idem-pool", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -928,10 +922,9 @@ func TestRuleTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := Rule{}
-	createBody := Rule{}
 	createRes, err := adapter.CreateRule(ctx, CreateRuleRequestObject{
 		Params: CreateRuleParams{IdempotencyKey: "idem-rule", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1050,10 +1043,9 @@ func TestSecretRefTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := SecretRef{}
-	createBody := SecretRef{}
 	createRes, err := adapter.CreateSecretRef(ctx, CreateSecretRefRequestObject{
 		Params: CreateSecretRefParams{IdempotencyKey: "idem-secretRef", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1172,10 +1164,9 @@ func TestSourceTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := Source{}
-	createBody := Source{}
 	createRes, err := adapter.CreateSource(ctx, CreateSourceRequestObject{
 		Params: CreateSourceParams{IdempotencyKey: "idem-source", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1294,10 +1285,9 @@ func TestSystemTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := System{}
-	createBody := System{}
 	createRes, err := adapter.CreateSystem(ctx, CreateSystemRequestObject{
 		Params: CreateSystemParams{IdempotencyKey: "idem-system", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1416,10 +1406,9 @@ func TestTenantQuotaTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := TenantQuota{TenantId: "tenant-test"}
-	createBody := TenantQuota{TenantId: "tenant-test"}
 	createRes, err := adapter.CreateTenantQuota(ctx, CreateTenantQuotaRequestObject{
 		Params: CreateTenantQuotaParams{IdempotencyKey: "idem-tenantQuota", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1541,10 +1530,9 @@ func TestWebhookDestinationTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := WebhookDestination{}
-	createBody := WebhookDestination{}
 	createRes, err := adapter.CreateWebhookDestination(ctx, CreateWebhookDestinationRequestObject{
 		Params: CreateWebhookDestinationParams{IdempotencyKey: "idem-webhookDestination", DryRun: &dry},
-		Body:   &createBody,
+		Body:   &body,
 	})
 	if err != nil {
 		t.Fatal(err)
