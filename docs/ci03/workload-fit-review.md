@@ -89,7 +89,10 @@ De catalog en het bijgeleverde sample-manifest zijn gevalideerd tegen [`workload
 
 ```sh
 python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json
+python3 tools/check-ci03-catalog.py docs/ci03/workload-catalog.json --sample docs/ci03/workload-sample.json
 ```
+
+Dit is bewust een **handmatige gate** tot CI er een job voor heeft: eigenaar is het CI-03/O2-spoor (repo-maintainers), uitvoeren bij elke regeneratie van de catalog en vóór elke O-gate-signoff. Verplichte checks: exitcode 0, `ci03 catalog ok`, plus de unittest-suite (`python3 -m unittest tools.test_ci03_catalog -v`, 7/7). De check draait niet automatisch in `.github/workflows/`; dat is een bewuste afweging tot de runner-image jsonschema/PyYAML gegarandeerd biedt, geen vergeten gate.
 
 Resultaat op deze snapshot: `ci03 catalog ok: workloads=251 counts={'conditional': 43, 'go-candidate': 100, 'no-go-excluded': 83, 'review-gap': 25}`.
 
