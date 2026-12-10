@@ -7,7 +7,7 @@ import (
 
 func TestACLSetUserRule(t *testing.T) {
 	rule, err := ACLSetUserRule(ACLRole{Name: "acl_control", KeyPatterns: `"%RW~{cfg}:*"`, Commands: `"+ping"`}, "secret")
-	want := `reset on ">secret" resetkeys "%RW~{cfg}:*" "+ping"`
+	want := `reset on '>secret' resetkeys '%RW~{cfg}:*' '+ping'`
 	if err != nil || rule != want {
 		t.Fatalf("rule=%q want=%q err=%v", rule, want, err)
 	}
@@ -27,11 +27,11 @@ func TestACLSetUserRuleReProvisioning(t *testing.T) {
 	}
 	reset := strings.Index(rule, "reset")
 	on := strings.Index(rule, " on ")
-	password := strings.Index(rule, `">new-secret"`)
+	password := strings.Index(rule, `'>new-secret'`)
 	if reset != 0 || on < 0 || password < 0 || on > password {
 		t.Fatalf("reset on must precede the new password: %q", rule)
 	}
-	firstCommand := strings.Index(rule, `"+get"`)
+	firstCommand := strings.Index(rule, `'+get'`)
 	if password < 0 || firstCommand < 0 || password > firstCommand {
 		t.Fatalf("password must precede the granted commands: %q", rule)
 	}
@@ -42,6 +42,47 @@ func TestACLSetUserRuleRejectsVerticalWhitespacePassword(t *testing.T) {
 	for _, password := range []string{"bad\vpassword", "bad\fpassword"} {
 		if _, err := ACLSetUserRule(role, password); err == nil {
 			t.Fatalf("expected whitespace password %q to be rejected", password)
+		}
+	}
+}
+
+func TestACLSetUserRuleRendersSelectorsAsSingleShellTokens(t *testing.T) {
+	role := ACLRole{
+		Name:        "acl_telemetry",
+		KeyPatterns: `"%RW~{ev:*"`,
+		Commands:    `"+xadd"`,
+		Selectors: []ACLSelector{{
+			KeyPatterns: `"%RW~{tenant:*}:ws-ticket:*"`,
+			Commands:    `"+set" "+getdel"`,
+		}},
+	}
+	rule, err := ACLSetUserRule(role, "secret")
+	want := `reset on '>secret' resetkeys '%RW~{ev:*' '+xadd' '(%RW~{tenant:*}:ws-ticket:* +set +getdel)'`
+	if err != nil || rule != want {
+		t.Fatalf("rule=%q want=%q err=%v", rule, want, err)
+	}
+}
+
+func TestACLRoleRejectsUnsafeSelector(t *testing.T) {
+	base := ACLRole{
+		Name:        "acl_telemetry",
+		KeyPatterns: `"%RW~{ev:*"`,
+		Commands:    `"+xadd"`,
+		Selectors: []ACLSelector{{
+			KeyPatterns: `"%RW~{tenant:*}:ws-ticket:*"`,
+			Commands:    `"+set"`,
+		}},
+	}
+	for _, mutate := range []func(*ACLRole){
+		func(role *ACLRole) { role.Selectors[0].KeyPatterns = `"%RW~*"` },
+		func(role *ACLRole) { role.Selectors[0].KeyPatterns = `"%RW~{tenant:*}:ws-ticket:)"` },
+		func(role *ACLRole) { role.Selectors[0].Commands = `"+@all"` },
+	} {
+		role := base
+		role.Selectors = append([]ACLSelector(nil), base.Selectors...)
+		mutate(&role)
+		if err := ValidateACLRole(role); err == nil {
+			t.Fatalf("unsafe selector accepted: %+v", role.Selectors[0])
 		}
 	}
 }

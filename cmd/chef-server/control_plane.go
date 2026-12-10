@@ -141,6 +141,9 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if cfg.NodeReaperBatchSize < 1 {
 		return cfg, fmt.Errorf("control plane config node reaper batch size must be positive")
 	}
+	if cfg.WAF.MaxEntries < 1 {
+		return cfg, fmt.Errorf("control plane config waf max entries must be positive")
+	}
 	for _, action := range cfg.ApprovalRequiredActions {
 		if !domain.ApprovalAction(action).Valid() {
 			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)

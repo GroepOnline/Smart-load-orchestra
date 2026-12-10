@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestParseCanonicalACLRoles(t *testing.T) {
@@ -31,17 +32,24 @@ func TestParseCanonicalACLRoles(t *testing.T) {
 }
 
 func TestParseACLRolesRejectsDuplicates(t *testing.T) {
-	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""},{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
+	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""},{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
 	if err == nil {
 		t.Fatal("expected duplicate role error")
 	}
 }
 
+func TestParseACLRolesRejectsSchemaVersionOne(t *testing.T) {
+	_, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`))
+	if err == nil || !strings.Contains(err.Error(), "schema_version must be 2") {
+		t.Fatalf("schema v1 error=%v", err)
+	}
+}
+
 func TestParseACLRolesRejectsUnsafeRoleNameAndMultilineRule(t *testing.T) {
-	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"bad\"role","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`)); err == nil {
+	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"bad\"role","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`)); err == nil {
 		t.Fatal("expected unsafe role name error")
 	}
-	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"\nINJECTION","commands":"\"+ping\""}]}`)); err == nil {
+	if _, err := bootstrap.ParseACLRoles([]byte(`{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"\nINJECTION","commands":"\"+ping\""}]}`)); err == nil {
 		t.Fatal("expected multiline key pattern error")
 	}
 }
@@ -50,16 +58,23 @@ func TestParseACLRolesRejectsPrivilegeEscalationFragments(t *testing.T) {
 	cases := []struct {
 		name string
 		raw  string
+		want string
 	}{
-		{"unquoted key token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\" ~*","commands":"\"+ping\""}]}`},
-		{"legacy universal key selector", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"~*\"","commands":"\"+ping\""}]}`},
-		{"command category", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" \"+@all\""}]}`},
-		{"unquoted command token", `{"schema_version":1,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" +set"}]}`},
+		{"unknown key field typo", `{"schema_version":2,"roles":[{"name":"x","cey_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\""}]}`, "unknown field"},
+		{"unquoted key token", `{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\" ~*","commands":"\"+ping\""}]}`, "not a quoted single token"},
+		{"legacy universal key selector", `{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"~*\"","commands":"\"+ping\""}]}`, "missing explicit"},
+		{"universal key selector", `{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~*\"","commands":"\"+ping\""}]}`, "universal key pattern"},
+		{"command category", `{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" \"+@all\""}]}`, "command categories"},
+		{"unquoted command token", `{"schema_version":2,"roles":[{"name":"x","key_patterns":"\"%RW~{cfg}:*\"","commands":"\"+ping\" +set"}]}`, "not a quoted single token"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := bootstrap.ParseACLRoles([]byte(tc.raw)); err == nil {
+			_, err := bootstrap.ParseACLRoles([]byte(tc.raw))
+			if err == nil {
 				t.Fatal("expected ACL fragment validation error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err, tc.want)
 			}
 		})
 	}
@@ -129,38 +144,51 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var telemetryCommands, telemetryKeys string
-	for _, role := range roles {
-		if role.Name == "acl_telemetry" {
-			telemetryCommands = role.Commands
-			telemetryKeys = role.KeyPatterns
+	var telemetry *redisstore.ACLRole
+	for i := range roles {
+		if roles[i].Name == "acl_telemetry" {
+			telemetry = &roles[i]
 		}
 	}
-	if telemetryCommands == "" || telemetryKeys == "" {
+	if telemetry == nil {
 		t.Fatal("acl_telemetry missing")
 	}
-	commands := map[string]bool{}
-	for _, token := range strings.Fields(telemetryCommands) {
-		commands[strings.Trim(token, `"`)] = true
-	}
-	for _, required := range []string{"+set", "+getdel"} {
-		if !commands[required] {
-			t.Errorf("acl_telemetry missing WS-ticket command %q", required)
-		}
-	}
-	for _, forbidden := range []string{"+del", "+evalsha", "+hset"} {
+	commands := aclTokenSet(telemetry.Commands)
+	for _, forbidden := range []string{"+set", "+getdel", "+del", "+evalsha", "+hset"} {
 		if commands[forbidden] {
-			t.Errorf("acl_telemetry must not leak control-plane command %q", forbidden)
+			t.Errorf("acl_telemetry root must not grant broad write command %q", forbidden)
 		}
 	}
-	keys := map[string]bool{}
-	for _, token := range strings.Fields(telemetryKeys) {
-		keys[strings.Trim(token, `"`)] = true
-	}
-	if !keys["%RW~{tenant:*}:ws-ticket:*"] {
-		t.Errorf("acl_telemetry missing least-privilege WS-ticket key pattern, got %q", telemetryKeys)
+	keys := aclTokenSet(telemetry.KeyPatterns)
+	if keys["%RW~{tenant:*}:ws-ticket:*"] {
+		t.Error("acl_telemetry root must not mix WS-ticket keys with stream commands")
 	}
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
+	if len(telemetry.Selectors) != 1 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 1", len(telemetry.Selectors))
+	}
+	selector := telemetry.Selectors[0]
+	selectorKeys := aclTokenSet(selector.KeyPatterns)
+	if !selectorKeys["%RW~{tenant:*}:ws-ticket:*"] || len(selectorKeys) != 1 {
+		t.Fatalf("WS-ticket selector keys=%q", selector.KeyPatterns)
+	}
+	selectorCommands := aclTokenSet(selector.Commands)
+	for _, required := range []string{"+set", "+getdel"} {
+		if !selectorCommands[required] {
+			t.Errorf("WS-ticket selector missing command %q", required)
+		}
+	}
+	if len(selectorCommands) != 2 {
+		t.Fatalf("WS-ticket selector commands=%q", selector.Commands)
+	}
+}
+
+func aclTokenSet(raw string) map[string]bool {
+	set := map[string]bool{}
+	for _, token := range strings.Fields(raw) {
+		set[strings.Trim(token, `"`)] = true
+	}
+	return set
 }

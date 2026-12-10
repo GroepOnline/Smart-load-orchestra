@@ -56,7 +56,7 @@ Geef als review-agent altijd één strak verdict:
 - **CODEOWNERS-dekking:** Neem `/.githooks/`, `/go.mod` en `/go.sum` altijd op in `.github/CODEOWNERS` zodat lokale Git-hooks en dependency-pins niet ongezien gewijzigd worden.
 - **Veilige bestandsnaam-handling in Git hooks:** Quote staged bestandsnamen altijd veilig (bijv. via `git diff --cached -z` met `while IFS= read -r -d ''` en `"${staged_go[@]}"` of `xargs -0`) zodat spaties en speciale tekens veilig werken.
 
-- **Valkey ACL-keyspaces bij gesplitste planes:** Match elke plane-ACL exact op de gebruikte keyspaces en commando's (zoals `acl_telemetry` met `%RW~{tenant:*}:ws-ticket:*`, `+set` en `+getdel` voor WS-tickets) zonder bredere `acl_control`-rechten te lekken.
+- **Valkey ACL-keyspaces bij gesplitste planes:** Match elke plane-ACL exact op de gebruikte keyspaces en commando's. Extra schrijfcommando's voor een kleiner keyspace horen in een expliciete Valkey ACL-selector (zoals `+set`/`+getdel` alleen onder `%RW~{tenant:*}:ws-ticket:*`), nooit als rootgrant naast bredere stream-keyspaces.
 - **Precieze `redis.Nil`-mapping:** Map bij Valkey-reads/deletes (zoals `GetDel`) uitsluitend `errors.Is(err, redis.Nil)` naar `ErrNotFound`; geef echte transport-, cluster- of ACL-fouten (`NOPERM`, timeouts) altijd gewrapt (`%w`) terug.
 - **Begrensde in-memory rate-limiters:** Begrens elke in-memory IP/client-map met een expliciete `maxEntries`-limiet waarbij bij overschrijding eerst verlopen entries worden opgeschoond en daarna deterministisch de oudste entries worden geëvicteerd.
 
