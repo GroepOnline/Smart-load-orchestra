@@ -18,12 +18,14 @@ type webhookJob struct {
 	DeliveryID     string
 	HeadSHA        string
 	CurrentHeadSHA string
+	Workflow       string
+	JobName        string
 }
 
 // UnmarshalJSON accepts the canonical bridge payload
 // {"repo": "...", "labels": [...], "delivery_id": "..."} plus common
-// GitHub shapes: "repository.full_name", label objects {"name": ...} and
-// the "deliveryId" alias.
+// GitHub shapes: "repository.full_name", label objects {"name": ...},
+// workflow_job labels/workflow_name/name, and the "deliveryId" alias.
 func (j *webhookJob) UnmarshalJSON(data []byte) error {
 	var probe struct {
 		Repo       json.RawMessage `json:"repo"`
@@ -36,8 +38,15 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 		HeadSHA        string          `json:"head_sha"`
 		HeadSHAV2      string          `json:"headSha"`
 		CurrentHeadSHA string          `json:"current_head_sha"`
+		Workflow       string          `json:"workflow"`
+		WorkflowName   string          `json:"workflow_name"`
+		Job            string          `json:"job"`
+		JobName        string          `json:"job_name"`
 		WorkflowJob    *struct {
-			HeadSHA string `json:"head_sha"`
+			HeadSHA      string          `json:"head_sha"`
+			WorkflowName string          `json:"workflow_name"`
+			Name         string          `json:"name"`
+			Labels       json.RawMessage `json:"labels"`
 		} `json:"workflow_job"`
 		CheckRun *struct {
 			HeadSHA string `json:"head_sha"`
@@ -56,6 +65,13 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	j.Labels = labels
+	if len(j.Labels) == 0 && probe.WorkflowJob != nil && len(probe.WorkflowJob.Labels) > 0 {
+		workflowLabels, err := decodeLabels(probe.WorkflowJob.Labels)
+		if err != nil {
+			return err
+		}
+		j.Labels = workflowLabels
+	}
 	j.DeliveryID = probe.DeliveryID
 	if j.DeliveryID == "" {
 		j.DeliveryID = probe.DeliveryIDV2
@@ -71,7 +87,26 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 		j.HeadSHA = probe.CheckRun.HeadSHA
 	}
 	j.CurrentHeadSHA = probe.CurrentHeadSHA
+	j.Workflow = firstNonEmpty(probe.Workflow, probe.WorkflowName)
+	j.JobName = firstNonEmpty(probe.Job, probe.JobName)
+	if probe.WorkflowJob != nil {
+		if j.Workflow == "" {
+			j.Workflow = probe.WorkflowJob.WorkflowName
+		}
+		if j.JobName == "" {
+			j.JobName = probe.WorkflowJob.Name
+		}
+	}
 	return nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // decodeRepo accepts a repo string, a {"full_name": ...} object, or the
@@ -130,7 +165,7 @@ func decodeLabels(raw json.RawMessage) ([]string, error) {
 // resolveJob merges --payload input (a file path, or "-" for stdin) with
 // explicit flag overrides, then enforces the fields routing requires.
 // fs.Visit detects which override flags were actually set.
-func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deliveryFlag, headSHAFlag, currentHeadSHAFlag *string, stdin io.Reader) (webhookJob, error) {
+func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deliveryFlag, headSHAFlag, currentHeadSHAFlag, workflowFlag, jobNameFlag *string, stdin io.Reader) (webhookJob, error) {
 	var job webhookJob
 	if payloadPath != "" {
 		var (
@@ -165,6 +200,12 @@ func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deli
 	}
 	if set["current-head-sha"] {
 		job.CurrentHeadSHA = strings.TrimSpace(*currentHeadSHAFlag)
+	}
+	if set["workflow"] {
+		job.Workflow = strings.TrimSpace(*workflowFlag)
+	}
+	if set["job"] {
+		job.JobName = strings.TrimSpace(*jobNameFlag)
 	}
 	if job.DeliveryID == "" {
 		return job, errors.New("delivery_id is required (use --delivery-id or include it in --payload)")

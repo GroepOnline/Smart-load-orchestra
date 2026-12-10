@@ -36,7 +36,7 @@ func writeFile(t *testing.T, name, content string) string {
 }
 
 func policyWith(mode string, percent int, selectors string) string {
-	return fmt.Sprintf(`{"schema_version":"1.0","dispatch_mode":%q,"canary_percent":%d,"selectors":%s}`,
+	return fmt.Sprintf(`{"schema_version":"1.1","dispatch_mode":%q,"canary_percent":%d,"selectors":%s}`,
 		mode, percent, selectors)
 }
 
@@ -165,6 +165,8 @@ func TestValidateCanary(t *testing.T) {
 		{"bad label_mode", writeFile(t, "s4.json", policyWith("live", 100, `[{"name":"a","label_mode":"some"}]`)), "label_mode"},
 		{"empty repo entry", writeFile(t, "s5.json", policyWith("live", 100, `[{"name":"a","repos":[" "]}]`)), "repos"},
 		{"empty label entry", writeFile(t, "s6.json", policyWith("live", 100, `[{"name":"a","labels":[""]}]`)), "labels"},
+		{"empty workflow entry", writeFile(t, "s8.json", policyWith("live", 100, `[{"name":"a","workflows":["  "]}]`)), "workflows"},
+		{"empty job entry", writeFile(t, "s9.json", policyWith("live", 100, `[{"name":"a","jobs":[""]}]`)), "jobs"},
 		{"bad schema_version", writeFile(t, "s7.json", `{"schema_version":"2.0","dispatch_mode":"live","canary_percent":100,"selectors":[{"name":"a"}]}`), "schema_version"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,10 +222,19 @@ func TestCheckedInChefStatusCanaryPolicy(t *testing.T) {
 		t.Fatalf("validate-canary checked-in policy code=%d out=%q", code, out)
 	}
 
+	if len(selector.Workflows) != 1 || selector.Workflows[0] != "ChefStatus CI" {
+		t.Fatalf("selector workflows = %#v", selector.Workflows)
+	}
+	if len(selector.Jobs) != 2 || selector.Jobs[0] != "test-build" || selector.Jobs[1] != "migration-postgres-18" {
+		t.Fatalf("selector jobs = %#v", selector.Jobs)
+	}
+
 	matched := policy.decide(webhookJob{
 		Repo:       "groeponline/ChefGroep-Status",
 		Labels:     []string{"CHEFGROEP-CI-OCI"},
 		DeliveryID: "checked-in-policy",
+		Workflow:   "ChefStatus CI",
+		JobName:    "test-build",
 	})
 	if matched.Mode != string(modeShadow) || matched.Selector != selector.Name {
 		t.Fatalf("matching decision = %+v", matched)
@@ -235,6 +246,52 @@ func TestCheckedInChefStatusCanaryPolicy(t *testing.T) {
 	})
 	if unmatched.Selector != "" || unmatched.Reason != "no_selector_match" {
 		t.Fatalf("unmatched decision = %+v", unmatched)
+	}
+}
+
+func TestWorkflowJobScopedSelector(t *testing.T) {
+	policy := &canaryPolicy{
+		DispatchMode:  modeCanary,
+		CanaryPercent: 100,
+		Selectors: []canarySelector{{
+			Name:      "scoped",
+			Repos:     []string{testRepo},
+			Labels:    []string{"ci"},
+			Workflows: []string{"ChefStatus CI"},
+			Jobs:      []string{"test-build", "migration-postgres-18"},
+		}},
+	}
+	base := webhookJob{
+		Repo:           testRepo,
+		Labels:         []string{"ci"},
+		DeliveryID:     "scoped-1",
+		Workflow:       "ChefStatus CI",
+		JobName:        "test-build",
+		HeadSHA:        testHeadSHA,
+		CurrentHeadSHA: testHeadSHA,
+	}
+	if d := policy.decide(base); !d.Selected || d.Selector != "scoped" {
+		t.Fatalf("matching scoped job decision = %+v", d)
+	}
+
+	otherJob := base
+	otherJob.JobName = "merge-queue-proof"
+	if d := policy.decide(otherJob); d.Selected || d.Reason != "no_selector_match" {
+		t.Fatalf("wrong job decision = %+v", d)
+	}
+
+	otherWorkflow := base
+	otherWorkflow.JobName = "test-build"
+	otherWorkflow.Workflow = "Other CI"
+	if d := policy.decide(otherWorkflow); d.Selected || d.Reason != "no_selector_match" {
+		t.Fatalf("wrong workflow decision = %+v", d)
+	}
+
+	missing := base
+	missing.Workflow = ""
+	missing.JobName = ""
+	if d := policy.decide(missing); d.Selected || d.Reason != "job_identity_missing" {
+		t.Fatalf("missing identity decision = %+v", d)
 	}
 }
 
@@ -522,6 +579,7 @@ func TestDispatchDryRunSelected(t *testing.T) {
 		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL,
 		"--repo", testRepo, "--labels", "ci", "--delivery-id", inID,
 		"--head-sha", testHeadSHA, "--current-head-sha", testHeadSHA,
+		"--workflow", "ChefStatus CI", "--job", "test-build",
 	}, nil)
 	if code != 0 {
 		t.Fatalf("code=%d out=%q", code, out)
@@ -557,6 +615,9 @@ func TestDispatchDryRunSelected(t *testing.T) {
 	}
 	if body.HeadSHA != testHeadSHA || body.CurrentHeadSHA != testHeadSHA {
 		t.Fatalf("dispatch body missing freshness evidence: %+v", body)
+	}
+	if body.Workflow != "ChefStatus CI" || body.JobName != "test-build" {
+		t.Fatalf("dispatch body missing job identity evidence: %+v", body)
 	}
 
 	var report dispatchReport
@@ -908,8 +969,8 @@ func TestWebhookJobUnmarshal(t *testing.T) {
 		json string
 		want webhookJob
 	}{
-		{"canonical", `{"repo":"a/b","labels":["x","y"],"delivery_id":"d"}`, webhookJob{Repo: "a/b", Labels: []string{"x", "y"}, DeliveryID: "d"}},
-		{"github shape", `{"repository":{"full_name":"a/b"},"labels":[{"name":"x"}],"deliveryId":"d2"}`, webhookJob{Repo: "a/b", Labels: []string{"x"}, DeliveryID: "d2"}},
+		{"canonical", `{"repo":"a/b","labels":["x","y"],"delivery_id":"d","workflow":"CI","job":"test-build"}`, webhookJob{Repo: "a/b", Labels: []string{"x", "y"}, DeliveryID: "d", Workflow: "CI", JobName: "test-build"}},
+		{"github shape", `{"repository":{"full_name":"a/b"},"deliveryId":"d2","workflow_job":{"workflow_name":"ChefStatus CI","name":"migration-postgres-18","labels":["x"]}}`, webhookJob{Repo: "a/b", Labels: []string{"x"}, DeliveryID: "d2", Workflow: "ChefStatus CI", JobName: "migration-postgres-18"}},
 		{"repo object", `{"repo":{"full_name":"a/b"},"delivery_id":"d3"}`, webhookJob{Repo: "a/b", DeliveryID: "d3"}},
 		{"labels string", `{"repo":"a/b","labels":"solo","delivery_id":"d4"}`, webhookJob{Repo: "a/b", Labels: []string{"solo"}, DeliveryID: "d4"}},
 		{"labels null", `{"repo":"a/b","labels":null,"delivery_id":"d5"}`, webhookJob{Repo: "a/b", DeliveryID: "d5"}},
@@ -920,7 +981,7 @@ func TestWebhookJobUnmarshal(t *testing.T) {
 			if err := json.Unmarshal([]byte(tt.json), &j); err != nil {
 				t.Fatal(err)
 			}
-			if j.Repo != tt.want.Repo || j.DeliveryID != tt.want.DeliveryID {
+			if j.Repo != tt.want.Repo || j.DeliveryID != tt.want.DeliveryID || j.Workflow != tt.want.Workflow || j.JobName != tt.want.JobName {
 				t.Fatalf("got %+v want %+v", j, tt.want)
 			}
 			if len(j.Labels) != len(tt.want.Labels) {

@@ -18,7 +18,7 @@ import (
 
 const (
 	dispatchKind          = "chef.bridge.dispatch"
-	dispatchSchemaVersion = "1.0"
+	dispatchSchemaVersion = "1.1"
 	maxResponseBodyBytes  = 4 << 20
 	envControlEndpoint    = "CHEF_CONTROL_ENDPOINT"
 	envAuthToken          = "CHEF_AUTH_TOKEN"
@@ -36,6 +36,8 @@ type dispatchBody struct {
 	DeliveryID     string        `json:"delivery_id"`
 	HeadSHA        string        `json:"head_sha,omitempty"`
 	CurrentHeadSHA string        `json:"current_head_sha,omitempty"`
+	Workflow       string        `json:"workflow,omitempty"`
+	JobName        string        `json:"job_name,omitempty"`
 	Decision       routeDecision `json:"decision"`
 }
 
@@ -97,7 +99,7 @@ func cmdDispatchDryRun(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
 	}
-	job, err := resolveJob(opts.fs, opts.payloadPath, &opts.repo, &opts.labels, &opts.deliveryID, &opts.headSHA, &opts.currentHeadSHA, stdin)
+	job, err := resolveJob(opts.fs, opts.payloadPath, &opts.repo, &opts.labels, &opts.deliveryID, &opts.headSHA, &opts.currentHeadSHA, &opts.workflow, &opts.jobName, stdin)
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
 		return 1
@@ -130,6 +132,8 @@ type dispatchOptions struct {
 	deliveryID     string
 	headSHA        string
 	currentHeadSHA string
+	workflow       string
+	jobName        string
 	timeout        time.Duration
 }
 
@@ -146,6 +150,8 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 	deliveryID := fs.String("delivery-id", "", "webhook delivery id (overrides payload)")
 	headSHA := fs.String("head-sha", "", "commit SHA the webhook job ran for (overrides payload)")
 	currentHeadSHA := fs.String("current-head-sha", "", "current branch head SHA used for stale-commit admission (overrides payload)")
+	workflow := fs.String("workflow", "", "workflow display name (overrides payload)")
+	jobName := fs.String("job", "", "workflow job display name (overrides payload)")
 	timeout := fs.Duration("timeout", 30*time.Second, "HTTP timeout for the dry-run request")
 	if code := parseFlags(fs, args); code >= 0 {
 		return opts, code
@@ -179,6 +185,8 @@ func parseDispatchOptions(args []string, stderr io.Writer) (dispatchOptions, int
 	opts.deliveryID = *deliveryID
 	opts.headSHA = *headSHA
 	opts.currentHeadSHA = *currentHeadSHA
+	opts.workflow = *workflow
+	opts.jobName = *jobName
 	opts.timeout = *timeout
 	return opts, -1
 }
@@ -193,6 +201,8 @@ func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, 
 		DeliveryID:     job.DeliveryID,
 		HeadSHA:        job.HeadSHA,
 		CurrentHeadSHA: job.CurrentHeadSHA,
+		Workflow:       job.Workflow,
+		JobName:        job.JobName,
 		Decision:       decision,
 	})
 	if err != nil {

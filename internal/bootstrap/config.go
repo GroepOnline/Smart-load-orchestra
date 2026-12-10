@@ -139,6 +139,9 @@ func (c MappingConfig) validateProfileBindings() error {
 		}); err != nil {
 			return err
 		}
+		if len(binding.SupportedIsolation) == 0 {
+			return importErr(fileMapping, path, "supported_isolation", "must not be empty")
+		}
 		if err := checkEnumSlice(path, "supported_isolation", binding.SupportedIsolation, nonEmpty); err != nil {
 			return err
 		}
