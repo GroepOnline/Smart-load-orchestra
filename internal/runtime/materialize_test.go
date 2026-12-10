@@ -44,6 +44,7 @@ func createExactGitRemote(t *testing.T) (base, sha, tree string) {
 	}
 	runTestGit(t, src, "add", "checked.txt")
 	runTestGit(t, src, "commit", "--quiet", "-m", "initial")
+	runTestGit(t, src, "branch", "-M", "main")
 	sha = runTestGit(t, src, "rev-parse", "HEAD")
 	tree = runTestGit(t, src, "rev-parse", "HEAD^{tree}")
 	remote := filepath.Join(root, "remotes", "org", "repo")
@@ -119,6 +120,48 @@ func TestExactRepoMaterializerRejectsTreeMismatchAndRemovesWorkspace(t *testing.
 	}
 	if len(after) != len(before) {
 		t.Fatalf("workspace leak before=%d after=%d", len(before), len(after))
+	}
+}
+
+func TestExactRepoMaterializerVerifiesFreshnessRefAtExecutionBoundary(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	m := newTestExactMaterializer(t, remoteBase)
+	impact := testExactImpact("org/repo", sha, tree)
+	impact.FreshnessRef = "refs/heads/main"
+
+	checkout, err := m.Materialize(context.Background(), "att_fresh", impact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = checkout.Cleanup()
+
+	impact.FreshnessRef = "refs/heads/missing"
+	if _, err := m.Materialize(context.Background(), "att_missing", impact); err == nil || !strings.Contains(err.Error(), "freshness ref") {
+		t.Fatalf("missing freshness ref err=%v", err)
+	}
+	impact.FreshnessRef = "refs/pull/1/head"
+	if _, err := m.Materialize(context.Background(), "att_badref", impact); err == nil || !strings.Contains(err.Error(), "freshness ref") {
+		t.Fatalf("malformed freshness ref err=%v", err)
+	}
+}
+
+func TestExactRepoMaterializerRejectsMovedFreshnessRef(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	m := newTestExactMaterializer(t, remoteBase)
+	remotePath := strings.TrimPrefix(remoteBase, "file://") + "/org/repo"
+	work := filepath.Join(t.TempDir(), "work")
+	runTestGit(t, t.TempDir(), "clone", "--quiet", remotePath, work)
+	if err := os.WriteFile(filepath.Join(work, "moved.txt"), []byte("moved\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, work, "add", "moved.txt")
+	runTestGit(t, work, "commit", "--quiet", "-m", "move main")
+	runTestGit(t, work, "push", "--quiet", "origin", "main")
+
+	impact := testExactImpact("org/repo", sha, tree)
+	impact.FreshnessRef = "refs/heads/main"
+	if _, err := m.Materialize(context.Background(), "att_stale", impact); err == nil || !strings.Contains(err.Error(), "moved to") {
+		t.Fatalf("stale freshness ref err=%v", err)
 	}
 }
 

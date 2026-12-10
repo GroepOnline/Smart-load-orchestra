@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const impactIdentityVersion = "1.0"
@@ -66,6 +67,37 @@ func (j Job) ImpactIdentitySHA256() string {
 	}
 	sum := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// ValidFreshnessRef reports whether ref is a conservative exact git branch or
+// tag ref suitable for pre-execution freshness checks. It intentionally allows
+// only refs/heads/* and refs/tags/* so webhook provenance cannot widen into
+// notes, replace objects, pull-request pseudo refs or remote-specific refs.
+func ValidFreshnessRef(ref string) bool {
+	if len(ref) == 0 || len(ref) > 256 {
+		return false
+	}
+	if !strings.HasPrefix(ref, "refs/heads/") && !strings.HasPrefix(ref, "refs/tags/") {
+		return false
+	}
+	if strings.ContainsAny(ref, "~^:?*[\\") || strings.Contains(ref, "..") || strings.Contains(ref, "//") || strings.Contains(ref, "@{") {
+		return false
+	}
+	if strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(strings.ToLower(ref), ".lock") {
+		return false
+	}
+	for _, r := range ref {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	for _, component := range strings.Split(ref, "/") {
+		lower := strings.ToLower(component)
+		if component == "" || component == "." || component == ".." || strings.HasPrefix(component, ".") || strings.HasSuffix(lower, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 // ScanFreshAt reports whether the scan evidence may authorize reuse at now.

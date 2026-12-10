@@ -23,6 +23,7 @@ func contractImpact() *domain.JobImpact {
 		Repo:             "GroepOnline/chefgroep-status",
 		HeadSHA:          strings.Repeat("a", 40),
 		CurrentHeadSHA:   strings.Repeat("a", 40),
+		FreshnessRef:     "refs/heads/main",
 		TreeSHA:          strings.Repeat("b", 40),
 		Command:          "npm test",
 		LockfileDigest:   contractDigest('c'),
@@ -127,7 +128,7 @@ func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
 		"priority":10,"trust_tier":"trusted","handoff_mode":"cd","estimated_units":900,"idempotency_key":"github-workflow-job:org/repo:123:456:2",
 		"impact":{
 			"workload_id":"workload","workload_version":"1","repo":"GroepOnline/chefgroep-status",
-			"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tree_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","freshness_ref":"refs/heads/main","tree_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 			"command":"npm test","lockfile_digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","platform":"linux/amd64",
 			"policy_digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","scan_freshness_sec":300,"scanned_at":"2026-11-27T12:00:00Z",
 			"dependency_closure":[{"name":"node","digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],"unknown_changes":true

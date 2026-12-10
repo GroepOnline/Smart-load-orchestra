@@ -77,10 +77,12 @@ func TestImpactIdentityCanonicalizesDependencyOrderAndExcludesScanTime(t *testin
 		first.Impact.DependencyClosure[1], first.Impact.DependencyClosure[0],
 	}
 	secondImpact.ScannedAt = secondImpact.ScannedAt.Add(time.Minute)
+	secondImpact.CurrentHeadSHA = testImpactGitSHA('9')
+	secondImpact.FreshnessRef = "refs/heads/other"
 	second := first
 	second.Impact = &secondImpact
 	if first.ImpactIdentitySHA256() != second.ImpactIdentitySHA256() {
-		t.Fatal("dependency order or scan time changed canonical impact identity")
+		t.Fatal("dependency order, scan time or freshness evidence changed canonical impact identity")
 	}
 }
 
@@ -91,5 +93,48 @@ func TestImpactScanFreshness(t *testing.T) {
 	}
 	if impact.ScanFreshAt(impact.ScannedAt.Add(300*time.Second)) || impact.ScanFreshAt(impact.ScannedAt.Add(-time.Second)) {
 		t.Fatal("expired or future scan classified as fresh")
+	}
+}
+
+func TestValidFreshnessRefBoundary(t *testing.T) {
+	for _, ref := range []string{
+		"refs/heads/main",
+		"refs/heads/feature/local-ci",
+		"refs/tags/v1.2.3",
+	} {
+		if !ValidFreshnessRef(ref) {
+			t.Fatalf("valid freshness ref %q rejected", ref)
+		}
+	}
+	for name, ref := range map[string]string{
+		"empty":             "",
+		"branch shorthand":  "main",
+		"pull pseudo ref":   "refs/pull/1/head",
+		"remote ref":        "refs/remotes/origin/main",
+		"double dot":        "refs/heads/a..b",
+		"double slash":      "refs/heads/a//b",
+		"space":             "refs/heads/a b",
+		"colon":             "refs/heads/a:b",
+		"dot component":     "refs/heads/.hidden",
+		"lock suffix":       "refs/heads/main.lock",
+		"at brace":          "refs/heads/main@{1}",
+		"trailing slash":    "refs/heads/main/",
+		"control character": "refs/heads/main\x00",
+	} {
+		if ValidFreshnessRef(ref) {
+			t.Fatalf("invalid freshness ref %s %q accepted", name, ref)
+		}
+	}
+}
+
+func TestJobImpactValidationRejectsMalformedFreshnessRef(t *testing.T) {
+	impact := testJobImpact()
+	impact.FreshnessRef = "refs/pull/1/head"
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("malformed freshness ref accepted")
+	}
+	impact.FreshnessRef = "refs/heads/main"
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("exact branch freshness ref rejected: %v", err)
 	}
 }

@@ -21,14 +21,15 @@ const directEvidenceScopeArtifactCacheFreeLocal = "artifact_cache_free_local"
 // field that becomes canonical impact evidence comes from a signed event or an
 // authenticated commit-tree resolution; absence is fail-closed.
 type directTriggerEvent struct {
-	Event      string
-	Action     string
-	Repo       string
-	DeliveryID string
-	Ref        string
-	Before     string
-	HeadSHA    string
-	TreeSHA    string
+	Event        string
+	Action       string
+	Repo         string
+	DeliveryID   string
+	Ref          string
+	Before       string
+	HeadSHA      string
+	TreeSHA      string
+	FreshnessRef string
 }
 
 type directTriggerProbe struct {
@@ -54,7 +55,7 @@ type commitTreeResolver interface {
 	GetCommitTree(ctx context.Context, owner, repo, commitSHA string) (string, error)
 }
 
-var errTreeResolverMissing = errors.New("direct pull_request admission requires a configured GitHub commit tree resolver")
+var errTreeResolverMissing = errors.New("direct source admission requires a configured GitHub commit tree resolver")
 
 func exactNonEmptyContractString(value string) bool {
 	return value != "" && strings.TrimSpace(value) == value
@@ -119,6 +120,10 @@ func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe)
 	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/") {
 		return errors.New("push ref must be exact refs/ provenance")
 	}
+	if !domain.ValidFreshnessRef(event.Ref) {
+		return errors.New("push ref must be a conservative exact refs/heads or refs/tags freshness ref")
+	}
+	event.FreshnessRef = event.Ref
 	if !validBridgeGitSHA(probe.Before) {
 		return errors.New("push before SHA must be a lowercase 40-character hex SHA")
 	}
@@ -147,6 +152,13 @@ func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTrigge
 	event.Ref = probe.PullRequest.Head.Ref
 	if !exactNonEmptyContractString(event.Ref) {
 		return errors.New("pull_request head ref must be exact event provenance")
+	}
+	if strings.HasPrefix(event.Ref, "refs/") {
+		return errors.New("pull_request head ref must be branch-name provenance, not a full git ref")
+	}
+	event.FreshnessRef = "refs/heads/" + event.Ref
+	if !domain.ValidFreshnessRef(event.FreshnessRef) {
+		return errors.New("pull_request head ref must form a conservative exact branch freshness ref")
 	}
 	event.HeadSHA = probe.PullRequest.Head.SHA
 	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
@@ -190,8 +202,9 @@ func directRolloutIdentity(event directTriggerEvent, trigger *directTrigger) str
 
 // decideDirect applies the same rollout mode machinery as workflow_job
 // admission, but uses the exact source-event head plus the explicit workflow
-// intent as its stable identity. Head freshness is already proven by the
-// source event, so no separate current-head comparison is needed here.
+// intent as its stable identity. Source-event freshness is not execution
+// freshness: the runtime must re-check the exact freshness ref immediately
+// before materialization.
 func (p *canaryPolicy) decideDirect(event directTriggerEvent, selector *canarySelector) routeDecision {
 	d := routeDecision{
 		Mode:     string(p.DispatchMode),
@@ -245,6 +258,7 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		WorkloadVersion:   trigger.WorkloadVersion,
 		Repo:              event.Repo,
 		HeadSHA:           event.HeadSHA,
+		FreshnessRef:      event.FreshnessRef,
 		TreeSHA:           event.TreeSHA,
 		Command:           trigger.Command,
 		LockfileDigest:    trigger.LockfileDigest,
@@ -264,6 +278,8 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 // Smart job id; SourceJobID is the workflow job id declared by the selector.
 type directAdmissionReport struct {
 	Selector        string        `json:"selector"`
+	RouteID         string        `json:"route_id,omitempty"`
+	RouteTrustClass string        `json:"route_trust_class,omitempty"`
 	WorkflowPath    string        `json:"workflow_path"`
 	SourceJobID     string        `json:"source_job_id"`
 	Posted          bool          `json:"posted"`
@@ -275,9 +291,6 @@ type directAdmissionReport struct {
 }
 
 func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
-	if event.TreeSHA != "" {
-		return nil
-	}
 	if resolver == nil {
 		return errTreeResolverMissing
 	}
@@ -289,6 +302,9 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	if err != nil {
 		return fmt.Errorf("resolve exact commit tree: %w", err)
 	}
+	if event.TreeSHA != "" && event.TreeSHA != tree {
+		return fmt.Errorf("push-carried tree %s does not match authenticated readback tree %s", event.TreeSHA, tree)
+	}
 	event.TreeSHA = tree
 	return nil
 }
@@ -297,13 +313,22 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 // for one direct source event. POSTs use stable idempotency and canonical
 // impact input; a webhook retry after partial fanout therefore converges
 // instead of duplicating successful admissions.
-func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
+func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
 		return nil, 0
 	}
 	selectors := policy.matchDirectSelectors(event)
 	if len(selectors) == 0 {
 		return nil, 0
+	}
+	if routeInventory == nil {
+		warn(stderr, "chef-bridge %s: ci-runners route inventory is not configured\n", component)
+		return []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}}, 1
+	}
+	route, routeReason := routeInventory.directRouteForRepo(event.Repo)
+	if routeReason != "" {
+		warn(stderr, "chef-bridge %s: direct source route blocked for %s: %s\n", component, event.Repo, routeReason)
+		return []directAdmissionReport{{AdmissionReason: routeReason}}, 0
 	}
 	if err := resolveDirectTree(ctx, &event, resolver); err != nil {
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
@@ -318,10 +343,12 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 	for _, selector := range selectors {
 		trigger := selector.DirectTrigger
 		report := directAdmissionReport{
-			Selector:     selector.Name,
-			WorkflowPath: trigger.WorkflowPath,
-			SourceJobID:  trigger.JobID,
-			Decision:     policy.decideDirect(event, selector),
+			Selector:        selector.Name,
+			RouteID:         route.ID,
+			RouteTrustClass: route.TrustClass,
+			WorkflowPath:    trigger.WorkflowPath,
+			SourceJobID:     trigger.JobID,
+			Decision:        policy.decideDirect(event, selector),
 		}
 		if !report.Decision.Selected {
 			report.AdmissionReason = report.Decision.Reason
@@ -332,6 +359,12 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			report.AdmissionReason = "admission_mapping_missing"
 			warn(stderr, "chef-bridge %s: direct trigger selector %q has no canonical admission mapping\n", component, selector.Name)
 			exitCode = 1
+			reports = append(reports, report)
+			continue
+		}
+		if route.TrustClass != selector.Admission.TrustTier {
+			report.AdmissionReason = "route_trust_mismatch"
+			warn(stderr, "chef-bridge %s: route %q trust class %q does not match admission trust tier %q\n", component, route.ID, route.TrustClass, selector.Admission.TrustTier)
 			reports = append(reports, report)
 			continue
 		}

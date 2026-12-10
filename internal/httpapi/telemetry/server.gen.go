@@ -334,6 +334,7 @@ type DecisionTrace struct {
 				Digest string `json:"digest"`
 				Name   string `json:"name"`
 			} `json:"dependency_closure"`
+			FreshnessRef     *string   `json:"freshness_ref,omitempty"`
 			HeadSha          string    `json:"head_sha"`
 			LockfileDigest   string    `json:"lockfile_digest"`
 			Platform         string    `json:"platform"`

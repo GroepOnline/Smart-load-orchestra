@@ -243,6 +243,50 @@ func (m *ExactRepoMaterializer) prepareWorkspace(attemptID string) (string, stri
 	return workspace, repoDir, nil
 }
 
+func parseExactLSRemote(output, ref string) (string, error) {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return "", errors.New("ref is absent")
+	}
+	lines := strings.Split(trimmed, "\n")
+	if len(lines) != 1 {
+		return "", errors.New("ref did not resolve to exactly one line")
+	}
+	fields := strings.Fields(lines[0])
+	if len(fields) != 2 || fields[1] != ref {
+		return "", errors.New("ref resolution shape is not exact")
+	}
+	if !validExactSHA(fields[0]) {
+		return "", errors.New("ref resolution is not a lowercase 40-character hex SHA")
+	}
+	return fields[0], nil
+}
+
+// verifyFreshness compares the exact source ref with the immutable admitted
+// head immediately before the prepared command is handed to the executor. A
+// force-push, branch deletion or tag move therefore fails closed instead of
+// executing a stale source tree.
+func (m *ExactRepoMaterializer) verifyFreshness(ctx context.Context, env []string, remote string, impact domain.JobImpact) error {
+	if impact.FreshnessRef == "" {
+		return nil
+	}
+	if !domain.ValidFreshnessRef(impact.FreshnessRef) {
+		return errors.New("runtime: impact freshness ref is not a conservative exact branch or tag ref")
+	}
+	output, err := m.gitOutput(ctx, env, "ls-remote", remote, impact.FreshnessRef)
+	if err != nil {
+		return fmt.Errorf("runtime: resolve freshness ref: %w", err)
+	}
+	current, err := parseExactLSRemote(output, impact.FreshnessRef)
+	if err != nil {
+		return fmt.Errorf("runtime: freshness ref %s invalid: %w", impact.FreshnessRef, err)
+	}
+	if current != impact.HeadSHA {
+		return fmt.Errorf("runtime: freshness ref %s moved to %s, want exact head %s", impact.FreshnessRef, current, impact.HeadSHA)
+	}
+	return nil
+}
+
 // Materialize fetches exactly impact.HeadSHA and proves that the checked-out
 // commit object has exactly impact.TreeSHA before returning the worktree.
 func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID string, impact domain.JobImpact) (*ExactRepoCheckout, error) {
@@ -293,6 +337,9 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	}
 	if tree != impact.TreeSHA {
 		return fail(errors.New("runtime: checked-out tree does not match impact tree"))
+	}
+	if err := m.verifyFreshness(ctx, env, remote, impact); err != nil {
+		return fail(err)
 	}
 	return checkout, nil
 }

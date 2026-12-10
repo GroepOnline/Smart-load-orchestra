@@ -64,7 +64,9 @@ func newTestJobImpactPrepare(t *testing.T, remoteBase string, job AttemptJob) (P
 
 func TestJobImpactPrepareMaterializesExactTreeAndSanitizesEnvironment(t *testing.T) {
 	remoteBase, sha, tree := createExactGitRemote(t)
-	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "cat checked.txt")}
+	impact := validPrepareImpact(sha, tree, "cat checked.txt")
+	impact.FreshnessRef = "refs/heads/main"
+	job := AttemptJob{JobID: "job_test", Impact: impact}
 	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
 
 	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})

@@ -576,6 +576,9 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if impact.CurrentHeadSHA != "" && !validGitSHA(impact.CurrentHeadSHA) {
 		return invalid(kind, field+".current_head_sha", "must be a lowercase 40-character hex SHA")
 	}
+	if impact.FreshnessRef != "" && !ValidFreshnessRef(impact.FreshnessRef) {
+		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads or refs/tags git ref")
+	}
 	if !validGitSHA(impact.TreeSHA) {
 		return invalid(kind, field+".tree_sha", "must be a lowercase 40-character hex SHA")
 	}

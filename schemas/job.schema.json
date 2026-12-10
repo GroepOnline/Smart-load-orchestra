@@ -143,6 +143,12 @@
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"
         },
+        "freshness_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^refs/(heads|tags)/"
+        },
         "tree_sha": {
           "type": "string",
           "pattern": "^[0-9a-f]{40}$"

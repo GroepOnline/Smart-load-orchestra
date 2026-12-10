@@ -38,8 +38,10 @@ type webhookIngressHandler struct {
 	secret     []byte
 	target     string
 
-	directTrigger bool
-	treeResolver  commitTreeResolver
+	directTrigger      bool
+	treeResolver       commitTreeResolver
+	routeInventory     *directRouteInventory
+	routeInventoryPath string
 
 	controlTimeout time.Duration
 	stderr         io.Writer
@@ -53,6 +55,16 @@ func (h *webhookIngressHandler) admissionPolicy() (*canaryPolicy, error) {
 		return nil, errors.New("webhook ingress policy is not configured")
 	}
 	return h.policy, nil
+}
+
+func (h *webhookIngressHandler) admissionRouteInventory() (*directRouteInventory, error) {
+	if h.routeInventoryPath != "" {
+		return loadDirectRouteInventory(h.routeInventoryPath)
+	}
+	if h.routeInventory == nil {
+		return nil, errors.New("ci-runners route inventory is not configured")
+	}
+	return h.routeInventory, nil
 }
 
 func writeIngressJSON(w http.ResponseWriter, status int, body webhookIngressResponse) {
@@ -181,7 +193,7 @@ func directIngressStatus(reports []directAdmissionReport, exitCode int) int {
 	}
 	for _, report := range reports {
 		switch report.AdmissionReason {
-		case "admission_mapping_missing", "shadow_handoff_blocked", "tree_resolver_missing":
+		case "admission_mapping_missing", "shadow_handoff_blocked", "tree_resolver_missing", "route_inventory_missing":
 			return http.StatusInternalServerError
 		}
 	}
@@ -230,7 +242,13 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.controlTimeout)
 	defer cancel()
-	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, h.target, h.controlTimeout, stderr)
+	routeInventory, err := h.admissionRouteInventory()
+	if err != nil {
+		warn(stderr, "chef-bridge serve-webhook: invalid ci-runners route inventory: %v\n", err)
+		writeIngressError(w, http.StatusInternalServerError, "route_inventory_invalid")
+		return
+	}
+	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, routeInventory, h.target, h.controlTimeout, stderr)
 	result, reason := directIngressResult(reports, exitCode)
 	writeIngressJSON(w, directIngressStatus(reports, exitCode), webhookIngressResponse{
 		Result:          result,
@@ -248,6 +266,7 @@ type serveWebhookOptions struct {
 	directTrigger   bool
 	githubAPIURL    string
 	githubTokenFile string
+	routeInventory  string
 	readTimeout     time.Duration
 	writeTimeout    time.Duration
 	idleTimeout     time.Duration
@@ -284,8 +303,8 @@ func validateDirectTriggerOptions(opts serveWebhookOptions) error {
 	if !opts.directTrigger {
 		return nil
 	}
-	if opts.githubAPIURL == "" || opts.githubTokenFile == "" {
-		return errors.New("--direct-trigger requires --github-api-url and --github-token-file")
+	if opts.githubAPIURL == "" || opts.githubTokenFile == "" || opts.routeInventory == "" {
+		return errors.New("--direct-trigger requires --github-api-url, --github-token-file and --route-inventory")
 	}
 	if !secureGitHubAPIURL(opts.githubAPIURL) {
 		return errors.New("--github-api-url must use https, or http only on loopback for tests")
@@ -329,6 +348,7 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	directTrigger := fs.Bool("direct-trigger", false, "enable signed push/pull_request admission for artifact/cache-free local evidence")
 	githubAPIURL := fs.String("github-api-url", "", "GitHub REST API base URL used to resolve exact commit trees for direct triggers")
 	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub API token used for direct commit-tree resolution")
+	routeInventory := fs.String("route-inventory", "", "path to the ci-runners inventory/workflow-routing.json contract mirror (required with --direct-trigger)")
 	if code := parseFlags(fs, args); code >= 0 {
 		return opts, code
 	}
@@ -348,6 +368,7 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	opts.directTrigger = *directTrigger
 	opts.githubAPIURL = strings.TrimSpace(*githubAPIURL)
 	opts.githubTokenFile = strings.TrimSpace(*githubTokenFile)
+	opts.routeInventory = strings.TrimSpace(*routeInventory)
 	if err := validateServeWebhookOptions(opts); err != nil {
 		warn(stderr, "chef-bridge serve-webhook: %v\n", err)
 		return opts, 1
@@ -444,6 +465,10 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 	}
 	var resolver commitTreeResolver
 	if opts.directTrigger {
+		if _, inventoryErr := loadDirectRouteInventory(opts.routeInventory); inventoryErr != nil {
+			warn(stderr, "chef-bridge serve-webhook: %v\n", inventoryErr)
+			return 1
+		}
 		token, tokenErr := readWebhookSecretFile(opts.githubTokenFile)
 		if tokenErr != nil {
 			warn(stderr, "chef-bridge serve-webhook: read github token file: %v\n", tokenErr)
@@ -456,13 +481,14 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	handler := &webhookIngressHandler{
-		policyPath:     opts.policyPath,
-		secret:         secret,
-		target:         opts.target,
-		directTrigger:  opts.directTrigger,
-		treeResolver:   resolver,
-		controlTimeout: opts.controlTimeout,
-		stderr:         stderr,
+		policyPath:         opts.policyPath,
+		secret:             secret,
+		target:             opts.target,
+		directTrigger:      opts.directTrigger,
+		treeResolver:       resolver,
+		routeInventoryPath: opts.routeInventory,
+		controlTimeout:     opts.controlTimeout,
+		stderr:             stderr,
 	}
 	mux := newWebhookMux(opts.path, handler)
 	listener, err := net.Listen("tcp", opts.listen)

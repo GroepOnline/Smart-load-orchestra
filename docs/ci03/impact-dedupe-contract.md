@@ -12,6 +12,7 @@ Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatib
 | `repo` + `source_id` | Repository en interne sourcebinding |
 | `head_sha` + `tree_sha` | Exacte commit/tree waarop de scan en run betrekking hebben |
 | `current_head_sha` | Optionele freshness-evidence van de huidige branchhead; verplicht voor CD-admission, geen identiteitsinput |
+| `freshness_ref` | Optionele exacte `refs/heads/`- of `refs/tags/`-ref die direct vóór lokale uitvoering nog steeds op `head_sha` moet wijzen; geen identiteitsinput |
 | `command` | Portable commando dat de workload uitvoert |
 | `lockfile_digest` | Lockfile-input van de dependencyresolutie |
 | `platform` | OS/architectuur van de gewenste execution identity |
@@ -21,7 +22,7 @@ Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatib
 | `dependency_closure` | Benoemde, gepinde dependency-inputs met `sha256:` digest |
 | `unknown_changes` | Fail-closed signaal dat de scanner niet alle wijzigingen kan classificeren |
 
-`scanned_at` bepaalt alleen of scan-evidence op dit moment vers genoeg is; `current_head_sha` is deployment-freshness-evidence voor CD-admission. Beide zijn bewust geen identiteitsinputs. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
+`scanned_at` bepaalt alleen of scan-evidence op dit moment vers genoeg is; `current_head_sha` is deployment-freshness-evidence voor CD-admission. `freshness_ref` is execution-freshness-evidence voor directe lokale source-admission: de runner vergelijkt die exacte ref direct vóór materialisatie/uitvoering opnieuw met de immutable `head_sha`. Alle drie zijn bewust geen identiteitsinputs. De canonieke identity is `sha256:` over een gesorteerde dependency closure plus de velden hierboven. Daardoor verandert SHA/tree, command, lockfile, platform, trust, policy, scanfreshness, workload, repo, source, dependency closure of `unknown_changes` de identity.
 
 ## Reuse-semantiek
 
@@ -49,4 +50,5 @@ Elke impact-aware admission schrijft een eigen impact-DecisionTrace, ook in `sha
 - De control plane maakt het contract deterministisch en fail-closed, maar bewijst nog niet dat een externe scanner de inputs waarachtig heeft berekend. Een vertrouwde scanner/producerkoppeling is aparte O2/O4-scope.
 - `scan_freshness_sec` is een producent-geasserteerde waarde. De control plane dwingt alleen intern consistente freshness af (`age < scan_freshness_sec`); er is bewust géén bovengrens in de code. Een enorme waarde betekent dus "de producer vraagt (vertrouwen) om onbeperkt reuse", geen geverifieerde waarheid. Bind deze waarde per bron/profiel in de Class-C policy waar reuse-toestemming aan is gekoppeld; behandel een ontbrekende of enorme freshness bij niet-vertrouwde producers als ongeldig.
 - Legacy jobs zonder `impact` krijgen geen impactverklaring; ze blijven expliciet legacy en mogen niet als CI-03 paritybewijs tellen.
+- `freshness_ref` is optioneel in het canonieke schema voor backwards-compatibiliteit. De directe push/pull_request admission in deze slice moet hem wél zetten; de runner handhaaft hem alleen wanneer hij aanwezig is. Daardoor kan een legacy impactjob zonder die ref niet als bewijs van de private/directe lokale route gelden.
 - Als recovery na een crash de oorspronkelijke dedupecontext niet meer kan reconstructureren, gebruikt de trace de eerlijke reden `recovered_without_dedupe_context` in plaats van een verzonnen reuseverklaring.
