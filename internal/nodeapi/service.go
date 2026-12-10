@@ -429,7 +429,7 @@ func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt,
 	}
 	out := make([]Attempt, 0)
 	offset := int64(0)
-	nowMs := s.deps.Clock.Now().UnixMilli()
+	nowMs := s.deps.Store.NowMs()
 	for len(out) < s.cfg.ChannelPageLimit {
 		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
 			Key:     leasesKey,
