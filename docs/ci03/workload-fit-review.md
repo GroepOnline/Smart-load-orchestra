@@ -109,7 +109,7 @@ De 30 `review-gap`-jobs gebruiken dynamische runnerexpressies, matrixinputs of o
 
 ## O3 go/no-go conclusie
 
-**Go voor shadowvoorbereiding, niet voor cutover.** De catalog bewijst dat er een voldoende grote set finite verificationworkloads bestaat om O4 shadow/parity zinvol te starten. De eerste cohort moet klein zijn en alleen uit `go-candidate`-jobs komen; artifact- en cacheworkloads zijn in deze catalog expliciet `conditional` tot hun contractbewijs bestaat.
+**Go voor shadowvoorbereiding, niet voor cutover.** De catalog bewijst dat er een voldoende grote set finite verificationworkloads bestaat om O4 shadow/parity zinvol te starten. De eerste cohort moet klein zijn en alleen uit `go-candidate`-jobs komen; artifact- en cacheworkloads zijn in deze catalog nooit onvoorwaardelijk `go-candidate`; ze zijn `conditional` tot hun contractbewijs bestaat, tenzij een sterkere mutation- of review-gapblokkade al primair geldt.
 
 **No-go voor brede cutover.** 133 mutatiejobs en 30 review-gaps maken een brede CI-overname op basis van deze scan onverantwoord. Conditional jobs mogen pas meedoen nadat hun secret-, service-, artifact- én trust/capabilitycontracten bewezen zijn.
 
