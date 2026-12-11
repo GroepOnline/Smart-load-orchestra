@@ -136,7 +136,8 @@ func (e *nodeTestEnv) createSystemInPool(t *testing.T, status domain.SystemStatu
 		SupportedIsolation: []string{"moby-rootless"},
 		HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
 		Capabilities:       []string{"linux"}, Labels: []string{"amd64"}, TrustPolicy: "trusted",
-		MaxConcurrency: 2, Status: status,
+		ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: "22.23.2", ProbeOutput: "v22.23.2", ProbedAt: now}},
+		MaxConcurrency:        2, Status: status,
 	}
 	raw, err := json.Marshal(sys)
 	if err != nil {
@@ -222,6 +223,7 @@ func TestGetAttemptJobReturnsImpactOnlyForLiveHolder(t *testing.T) {
 	poolID, sysID := env.createSystem(t, domain.SystemOnline)
 	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
 	want := testJobImpact(env.clock.Now().UTC())
+	want.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"}}
 	createNodeTestJob(t, env, poolID, jobID, want)
 	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
 	if _, status, _, err := env.svc.ClaimLease(ctx, sysID, "claim-impact", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID); err != nil || status != 200 {
@@ -234,6 +236,9 @@ func TestGetAttemptJobReturnsImpactOnlyForLiveHolder(t *testing.T) {
 	}
 	if got.JobID != jobID || got.SourceID == "" || got.ProfileID == "" || got.TrustTier != "trusted" || got.HandoffMode != domain.HandoffJITEphemeral || got.Impact.HeadSHA != want.HeadSHA || got.Impact.TreeSHA != want.TreeSHA || got.Impact.Command != want.Command {
 		t.Fatalf("attempt job=%+v", got)
+	}
+	if len(got.ToolchainBindings) != 1 || got.ToolchainBindings[0].Toolchain != domain.ToolchainNode || got.ToolchainBindings[0].Version != "22.23.2" || got.ToolchainBindings[0].ProbeOutput != "v22.23.2" {
+		t.Fatalf("toolchain bindings=%+v", got.ToolchainBindings)
 	}
 
 	otherSysID := env.createSystemInPool(t, domain.SystemOnline, poolID)

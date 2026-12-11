@@ -161,12 +161,13 @@ type Enrollment struct {
 // holder. It deliberately carries no secret material and no execution result;
 // it is input provenance only.
 type AttemptJob struct {
-	JobID       string             `json:"job_id"`
-	SourceID    string             `json:"source_id"`
-	ProfileID   string             `json:"profile_id"`
-	TrustTier   string             `json:"trust_tier"`
-	HandoffMode domain.HandoffMode `json:"handoff_mode"`
-	Impact      domain.JobImpact   `json:"impact"`
+	JobID             string                    `json:"job_id"`
+	SourceID          string                    `json:"source_id"`
+	ProfileID         string                    `json:"profile_id"`
+	TrustTier         string                    `json:"trust_tier"`
+	HandoffMode       domain.HandoffMode        `json:"handoff_mode"`
+	Impact            domain.JobImpact          `json:"impact"`
+	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
 type Attempt struct {
@@ -349,7 +350,11 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 	if job.Impact == nil {
 		return AttemptJob{}, fmt.Errorf("%w: job %q has no impact evidence", ErrUnprocessable, att.JobID)
 	}
-	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, Impact: *job.Impact}, nil
+	bindings, err := domain.BindToolchainCapabilities(job.Impact.ToolchainRequirements, sys.ToolchainCapabilities)
+	if err != nil {
+		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %v", ErrUnprocessable, err)
+	}
+	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, Impact: *job.Impact, ToolchainBindings: bindings}, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the

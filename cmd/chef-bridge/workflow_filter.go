@@ -17,8 +17,9 @@ var (
 )
 
 type workflowPathPattern struct {
-	exact  string
-	prefix string
+	exact         string
+	prefix        string
+	segmentPrefix string
 }
 
 type workflowTriggerFilter struct {
@@ -220,8 +221,14 @@ func compileWorkflowPathPattern(raw string) (workflowPathPattern, error) {
 		}
 		return workflowPathPattern{prefix: prefix}, nil
 	}
+	if strings.HasSuffix(raw, "*") && strings.Count(raw, "*") == 1 {
+		prefix := strings.TrimSuffix(raw, "*")
+		if prefix != "" && !strings.HasSuffix(prefix, "/") && validWorkflowChangedFilePath(prefix) && !strings.ContainsAny(prefix, unsupportedWorkflowPatternChars) {
+			return workflowPathPattern{segmentPrefix: prefix}, nil
+		}
+	}
 	if !validWorkflowChangedFilePath(raw) || strings.ContainsAny(raw, unsupportedWorkflowPatternChars) {
-		return workflowPathPattern{}, errors.New("only exact paths and literal recursive /** prefixes are supported")
+		return workflowPathPattern{}, errors.New("only exact paths, literal recursive /** prefixes and terminal single-segment * prefixes are supported")
 	}
 	return workflowPathPattern{exact: raw}, nil
 }
@@ -354,6 +361,9 @@ func workflowAnyPathPatternMatches(patterns []workflowPathPattern, file string) 
 			return true
 		}
 		if pattern.prefix != "" && strings.HasPrefix(file, pattern.prefix+"/") {
+			return true
+		}
+		if pattern.segmentPrefix != "" && strings.HasPrefix(file, pattern.segmentPrefix) && !strings.Contains(strings.TrimPrefix(file, pattern.segmentPrefix), "/") {
 			return true
 		}
 	}

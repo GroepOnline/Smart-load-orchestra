@@ -443,7 +443,7 @@ func TestRunAttemptDerivesAndExecutesJobImpactEndToEnd(t *testing.T) {
 	args = append(args,
 		"--workspace-root", workspaceRoot,
 		"--git-base-url", remoteBase,
-		"--repo-materialize-timeout-ms", "2000",
+		"--repo-materialize-timeout-ms", "2000", "--toolchain-probe-timeout-ms", "500",
 		"--exec-env-allow", "PATH",
 	)
 	code, out, errOut := runCLI(t, args...)
@@ -487,7 +487,7 @@ func TestRunAttemptDerivationValidation(t *testing.T) {
 	cacheArgs = append(cacheArgs,
 		"--workspace-root", workspaceRoot,
 		"--git-base-url", "file:///tmp",
-		"--repo-materialize-timeout-ms", "500",
+		"--repo-materialize-timeout-ms", "500", "--toolchain-probe-timeout-ms", "200",
 		"--exec-env-allow", "PATH,GOCACHE",
 	)
 	code, _, errOut = runCLI(t, cacheArgs...)
@@ -498,7 +498,7 @@ func TestRunAttemptDerivationValidation(t *testing.T) {
 	timeoutArgs = append(timeoutArgs,
 		"--workspace-root", workspaceRoot,
 		"--git-base-url", "file:///tmp",
-		"--repo-materialize-timeout-ms", "1000",
+		"--repo-materialize-timeout-ms", "1000", "--toolchain-probe-timeout-ms", "500",
 		"--exec-env-allow", "PATH",
 	)
 	code, _, errOut = runCLI(t, timeoutArgs...)

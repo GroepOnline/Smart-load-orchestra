@@ -98,6 +98,7 @@ func seedRuntimeEntitiesWithSlotsAndTiming(t *testing.T, slots redisstore.SlotCl
 			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
 			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 4, Status: domain.SystemOnline,
+			ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: "22.23.2", ProbeOutput: "v22.23.2", ProbedAt: now}},
 		}},
 		{domain.KindRule, domain.Rule{
 			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,

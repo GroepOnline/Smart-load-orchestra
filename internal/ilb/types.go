@@ -229,6 +229,66 @@ type LearnState struct {
 
 func (st LearnState) hasOutcome() bool { return st.HasOutcome || st.LastOutcomeMs != 0 }
 
+// ToolchainCapabilityInput is the scheduling view of one exact probed system
+// toolchain. Probe output remains system admission evidence; scheduling only
+// needs the exact semantic version.
+type ToolchainCapabilityInput struct {
+	Toolchain string
+	Version   string
+}
+
+// ToolchainRequirementInput is the scheduling view of one portable setup
+// action input. VersionSpec is an exact numeric prefix, never a range or
+// expression.
+type ToolchainRequirementInput struct {
+	Toolchain   string
+	VersionSpec string
+}
+
+func validToolchainVersionPart(part string) bool {
+	if part == "" || len(part) > 4 || (len(part) > 1 && part[0] == '0') {
+		return false
+	}
+	for _, char := range part {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validToolchainVersionShape(value string, exact bool) bool {
+	parts := strings.Split(value, ".")
+	if exact && len(parts) != 3 {
+		return false
+	}
+	if len(parts) < 1 || len(parts) > 3 {
+		return false
+	}
+	for _, part := range parts {
+		if !validToolchainVersionPart(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// ToolchainVersionSatisfies matches an exact system version against the exact
+// numeric prefix forms accepted by the portable setup-action subset.
+func ToolchainVersionSatisfies(spec, version string) bool {
+	if !validToolchainVersionShape(spec, false) || !validToolchainVersionShape(version, true) {
+		return false
+	}
+	specParts := strings.Split(spec, ".")
+	versionParts := strings.Split(version, ".")
+	for index := range specParts {
+		if specParts[index] != versionParts[index] {
+			return false
+		}
+	}
+	return true
+}
+
 // SystemInput is the ILB view of one schedulable system with its live and
 // learned state attached.
 type SystemInput struct {
@@ -243,6 +303,7 @@ type SystemInput struct {
 	SupportedIsolation      []string
 	HandoffModes            []string
 	Capabilities            []string
+	ToolchainCapabilities   []ToolchainCapabilityInput
 	BudgetRef               string
 	BurstStartsRecent       int64
 	MaxBurstStartsPerMinute int64
@@ -257,6 +318,7 @@ type JobInput struct {
 	SourceInflight       int64
 	RequiredIsolation    string
 	RequiredCapabilities []string
+	RequiredToolchains   []ToolchainRequirementInput
 	HandoffMode          string
 	Resources            Resources
 	BudgetRef            string

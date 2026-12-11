@@ -220,3 +220,23 @@ func TestCommandWorkflowClassifierExecutesBoundedContractCommand(t *testing.T) {
 func jsonMarshalForTest(value any) ([]byte, error) {
 	return json.Marshal(value)
 }
+
+func TestClassifiedWorkflowEventDecisionEvaluatesConcreteSourceEventSemantics(t *testing.T) {
+	workflow := &workflowClassificationWorkflow{
+		Workflow:           ".github/workflows/deployment-verifier-ci.yml",
+		BlobSHA:            "cccccccccccccccccccccccccccccccccccccccc",
+		TriggerEvents:      []string{"workflow_dispatch", "pull_request", "push"},
+		EventSemantics:     map[string]string{"workflow_dispatch": "OPERATOR_DISPATCH_EVENT", "pull_request": "CANDIDATE_MERGE_EVENT", "push": "EXACT_SOURCE_EVENT"},
+		ExecutionSemantics: "MIXED_EVENT_SEMANTICS",
+	}
+	if decision := classifiedWorkflowEventDecision(workflow, "pull_request"); decision != "" {
+		t.Fatalf("pull_request blocked by orthogonal workflow_dispatch semantics: %s", decision)
+	}
+	if decision := classifiedWorkflowEventDecision(workflow, "push"); decision != "" {
+		t.Fatalf("push blocked by orthogonal workflow_dispatch semantics: %s", decision)
+	}
+	workflow.EventSemantics["pull_request"] = "TRUSTED_BASE_EVENT"
+	if decision := classifiedWorkflowEventDecision(workflow, "pull_request"); decision != "workflow_event_semantics_blocked" {
+		t.Fatalf("trusted-base pull_request decision=%q", decision)
+	}
+}

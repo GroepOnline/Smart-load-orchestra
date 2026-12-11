@@ -55,7 +55,7 @@ func newTestJobImpactPrepare(t *testing.T, remoteBase string, job AttemptJob) (P
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{job: job}, materializer, []string{"PATH"})
+	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{job: job}, materializer, []string{"PATH"}, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestJobImpactPreparePropagatesReadFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := errors.New("read failed")
-	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{err: want}, materializer, []string{"PATH"})
+	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{err: want}, materializer, []string{"PATH"}, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,5 +286,45 @@ func TestJobImpactPrepareRejectsInvalidExecutionTimeout(t *testing.T) {
 		if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
 			t.Fatalf("execution timeout %d accepted", timeoutSec)
 		}
+	}
+}
+
+func TestJobImpactPrepareProbesExactToolchainReadback(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	bin := t.TempDir()
+	probe := "#!/bin/sh\nprintf 'v22.23.2\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte(probe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	impact := validPrepareImpact(sha, tree, "true")
+	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"}}
+	job := AttemptJob{JobID: "job_test", Impact: impact, ToolchainBindings: []domain.ToolchainBinding{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Version: "22.23.2", ProbeOutput: "v22.23.2", ProbedAt: time.Unix(1700000000, 0).UTC()}}}
+	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepared.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+
+	job.ToolchainBindings[0].Version = "24.22.3"
+	job.ToolchainBindings[0].ProbeOutput = "v24.22.3"
+	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+		t.Fatal("mismatched toolchain probe readback accepted")
+	}
+}
+
+func TestJobImpactPrepareRejectsMissingOrExtraToolchainBindings(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	impact := validPrepareImpact(sha, tree, "true")
+	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"}}
+	job := AttemptJob{JobID: "job_test", Impact: impact}
+	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+		t.Fatal("missing toolchain binding accepted")
 	}
 }

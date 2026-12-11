@@ -308,6 +308,24 @@ func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
+const (
+	DecisionTraceImpactInputsToolchainRequirementsToolchainNode   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainPython DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainNode:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainPython:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactReuseDecision.
 const (
 	DecisionTraceImpactReuseDecisionDropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
@@ -512,6 +530,24 @@ func (e JobImpactSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactToolchainRequirementsToolchain.
+const (
+	JobImpactToolchainRequirementsToolchainNode   JobImpactToolchainRequirementsToolchain = "node"
+	JobImpactToolchainRequirementsToolchainPython JobImpactToolchainRequirementsToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsToolchain enum.
+func (e JobImpactToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case JobImpactToolchainRequirementsToolchainNode:
+		return true
+	case JobImpactToolchainRequirementsToolchainPython:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -692,6 +728,24 @@ func (e JobAdmissionImpactSourceEventSelectorState) Valid() bool {
 	case JobAdmissionImpactSourceEventSelectorStateUNKNOWN:
 		return true
 	case JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactToolchainRequirementsToolchain.
+const (
+	JobAdmissionImpactToolchainRequirementsToolchainNode   JobAdmissionImpactToolchainRequirementsToolchain = "node"
+	JobAdmissionImpactToolchainRequirementsToolchainPython JobAdmissionImpactToolchainRequirementsToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsToolchain enum.
+func (e JobAdmissionImpactToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case JobAdmissionImpactToolchainRequirementsToolchainNode:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainPython:
 		return true
 	default:
 		return false
@@ -1166,6 +1220,24 @@ func (e SystemStatus) Valid() bool {
 	}
 }
 
+// Defines values for SystemToolchainCapabilitiesToolchain.
+const (
+	SystemToolchainCapabilitiesToolchainNode   SystemToolchainCapabilitiesToolchain = "node"
+	SystemToolchainCapabilitiesToolchainPython SystemToolchainCapabilitiesToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesToolchain enum.
+func (e SystemToolchainCapabilitiesToolchain) Valid() bool {
+	switch e {
+	case SystemToolchainCapabilitiesToolchainNode:
+		return true
+	case SystemToolchainCapabilitiesToolchainPython:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantQuotaSchemaVersion.
 const (
 	TenantQuotaSchemaVersionN10 TenantQuotaSchemaVersion = "1.0"
@@ -1394,6 +1466,11 @@ type DecisionTrace struct {
 				WorkflowJobId               string                                                          `json:"workflow_job_id"`
 				WorkflowPath                string                                                          `json:"workflow_path"`
 			} `json:"source_event,omitempty"`
+			ToolchainRequirements *[]struct {
+				Action      string                                                  `json:"action"`
+				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain `json:"toolchain"`
+				VersionSpec string                                                  `json:"version_spec"`
+			} `json:"toolchain_requirements,omitempty"`
 			TreeSha         string `json:"tree_sha"`
 			UnknownChanges  bool   `json:"unknown_changes"`
 			WorkloadId      string `json:"workload_id"`
@@ -1427,6 +1504,9 @@ type DecisionTraceImpactInputsSourceEventExecutionSemantics string
 
 // DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
 type DecisionTraceImpactInputsSourceEventSelectorState string
+
+// DecisionTraceImpactInputsToolchainRequirementsToolchain defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Toolchain.
+type DecisionTraceImpactInputsToolchainRequirementsToolchain string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
@@ -1543,6 +1623,11 @@ type Job struct {
 			WorkflowJobId               string                                          `json:"workflow_job_id"`
 			WorkflowPath                string                                          `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
+		ToolchainRequirements *[]struct {
+			Action      string                                  `json:"action"`
+			Toolchain   JobImpactToolchainRequirementsToolchain `json:"toolchain"`
+			VersionSpec string                                  `json:"version_spec"`
+		} `json:"toolchain_requirements,omitempty"`
 		TreeSha         string `json:"tree_sha"`
 		UnknownChanges  bool   `json:"unknown_changes"`
 		WorkloadId      string `json:"workload_id"`
@@ -1582,6 +1667,9 @@ type JobImpactSourceEventExecutionSemantics string
 
 // JobImpactSourceEventSelectorState defines model for Job.Impact.SourceEvent.SelectorState.
 type JobImpactSourceEventSelectorState string
+
+// JobImpactToolchainRequirementsToolchain defines model for Job.Impact.ToolchainRequirements.Toolchain.
+type JobImpactToolchainRequirementsToolchain string
 
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
@@ -1640,6 +1728,11 @@ type JobAdmission struct {
 			WorkflowJobId               string                                                   `json:"workflow_job_id"`
 			WorkflowPath                string                                                   `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
+		ToolchainRequirements *[]struct {
+			Action      string                                           `json:"action"`
+			Toolchain   JobAdmissionImpactToolchainRequirementsToolchain `json:"toolchain"`
+			VersionSpec string                                           `json:"version_spec"`
+		} `json:"toolchain_requirements,omitempty"`
 		TreeSha         string `json:"tree_sha"`
 		UnknownChanges  bool   `json:"unknown_changes"`
 		WorkloadId      string `json:"workload_id"`
@@ -1678,6 +1771,9 @@ type JobAdmissionImpactSourceEventExecutionSemantics string
 
 // JobAdmissionImpactSourceEventSelectorState defines model for JobAdmission.Impact.SourceEvent.SelectorState.
 type JobAdmissionImpactSourceEventSelectorState string
+
+// JobAdmissionImpactToolchainRequirementsToolchain defines model for JobAdmission.Impact.ToolchainRequirements.Toolchain.
+type JobAdmissionImpactToolchainRequirementsToolchain string
 
 // JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 type JobAdmissionState string
@@ -1878,14 +1974,20 @@ type System struct {
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"resources"`
-	Revision           int                 `json:"revision"`
-	SchemaVersion      SystemSchemaVersion `json:"schema_version"`
-	SecretRef          *string             `json:"secret_ref,omitempty"`
-	Status             SystemStatus        `json:"status"`
-	SupportedIsolation []string            `json:"supported_isolation"`
-	Tier               int                 `json:"tier"`
-	TrustPolicy        string              `json:"trust_policy"`
-	UpdatedAt          time.Time           `json:"updated_at"`
+	Revision              int                 `json:"revision"`
+	SchemaVersion         SystemSchemaVersion `json:"schema_version"`
+	SecretRef             *string             `json:"secret_ref,omitempty"`
+	Status                SystemStatus        `json:"status"`
+	SupportedIsolation    []string            `json:"supported_isolation"`
+	Tier                  int                 `json:"tier"`
+	ToolchainCapabilities *[]struct {
+		ProbeOutput string                               `json:"probe_output"`
+		ProbedAt    time.Time                            `json:"probed_at"`
+		Toolchain   SystemToolchainCapabilitiesToolchain `json:"toolchain"`
+		Version     string                               `json:"version"`
+	} `json:"toolchain_capabilities,omitempty"`
+	TrustPolicy string    `json:"trust_policy"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // SystemHandoffModes defines model for System.HandoffModes.
@@ -1896,6 +1998,9 @@ type SystemSchemaVersion string
 
 // SystemStatus defines model for System.Status.
 type SystemStatus string
+
+// SystemToolchainCapabilitiesToolchain defines model for System.ToolchainCapabilities.Toolchain.
+type SystemToolchainCapabilitiesToolchain string
 
 // TenantQuota Per-tenant concurrency, queue depth, spend, and stream rate quotas.
 type TenantQuota struct {

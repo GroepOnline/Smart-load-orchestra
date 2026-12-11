@@ -36,6 +36,7 @@ type directTriggerEvent struct {
 	TreeSHA              string
 	FreshnessRef         string
 	PullNumber           int
+	Draft                *bool
 }
 
 type directTriggerProbe struct {
@@ -50,7 +51,8 @@ type directTriggerProbe struct {
 		TreeID string `json:"tree_id"`
 	} `json:"head_commit"`
 	PullRequest *struct {
-		Number int `json:"number"`
+		Number int   `json:"number"`
+		Draft  *bool `json:"draft"`
 		Head   struct {
 			SHA  string             `json:"sha"`
 			Ref  string             `json:"ref"`
@@ -196,6 +198,10 @@ func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTrigge
 	if probe.PullRequest == nil {
 		return errors.New("pull_request object is required")
 	}
+	if probe.PullRequest.Draft == nil {
+		return errors.New("pull_request draft provenance is required")
+	}
+	event.Draft = probe.PullRequest.Draft
 	if err := validatePullRequestHead(event, probe); err != nil {
 		return err
 	}
@@ -365,19 +371,21 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		value := *executionBinding.ExecutionTimeoutSec
 		executionTimeoutSec = &value
 	}
+	toolchainRequirements := append([]domain.ImpactToolchainRequirement(nil), executionBinding.ToolchainRequirements...)
 	return &domain.JobImpact{
-		WorkloadID:          trigger.WorkloadID,
-		WorkloadVersion:     trigger.WorkloadVersion,
-		Repo:                event.Repo,
-		HeadSHA:             event.HeadSHA,
-		FreshnessRef:        event.FreshnessRef,
-		TreeSHA:             event.TreeSHA,
-		Command:             executionBinding.Command,
-		LockfileDigest:      trigger.LockfileDigest,
-		Platform:            trigger.Platform,
-		PolicyDigest:        directPolicyDigest(trigger, mapping),
-		ScanFreshnessSec:    trigger.ScanFreshnessSec,
-		ExecutionTimeoutSec: executionTimeoutSec,
+		WorkloadID:            trigger.WorkloadID,
+		WorkloadVersion:       trigger.WorkloadVersion,
+		Repo:                  event.Repo,
+		HeadSHA:               event.HeadSHA,
+		FreshnessRef:          event.FreshnessRef,
+		TreeSHA:               event.TreeSHA,
+		Command:               executionBinding.Command,
+		LockfileDigest:        trigger.LockfileDigest,
+		Platform:              trigger.Platform,
+		PolicyDigest:          directPolicyDigest(trigger, mapping),
+		ScanFreshnessSec:      trigger.ScanFreshnessSec,
+		ExecutionTimeoutSec:   executionTimeoutSec,
+		ToolchainRequirements: toolchainRequirements,
 		// Unix epoch is the explicit no-scan sentinel: direct source admission
 		// does not perform impact scanning, so there is no scan observation time
 		// to attest. Keeping this deterministic prevents a changing scan timestamp
@@ -405,7 +413,7 @@ func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, c
 		WorkflowJobID:               trigger.JobID,
 		WorkflowBlobSHA:             workflow.BlobSHA,
 		TriggerEvents:               triggerEvents,
-		ExecutionSemantics:          workflow.ExecutionSemantics,
+		ExecutionSemantics:          workflow.EventSemantics[event.Event],
 		SelectorState:               job.SelectorState,
 		TargetUntrustedEphemeral:    job.TargetUntrustedEphemeral,
 		Capabilities:                directImpactCapabilities(job.Capabilities),

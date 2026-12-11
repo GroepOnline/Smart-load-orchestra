@@ -4750,6 +4750,34 @@ components:
           items:
             type: string
             minLength: 1
+        toolchain_capabilities:
+          type: array
+          items:
+            type: object
+            properties:
+              toolchain:
+                type: string
+                enum:
+                  - node
+                  - python
+              version:
+                type: string
+                pattern: ^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$
+              probe_output:
+                type: string
+                minLength: 1
+                maxLength: 128
+              probed_at:
+                type: string
+                minLength: 1
+                format: date-time
+                pattern: Z$
+            required:
+            - toolchain
+            - version
+            - probe_output
+            - probed_at
+            additionalProperties: false
         labels:
           type: array
           items:
@@ -5292,6 +5320,27 @@ components:
               minimum: 1
               maximum: 9223372036
               description: Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+            toolchain_requirements:
+              type: array
+              items:
+                type: object
+                properties:
+                  toolchain:
+                    type: string
+                    enum:
+                      - node
+                      - python
+                  version_spec:
+                    type: string
+                    pattern: ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$
+                  action:
+                    type: string
+                    pattern: ^actions/setup-(node|python)@[0-9a-f]{40}$
+                required:
+                - toolchain
+                - version_spec
+                - action
+                additionalProperties: false
             scanned_at:
               type: string
               minLength: 1
@@ -5599,6 +5648,27 @@ components:
               minimum: 1
               maximum: 9223372036
               description: Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+            toolchain_requirements:
+              type: array
+              items:
+                type: object
+                properties:
+                  toolchain:
+                    type: string
+                    enum:
+                      - node
+                      - python
+                  version_spec:
+                    type: string
+                    pattern: ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$
+                  action:
+                    type: string
+                    pattern: ^actions/setup-(node|python)@[0-9a-f]{40}$
+                required:
+                - toolchain
+                - version_spec
+                - action
+                additionalProperties: false
             scanned_at:
               type: string
               minLength: 1
@@ -5910,6 +5980,27 @@ components:
                   minimum: 1
                   maximum: 9223372036
                   description: Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+                toolchain_requirements:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      toolchain:
+                        type: string
+                        enum:
+                          - node
+                          - python
+                      version_spec:
+                        type: string
+                        pattern: ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$
+                      action:
+                        type: string
+                        pattern: ^actions/setup-(node|python)@[0-9a-f]{40}$
+                    required:
+                    - toolchain
+                    - version_spec
+                    - action
+                    additionalProperties: false
                 scanned_at:
                   type: string
                   minLength: 1

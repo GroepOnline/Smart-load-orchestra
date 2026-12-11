@@ -1,0 +1,123 @@
+name: Deployment verifier CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_egress_dispatcher:
+        description: "Deploy signed GitHub webhook ingress to existing Cloudflare Worker"
+        required: false
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "workers/deployment-verifier/**"
+      - "workers/egress-dispatcher/**"
+      - "workers/event-archive/**"
+      - "workers/zoho-mail-ingress/**"
+      - "scripts/check-live-bindings*"
+      - ".github/workflows/deployment-verifier-ci.yml"
+      - "package.json"
+      - "package-lock.json"
+  push:
+    branches: [main]
+    paths:
+      - "workers/deployment-verifier/**"
+      - "workers/egress-dispatcher/**"
+      - "workers/event-archive/**"
+      - "workers/zoho-mail-ingress/**"
+      - "scripts/check-live-bindings*"
+      - ".github/workflows/deployment-verifier-ci.yml"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    if: github.event.pull_request.draft != true
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Contract tests
+        run: node --test workers/deployment-verifier/src/contracts.test.js workers/deployment-verifier/src/identity.test.js workers/egress-dispatcher/src/index.test.js workers/egress-dispatcher/src/github-webhook.test.js workers/zoho-mail-ingress/src/lib.test.js workers/zoho-mail-ingress/src/index.test.js scripts/check-live-bindings.test.mjs
+      - name: Wrangler dry runs
+        run: |
+          npx wrangler deploy --dry-run --config workers/deployment-verifier/wrangler.jsonc
+          npx wrangler deploy --dry-run --config workers/egress-dispatcher/wrangler.jsonc
+          npx wrangler deploy --dry-run --config workers/event-archive/wrangler.jsonc
+          npx wrangler deploy --dry-run --config workers/zoho-mail-ingress/wrangler.jsonc
+
+  live-preflight:
+    name: Read-only live drift preflight
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && !inputs.deploy_egress_dispatcher && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Read live binding drift without mutating Cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npm run cf:preflight-bindings
+
+  deploy-egress:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy_egress_dispatcher))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Bound admission to exact main SHA and changed Worker
+        id: admission
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA" | grep -q "^workers/egress-dispatcher/"; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy existing egress Worker after green verification
+        if: steps.admission.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy --config workers/egress-dispatcher/wrangler.jsonc
+      - name: Read back Cloudflare bindings and Workflow schedules
+        if: steps.admission.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npm run cf:preflight-bindings

@@ -4333,6 +4333,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
 	}
+	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainNode should be valid")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainPython should be valid")
+	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
 	}
@@ -4447,6 +4456,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
 	}
+	if JobImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !JobImpactToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainNode should be valid")
+	}
+	if !JobImpactToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainPython should be valid")
+	}
 	if JobSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid JobSchemaVersion should be rejected")
 	}
@@ -4560,6 +4578,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if JobAdmissionImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainNode should be valid")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainPython should be valid")
 	}
 	if JobAdmissionState("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionState should be rejected")
@@ -4875,6 +4902,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !SystemStatusUnhealthy.Valid() {
 		t.Errorf("SystemStatusUnhealthy should be valid")
+	}
+	if SystemToolchainCapabilitiesToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid SystemToolchainCapabilitiesToolchain should be rejected")
+	}
+	if !SystemToolchainCapabilitiesToolchainNode.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainNode should be valid")
+	}
+	if !SystemToolchainCapabilitiesToolchainPython.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainPython should be valid")
 	}
 	if TenantQuotaSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid TenantQuotaSchemaVersion should be rejected")

@@ -466,7 +466,7 @@ func classifiedWorkflowEventDecision(workflow *workflowClassificationWorkflow, s
 	case "pull_request":
 		requiredSemantics = "CANDIDATE_MERGE_EVENT"
 	}
-	if workflow.ExecutionSemantics != requiredSemantics {
+	if workflow.EventSemantics[sourceEvent] != requiredSemantics {
 		return "workflow_event_semantics_blocked"
 	}
 	return ""

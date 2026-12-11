@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -480,5 +482,171 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
 `)
 	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
 		t.Fatal("timeout beyond the monotonic timer range accepted")
+	}
+}
+
+func TestPortableWorkflowExecutionBindingDerivesPinnedToolchainRequirements(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - run: node --test
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "node --test")
+	if err != nil {
+		t.Fatalf("pinned toolchain workflow rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 2 {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+	if binding.ToolchainRequirements[0].Toolchain != "node" || binding.ToolchainRequirements[0].VersionSpec != "22" || binding.ToolchainRequirements[0].Action != "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020" {
+		t.Fatalf("node requirement=%+v", binding.ToolchainRequirements[0])
+	}
+	if binding.ToolchainRequirements[1].Toolchain != "python" || binding.ToolchainRequirements[1].VersionSpec != "3.12" || binding.ToolchainRequirements[1].Action != "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065" {
+		t.Fatalf("python requirement=%+v", binding.ToolchainRequirements[1])
+	}
+}
+
+func TestPortableWorkflowExecutionBindingRejectsUnsupportedToolchainShape(t *testing.T) {
+	base := `jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+%s
+      - run: node --test
+`
+	cases := map[string]string{
+		"unpinned setup node":      "      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n",
+		"extra setup input":        "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: 22\n          cache: npm\n",
+		"range version":            "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: ^22\n",
+		"leading zero version":     "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: \"022\"\n",
+		"unsupported setup action": "      - uses: actions/setup-go@4b73464bb391ae46fd1688b7c8b23c3e4b84b122\n        with:\n          go-version: \"1.27\"\n",
+		"setup after run":          "      - run: printf boot\n      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: 22\n",
+	}
+	for name, steps := range cases {
+		content := []byte(fmt.Sprintf(base, steps))
+		if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "node --test"); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestPortableWorkflowJobIfDraftGuardShape(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    if: github.event.pull_request.draft != true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: go test ./...
+`)
+	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err != nil {
+		t.Fatalf("exact draft guard rejected: %v", err)
+	}
+
+	unsupported := strings.Replace(string(content), "github.event.pull_request.draft != true", "github.event_name == 'pull_request'", 1)
+	content = []byte(unsupported)
+	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+		t.Fatal("non-deterministic job if expression accepted")
+	}
+}
+
+func TestValidateDirectWorkflowJobIfUsesExactEventDraftProvenance(t *testing.T) {
+	content := []byte(`on:
+  pull_request:
+jobs:
+  test:
+    if: github.event.pull_request.draft != true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: go test ./...
+`)
+	root, err := parseWorkflowYAMLDocument(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "push"}); err != nil {
+		t.Fatalf("push draft guard rejected: %v", err)
+	}
+	draft := false
+	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "pull_request", Draft: &draft}); err != nil {
+		t.Fatalf("non-draft pull_request guard rejected: %v", err)
+	}
+	draft = true
+	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "pull_request", Draft: &draft}); err == nil {
+		t.Fatal("draft pull_request admitted through draft guard")
+	}
+	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "pull_request"}); err == nil {
+		t.Fatal("pull_request without draft provenance admitted through draft guard")
+	}
+}
+
+func TestPortableWorkflowExecutionBindingRealCloudflarePR19Workflow(t *testing.T) {
+	content, err := os.ReadFile("testdata/cloudflare-pr19-deployment-verifier-ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := derivePortableWorkflowExecutionBinding(content, "bd69eeb192f7d16d54a9f9402a33dbbc74c6f8fd", "verify", "npm ci")
+	if err != nil {
+		t.Fatalf("real Cloudflare PR19 verify workflow rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 1 || binding.ToolchainRequirements[0].Toolchain != "node" || binding.ToolchainRequirements[0].VersionSpec != "22" || binding.ToolchainRequirements[0].Action != "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020" {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+	if binding.ExecutionTimeoutSec == nil || *binding.ExecutionTimeoutSec != 600 {
+		t.Fatalf("timeout=%v, want 600", binding.ExecutionTimeoutSec)
+	}
+}
+
+func TestValidateDirectWorkflowCommandBindingRealCloudflarePR19Positive(t *testing.T) {
+	content, err := os.ReadFile("testdata/cloudflare-pr19-deployment-verifier-ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := &workflowClassificationWorkflow{
+		Workflow:           ".github/workflows/deployment-verifier-ci.yml",
+		BlobSHA:            "bd69eeb192f7d16d54a9f9402a33dbbc74c6f8fd",
+		TriggerEvents:      []string{"workflow_dispatch", "pull_request", "push"},
+		EventSemantics:     map[string]string{"workflow_dispatch": "OPERATOR_DISPATCH_EVENT", "pull_request": "CANDIDATE_MERGE_EVENT", "push": "EXACT_SOURCE_EVENT"},
+		ExecutionSemantics: "MIXED_EVENT_SEMANTICS",
+	}
+	draft := false
+	event := directTriggerEvent{
+		Event:      "pull_request",
+		Action:     "synchronize",
+		Repo:       "GroepOnline/cloudflare",
+		Ref:        "feature",
+		BaseRef:    "main",
+		BaseSHA:    testDirectBeforeSHA,
+		HeadSHA:    testDirectHeadSHA,
+		PullNumber: 19,
+		Draft:      &draft,
+	}
+	trigger := &directTrigger{WorkflowPath: workflow.Workflow, JobID: "verify", Command: "npm ci"}
+	resolver := &fakeTreeResolver{fileContent: content, fileSHA: workflow.BlobSHA, compareFiles: []string{workflow.Workflow}, compareRelation: "ahead"}
+	binding, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow)
+	if err != nil {
+		t.Fatalf("real Cloudflare PR19 positive binding rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 1 || binding.ToolchainRequirements[0].Toolchain != "node" || binding.ToolchainRequirements[0].VersionSpec != "22" {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+
+	draft = true
+	if _, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow); err == nil {
+		t.Fatal("draft pull_request admitted through the Cloudflare draft guard")
 	}
 }

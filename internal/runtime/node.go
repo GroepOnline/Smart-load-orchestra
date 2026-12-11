@@ -206,12 +206,13 @@ type Attempt struct {
 // running attempt. It is input provenance for local derivation, never a
 // credential or result.
 type AttemptJob struct {
-	JobID       string           `json:"job_id"`
-	SourceID    string           `json:"source_id"`
-	ProfileID   string           `json:"profile_id"`
-	TrustTier   string           `json:"trust_tier"`
-	HandoffMode string           `json:"handoff_mode"`
-	Impact      domain.JobImpact `json:"impact"`
+	JobID             string                    `json:"job_id"`
+	SourceID          string                    `json:"source_id"`
+	ProfileID         string                    `json:"profile_id"`
+	TrustTier         string                    `json:"trust_tier"`
+	HandoffMode       string                    `json:"handoff_mode"`
+	Impact            domain.JobImpact          `json:"impact"`
+	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.

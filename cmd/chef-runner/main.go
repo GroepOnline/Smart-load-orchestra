@@ -46,6 +46,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	gitTokenFile := fs.String("git-token-file", "", "optional file containing the git authentication token for private repositories")
 	gitCAFile := fs.String("git-ca-file", "", "optional absolute CA bundle file for an https git remote")
 	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
+	toolchainProbeMS := fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds")
 	execEnvAllow := fs.String("exec-env-allow", "", "comma-separated environment variable allowlist for artifact/cache-free execution")
 
 	psiRoot := fs.String("psi-root", "", "pressure file root (default /proc/pressure)")
@@ -90,7 +91,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes,
@@ -299,6 +300,7 @@ type derivationCLIInput struct {
 	workspaceRoot, gitBaseURL, gitTokenFile, gitCAFile string
 	execEnvAllow                                       string
 	repoMaterializeMS                                  int64
+	toolchainProbeMS                                   int64
 }
 
 type attemptCLIInput struct {
@@ -336,18 +338,21 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 }
 
 func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
 	if !in.enabled {
 		if configured {
 			return fmt.Errorf("job derivation flags require --derive-job-command")
 		}
 		return nil
 	}
-	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 {
-		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow and --repo-materialize-timeout-ms are required with --derive-job-command")
+	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 || in.toolchainProbeMS == 0 {
+		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow, --repo-materialize-timeout-ms and --toolchain-probe-timeout-ms are required with --derive-job-command")
 	}
 	if in.repoMaterializeMS < 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
 		return fmt.Errorf("--repo-materialize-timeout-ms must be positive and lower than running_lease_ttl_ms")
+	}
+	if in.toolchainProbeMS < 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
+		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive and lower than running_lease_ttl_ms")
 	}
 	return nil
 }
@@ -435,7 +440,7 @@ func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) 
 	if err != nil {
 		return nil, fmt.Errorf("repository materializer: %w", err)
 	}
-	prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.execEnvAllow))
+	prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.execEnvAllow), time.Duration(in.toolchainProbeMS)*time.Millisecond)
 	if err != nil {
 		return nil, fmt.Errorf("job impact execution: %w", err)
 	}

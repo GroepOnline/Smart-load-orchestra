@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -41,6 +42,7 @@ type jobImpactPreparer struct {
 	plane        AttemptJobPlane
 	materializer *ExactRepoMaterializer
 	envAllow     []string
+	probeTimeout time.Duration
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -97,7 +99,7 @@ func forbiddenEnvOverride(name string) bool {
 // exposed for the claimed attempt. The fixed shell shape is part of the
 // evidence-scope contract: the opaque policy command is interpreted by POSIX
 // sh, never split or expanded by the runner itself.
-func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMaterializer, envAllow []string) (PrepareCommand, error) {
+func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMaterializer, envAllow []string, probeTimeout time.Duration) (PrepareCommand, error) {
 	if plane == nil {
 		return nil, errors.New("runtime: nil attempt job plane")
 	}
@@ -107,7 +109,10 @@ func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMa
 	if err := validateEnvAllowlist(envAllow); err != nil {
 		return nil, err
 	}
-	p := &jobImpactPreparer{plane: plane, materializer: materializer, envAllow: append([]string(nil), envAllow...)}
+	if probeTimeout <= 0 {
+		return nil, errors.New("runtime: toolchain probe timeout must be positive")
+	}
+	p := &jobImpactPreparer{plane: plane, materializer: materializer, envAllow: append([]string(nil), envAllow...), probeTimeout: probeTimeout}
 	return p.prepare, nil
 }
 
@@ -166,6 +171,45 @@ func impactExecutionTimeout(seconds *int64) (time.Duration, error) {
 
 var errImpactExecutionTimeout = errors.New("job impact execution timeout elapsed")
 
+func toolchainProbeCommand(toolchain string) ([]string, error) {
+	switch toolchain {
+	case domain.ToolchainNode:
+		return []string{"node", "--version"}, nil
+	case domain.ToolchainPython:
+		return []string{"python", "--version"}, nil
+	default:
+		return nil, fmt.Errorf("runtime: unsupported toolchain %q", toolchain)
+	}
+}
+
+func exactToolchainProbeOutput(raw []byte) string {
+	text := string(raw)
+	text = strings.TrimSuffix(text, "\n")
+	text = strings.TrimSuffix(text, "\r")
+	return text
+}
+
+func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []domain.ToolchainBinding, env []string) error {
+	for _, binding := range bindings {
+		argv, err := toolchainProbeCommand(binding.Toolchain)
+		if err != nil {
+			return err
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
+		cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
+		cmd.Env = append([]string(nil), env...)
+		out, err := cmd.Output()
+		cancel()
+		if err != nil {
+			return fmt.Errorf("runtime: %s toolchain version probe failed: %w", binding.Toolchain, err)
+		}
+		if exactToolchainProbeOutput(out) != binding.ProbeOutput {
+			return fmt.Errorf("runtime: %s toolchain probe readback does not match the bound system capability", binding.Toolchain)
+		}
+	}
+	return nil
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
 	prepareStarted := time.Now()
 	job, err := p.plane.GetAttemptJob(ctx, attempt.ID)
@@ -177,6 +221,9 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (Prepa
 	}
 	if err := validateImpactForLocalExecution(job.Impact); err != nil {
 		return PreparedCommand{}, err
+	}
+	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
+		return PreparedCommand{}, fmt.Errorf("runtime: invalid attempt toolchain bindings: %w", err)
 	}
 	timeout, err := impactExecutionTimeout(job.Impact.ExecutionTimeoutSec)
 	if err != nil {
@@ -201,6 +248,10 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (Prepa
 	if err != nil {
 		_ = checkout.Cleanup()
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
+	}
+	if err := p.probeToolchains(executionCtx, job.ToolchainBindings, env); err != nil {
+		_ = checkout.Cleanup()
+		return PreparedCommand{}, err
 	}
 	remaining := timeout
 	if timeout > 0 {

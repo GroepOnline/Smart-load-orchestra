@@ -573,6 +573,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
 	}
+	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
+	}
+	if !Node.Valid() {
+		t.Errorf("Node should be valid")
+	}
+	if !Python.Valid() {
+		t.Errorf("Python should be valid")
+	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
 	}

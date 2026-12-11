@@ -262,6 +262,42 @@ func (e AttemptJobImpactSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for AttemptJobImpactToolchainRequirementsToolchain.
+const (
+	AttemptJobImpactToolchainRequirementsToolchainNode   AttemptJobImpactToolchainRequirementsToolchain = "node"
+	AttemptJobImpactToolchainRequirementsToolchainPython AttemptJobImpactToolchainRequirementsToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactToolchainRequirementsToolchain enum.
+func (e AttemptJobImpactToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case AttemptJobImpactToolchainRequirementsToolchainNode:
+		return true
+	case AttemptJobImpactToolchainRequirementsToolchainPython:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobToolchainBindingsToolchain.
+const (
+	AttemptJobToolchainBindingsToolchainNode   AttemptJobToolchainBindingsToolchain = "node"
+	AttemptJobToolchainBindingsToolchainPython AttemptJobToolchainBindingsToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobToolchainBindingsToolchain enum.
+func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
+	switch e {
+	case AttemptJobToolchainBindingsToolchainNode:
+		return true
+	case AttemptJobToolchainBindingsToolchainPython:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompletionOutcomeClass.
 const (
 	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
@@ -601,14 +637,26 @@ type AttemptJob struct {
 			WorkflowJobId               string                                                 `json:"workflow_job_id"`
 			WorkflowPath                string                                                 `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
+		ToolchainRequirements *[]struct {
+			Action      string                                         `json:"action"`
+			Toolchain   AttemptJobImpactToolchainRequirementsToolchain `json:"toolchain"`
+			VersionSpec string                                         `json:"version_spec"`
+		} `json:"toolchain_requirements,omitempty"`
 		TreeSha         string `json:"tree_sha"`
 		UnknownChanges  bool   `json:"unknown_changes"`
 		WorkloadId      string `json:"workload_id"`
 		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact"`
-	JobId     string `json:"job_id"`
-	ProfileId string `json:"profile_id"`
-	SourceId  string `json:"source_id"`
+	JobId             string `json:"job_id"`
+	ProfileId         string `json:"profile_id"`
+	SourceId          string `json:"source_id"`
+	ToolchainBindings *[]struct {
+		ProbeOutput string                               `json:"probe_output"`
+		ProbedAt    time.Time                            `json:"probed_at"`
+		Toolchain   AttemptJobToolchainBindingsToolchain `json:"toolchain"`
+		Version     string                               `json:"version"`
+		VersionSpec string                               `json:"version_spec"`
+	} `json:"toolchain_bindings,omitempty"`
 	TrustTier string `json:"trust_tier"`
 }
 
@@ -629,6 +677,12 @@ type AttemptJobImpactSourceEventExecutionSemantics string
 
 // AttemptJobImpactSourceEventSelectorState defines model for AttemptJob.Impact.SourceEvent.SelectorState.
 type AttemptJobImpactSourceEventSelectorState string
+
+// AttemptJobImpactToolchainRequirementsToolchain defines model for AttemptJob.Impact.ToolchainRequirements.Toolchain.
+type AttemptJobImpactToolchainRequirementsToolchain string
+
+// AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
+type AttemptJobToolchainBindingsToolchain string
 
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
 type Completion struct {

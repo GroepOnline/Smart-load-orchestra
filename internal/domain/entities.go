@@ -78,27 +78,59 @@ type Pool struct {
 	Tiers []PoolTier `json:"tiers"`
 }
 
+// ToolchainCapability is a declarative, probed language toolchain present on
+// one System. Version is the exact semantic version while ProbeOutput is the
+// exact first-line version readback observed when the system was admitted.
+type ToolchainCapability struct {
+	Toolchain   string    `json:"toolchain"`
+	Version     string    `json:"version"`
+	ProbeOutput string    `json:"probe_output"`
+	ProbedAt    time.Time `json:"probed_at"`
+}
+
+// ImpactToolchainRequirement is the exact portable setup-action input a
+// workflow job requires from its execution environment. It never asks Smart
+// to emulate or install the setup action; it only binds a declarative system
+// capability.
+type ImpactToolchainRequirement struct {
+	Toolchain   string `json:"toolchain"`
+	VersionSpec string `json:"version_spec"`
+	Action      string `json:"action"`
+}
+
+// ToolchainBinding is the exact System capability selected for one toolchain
+// requirement. ProbeOutput and ProbedAt are admission evidence; runtime
+// execution repeats the probe and compares the exact readback before start.
+type ToolchainBinding struct {
+	Toolchain   string    `json:"toolchain"`
+	VersionSpec string    `json:"version_spec"`
+	Version     string    `json:"version"`
+	ProbeOutput string    `json:"probe_output"`
+	ProbedAt    time.Time `json:"probed_at"`
+}
+
 // System is a registered execution system (sys_). Status "online" is canonical.
 type System struct {
 	Envelope
-	AdapterTypeID           string        `json:"adapter_type_id"`
-	PoolID                  string        `json:"pool_id"`
-	Tier                    int64         `json:"tier"`
-	Resources               Resources     `json:"resources"`
-	SupportedIsolation      []string      `json:"supported_isolation"`
-	HandoffModes            []HandoffMode `json:"handoff_modes"`
-	Capabilities            []string      `json:"capabilities"`
-	Labels                  []string      `json:"labels"`
-	TrustPolicy             string        `json:"trust_policy"`
-	RateCardRef             *string       `json:"rate_card_ref,omitempty"`
-	BudgetRef               *string       `json:"budget_ref,omitempty"`
-	MaxConcurrency          int64         `json:"max_concurrency"`
-	SecretRef               *string       `json:"secret_ref,omitempty"`
-	Status                  SystemStatus  `json:"status"`
-	LeaseTTLOverrideMs      *int64        `json:"lease_ttl_override_ms,omitempty"`
-	MaxBurstStartsPerMinute *int64        `json:"max_burst_starts_per_minute,omitempty"`
-	BurstHoldSec            *int64        `json:"burst_hold_sec,omitempty"`
-	BurstCooldownSec        *int64        `json:"burst_cooldown_sec,omitempty"`
+	AdapterTypeID           string                `json:"adapter_type_id"`
+	PoolID                  string                `json:"pool_id"`
+	Tier                    int64                 `json:"tier"`
+	Resources               Resources             `json:"resources"`
+	SupportedIsolation      []string              `json:"supported_isolation"`
+	HandoffModes            []HandoffMode         `json:"handoff_modes"`
+	Capabilities            []string              `json:"capabilities"`
+	ToolchainCapabilities   []ToolchainCapability `json:"toolchain_capabilities,omitempty"`
+	Labels                  []string              `json:"labels"`
+	TrustPolicy             string                `json:"trust_policy"`
+	RateCardRef             *string               `json:"rate_card_ref,omitempty"`
+	BudgetRef               *string               `json:"budget_ref,omitempty"`
+	MaxConcurrency          int64                 `json:"max_concurrency"`
+	SecretRef               *string               `json:"secret_ref,omitempty"`
+	Status                  SystemStatus          `json:"status"`
+	LeaseTTLOverrideMs      *int64                `json:"lease_ttl_override_ms,omitempty"`
+	MaxBurstStartsPerMinute *int64                `json:"max_burst_starts_per_minute,omitempty"`
+	BurstHoldSec            *int64                `json:"burst_hold_sec,omitempty"`
+	BurstCooldownSec        *int64                `json:"burst_cooldown_sec,omitempty"`
 }
 
 // Registration is a pending system enrolment (reg_).
@@ -235,23 +267,24 @@ type ImpactSourceEvent struct {
 // JobImpact carries the verifiable workload identity inputs used for CI
 // impact selection and queued-work reuse. It is optional for legacy jobs.
 type JobImpact struct {
-	WorkloadID          string             `json:"workload_id"`
-	WorkloadVersion     string             `json:"workload_version"`
-	Repo                string             `json:"repo"`
-	HeadSHA             string             `json:"head_sha"`
-	CurrentHeadSHA      string             `json:"current_head_sha,omitempty"`
-	FreshnessRef        string             `json:"freshness_ref,omitempty"`
-	TreeSHA             string             `json:"tree_sha"`
-	Command             string             `json:"command"`
-	LockfileDigest      string             `json:"lockfile_digest"`
-	Platform            string             `json:"platform"`
-	PolicyDigest        string             `json:"policy_digest"`
-	ScanFreshnessSec    int64              `json:"scan_freshness_sec"`
-	ExecutionTimeoutSec *int64             `json:"execution_timeout_sec,omitempty"`
-	ScannedAt           time.Time          `json:"scanned_at"`
-	DependencyClosure   []ImpactDependency `json:"dependency_closure"`
-	UnknownChanges      bool               `json:"unknown_changes"`
-	SourceEvent         *ImpactSourceEvent `json:"source_event,omitempty"`
+	WorkloadID            string                       `json:"workload_id"`
+	WorkloadVersion       string                       `json:"workload_version"`
+	Repo                  string                       `json:"repo"`
+	HeadSHA               string                       `json:"head_sha"`
+	CurrentHeadSHA        string                       `json:"current_head_sha,omitempty"`
+	FreshnessRef          string                       `json:"freshness_ref,omitempty"`
+	TreeSHA               string                       `json:"tree_sha"`
+	Command               string                       `json:"command"`
+	LockfileDigest        string                       `json:"lockfile_digest"`
+	Platform              string                       `json:"platform"`
+	PolicyDigest          string                       `json:"policy_digest"`
+	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
+	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
+	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
+	ScannedAt             time.Time                    `json:"scanned_at"`
+	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
+	UnknownChanges        bool                         `json:"unknown_changes"`
+	SourceEvent           *ImpactSourceEvent           `json:"source_event,omitempty"`
 }
 
 // Attempt is one dispatch try of a Job on a System (att_).

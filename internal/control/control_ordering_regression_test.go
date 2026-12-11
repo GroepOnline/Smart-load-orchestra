@@ -585,9 +585,17 @@ func TestCanonicalRuleJobContractMapsToILB(t *testing.T) {
 		PreferredIsolationOrder: []string{"oci_arc_partial_pod"},
 		DefaultResources:        domain.Resources{CPUMillis: 100, MemoryBytes: 1024},
 	}
+	job.Impact = &domain.JobImpact{ToolchainRequirements: []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"}}}
 	mappedJob := toILBJob(job, profile)
 	if mappedJob.HandoffMode != string(domain.HandoffExternalCI) || mappedJob.EstimatedUnits != 7 {
 		t.Fatalf("job dispatch contract not mapped: %+v", mappedJob)
+	}
+	if len(mappedJob.RequiredToolchains) != 1 || mappedJob.RequiredToolchains[0].Toolchain != domain.ToolchainNode || mappedJob.RequiredToolchains[0].VersionSpec != "22" {
+		t.Fatalf("job toolchain requirements not mapped: %+v", mappedJob.RequiredToolchains)
+	}
+	mappedSystem := toILBSystem(domain.System{ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: "22.23.2"}}})
+	if len(mappedSystem.ToolchainCapabilities) != 1 || mappedSystem.ToolchainCapabilities[0].Version != "22.23.2" {
+		t.Fatalf("system toolchain capabilities not mapped: %+v", mappedSystem.ToolchainCapabilities)
 	}
 }
 

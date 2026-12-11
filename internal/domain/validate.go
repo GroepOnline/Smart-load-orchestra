@@ -318,6 +318,9 @@ func (s *System) Validate() error {
 	if err := checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid); err != nil {
 		return err
 	}
+	if err := validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities); err != nil {
+		return err
+	}
 	if err := checkNonEmpty(kind, "trust_policy", s.TrustPolicy); err != nil {
 		return err
 	}
@@ -560,6 +563,9 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 		return err
 	}
 	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent); err != nil {
+		return err
+	}
+	if err := validateToolchainRequirements(kind, field+".toolchain_requirements", impact.ToolchainRequirements); err != nil {
 		return err
 	}
 	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)

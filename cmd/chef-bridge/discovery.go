@@ -61,6 +61,7 @@ type sourceDiscoveryCandidate struct {
 	EventDedupe            string `json:"event_dedupe"`
 	WorkloadClassification string `json:"workload_classification"`
 	PullNumber             int    `json:"pull_number"`
+	Draft                  *bool  `json:"draft"`
 	SameRepository         bool   `json:"same_repository"`
 	HeadRepo               string `json:"head_repo"`
 	BaseRef                string `json:"base_ref"`
@@ -340,6 +341,7 @@ func directEventFromDiscovery(repository sourceDiscoveryRepository, candidate so
 		base.BaseRef = candidate.BaseRef
 		base.BaseSHA = candidate.BaseSHA
 		base.PullNumber = candidate.PullNumber
+		base.Draft = candidate.Draft
 		base.FreshnessRef = "refs/heads/" + candidate.Ref
 		base.DeliveryID = fmt.Sprintf("discovery:%s:pull_request:%d:%s", strings.ToLower(repo), candidate.PullNumber, candidate.HeadSHA)
 	default:

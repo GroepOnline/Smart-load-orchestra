@@ -280,7 +280,7 @@ func directPushPayload() string {
 }
 
 func directPullRequestPayload(action string) string {
-	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
+	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"draft":false,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
@@ -347,6 +347,10 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	missingBaseSHA := strings.Replace(directPullRequestPayload("synchronize"), `"sha":"3333333333333333333333333333333333333333",`, ``, 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingBaseSHA), "delivery-pr"); err == nil {
 		t.Fatal("pull_request without exact base SHA accepted")
+	}
+	missingDraft := strings.Replace(directPullRequestPayload("synchronize"), `"draft":false,`, ``, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingDraft), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without exact draft provenance accepted")
 	}
 	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"other/repo","id":2002,"private":true,"visibility":"private"}`, 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "delivery-pr"); err == nil {

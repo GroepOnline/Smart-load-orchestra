@@ -47,23 +47,24 @@ type impactSourceEventIdentity struct {
 }
 
 type impactIdentityCanonical struct {
-	IdentityVersion     string                     `json:"identity_version"`
-	WorkloadID          string                     `json:"workload_id"`
-	WorkloadVersion     string                     `json:"workload_version"`
-	Repo                string                     `json:"repo"`
-	SourceID            string                     `json:"source_id"`
-	HeadSHA             string                     `json:"head_sha"`
-	TreeSHA             string                     `json:"tree_sha"`
-	Command             string                     `json:"command"`
-	LockfileDigest      string                     `json:"lockfile_digest"`
-	Platform            string                     `json:"platform"`
-	TrustTier           string                     `json:"trust_tier"`
-	PolicyDigest        string                     `json:"policy_digest"`
-	ScanFreshnessSec    int64                      `json:"scan_freshness_sec"`
-	ExecutionTimeoutSec *int64                     `json:"execution_timeout_sec,omitempty"`
-	DependencyClosure   []ImpactDependency         `json:"dependency_closure"`
-	UnknownChanges      bool                       `json:"unknown_changes"`
-	SourceEvent         *impactSourceEventIdentity `json:"source_event,omitempty"`
+	IdentityVersion       string                       `json:"identity_version"`
+	WorkloadID            string                       `json:"workload_id"`
+	WorkloadVersion       string                       `json:"workload_version"`
+	Repo                  string                       `json:"repo"`
+	SourceID              string                       `json:"source_id"`
+	HeadSHA               string                       `json:"head_sha"`
+	TreeSHA               string                       `json:"tree_sha"`
+	Command               string                       `json:"command"`
+	LockfileDigest        string                       `json:"lockfile_digest"`
+	Platform              string                       `json:"platform"`
+	TrustTier             string                       `json:"trust_tier"`
+	PolicyDigest          string                       `json:"policy_digest"`
+	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
+	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
+	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
+	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
+	UnknownChanges        bool                         `json:"unknown_changes"`
+	SourceEvent           *impactSourceEventIdentity   `json:"source_event,omitempty"`
 }
 
 func canonicalImpactWorkflowCapabilities(capabilities *ImpactWorkflowCapabilities) *impactWorkflowCapabilitiesIdentity {
@@ -120,6 +121,13 @@ func (j Job) ImpactIdentitySHA256() string {
 	if j.Impact == nil {
 		return ""
 	}
+	requirements := append([]ImpactToolchainRequirement(nil), j.Impact.ToolchainRequirements...)
+	sort.Slice(requirements, func(i, k int) bool {
+		if requirements[i].Toolchain == requirements[k].Toolchain {
+			return requirements[i].VersionSpec < requirements[k].VersionSpec
+		}
+		return requirements[i].Toolchain < requirements[k].Toolchain
+	})
 	closure := append([]ImpactDependency(nil), j.Impact.DependencyClosure...)
 	sort.Slice(closure, func(i, k int) bool {
 		if closure[i].Name == closure[k].Name {
@@ -128,23 +136,24 @@ func (j Job) ImpactIdentitySHA256() string {
 		return closure[i].Name < closure[k].Name
 	})
 	canonical := impactIdentityCanonical{
-		IdentityVersion:     impactIdentityVersion,
-		WorkloadID:          j.Impact.WorkloadID,
-		WorkloadVersion:     j.Impact.WorkloadVersion,
-		Repo:                j.Impact.Repo,
-		SourceID:            j.SourceID,
-		HeadSHA:             j.Impact.HeadSHA,
-		TreeSHA:             j.Impact.TreeSHA,
-		Command:             j.Impact.Command,
-		LockfileDigest:      j.Impact.LockfileDigest,
-		Platform:            j.Impact.Platform,
-		TrustTier:           j.TrustTier,
-		PolicyDigest:        j.Impact.PolicyDigest,
-		ScanFreshnessSec:    j.Impact.ScanFreshnessSec,
-		ExecutionTimeoutSec: j.Impact.ExecutionTimeoutSec,
-		DependencyClosure:   closure,
-		UnknownChanges:      j.Impact.UnknownChanges,
-		SourceEvent:         canonicalImpactSourceEvent(j.Impact.SourceEvent),
+		IdentityVersion:       impactIdentityVersion,
+		WorkloadID:            j.Impact.WorkloadID,
+		WorkloadVersion:       j.Impact.WorkloadVersion,
+		Repo:                  j.Impact.Repo,
+		SourceID:              j.SourceID,
+		HeadSHA:               j.Impact.HeadSHA,
+		TreeSHA:               j.Impact.TreeSHA,
+		Command:               j.Impact.Command,
+		LockfileDigest:        j.Impact.LockfileDigest,
+		Platform:              j.Impact.Platform,
+		TrustTier:             j.TrustTier,
+		PolicyDigest:          j.Impact.PolicyDigest,
+		ScanFreshnessSec:      j.Impact.ScanFreshnessSec,
+		ExecutionTimeoutSec:   j.Impact.ExecutionTimeoutSec,
+		ToolchainRequirements: requirements,
+		DependencyClosure:     closure,
+		UnknownChanges:        j.Impact.UnknownChanges,
+		SourceEvent:           canonicalImpactSourceEvent(j.Impact.SourceEvent),
 	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {

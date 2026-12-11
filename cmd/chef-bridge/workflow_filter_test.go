@@ -303,3 +303,18 @@ func TestWorkflowFilterBindingDoesNotReadFilesWithoutPathsFilter(t *testing.T) {
 		t.Fatalf("unexpected file evidence reads pull=%v compare=%v", resolver.pullCalls, resolver.compareCalls)
 	}
 }
+
+func TestWorkflowTerminalSegmentStarPathFilterMatchesExactly(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  pull_request:
+    paths: ["scripts/check-live-bindings*"]
+`)
+	resolver := &fakeTreeResolver{pullFiles: []string{"scripts/check-live-bindings.test.mjs"}}
+	if err := validateWorkflowFilterBindingForTests(content, pullRequestFilterEventForTests(), resolver); err != nil {
+		t.Fatalf("terminal segment star exact positive rejected: %v", err)
+	}
+	resolver.pullFiles = []string{"scripts/check-live-bindings-deep/nested.mjs"}
+	if err := validateWorkflowFilterBindingForTests(content, pullRequestFilterEventForTests(), resolver); err == nil {
+		t.Fatal("terminal segment star crossed a path segment boundary")
+	}
+}

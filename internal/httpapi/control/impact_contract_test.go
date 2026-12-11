@@ -33,7 +33,10 @@ func contractImpact() *domain.JobImpact {
 		PolicyDigest:        contractDigest('d'),
 		ScanFreshnessSec:    300,
 		ExecutionTimeoutSec: &executionTimeoutSec,
-		ScannedAt:           time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
+		ToolchainRequirements: []domain.ImpactToolchainRequirement{
+			{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"},
+		},
+		ScannedAt: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
 		DependencyClosure: []domain.ImpactDependency{
 			{Name: "node", Digest: contractDigest('e')},
 		},

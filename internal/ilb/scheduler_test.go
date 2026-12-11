@@ -84,6 +84,29 @@ func TestScheduleHappyPath(t *testing.T) {
 	}
 }
 
+func TestFilterReasonsRequireExactToolchainCapability(t *testing.T) {
+	policy := testPolicy()
+	job := testJob()
+	job.RequiredToolchains = []ToolchainRequirementInput{{Toolchain: "node", VersionSpec: "22"}}
+	now := int64(10_000)
+
+	sys := testSystem("sys_a1")
+	sys.PSI.AsOfMs = now
+	if reasons := FilterReasons(sys, job, policy, now); !contains(reasons, "toolchain_missing:node:22") {
+		t.Fatalf("missing toolchain was not rejected: %v", reasons)
+	}
+
+	sys.ToolchainCapabilities = []ToolchainCapabilityInput{{Toolchain: "node", Version: "22.23.2"}}
+	if reasons := FilterReasons(sys, job, policy, now); len(reasons) != 0 {
+		t.Fatalf("exact satisfying toolchain rejected: %v", reasons)
+	}
+
+	sys.ToolchainCapabilities = []ToolchainCapabilityInput{{Toolchain: "node", Version: "24.22.3"}}
+	if reasons := FilterReasons(sys, job, policy, now); !contains(reasons, "toolchain_missing:node:22") {
+		t.Fatalf("mismatched toolchain was not rejected: %v", reasons)
+	}
+}
+
 func TestAdmissionRejections(t *testing.T) {
 	s := mustScheduler(t)
 	cases := []struct {

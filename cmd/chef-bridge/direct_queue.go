@@ -93,7 +93,7 @@ type cloudflarePullRequestPayload struct {
 	HeadRepoID           int64   `json:"head_repo_id"`
 	BaseRepoID           int64   `json:"base_repo_id"`
 	HeadRepoSameAsBase   *bool   `json:"head_repo_same_as_base"`
-	Draft                bool    `json:"draft"`
+	Draft                *bool   `json:"draft"`
 	Merged               bool    `json:"merged"`
 	MergeSHA             *string `json:"merge_sha"`
 	URL                  string  `json:"url"`
@@ -280,6 +280,10 @@ func decodeCloudflarePullRequestPayload(raw json.RawMessage, delivery string) (d
 		return event, errors.New("cloudflare pull_request number must be positive exact event provenance")
 	}
 	event.PullNumber = payload.Number
+	if payload.Draft == nil {
+		return event, errors.New("cloudflare pull_request draft provenance is required")
+	}
+	event.Draft = payload.Draft
 	if !exactNonEmptyContractString(payload.Action) {
 		return event, errors.New("cloudflare pull_request action must be exact event provenance")
 	}

@@ -132,6 +132,24 @@ func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
+const (
+	Node   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
+	Python DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case Node:
+		return true
+	case Python:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactReuseDecision.
 const (
 	DropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
@@ -486,6 +504,11 @@ type DecisionTrace struct {
 				WorkflowJobId               string                                                          `json:"workflow_job_id"`
 				WorkflowPath                string                                                          `json:"workflow_path"`
 			} `json:"source_event,omitempty"`
+			ToolchainRequirements *[]struct {
+				Action      string                                                  `json:"action"`
+				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain `json:"toolchain"`
+				VersionSpec string                                                  `json:"version_spec"`
+			} `json:"toolchain_requirements,omitempty"`
 			TreeSha         string `json:"tree_sha"`
 			UnknownChanges  bool   `json:"unknown_changes"`
 			WorkloadId      string `json:"workload_id"`
@@ -519,6 +542,9 @@ type DecisionTraceImpactInputsSourceEventExecutionSemantics string
 
 // DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
 type DecisionTraceImpactInputsSourceEventSelectorState string
+
+// DecisionTraceImpactInputsToolchainRequirementsToolchain defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Toolchain.
+type DecisionTraceImpactInputsToolchainRequirementsToolchain string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string

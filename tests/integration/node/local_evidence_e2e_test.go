@@ -52,6 +52,7 @@ type localEvidenceScenario struct {
 	baseRef             string
 	controlTimeout      string
 	executionTimeoutSec int64
+	toolchainNode       bool
 }
 
 func (s localEvidenceScenario) workflowPath() string {
@@ -182,7 +183,11 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	if scenario.executionTimeoutSec != 0 {
 		timeout = fmt.Sprintf("    timeout-minutes: %d\n", scenario.executionTimeoutSec/60)
 	}
-	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
+	toolchain := ""
+	if scenario.toolchainNode {
+		toolchain = "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: 22\n"
+	}
+	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + toolchain + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1122,6 +1127,18 @@ func TestLocalPullRequestDirectSourceEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, localEvidencePullRequestScenario())
 }
 
+func TestLocalDirectSourceToolchainEvidenceEndToEnd(t *testing.T) {
+	scenario := localEvidencePushScenario()
+	scenario.toolchainNode = true
+	scenario.command = `test "$(node --version)" = v22.23.2`
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\nprintf 'v22.23.2\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runLocalEvidenceScenario(t, scenario)
+}
+
 func TestLocalDirectSourceEvidenceFailureEndToEnd(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	scenario.secondRun = "test -z \"${SMART_STEP_LEAK+x}\"\nprintf 'direct-source-failing-''step\\n'\nexit 7"
@@ -1638,6 +1655,13 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
 		t.Fatalf("canonical dependency closure lost empty-array shape: %#v", impact.DependencyClosure)
 	}
+	if in.scenario.toolchainNode {
+		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainNode || impact.ToolchainRequirements[0].VersionSpec != "22" || impact.ToolchainRequirements[0].Action != "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020" {
+			t.Fatalf("canonical toolchain requirements=%+v", impact.ToolchainRequirements)
+		}
+	} else if len(impact.ToolchainRequirements) != 0 {
+		t.Fatalf("unexpected canonical toolchain requirements=%+v", impact.ToolchainRequirements)
+	}
 	if impact.SourceEvent == nil || impact.SourceEvent.EventType != in.scenario.eventType || impact.SourceEvent.Ref != in.scenario.sourceEventRef || impact.SourceEvent.PullNumber != in.scenario.pullNumber || impact.SourceEvent.WorkflowPath != in.scenario.workflowPath() || impact.SourceEvent.WorkflowJobID != in.scenario.jobID() || impact.SourceEvent.WorkflowBlobSHA != in.workflowBlobSHA {
 		t.Fatalf("canonical source event=%+v", impact.SourceEvent)
 	}
@@ -1679,7 +1703,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", strconv.Itoa(acceptLeaseMS), "--running-lease-ttl-ms", strconv.Itoa(runningLeaseMS),
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"--workspace-root", workspaceRoot, "--git-base-url", in.remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", in.gitCAFile, "--repo-materialize-timeout-ms", strconv.Itoa(materializeMS), "--exec-env-allow", "PATH",
+		"--workspace-root", workspaceRoot, "--git-base-url", in.remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", in.gitCAFile, "--repo-materialize-timeout-ms", strconv.Itoa(materializeMS), "--toolchain-probe-timeout-ms", strconv.Itoa(materializeMS), "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()
 	runnerOut := string(out)

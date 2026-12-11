@@ -791,6 +791,24 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
 	}
+	if AttemptJobImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainNode should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainPython should be valid")
+	}
+	if AttemptJobToolchainBindingsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobToolchainBindingsToolchain should be rejected")
+	}
+	if !AttemptJobToolchainBindingsToolchainNode.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainNode should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainPython.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainPython should be valid")
+	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")
 	}
