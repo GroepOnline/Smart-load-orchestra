@@ -1812,6 +1812,20 @@ paths:
           schema:
             type: string
             minLength: 1
+        - name: expected_dispatch_mode
+          in: query
+          description: Optional rollout-mode consistency evidence. When present, admission fails closed if the active platform policy uses a different dispatch mode.
+          required: false
+          schema:
+            type: string
+            enum:
+              - shadow
+              - canary
+              - live
+            x-enum-varnames:
+              - ExpectedDispatchModeShadow
+              - ExpectedDispatchModeCanary
+              - ExpectedDispatchModeLive
       requestBody:
         description: Request payload for CreateJob.
         required: true

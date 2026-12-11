@@ -382,9 +382,15 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 		t.Fatalf("control posts=%d, want 2 idempotent retries", len(rec.requests))
 	}
 	key := "github-direct:org/repo:pull_request:pull/7:" + testDirectHeadSHA + ":.github/workflows/ci.yml:test"
+	if rec.policyRequests != 2 {
+		t.Fatalf("policy preflights=%d, want one per redelivery", rec.policyRequests)
+	}
 	for i, req := range rec.requests {
 		if got := req.Header.Get("Idempotency-Key"); got != key {
 			t.Fatalf("request[%d] idempotency key=%q want %q", i, got, key)
+		}
+		if !strings.Contains(req.Query, "expected_dispatch_mode=shadow") {
+			t.Fatalf("request[%d] query=%q missing expected dispatch mode evidence", i, req.Query)
 		}
 	}
 	var body controlJobBody
@@ -483,6 +489,38 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	if len(resolver.calls) != 1 {
 		t.Fatalf("tree resolution calls=%v, want one shared exact resolution", resolver.calls)
 	}
+	if rec.policyRequests != 1 {
+		t.Fatalf("policy preflights=%d, want one shared preflight", rec.policyRequests)
+	}
+}
+
+func TestWebhookIngressDirectControlPolicyMismatchBlocksPostAndTreeResolution(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`, controlMode: "live"}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
+	handler := &webhookIngressHandler{
+		policy:         directPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		directTrigger:  true,
+		treeResolver:   resolver,
+		routeInventory: directRouteInventoryForTests(t),
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-direct-mode-mismatch")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%q, want deployment mismatch as 500", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 1 || response.Results[0].AdmissionReason != "control_policy_dispatch_mismatch" || response.Results[0].ControlDispatchMode != "live" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 0 || rec.policyRequests != 1 || len(resolver.calls) != 0 {
+		t.Fatalf("posts=%d policyReads=%d treeResolutions=%d, want no POST/tree resolution and one preflight", len(rec.requests), rec.policyRequests, len(resolver.calls))
+	}
 }
 
 func TestWebhookIngressDirectPushVerifiesPayloadTreeByAuthenticatedReadback(t *testing.T) {
@@ -562,7 +600,7 @@ func TestWebhookIngressDirectUnmatchedEventDoesNotResolveTree(t *testing.T) {
 	if response := decodeIngressResponse(t, body); response.AdmissionReason != "no_selector_match" {
 		t.Fatalf("response=%+v", response)
 	}
-	if len(rec.requests) != 0 {
+	if len(rec.requests) != 0 || rec.policyRequests != 0 {
 		t.Fatal("unmatched direct event reached control plane")
 	}
 }

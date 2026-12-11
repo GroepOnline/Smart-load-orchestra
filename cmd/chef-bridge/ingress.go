@@ -103,7 +103,7 @@ func admissionIngressStatus(report admissionReport, exitCode int) int {
 	switch report.AdmissionReason {
 	case "lifecycle_missing", "lifecycle_conflict", "run_identity_missing":
 		return http.StatusBadRequest
-	case "admission_mapping_missing", "shadow_handoff_blocked":
+	case "admission_mapping_missing", "shadow_handoff_blocked", "admission_endpoint_invalid", "control_policy_endpoint_unverified", "control_policy_dispatch_mismatch":
 		return http.StatusInternalServerError
 	default:
 		return http.StatusBadGateway
@@ -166,7 +166,9 @@ func (h *webhookIngressHandler) serveWorkflowJob(ctx context.Context, w http.Res
 		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
 		return
 	}
-	report, exitCode := executeAdmission(ctx, "serve-webhook", policy, job, h.target, h.controlTimeout, stderr)
+	admissionCtx, cancelAdmission := context.WithTimeout(ctx, h.controlTimeout)
+	defer cancelAdmission()
+	report, exitCode := executeAdmission(admissionCtx, "serve-webhook", policy, job, h.target, h.controlTimeout, stderr)
 	result := "error"
 	if exitCode == 0 {
 		result = "skipped"
@@ -194,7 +196,7 @@ func directIngressStatus(reports []directAdmissionReport, exitCode int) int {
 	}
 	for _, report := range reports {
 		switch report.AdmissionReason {
-		case "admission_mapping_missing", "shadow_handoff_blocked", "tree_resolver_missing", "route_inventory_missing":
+		case "admission_mapping_missing", "shadow_handoff_blocked", "tree_resolver_missing", "route_inventory_missing", "admission_endpoint_invalid", "control_policy_endpoint_unverified", "control_policy_dispatch_mismatch":
 			return http.StatusInternalServerError
 		}
 	}

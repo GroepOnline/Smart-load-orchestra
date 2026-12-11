@@ -64,6 +64,7 @@ def adapter_impl(name: str, plural: str) -> str:
         create_opts = "mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)"
     create_conversion = ""
     create_body_conversion = f"domain{name}FromGenerated(*request.Body)"
+    create_opts_setup = ""
     if name == "Job":
         create_conversion = """
 func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
@@ -71,6 +72,14 @@ func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
 }
 """
         create_body_conversion = "domainJobAdmissionFromGenerated(*request.Body)"
+        create_opts_setup = """\
+	mutationOpts := mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)
+	if request.Params.ExpectedDispatchMode != nil {
+		expected := domain.DispatchMode(string(*request.Params.ExpectedDispatchMode))
+		mutationOpts.ExpectedDispatchMode = &expected
+	}
+"""
+        create_opts = "mutationOpts"
     return f'''
 type {var}Service interface {{
 	List{plural}(ctx context.Context, cursor string, limit int) (controlsvc.ListPage[domain.{name}], error)
@@ -128,7 +137,7 @@ func (a *{name}Transport) Create{name}(ctx context.Context, request Create{name}
 	if err != nil {{
 		return nil, err
 	}}
-	created, rev, err := a.svc.Create{name}(ctx, {create_opts}, domainBody)
+{create_opts_setup}	created, rev, err := a.svc.Create{name}(ctx, {create_opts}, domainBody)
 	if err != nil {{
 		return nil, err
 	}}

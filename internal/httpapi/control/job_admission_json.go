@@ -3,6 +3,8 @@ package control
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 )
 
 // UnmarshalJSON enforces the JobAdmission additionalProperties:false contract.
@@ -12,5 +14,15 @@ func (j *JobAdmission) UnmarshalJSON(data []byte) error {
 	type jobAdmissionAlias JobAdmission
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode((*jobAdmissionAlias)(j))
+	if err := decoder.Decode((*jobAdmissionAlias)(j)); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return errors.New("unexpected trailing JSON content")
+		}
+		return err
+	}
+	return nil
 }

@@ -346,17 +346,19 @@ func directImpactCapabilities(capabilities *workflowClassificationCapabilities) 
 // directAdmissionReport is one fanout result. ControlJobID is the canonical
 // Smart job id; SourceJobID is the workflow job id declared by the selector.
 type directAdmissionReport struct {
-	Selector        string        `json:"selector"`
-	RouteID         string        `json:"route_id,omitempty"`
-	RouteTrustClass string        `json:"route_trust_class,omitempty"`
-	WorkflowPath    string        `json:"workflow_path"`
-	SourceJobID     string        `json:"source_job_id"`
-	Posted          bool          `json:"posted"`
-	HTTPStatus      int           `json:"http_status,omitempty"`
-	ControlJobID    string        `json:"control_job_id,omitempty"`
-	IdempotencyKey  string        `json:"idempotency_key,omitempty"`
-	AdmissionReason string        `json:"admission_reason,omitempty"`
-	Decision        routeDecision `json:"decision"`
+	Selector                string        `json:"selector"`
+	RouteID                 string        `json:"route_id,omitempty"`
+	RouteTrustClass         string        `json:"route_trust_class,omitempty"`
+	WorkflowPath            string        `json:"workflow_path"`
+	SourceJobID             string        `json:"source_job_id"`
+	Posted                  bool          `json:"posted"`
+	HTTPStatus              int           `json:"http_status,omitempty"`
+	ControlJobID            string        `json:"control_job_id,omitempty"`
+	IdempotencyKey          string        `json:"idempotency_key,omitempty"`
+	AdmissionReason         string        `json:"admission_reason,omitempty"`
+	ControlPolicyHTTPStatus int           `json:"control_policy_http_status,omitempty"`
+	ControlDispatchMode     string        `json:"control_dispatch_mode,omitempty"`
+	Decision                routeDecision `json:"decision"`
 }
 
 func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
@@ -383,12 +385,13 @@ type directAdmissionPreflight struct {
 	route          *directRouteEntry
 	event          directTriggerEvent
 	classification *workflowClassificationReport
+	postTarget     string
 	reports        []directAdmissionReport
 	exitCode       int
 	proceed        bool
 }
 
-func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, stderr io.Writer) directAdmissionPreflight {
+func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) directAdmissionPreflight {
 	out := directAdmissionPreflight{event: event}
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
 		return out
@@ -409,6 +412,15 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 		out.reports = []directAdmissionReport{{AdmissionReason: routeReason}}
 		return out
 	}
+	postTarget, controlFailure := prepareDirectControlAdmission(ctx, component, policy, event, out.selectors, target, timeout, stderr)
+	if controlFailure != nil {
+		controlFailure.RouteID = route.ID
+		controlFailure.RouteTrustClass = route.TrustClass
+		out.reports = []directAdmissionReport{*controlFailure}
+		out.exitCode = 1
+		return out
+	}
+	out.postTarget = postTarget
 	if err := resolveDirectTree(ctx, &out.event, resolver); err != nil {
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
 		reason := "tree_provenance_missing"
@@ -450,12 +462,55 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 	return out
 }
 
+// prepareDirectControlAdmission verifies the control-plane rollout mode once
+// before a direct source fanout performs repository or workflow reads. The
+// returned POST target carries expected_dispatch_mode so a later policy change
+// still fails closed at the authoritative control-plane admission boundary.
+func prepareDirectControlAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, selectors []*canarySelector, target string, timeout time.Duration, stderr io.Writer) (string, *directAdmissionReport) {
+	var preflightSelector *canarySelector
+	for _, selector := range selectors {
+		if selector.Admission == nil || !policy.decideDirect(event, selector).Selected {
+			continue
+		}
+		if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
+			continue
+		}
+		preflightSelector = selector
+		break
+	}
+	if preflightSelector == nil {
+		return target, nil
+	}
+	trigger := preflightSelector.DirectTrigger
+	failure := func(reason string, probe admissionReport) *directAdmissionReport {
+		return &directAdmissionReport{
+			Selector:                preflightSelector.Name,
+			WorkflowPath:            trigger.WorkflowPath,
+			SourceJobID:             trigger.JobID,
+			AdmissionReason:         reason,
+			ControlPolicyHTTPStatus: probe.ControlPolicyHTTPStatus,
+			ControlDispatchMode:     probe.ControlDispatchMode,
+			Decision:                policy.decideDirect(event, preflightSelector),
+		}
+	}
+	postTarget, err := admissionEndpointWithExpectedDispatchMode(target, policy.DispatchMode)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
+		return "", failure("admission_endpoint_invalid", admissionReport{})
+	}
+	probe := admissionReport{}
+	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, timeout, &probe, stderr) {
+		return "", failure(probe.AdmissionReason, probe)
+	}
+	return postTarget, nil
+}
+
 // executeDirectAdmissions materializes every matching explicit workflow intent
 // for one direct source event. POSTs use stable idempotency and canonical
 // impact input; a webhook retry after partial fanout therefore converges
 // instead of duplicating successful admissions.
 func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
-	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, classifier, routeInventory, stderr)
+	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, classifier, routeInventory, target, timeout, stderr)
 	if !preflight.proceed {
 		return preflight.reports, preflight.exitCode
 	}
@@ -516,7 +571,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		resp, err := postControlJSON(ctx, component, target, body, key, timeout, stderr)
+		resp, err := postControlJSON(ctx, component, preflight.postTarget, body, key, timeout, stderr)
 		report.HTTPStatus = resp.status
 		if err != nil {
 			report.AdmissionReason = "admission_post_unverified"
