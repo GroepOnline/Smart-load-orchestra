@@ -37,6 +37,8 @@ chef-bridge dispatch-admission --policy <canary-policy.json> --payload <workflow
 
 `dispatch-admission` is the real admission path, not a dry-run: it accepts a normalized `workflow_job` admission payload with action `queued` and stable `run_id`/`workflow_job.id`/`run_attempt` identity, then posts the selector's explicit canonical entity mapping to `POST /v1/control/jobs`. A bare `CHEF_CONTROL_ENDPOINT` such as `http://127.0.0.1:8080` is canonicalised to that path; an explicit endpoint path is preserved for proxies. `dispatch-dryrun` remains the non-mutating compatibility probe. A 2xx response is accepted as evidence only when it contains a canonical job id; a malformed success response exits nonzero as `admission_response_invalid` because the idempotent admission may already be committed and must be reconciled before it is treated as proven.
 
+Before enabling real admission, verify that the control plane's active `dispatch_mode` matches the bridge policy. The bridge checks the handoff against its local policy. It does not transmit that mode with the job, and the control plane uses its own policy when dispatching. Do not send admissions to a control plane with a different mode.
+
 ## Bootstrap validation
 
 ```sh
