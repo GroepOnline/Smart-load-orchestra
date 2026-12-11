@@ -444,20 +444,21 @@ func TestExpectedDispatchModeMismatchDuringRecoveryDoesNotDispatch(t *testing.T)
 	ctx := context.Background()
 	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	baseJob := domain.Job{
+	clientJob := domain.Job{
 		TenantID: "t-mode", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
 		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
 		EstimatedUnits: 1, IdempotencyKey: "logical-mode-recovery",
 	}
 	assignedID, _ := h.ids.NewEntityID(domain.KindJob)
-	baseJob.ID = assignedID
-	reqHash, _ := canonicalRequestHash("create:job", "", baseJob)
+	reqHash, _ := canonicalRequestHash("create:job", "", clientJob)
 	if _, err := h.store.Begin(ctx, "t-mode", "create:job::http-mode-recovery", reqHash, assignedID, pool.ID, 30*time.Second); err != nil {
 		t.Fatal(err)
 	}
+	storedJob := clientJob
+	storedJob.ID = assignedID
 	now := h.clock.Now().UTC()
-	baseJob.SchemaVersion, baseJob.Revision, baseJob.CreatedAt, baseJob.UpdatedAt, baseJob.State = domain.SchemaV1, 1, now, now, domain.JobQueued
-	raw, _ := json.Marshal(baseJob)
+	storedJob.SchemaVersion, storedJob.Revision, storedJob.CreatedAt, storedJob.UpdatedAt, storedJob.State = domain.SchemaV1, 1, now, now, domain.JobQueued
+	raw, _ := json.Marshal(storedJob)
 	if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +471,7 @@ func TestExpectedDispatchModeMismatchDuringRecoveryDoesNotDispatch(t *testing.T)
 		t.Fatal(err)
 	}
 	expected := domain.DispatchShadow
-	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-recovery", TenantID: "t-mode", ExpectedDispatchMode: &expected}, baseJob)
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-recovery", TenantID: "t-mode", ExpectedDispatchMode: &expected}, clientJob)
 	if err == nil {
 		t.Fatal("mismatched recovery was admitted")
 	}
@@ -482,7 +483,7 @@ func TestExpectedDispatchModeMismatchDuringRecoveryDoesNotDispatch(t *testing.T)
 	}
 	h.clock.Advance(31 * time.Second)
 	expected = domain.DispatchLive
-	recovered, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-recovery", TenantID: "t-mode", ExpectedDispatchMode: &expected}, baseJob)
+	recovered, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-recovery", TenantID: "t-mode", ExpectedDispatchMode: &expected}, clientJob)
 	if err != nil || recovered.ID != assignedID {
 		t.Fatalf("recovered=%+v want %s err=%v", recovered, assignedID, err)
 	}
