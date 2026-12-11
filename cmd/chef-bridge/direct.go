@@ -346,7 +346,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		report.IdempotencyKey = key
 		body := admissionJobBody(selector.Admission, key)
 		body.Impact = directJobImpact(event, trigger, selector.Admission, time.Now())
-		resp, err := postControlJSONWithContext(ctx, target, body, key, timeout, stderr)
+		resp, err := postControlJSON(ctx, component, target, body, key, timeout, stderr)
 		report.HTTPStatus = resp.status
 		if err != nil {
 			report.AdmissionReason = "admission_post_unverified"
