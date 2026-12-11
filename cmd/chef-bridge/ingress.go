@@ -138,7 +138,7 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	eventType := githubbridge.EventType(r)
 	switch {
 	case eventType == githubbridge.EventWorkflowJob:
-		h.serveWorkflowJob(w, r.Context(), payload, deliveryID, stderr)
+		h.serveWorkflowJob(r.Context(), w, payload, deliveryID, stderr)
 	case h.directTrigger && (eventType == "push" || eventType == "pull_request"):
 		h.serveDirectTrigger(w, r, eventType, payload, deliveryID, stderr)
 	default:
@@ -149,7 +149,7 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (h *webhookIngressHandler) serveWorkflowJob(w http.ResponseWriter, ctx context.Context, payload []byte, deliveryID string, stderr io.Writer) {
+func (h *webhookIngressHandler) serveWorkflowJob(ctx context.Context, w http.ResponseWriter, payload []byte, deliveryID string, stderr io.Writer) {
 	job, err := decodeWebhookJob(payload)
 	if err != nil {
 		writeIngressError(w, http.StatusBadRequest, "payload_invalid")
