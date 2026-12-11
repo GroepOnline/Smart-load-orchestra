@@ -400,6 +400,11 @@ func TestDirectPolicyValidation(t *testing.T) {
 	if _, err := loadCanaryPolicy(upperPath); err == nil {
 		t.Fatal("uppercase sha256 lockfile digest accepted")
 	}
+	badWorkflowPath := strings.Replace(directSelectorsJSON(), `".github/workflows/ci.yml"`, `"deploy/ci.yml"`, 1)
+	badWorkflowPathPath := writeFile(t, "direct-bad-workflow-path.json", policyWithVersion("1.3", "shadow", 100, badWorkflowPath))
+	if _, err := loadCanaryPolicy(badWorkflowPathPath); err == nil {
+		t.Fatal("non-canonical direct workflow path accepted")
+	}
 	badPlatform := strings.Replace(directSelectorsJSON(), `"platform":"linux/amd64"`, `"platform":"Linux amd64"`, 1)
 	badPlatformPath := writeFile(t, "direct-bad-platform.json", policyWithVersion("1.3", "shadow", 100, badPlatform))
 	if _, err := loadCanaryPolicy(badPlatformPath); err == nil {
