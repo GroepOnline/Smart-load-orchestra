@@ -885,6 +885,26 @@ func TestDispatchAdmissionInvalidSuccessResponseFailsClosed(t *testing.T) {
 	}
 }
 
+func TestDispatchAdmissionTruncatedSuccessIsUnverified(t *testing.T) {
+	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
+	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
+	prefix := `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`
+	rec := &dispatchRecorder{status: http.StatusCreated, body: prefix + strings.Repeat(" ", maxResponseBodyBytes)}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL, "--payload", payload}, nil)
+	if code != 1 {
+		t.Fatalf("code=%d want 1 out=%q", code, out)
+	}
+	var report admissionReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if !report.ResponseTruncated || report.JobID != "" || report.AdmissionReason != "admission_post_unverified" {
+		t.Fatalf("report=%+v", report)
+	}
+}
+
 func TestDispatchAdmissionServerRejectionIsFailClosed(t *testing.T) {
 	var sawPOST atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

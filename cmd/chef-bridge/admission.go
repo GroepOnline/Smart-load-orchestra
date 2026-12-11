@@ -165,7 +165,7 @@ func verifyControlDispatchMode(ctx context.Context, component, target string, wa
 		report.AdmissionReason = "control_policy_unverified"
 		return false
 	}
-	if resp.status != http.StatusOK {
+	if resp.status != http.StatusOK || resp.truncated {
 		report.AdmissionReason = "control_policy_unverified"
 		return false
 	}
@@ -262,7 +262,7 @@ func executeAdmission(ctx context.Context, component string, policy *canaryPolic
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
-	if err != nil {
+	if err != nil || resp.truncated {
 		report.AdmissionReason = "admission_post_unverified"
 		return report, 1
 	}
