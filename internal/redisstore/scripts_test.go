@@ -275,6 +275,28 @@ func TestCompleteAttempt(t *testing.T) {
 		}
 	})
 
+	t.Run("terminal digest evidence is immutable but unknown retry is a no-op", func(t *testing.T) {
+		env.seedAttempt(t, "p1", "a6", "offered", "cd")
+		f6, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a6", time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", digest, 1, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{}); err != nil {
+			t.Fatalf("legacy terminal retry without digest err=%v, want idempotent no-op", err)
+		}
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", digest, 1, Pin{}); err != nil {
+			t.Fatalf("exact digest terminal replay err=%v, want nil", err)
+		}
+		conflicting := "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", conflicting, 1, Pin{}); !errors.Is(err, ErrAttemptState) {
+			t.Fatalf("conflicting digest err=%v, want ErrAttemptState", err)
+		}
+	})
+
 	t.Run("conflicting terminal completion rejects terminal state", func(t *testing.T) {
 		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {

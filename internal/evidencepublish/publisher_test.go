@@ -329,6 +329,19 @@ func TestProcessBatchStopsBeforeCursorOnRemoteFailure(t *testing.T) {
 	}
 }
 
+func TestProcessBatchDoesNotReportUnpersistedCursor(t *testing.T) {
+	event := testCompletionEvent()
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
+	result, err := ProcessBatch(context.Background(), source, publisher, "evt_0", 10, func(string) error { return errors.New("disk unavailable") })
+	if err == nil || !result.TerminalError {
+		t.Fatalf("result=%#v err=%v; want cursor persistence failure", result, err)
+	}
+	if result.LastCursor != "evt_0" {
+		t.Fatalf("LastCursor=%q, want unpersisted previous cursor", result.LastCursor)
+	}
+}
+
 func TestAPIClientGetJobListEventsAndRedaction(t *testing.T) {
 	job := testJob()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

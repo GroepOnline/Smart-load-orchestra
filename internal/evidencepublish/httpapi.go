@@ -204,11 +204,13 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 				return result, nil
 			}
 			result.Scanned++
+			previousCursor := result.LastCursor
 			if err := processEvent(ctx, publisher, event, &result); err != nil {
 				result.TerminalError = true
 				return result, err
 			}
 			if err := saveCursor(event.ID); err != nil {
+				result.LastCursor = previousCursor
 				result.TerminalError = true
 				return result, fmt.Errorf("persist evidence cursor: %w", err)
 			}

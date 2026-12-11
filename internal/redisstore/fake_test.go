@@ -860,7 +860,7 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
 		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")
 	}
-	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass && att["executor_digest"] == executorDigest {
+	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass && (executorDigest == "" || att["executor_digest"] == executorDigest) {
 		snapshotLegacyBudget()
 		att["budget_action"] = "settle"
 		f.zset(keys[4])[aid] = now

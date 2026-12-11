@@ -103,7 +103,7 @@ local function queue_settlement()
 end
 
 if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
-  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class and current_executor_digest == executor_digest then
+  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class and (executor_digest == '' or current_executor_digest == executor_digest) then
     -- Exact terminal replays must converge on the first immutable completion
     -- and may requeue the durable settlement intent after a lost ack.
     queue_settlement()
