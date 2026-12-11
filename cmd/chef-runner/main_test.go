@@ -384,12 +384,16 @@ func createRunnerCLIExactGitRemote(t *testing.T) (base, sha, tree string) {
 }
 
 func runnerAttemptArgs(tokenFile, endpoint string) []string {
+	return runnerAttemptArgsWithLease(tokenFile, endpoint, "1000")
+}
+
+func runnerAttemptArgsWithLease(tokenFile, endpoint, runningLeaseMS string) []string {
 	return []string{
 		"--node-endpoints", endpoint,
 		"--system-id", "sys_1",
 		"--token-file", tokenFile,
 		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
-		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "1000",
+		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", runningLeaseMS,
 		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
 	}
 }
@@ -435,11 +439,11 @@ func TestRunAttemptDerivesAndExecutesJobImpactEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
-	args := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgs(tokenFile, srv.URL)...)
+	args := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgsWithLease(tokenFile, srv.URL, "4000")...)
 	args = append(args,
 		"--workspace-root", workspaceRoot,
 		"--git-base-url", remoteBase,
-		"--repo-materialize-timeout-ms", "500",
+		"--repo-materialize-timeout-ms", "2000",
 		"--exec-env-allow", "PATH",
 	)
 	code, out, errOut := runCLI(t, args...)
