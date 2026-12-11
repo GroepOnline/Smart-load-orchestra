@@ -439,6 +439,55 @@ func TestExpectedDispatchModeMismatchFailsBeforeAdmission(t *testing.T) {
 	}
 }
 
+func TestExpectedDispatchModeMismatchDuringRecoveryDoesNotDispatch(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	pol := seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	baseJob := domain.Job{
+		TenantID: "t-mode", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: "logical-mode-recovery",
+	}
+	assignedID, _ := h.ids.NewEntityID(domain.KindJob)
+	baseJob.ID = assignedID
+	reqHash, _ := canonicalRequestHash("create:job", "", baseJob)
+	if _, err := h.store.Begin(ctx, "t-mode", "create:job::http-mode-recovery", reqHash, assignedID, pool.ID, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	baseJob.SchemaVersion, baseJob.Revision, baseJob.CreatedAt, baseJob.UpdatedAt, baseJob.State = domain.SchemaV1, 1, now, now, domain.JobQueued
+	raw, _ := json.Marshal(baseJob)
+	if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.MarkPoolJobMeta(ctx, pool.ID, assignedID); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(31 * time.Second)
+	pol.DispatchMode = domain.DispatchLive
+	if _, _, err := h.svc.PutPlatformPolicy(ctx, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pol); err != nil {
+		t.Fatal(err)
+	}
+	expected := domain.DispatchShadow
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-recovery", TenantID: "t-mode", ExpectedDispatchMode: &expected}, baseJob)
+	if err == nil {
+		t.Fatal("mismatched recovery was admitted")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("err=%v, want 409 dispatch-mode conflict", err)
+	}
+	if len(h.store.poolOffers) != 0 || len(h.store.outboxEvents("attempt.offered")) != 0 {
+		t.Fatalf("mismatched recovery dispatched offers=%d", len(h.store.poolOffers))
+	}
+	h.clock.Advance(31 * time.Second)
+	expected = domain.DispatchLive
+	recovered, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-recovery", TenantID: "t-mode", ExpectedDispatchMode: &expected}, baseJob)
+	if err != nil || recovered.ID != assignedID {
+		t.Fatalf("recovered=%+v want %s err=%v", recovered, assignedID, err)
+	}
+}
+
 func TestUnknownDispatchModeFailsClosedWithoutAttempt(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

@@ -153,7 +153,11 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != dispatchMode {
-		return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", dispatchMode, *opts.ExpectedDispatchMode), nil))
+		err := conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", dispatchMode, *opts.ExpectedDispatchMode), nil)
+		if !recovering {
+			err = beforeSideEffects(err)
+		}
+		return out, err
 	}
 	eventID := sagaEventID(opts, "create:job", "")
 	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, dispatchMode, dedupePolicy); err != nil {
