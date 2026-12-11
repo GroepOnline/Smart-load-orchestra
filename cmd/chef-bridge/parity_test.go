@@ -104,6 +104,31 @@ func TestParityReportMatchingRecords(t *testing.T) {
 	}
 }
 
+func TestParityReportLogsOnlyArtifactFreeRecords(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	incumbent.ArtifactHashes = map[string]string{}
+	incumbent.ArtifactMode = parityArtifactModeLogsOnly
+	incumbent.CacheState = "disabled"
+	orchestrator := incumbent
+	orchestrator.DurationMS = int64Pointer(1050)
+	orchestrator.CostMicros = int64Pointer(2100)
+	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
+	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
+
+	code, out, errOut := invoke(t, []string{
+		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
+		"--max-duration-increase-percent", "10", "--max-cost-increase-percent", "10",
+		"--orchestrator-release", "fixture-release",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("logs-only parity code=%d stderr=%q", code, errOut)
+	}
+	report := decodeParityReport(t, out)
+	if report.GoNoGo != "go" || report.Totals.Matches != 1 || report.Totals.Uncomparable != 0 || len(report.Entries[0].Issues) != 0 {
+		t.Fatalf("logs-only report = %+v", report)
+	}
+}
+
 func TestParityReportFalseGreenIsNoGo(t *testing.T) {
 	incumbent := parityFixtureRecord("event-1", "failure")
 	incumbent.Injection = "tamper"
@@ -254,6 +279,27 @@ func TestParityOutcomeClassMapping(t *testing.T) {
 	}
 }
 
+func TestValidateParityArtifactModes(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		mode      string
+		artifacts map[string]string
+	}{
+		{"legacy artifact evidence", "", map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)}},
+		{"explicit artifact contract", parityArtifactModeContractRequired, map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)}},
+		{"explicit logs-only", parityArtifactModeLogsOnly, map[string]string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			record := parityFixtureRecord("event-1", "success")
+			record.ArtifactMode = tt.mode
+			record.ArtifactHashes = tt.artifacts
+			if err := validateParityRecord(record); err != nil {
+				t.Fatalf("validateParityRecord() = %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadParityJSONLValidation(t *testing.T) {
 	valid := parityFixtureRecord("event-1", "success")
 	validRaw, err := json.Marshal(valid)
@@ -271,6 +317,8 @@ func TestLoadParityJSONLValidation(t *testing.T) {
 		{"missing duration", strings.Replace(string(validRaw), `,"duration_ms":1000`, "", 1), "duration_ms is required"},
 		{"missing cost", strings.Replace(string(validRaw), `,"cost_micros":2000`, "", 1), "cost_micros is required"},
 		{"missing artifact hashes", strings.Replace(string(validRaw), `,"artifact_hashes":{"test-log":"sha256:`+strings.Repeat("a", 64)+`"}`, "", 1), "artifact_hashes is required"},
+		{"bad artifact mode", strings.Replace(string(validRaw), `"artifact_hashes"`, `"artifact_mode":"sometimes","artifact_hashes"`, 1), "artifact_mode"},
+		{"logs-only with artifacts", strings.Replace(string(validRaw), `"artifact_hashes"`, `"artifact_mode":"logs-only","artifact_hashes"`, 1), "logs-only requires empty artifact_hashes"},
 		{"missing stability", strings.Replace(string(validRaw), `,"stability":"stable"`, "", 1), "stability must not be empty"},
 		{"bad stability", strings.Replace(string(validRaw), `"stability":"stable"`, `"stability":"sometimes"`, 1), "stability"},
 		{"bad outcome class", strings.Replace(string(validRaw), `"outcome_class":"passed"`, `"outcome_class":"green"`, 1), "outcome_class"},
@@ -307,6 +355,26 @@ func TestCompareParityEmptyArtifactsAreUncomparable(t *testing.T) {
 	}
 	if !slices.Contains(entry.Issues, "artifact_evidence_missing") {
 		t.Fatalf("issues %v missing artifact_evidence_missing", entry.Issues)
+	}
+}
+
+func TestCompareParityArtifactModeMismatchIsUncomparable(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	incumbent.ArtifactHashes = map[string]string{}
+	incumbent.ArtifactMode = parityArtifactModeLogsOnly
+	orchestrator := incumbent
+	orchestrator.ArtifactMode = ""
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{MaxDurationIncreasePercent: 10, MaxCostIncreasePercent: 10},
+	)
+	entry := report.Entries[0]
+	if entry.Status != "uncomparable" || !slices.Contains(entry.Issues, "artifact_mode_mismatch") {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if report.Totals.Uncomparable != 1 || report.GoNoGo != "no-go" {
+		t.Fatalf("report = %+v", report)
 	}
 }
 

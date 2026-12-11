@@ -25,7 +25,8 @@ Elke regel bevat daarnaast:
 | `cost_micros` | budgetsignaal in micro-eenheden |
 | `cache_state` | `hit`, `miss` of `disabled` |
 | `stability` | `stable`, `flaky` of `unknown` op basis van retry/historiebewijs voor dezelfde logische input |
-| `artifact_hashes` | map van artifactnaam naar `sha256:<64 lowercase hex>` |
+| `artifact_hashes` | map van artifactnaam naar `sha256:<64 lowercase hex>`; verplicht als veld, maar alleen vergelijkbaar leeg bij expliciete logs-only artifactmode |
+| `artifact_mode` | optioneel bewijs van het artifactcontract: `logs-only` voor artifactvrije jobs of `artifact-contract-required` voor jobs met artifactcontract; beide zijden moeten dezelfde mode hebben |
 | `log_complete` | verplichte boolean; afwezigheid is een inputfout |
 
 Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met timestamps of andere vluchtige metadata. Die vluchtige content wordt eerst genormaliseerd of uitgesloten; `log_complete` bewijst alleen of het logbewijs compleet is.
@@ -41,11 +42,12 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 - Flaky inputs zijn eveneens `uncomparable` in deze per-run comparator en worden apart geclassificeerd als `flaky_incumbent`, `flaky_orchestrator` of `flaky_both`. Ze tellen nooit als parity match.
 - Anderszins verschillende outcomes zijn `outcome_mismatch` wanneer beide kanten `stable` geclassificeerd zijn.
 - Een ontbrekende of afwijkende artifacthash is een parity failure. Extra artifacts tellen ook als mismatch omdat ze de vergelijking veranderen.
-- Een lege `artifact_hashes` aan beide kanten is `artifact_evidence_missing` en maakt de vergelijking `uncomparable`; twee lege artifact-maps zijn geen bewijs van parity.
+- `artifact_mode` moet aan beide kanten exact gelijk zijn; een verschil is `artifact_mode_mismatch` en maakt de vergelijking `uncomparable`, omdat lege artifactevidence dan niet dezelfde betekenis heeft. `logs-only` is alleen geldig met een lege `artifact_hashes` en volgt dezelfde enum als de workloadcatalogus; een artifactproducerende job mag die mode nooit claimen.
+- Een lege `artifact_hashes` aan beide kanten is alleen vergelijkbaar wanneer incumbent én orchestrator expliciet `artifact_mode=logs-only` hebben. Zonder die expliciete logs-only evidence blijft het `artifact_evidence_missing` en `uncomparable`; twee ongemotiveerde lege artifact-maps zijn geen bewijs van parity.
 - Een afwijkende `cache_state` (`hit`/`miss`/`disabled`) tussen incumbent en orchestrator is `cache_state_mismatch` en telt als parity failure.
 - Een incomplete orchestratorlog is een parity failure. Een incomplete incumbentlog maakt de vergelijking `uncomparable`.
 - Duration en cost worden numeriek vergeleken. De toegestane stijging is geen hardcode: de caller geeft `--max-duration-increase-percent` en `--max-cost-increase-percent` expliciet mee.
-- Het rapport gebruikt schemaversie `1.2` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
+- Het rapport gebruikt schemaversie `1.3` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
 - Het rapport is alleen `go` als alle records vergelijkbaar zijn, geen issue hebben en `false_green=0` is.
 
 ## Fixturecorpus
