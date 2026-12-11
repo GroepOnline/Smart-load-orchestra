@@ -175,7 +175,7 @@ func localEvidenceWorkflowYAML(scenario localEvidenceScenario) []byte {
 
 func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigger string) []byte {
 	secondStep := strings.ReplaceAll(scenario.secondStepScript(), "\n", "\n          ")
-	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n")
+	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -216,11 +216,17 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 	if err := os.WriteFile(filepath.Join(src, "checked.txt"), []byte("exact-content\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(src, "pkg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "pkg", "checked.txt"), []byte("nested-content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	workflow := localEvidenceWorkflowYAML(scenario)
 	if err := os.WriteFile(filepath.Join(src, ".github", "workflows", scenario.workflowFile), workflow, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	runLocalEvidenceGit(t, src, "add", "checked.txt", scenario.workflowPath())
+	runLocalEvidenceGit(t, src, "add", "checked.txt", "pkg/checked.txt", scenario.workflowPath())
 	runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "exact evidence fixture")
 	runLocalEvidenceGit(t, src, "branch", "-M", scenario.branch)
 	headSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
@@ -1161,7 +1167,7 @@ func TestLocalDirectSourceWorkflowCommandBindingFailClosed(t *testing.T) {
 	}{
 		{name: "selector command missing", content: localEvidenceWorkflowBindingVariant(scenario, "echo different-command", "")},
 		{name: "duplicate portable command", content: localEvidenceWorkflowBindingVariant(scenario, scenario.executionCommand(), "      - run: >-\n          "+scenario.executionCommand()+"\n")},
-		{name: "unsupported step modifiers", content: localEvidenceWorkflowBindingVariant(scenario, scenario.executionCommand(), "        shell: bash\n")},
+		{name: "unsupported step modifiers", content: localEvidenceWorkflowBindingVariant(scenario, scenario.executionCommand(), "        continue-on-error: true\n")},
 	}
 	previousSHA := initialSHA
 	for i, tc := range cases {
@@ -1606,7 +1612,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	impact := admittedJob.Impact
 	commandParts := in.commandParts
 	if len(commandParts) == 0 {
-		commandParts = []string{in.scenario.executionCommand(), "SMART_STEP_LEAK+x", "SMART_PORTABLE_GLOBAL=workflow", "SMART_PORTABLE_JOB=job"}
+		commandParts = []string{in.scenario.executionCommand(), "SMART_STEP_LEAK+x", "SMART_PORTABLE_GLOBAL=workflow", "SMART_PORTABLE_JOB=job", "--noprofile --norc", "cd -- ", "nested-content"}
 	}
 	missingCommandParts := make([]string, 0)
 	for _, part := range commandParts {

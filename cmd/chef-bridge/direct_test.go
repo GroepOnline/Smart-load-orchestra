@@ -1099,7 +1099,7 @@ func TestWebhookIngressDirectAcceptsCleanHostedMigrationCandidate(t *testing.T) 
 func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
 	valid := directWorkflowBlobForTests()
 	duplicate := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n")
-	unsupported := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: bash\n")
+	unsupported := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n        continue-on-error: true\n")
 	missing := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./pkg/...\n")
 	for name, tc := range map[string]struct {
 		content []byte

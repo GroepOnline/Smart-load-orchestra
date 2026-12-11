@@ -22,42 +22,48 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		jobID   string
 		command string
 	}{
-		"command missing":                    {content: valid, jobID: "test", command: "go test ./pkg/..."},
-		"job missing":                        {content: valid, jobID: "missing", command: "go test ./..."},
-		"multiline command":                  {content: valid, jobID: "test", command: "go test ./...\n"},
-		"github expression command":          {content: valid, jobID: "test", command: "go test ${{ inputs.pkg }}"},
-		"github runtime env command":         {content: []byte("jobs:\n  test:\n    steps:\n      - run: 'test \"$GITHUB_SHA\" != \"\"'\n"), jobID: "test", command: "test \"$GITHUB_SHA\" != \"\""},
-		"runner runtime env command":         {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${RUNNER_OS}\n"), jobID: "test", command: "echo ${RUNNER_OS}"},
-		"script path command":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo $0\n"), jobID: "test", command: "echo $0"},
-		"bash source command":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "echo ${BASH_SOURCE[0]}"},
-		"duplicate run step":                 {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"valid plus unsupported duplicate":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
-		"workflow env expression":            {content: []byte("env:\n  X: ${{ github.sha }}\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"workflow env not mapping":           {content: []byte("env: []\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"job env non-string":                 {content: []byte("jobs:\n  test:\n    env:\n      X: true\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"step env non-string":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: 1\n"), jobID: "test", command: "go test ./..."},
-		"invalid env name":                   {content: []byte("jobs:\n  test:\n    env:\n      BAD-NAME: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"github runtime env override":        {content: []byte("jobs:\n  test:\n    env:\n      GITHUB_OUTPUT: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"runner runtime env override":        {content: []byte("jobs:\n  test:\n    env:\n      RUNNER_OS: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"runtime path override":              {content: []byte("jobs:\n  test:\n    env:\n      PATH: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"runtime cache override":             {content: []byte("jobs:\n  test:\n    env:\n      GOCACHE: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"checkout env unsupported":           {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        env:\n          X: y\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"job defaults unsupported":           {content: []byte("jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"malformed yaml":                     {content: []byte("jobs:\n  test: [\n"), jobID: "test", command: "go test ./..."},
-		"second yaml document":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n---\njobs: {}\n"), jobID: "test", command: "go test ./..."},
-		"step shell unsupported":             {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: bash\n"), jobID: "test", command: "go test ./..."},
-		"step working directory unsupported": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: pkg\n"), jobID: "test", command: "go test ./..."},
-		"step if unsupported":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        if: github.event_name == 'push'\n"), jobID: "test", command: "go test ./..."},
-		"expression in later run step":       {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${{ github.sha }}\n"), jobID: "test", command: "go test ./..."},
-		"github runtime env in later step":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo \"$GITHUB_SHA\"\n"), jobID: "test", command: "go test ./..."},
-		"runner runtime env in later step":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${RUNNER_OS}\n"), jobID: "test", command: "go test ./..."},
-		"script path in later step":          {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo $0\n"), jobID: "test", command: "go test ./..."},
-		"bash source in later step":          {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "go test ./..."},
-		"checkout tag unsupported":           {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"checkout option unsupported":        {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          fetch-depth: 0\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"other uses unsupported":             {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/setup-python@1234567890123456789012345678901234567890\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"duplicate yaml key":                 {content: []byte("jobs:\n  test:\n    steps: []\n    steps: []\n"), jobID: "test", command: "go test ./..."},
-		"alias unsupported":                  {content: []byte("x: &a yes\njobs:\n  test:\n    steps:\n      - *a\n"), jobID: "test", command: "go test ./..."},
+		"command missing":                   {content: valid, jobID: "test", command: "go test ./pkg/..."},
+		"job missing":                       {content: valid, jobID: "missing", command: "go test ./..."},
+		"multiline command":                 {content: valid, jobID: "test", command: "go test ./...\n"},
+		"github expression command":         {content: valid, jobID: "test", command: "go test ${{ inputs.pkg }}"},
+		"github runtime env command":        {content: []byte("jobs:\n  test:\n    steps:\n      - run: 'test \"$GITHUB_SHA\" != \"\"'\n"), jobID: "test", command: "test \"$GITHUB_SHA\" != \"\""},
+		"runner runtime env command":        {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${RUNNER_OS}\n"), jobID: "test", command: "echo ${RUNNER_OS}"},
+		"script path command":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo $0\n"), jobID: "test", command: "echo $0"},
+		"bash source command":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "echo ${BASH_SOURCE[0]}"},
+		"duplicate run step":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"valid plus unsupported duplicate":  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
+		"workflow env expression":           {content: []byte("env:\n  X: ${{ github.sha }}\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"workflow env not mapping":          {content: []byte("env: []\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"job env non-string":                {content: []byte("jobs:\n  test:\n    env:\n      X: true\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"step env non-string":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: 1\n"), jobID: "test", command: "go test ./..."},
+		"invalid env name":                  {content: []byte("jobs:\n  test:\n    env:\n      BAD-NAME: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"github runtime env override":       {content: []byte("jobs:\n  test:\n    env:\n      GITHUB_OUTPUT: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"runner runtime env override":       {content: []byte("jobs:\n  test:\n    env:\n      RUNNER_OS: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"runtime path override":             {content: []byte("jobs:\n  test:\n    env:\n      PATH: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"runtime cache override":            {content: []byte("jobs:\n  test:\n    env:\n      GOCACHE: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"checkout env unsupported":          {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        env:\n          X: y\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"job defaults unsupported":          {content: []byte("jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"malformed yaml":                    {content: []byte("jobs:\n  test: [\n"), jobID: "test", command: "go test ./..."},
+		"second yaml document":              {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n---\njobs: {}\n"), jobID: "test", command: "go test ./..."},
+		"step shell unsupported":            {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: sh\n"), jobID: "test", command: "go test ./..."},
+		"step shell expression unsupported": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: ${{ matrix.shell }}\n"), jobID: "test", command: "go test ./..."},
+		"step shell non-string unsupported": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: true\n"), jobID: "test", command: "go test ./..."},
+		"working directory absolute":        {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: /tmp/pkg\n"), jobID: "test", command: "go test ./..."},
+		"working directory parent escape":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: ../pkg\n"), jobID: "test", command: "go test ./..."},
+		"working directory expression":      {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: ${{ github.workspace }}/pkg\n"), jobID: "test", command: "go test ./..."},
+		"working directory empty segment":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: pkg//sub\n"), jobID: "test", command: "go test ./..."},
+		"working directory whitespace":      {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: 'pkg sub'\n"), jobID: "test", command: "go test ./..."},
+		"step if unsupported":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        if: github.event_name == 'push'\n"), jobID: "test", command: "go test ./..."},
+		"expression in later run step":      {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${{ github.sha }}\n"), jobID: "test", command: "go test ./..."},
+		"github runtime env in later step":  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo \"$GITHUB_SHA\"\n"), jobID: "test", command: "go test ./..."},
+		"runner runtime env in later step":  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${RUNNER_OS}\n"), jobID: "test", command: "go test ./..."},
+		"script path in later step":         {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo $0\n"), jobID: "test", command: "go test ./..."},
+		"bash source in later step":         {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "go test ./..."},
+		"checkout tag unsupported":          {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"checkout option unsupported":       {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          fetch-depth: 0\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"other uses unsupported":            {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/setup-python@1234567890123456789012345678901234567890\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"duplicate yaml key":                {content: []byte("jobs:\n  test:\n    steps: []\n    steps: []\n"), jobID: "test", command: "go test ./..."},
+		"alias unsupported":                 {content: []byte("x: &a yes\njobs:\n  test:\n    steps:\n      - *a\n"), jobID: "test", command: "go test ./..."},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -127,7 +133,7 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
 	if err != nil {
 		t.Fatalf("portable multistep workflow rejected: %v", err)
 	}
-	if strings.Count(command, "bash -eo pipefail -c") != 2 || !strings.Contains(command, "SMART_STEP_LEAK") || !strings.Contains(command, "order.txt") {
+	if strings.Count(command, "bash --noprofile --norc -eo pipefail") != 2 || !strings.Contains(command, "SMART_STEP_LEAK") || !strings.Contains(command, "order.txt") {
 		t.Fatalf("generated command does not contain both exact scripts: %q", command)
 	}
 	dir := t.TempDir()
@@ -185,6 +191,51 @@ jobs:
 	}
 	if string(evidence) != "workflow|job|job|literal-$SMART_PORTABLE_GLOBAL\nstep|step\njob\n" {
 		t.Fatalf("environment precedence/isolation evidence=%q", evidence)
+	}
+}
+
+func TestPortableWorkflowExecutionCommandAppliesWorkingDirectoryAndBashShell(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - run: printf '%s\n' "$PWD" > cwd-evidence.txt
+        working-directory: pkg
+        shell: bash
+      - run: |-
+          test ! -e cwd-evidence.txt
+          test -f pkg/cwd-evidence.txt
+          case $- in *e*h*B*) ;; *) exit 1 ;; esac
+          case $- in *c*|*s*) exit 1 ;; esac
+          printf '%s\n' "$PWD" > root-cwd.txt
+`)
+	selector := `printf '%s\n' "$PWD" > cwd-evidence.txt`
+	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", selector)
+	if err != nil {
+		t.Fatalf("portable working-directory workflow rejected: %v", err)
+	}
+	if strings.Count(command, "bash --noprofile --norc -eo pipefail") != 2 || strings.Count(command, "cd -- ") != 1 {
+		t.Fatalf("generated command does not use exact bash shell and one working directory: %q", command)
+	}
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "pkg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated working-directory command failed: %v\n%s\ncommand=%q", err, out, command)
+	}
+	stepEvidence, err := os.ReadFile(filepath.Join(dir, "pkg", "cwd-evidence.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootEvidence, err := os.ReadFile(filepath.Join(dir, "root-cwd.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stepEvidence) != filepath.Join(dir, "pkg")+"\n" || string(rootEvidence) != dir+"\n" {
+		t.Fatalf("working-directory evidence step=%q root=%q", stepEvidence, rootEvidence)
 	}
 }
 

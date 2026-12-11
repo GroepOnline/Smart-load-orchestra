@@ -132,8 +132,9 @@ func portableWorkflowJobSteps(root *yaml.Node, jobID string) (*yaml.Node, map[st
 }
 
 type portableWorkflowRunScript struct {
-	script string
-	env    map[string]string
+	script           string
+	env              map[string]string
+	workingDirectory string
 }
 
 func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string) ([]portableWorkflowRunScript, error) {
@@ -182,11 +183,68 @@ func portableWorkflowRunStep(index int, step, run *yaml.Node, inheritedEnv map[s
 	if run.Kind != yaml.ScalarNode || run.Tag != "!!str" || run.Value == "" || strings.ContainsRune(run.Value, '\x00') || strings.Contains(run.Value, "${{") || portableWorkflowRuntimeReference(run.Value) {
 		return portableWorkflowRunScript{}, false, fmt.Errorf("workflow run step %d is not an exact portable shell script", index)
 	}
+	if err := portableWorkflowStepShell(step, index); err != nil {
+		return portableWorkflowRunScript{}, false, err
+	}
+	workingDirectory, err := portableWorkflowStepWorkingDirectory(step, index)
+	if err != nil {
+		return portableWorkflowRunScript{}, false, err
+	}
 	stepEnv, err := portableWorkflowEnvMapping(yamlMappingValue(step, "env"), fmt.Sprintf("workflow run step %d", index))
 	if err != nil {
 		return portableWorkflowRunScript{}, false, err
 	}
-	return portableWorkflowRunScript{script: run.Value, env: mergePortableWorkflowEnv(inheritedEnv, stepEnv)}, false, nil
+	return portableWorkflowRunScript{script: run.Value, env: mergePortableWorkflowEnv(inheritedEnv, stepEnv), workingDirectory: workingDirectory}, false, nil
+}
+
+func portableWorkflowStepShell(step *yaml.Node, index int) error {
+	shell := yamlMappingValue(step, "shell")
+	if shell == nil {
+		return nil
+	}
+	if shell.Kind != yaml.ScalarNode || shell.Tag != "!!str" || shell.Value != "bash" {
+		return fmt.Errorf("workflow run step %d shell is not the portable default bash shell", index)
+	}
+	return nil
+}
+
+func portableWorkflowStepWorkingDirectory(step *yaml.Node, index int) (string, error) {
+	workingDirectory := yamlMappingValue(step, "working-directory")
+	if workingDirectory == nil {
+		return "", nil
+	}
+	if workingDirectory.Kind != yaml.ScalarNode || workingDirectory.Tag != "!!str" || !portableWorkflowWorkingDirectoryValue(workingDirectory.Value) {
+		return "", fmt.Errorf("workflow run step %d working-directory is not an exact portable checkout-relative path", index)
+	}
+	return workingDirectory.Value, nil
+}
+
+func portableWorkflowWorkingDirectoryValue(value string) bool {
+	if value == "" || strings.ContainsAny(value, "\x00\r\n") || strings.Contains(value, "${{") {
+		return false
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if !portableWorkflowWorkingDirectorySegment(segment) {
+			return false
+		}
+	}
+	return true
+}
+
+func portableWorkflowWorkingDirectorySegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." {
+		return false
+	}
+	for _, char := range segment {
+		if !portableWorkflowWorkingDirectoryChar(char) {
+			return false
+		}
+	}
+	return true
+}
+
+func portableWorkflowWorkingDirectoryChar(char rune) bool {
+	return (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '_' || char == '-' || char == '.'
 }
 
 func portableWorkflowUsesStep(index int, step *yaml.Node) (portableWorkflowRunScript, bool, error) {
@@ -216,10 +274,24 @@ func portableWorkflowCheckoutUses(value string) bool {
 	return true
 }
 
+// portableWorkflowShellSequence writes each script to a fresh temporary file
+// because bash -c or stdin observationally changes shell flags or standard
+// input. Script path identity remains unsupported input and is rejected in
+// workflow scripts instead of being emulated.
 func portableWorkflowShellSequence(scripts []portableWorkflowRunScript) string {
 	var out strings.Builder
 	out.WriteString("set -e\n")
 	for _, script := range scripts {
+		out.WriteString("smart_step_file=$(mktemp \"${TMPDIR:-/tmp}/smart-workflow-step.XXXXXX\") || exit 1\n")
+		out.WriteString("printf '%s' ")
+		out.WriteString(portableShellQuote(script.script))
+		out.WriteString(" > \"$smart_step_file\" || { rm -f \"$smart_step_file\"; exit 1; }\n")
+		out.WriteString("if (\n")
+		if script.workingDirectory != "" {
+			out.WriteString("cd -- ")
+			out.WriteString(portableShellQuote(script.workingDirectory))
+			out.WriteString(" &&\n")
+		}
 		out.WriteString("env ")
 		out.WriteString(portableShellQuote("CI=true"))
 		if len(script.env) != 0 {
@@ -234,9 +306,10 @@ func portableWorkflowShellSequence(scripts []portableWorkflowRunScript) string {
 			}
 		}
 		out.WriteByte(' ')
-		out.WriteString("bash -eo pipefail -c ")
-		out.WriteString(portableShellQuote(script.script))
-		out.WriteByte('\n')
+		out.WriteString("bash --noprofile --norc -eo pipefail \"$smart_step_file\"\n")
+		out.WriteString("); then smart_step_rc=0; else smart_step_rc=$?; fi\n")
+		out.WriteString("rm -f \"$smart_step_file\"\n")
+		out.WriteString("if [ \"$smart_step_rc\" -ne 0 ]; then exit \"$smart_step_rc\"; fi\n")
 	}
 	return out.String()
 }
@@ -432,7 +505,7 @@ func yamlMappingValue(mapping *yaml.Node, key string) *yaml.Node {
 func portableWorkflowStepShape(step *yaml.Node) bool {
 	for i := 0; i+1 < len(step.Content); i += 2 {
 		key := step.Content[i].Value
-		if key != "name" && key != "run" && key != "env" {
+		if key != "name" && key != "run" && key != "env" && key != "shell" && key != "working-directory" {
 			return false
 		}
 	}
