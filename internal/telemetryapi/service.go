@@ -357,6 +357,18 @@ func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*
 	return &v, nil
 }
 
+func optionalRuntimeBool(fields map[string]string, name string) (*bool, error) {
+	raw := fields[name]
+	if raw == "" {
+		return nil, nil
+	}
+	if raw != "true" && raw != "false" {
+		return nil, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
+	}
+	v := raw == "true"
+	return &v, nil
+}
+
 func runtimeTime(ms int64) time.Time {
 	if ms <= 0 {
 		return time.Time{}
@@ -468,6 +480,11 @@ func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetr
 		return err
 	}
 	out.MeasuredDurationMs = measuredDuration
+	logComplete, err := optionalRuntimeBool(fields, "log_complete")
+	if err != nil {
+		return err
+	}
+	out.LogComplete = logComplete
 	if digest := fields["executor_digest"]; digest != "" {
 		if !domain.ValidSHA256Digest(digest) {
 			return fmt.Errorf("telemetryapi: runtime attempt invalid executor_digest")

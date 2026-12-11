@@ -184,6 +184,7 @@ type Attempt struct {
 	EstimatedUnits     int64                `json:"estimated_units"`
 	MeasuredUsage      *int64               `json:"measured_usage,omitempty"`
 	MeasuredDurationMS *int64               `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                `json:"log_complete,omitempty"`
 	ExecutorDigest     *string              `json:"executor_digest,omitempty"`
 	State              domain.AttemptState  `json:"state"`
 	OutcomeClass       *domain.OutcomeClass `json:"outcome_class,omitempty"`
@@ -281,6 +282,10 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		CreatedAt:        msTime(parseInt(fields["created_ms"])),
 		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
 	}
+	return out, applyAttemptOptionalEvidence(fields, attemptID, &out)
+}
+
+func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, out *Attempt) error {
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
 	}
@@ -292,28 +297,36 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		n := parseInt(v)
 		out.MeasuredDurationMS = &n
 	}
+	if v := fields["log_complete"]; v != "" {
+		if v != "true" && v != "false" {
+			return fmt.Errorf("nodeapi: attempt %q has invalid log completeness %q", attemptID, v)
+		}
+		logComplete := v == "true"
+		out.LogComplete = &logComplete
+	}
 	if v := fields["executor_digest"]; v != "" {
 		if !domain.ValidSHA256Digest(v) {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has invalid executor digest", attemptID)
+			return fmt.Errorf("nodeapi: attempt %q has invalid executor digest", attemptID)
 		}
 		out.ExecutorDigest = &v
 	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
 		if !class.Valid() {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has invalid outcome class %q", attemptID, v)
+			return fmt.Errorf("nodeapi: attempt %q has invalid outcome class %q", attemptID, v)
 		}
 		out.OutcomeClass = &class
 	}
-	if out.OutcomeClass != nil {
-		if !terminalAttemptState(out.State) {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
-		}
-		if out.OutcomeClass.TerminalAttemptState() != out.State {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
-		}
+	if out.OutcomeClass == nil {
+		return nil
 	}
-	return out, nil
+	if !terminalAttemptState(out.State) {
+		return fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
+	}
+	if out.OutcomeClass.TerminalAttemptState() != out.State {
+		return fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
+	}
+	return nil
 }
 
 // GetAttemptJob returns the canonical job impact for a live claimed or
@@ -957,10 +970,10 @@ func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err er
 }
 
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, idemKey, rawBody)
+	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, nil, idemKey, rawBody)
 }
 
-func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	scope := "complete/" + attemptID
 	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
 	if err != nil {
@@ -1005,7 +1018,7 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, legacyBudgetID, s.cfg.WritePin); err != nil {
+	if err := s.deps.Store.CompleteAttemptWithLegacyBudgetEvidence(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, logComplete, legacyBudgetID, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, scope, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)

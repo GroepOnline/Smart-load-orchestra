@@ -200,7 +200,7 @@ func TestRealValkey(t *testing.T) {
 		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
 		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
 		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, ""}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, "failed", "", "", "", ""}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)

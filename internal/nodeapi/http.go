@@ -327,7 +327,7 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 	if body.ExecutorDigest != nil {
 		executorDigest = *body.ExecutorDigest
 	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, params.IdempotencyKey, raw)
+	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return

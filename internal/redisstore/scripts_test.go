@@ -537,8 +537,8 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
 		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", ""}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", ""}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", "", "", ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", "", "", ""}},
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a2"}},
 		{"reap arity", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
@@ -775,6 +775,73 @@ func TestCompleteAttemptMeasuredDurationIsAtomicAndImmutable(t *testing.T) {
 	}
 	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, Pin{}); !errors.Is(err, ErrAttemptState) {
 		t.Fatalf("duration-removing legacy replay err=%v, want ErrAttemptState", err)
+	}
+}
+
+func TestCompleteAttemptLogCompletenessIsAtomicAndImmutable(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	budget := ""
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{name: "complete", want: true},
+		{name: "incomplete", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attemptID := "a_log_" + tc.name
+			env.seedSystem(t, "p1", "s1", "online")
+			env.seedAttempt(t, "p1", attemptID, "offered", "jit_ephemeral")
+			fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", attemptID, time.Second, Pin{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			duration := int64(1234)
+			logComplete := tc.want
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &logComplete, budget, Pin{}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := env.attemptField(t, "p1", attemptID, "log_complete"); got != strconv.FormatBool(tc.want) {
+				t.Fatalf("log_complete=%q, want %v", got, tc.want)
+			}
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &logComplete, budget, Pin{}); err != nil {
+				t.Fatalf("exact log-complete replay must converge: %v", err)
+			}
+			conflicting := !tc.want
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &conflicting, budget, Pin{}); !errors.Is(err, ErrAttemptState) {
+				t.Fatalf("conflicting log-complete replay err=%v, want ErrAttemptState", err)
+			}
+			if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+				t.Fatalf("legacy replay without log evidence must converge without deleting it: %v", err)
+			}
+			if got, _ := env.attemptField(t, "p1", attemptID, "log_complete"); got != strconv.FormatBool(tc.want) {
+				t.Fatalf("legacy replay changed log_complete=%q, want preserved %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompleteAttemptRejectsPostTerminalLogEvidenceUpgrade(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_log_upgrade", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_log_upgrade", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	duration := int64(1234)
+	budget := ""
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_log_upgrade", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	logComplete := true
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", "a_log_upgrade", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &logComplete, budget, Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("post-terminal log evidence upgrade err=%v, want ErrAttemptState", err)
+	}
+	if got, _ := env.attemptField(t, "p1", "a_log_upgrade", "log_complete"); got != "" {
+		t.Fatalf("post-terminal upgrade stored log_complete=%q, want absent", got)
 	}
 }
 

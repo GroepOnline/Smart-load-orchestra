@@ -30,6 +30,7 @@ Elke regel bevat daarnaast:
 | `log_complete` | verplichte boolean; afwezigheid is een inputfout |
 
 Voor nieuwe impact-afgeleide orchestratorexecutie is canonical `attempt.completed.measured_duration_ms` de bron voor `duration_ms`; het budgetveld `measured_usage` blijft afgeronde hele seconden en mag niet als millisecondinput worden gebruikt.
+Canonical `attempt.completed.log_complete` is voor diezelfde executie de bron voor `log_complete`; `false` blijft bewust een bruikbare negatieve parity-input in plaats van een ontbrekende of als succes verhulde waarde.
 
 Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met timestamps of andere vluchtige metadata. Die vluchtige content wordt eerst genormaliseerd of uitgesloten; `log_complete` bewijst alleen of het logbewijs compleet is.
 

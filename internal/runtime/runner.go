@@ -249,10 +249,15 @@ func (p *commandOutputPipes) closeReaders() {
 	_ = p.stderrReader.Close()
 }
 
+var errCommandOutputCopy = errors.New("command output copy incomplete")
+
 func copyCommandOutput(dst io.Writer, src *os.File, done chan<- error) {
 	_, err := io.Copy(dst, src)
 	if closeErr := src.Close(); err == nil {
 		err = closeErr
+	}
+	if err != nil {
+		err = errors.Join(errCommandOutputCopy, err)
 	}
 	done <- err
 }
@@ -438,6 +443,29 @@ func ptrOutcomeClass(class domain.OutcomeClass) *string {
 	return &value
 }
 
+func ptrBool(value bool) *bool {
+	return &value
+}
+
+func runnerLogComplete(waitErr, flushErr error, stats LogStats) bool {
+	if flushErr != nil || stats.DroppedBytes != 0 || stats.DroppedChunks != 0 {
+		return false
+	}
+	return !errors.Is(waitErr, errOutputDrainDeadline) && !errors.Is(waitErr, errCommandOutputCopy)
+}
+
+func shouldAttemptCompletionAfterFlush(flushErr error) bool {
+	return flushErr == nil || !retryableNodeErr(flushErr)
+}
+
+func stopFlushCompleteRetry(flushErr, completeErr error) bool {
+	firstErr := flushErr
+	if firstErr == nil {
+		firstErr = completeErr
+	}
+	return leaseConflict(firstErr) || (!retryableNodeErr(flushErr) && !retryableNodeErr(completeErr))
+}
+
 // flushAndComplete drains the buffered logs and completes the attempt once,
 // retrying transient failures once per heartbeat interval until the fence
 // epoch or the context ends. Completion is only attempted when the flush
@@ -448,6 +476,7 @@ func ptrOutcomeClass(class domain.OutcomeClass) *string {
 func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int, executorDigest *string, usageStartedAt time.Time) (errFlush, errComplete error) {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
+	var permanentFlushErr error
 	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", ExecutorDigest: executorDigest}
 	// CI-03 impact-derived execution measures integer wall-clock seconds from
 	// job preparation through direct workload process exit. Legacy argv execution
@@ -463,20 +492,24 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 		}
 		var ferr error
 		logOffset, ferr = r.flushLogs(ctx, attemptID, fenceToken, logOffset)
-		errFlush = ferr
+		if ferr != nil && !retryableNodeErr(ferr) && permanentFlushErr == nil {
+			permanentFlushErr = ferr
+		}
+		errFlush = permanentFlushErr
+		if errFlush == nil {
+			errFlush = ferr
+		}
 		var cerr error
-		if ferr == nil || !retryableNodeErr(ferr) {
-			_, cerr = r.node.CompleteAttempt(ctx, attemptID, fenceToken, completion)
+		if shouldAttemptCompletionAfterFlush(ferr) {
+			attemptCompletion := completion
+			attemptCompletion.LogComplete = ptrBool(runnerLogComplete(result.waitErr, errFlush, r.logbuf.Stats()))
+			_, cerr = r.node.CompleteAttempt(ctx, attemptID, fenceToken, attemptCompletion)
 			errComplete = cerr
 		}
 		if cerr == nil && !retryableNodeErr(ferr) {
 			return errFlush, nil
 		}
-		firstErr := ferr
-		if firstErr == nil {
-			firstErr = cerr
-		}
-		if leaseConflict(firstErr) || (!retryableNodeErr(ferr) && !retryableNodeErr(cerr)) {
+		if stopFlushCompleteRetry(ferr, cerr) {
 			return errFlush, errComplete
 		}
 		timer := time.NewTimer(interval)
@@ -523,7 +556,9 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 		measuredUsage = measured
 		measuredDurationMS = measuredWallClockDurationMS(usageStartedAt, finishedAt)
 	}
-	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
+	logStats := r.logbuf.Stats()
+	logComplete := logStats.DroppedBytes == 0 && logStats.DroppedChunks == 0 && !errors.Is(err, errCommandOutputCopy)
+	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, LogComplete: ptrBool(logComplete), OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
 		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return exitCode, err
@@ -707,7 +742,7 @@ func (p *preparedProcess) start(cancel context.CancelFunc) error {
 		cancel()
 		_ = p.cmd.Wait()
 		p.pipes.closeFiles()
-		return fmt.Errorf("runtime: close command output pipes: %w", err)
+		return fmt.Errorf("runtime: close command output pipes: %w", errors.Join(errCommandOutputCopy, err))
 	}
 	p.pipes.startCopies(p.stdout, p.stderr)
 	return nil

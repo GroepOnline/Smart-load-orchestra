@@ -625,6 +625,9 @@ type RuntimeAttempt struct {
 	JobId            string                    `json:"job_id"`
 	LeaseExpiresAtMs *int64                    `json:"lease_expires_at_ms,omitempty"`
 
+	// LogComplete Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Optional for legacy terminal attempts and absent before completion.
+	LogComplete *bool `json:"log_complete,omitempty"`
+
 	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
 	MeasuredDurationMs *int64                      `json:"measured_duration_ms,omitempty"`
 	MeasuredUsage      *int64                      `json:"measured_usage,omitempty"`

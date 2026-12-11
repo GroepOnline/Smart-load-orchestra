@@ -587,6 +587,9 @@ components:
           type: integer
           format: int64
           minimum: 0
+        log_complete:
+          description: Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Optional for legacy terminal attempts and absent before completion.
+          type: boolean
         executor_digest:
           description: SHA-256 digest of the exact executor binary reported at completion. Absent for legacy attempts or attempts completed before this evidence field existed.
           type: string

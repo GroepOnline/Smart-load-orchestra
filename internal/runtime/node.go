@@ -199,6 +199,7 @@ type Attempt struct {
 	EstimatedUnits     int64   `json:"estimated_units"`
 	MeasuredUsage      int64   `json:"measured_usage"`
 	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool   `json:"log_complete,omitempty"`
 	ExecutorDigest     *string `json:"executor_digest,omitempty"`
 	State              string  `json:"state"`
 }
@@ -222,6 +223,7 @@ type Completion struct {
 	CompletionID       string  `json:"completion_id"`
 	MeasuredUsage      *int64  `json:"measured_usage,omitempty"`
 	MeasuredDurationMS *int64  `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool   `json:"log_complete,omitempty"`
 	ExecutorDigest     *string `json:"executor_digest,omitempty"`
 	OutcomeClass       *string `json:"outcome_class,omitempty"`
 }

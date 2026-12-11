@@ -61,6 +61,8 @@ var scriptErrorSentinels = []struct {
 	{"ERR_BUDGET_EXCEEDED", ErrBudgetExceeded},
 	{"ERR_BAD_ACTUAL", ErrBadActual},
 	{"ERR_BAD_MEASURED_USAGE", ErrBadMeasuredUsage},
+	{"ERR_BAD_MEASURED_DURATION", ErrBadInput},
+	{"ERR_BAD_LOG_COMPLETE", ErrBadInput},
 }
 
 // translate maps a script error reply onto its sentinel. Unknown errors pass

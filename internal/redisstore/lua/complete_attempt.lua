@@ -20,9 +20,11 @@
 -- ARGV[9] = legacy_budget_id optional resolved Job budget ('' means none)
 -- ARGV[10] = executor_digest optional exact sha256:<64 lowercase hex> evidence ('' means legacy/unknown)
 -- ARGV[11] = measured_duration_ms optional exact integer milliseconds ('' means absent/legacy)
+-- ARGV[12] = log_complete optional exact boolean ('true'/'false'; '' means absent/legacy;
+-- terminal replay with '' is a non-mutating compatibility no-op)
 -- Returns the outcome string or redis.error_reply.
 
-if #ARGV ~= 11 then
+if #ARGV ~= 12 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -38,6 +40,7 @@ local outcome_class = ARGV[8]
 local legacy_budget_id = ARGV[9]
 local executor_digest = ARGV[10]
 local measured_duration_ms = ARGV[11]
+local log_complete = ARGV[12]
 if executor_digest ~= '' then
   if #executor_digest ~= 71 or executor_digest:sub(1, 7) ~= 'sha256:' or executor_digest:sub(8):match('[^0-9a-f]') then
     return redis.error_reply('ERR_BAD_EXECUTOR_DIGEST')
@@ -54,6 +57,9 @@ if measured_duration_ms ~= '' then
     return redis.error_reply('ERR_BAD_MEASURED_DURATION')
   end
   measured_duration_raw = string.format('%.0f', measured_duration)
+end
+if log_complete ~= '' and log_complete ~= 'true' and log_complete ~= 'false' then
+  return redis.error_reply('ERR_BAD_LOG_COMPLETE')
 end
 
 local function strip_suffix(key, suffix)
@@ -83,12 +89,13 @@ if (outcome_class == 'passed' and outcome ~= 'succeeded')
   return redis.error_reply('ERR_OUTCOME_CLASS_MISMATCH')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class', 'executor_digest', 'measured_duration_ms')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class', 'executor_digest', 'measured_duration_ms', 'log_complete')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
 local current_executor_digest = att[9] or ''
 local current_measured_duration = att[10] or ''
+local current_log_complete = att[11] or ''
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
@@ -114,7 +121,7 @@ local function queue_settlement()
 end
 
 if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
-  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class and current_measured_duration == measured_duration_raw and (executor_digest == '' or current_executor_digest == executor_digest) then
+  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class and current_measured_duration == measured_duration_raw and (log_complete == '' or current_log_complete == log_complete) and (executor_digest == '' or current_executor_digest == executor_digest) then
     -- Exact terminal replays must converge on the first immutable completion
     -- and may requeue the durable settlement intent after a lost ack.
     queue_settlement()
@@ -140,6 +147,9 @@ if executor_digest ~= '' then
 end
 if measured_duration_raw ~= '' then
   redis.call('HSET', KEYS[2], 'measured_duration_ms', measured_duration_raw)
+end
+if log_complete ~= '' then
+  redis.call('HSET', KEYS[2], 'log_complete', log_complete)
 end
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')

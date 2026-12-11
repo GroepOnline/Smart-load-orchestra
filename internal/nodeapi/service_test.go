@@ -383,11 +383,11 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("too-large measured usage err=%v", err)
 	}
 	badDuration := int64(-1)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "", nil, &badDuration, "complete-negative-duration", completeRaw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "", nil, &badDuration, nil, "complete-negative-duration", completeRaw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("negative measured duration err=%v", err)
 	}
 	tooLargeDuration := int64(1 << 53)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "", nil, &tooLargeDuration, "complete-large-duration", completeRaw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "", nil, &tooLargeDuration, nil, "complete-large-duration", completeRaw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("too-large measured duration err=%v", err)
 	}
 	completeRaw = []byte(`{"exit_code":0,"measured_usage":2}`)
@@ -442,7 +442,7 @@ func TestOutcomeClassTerminalMapping(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			done, status, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, tc.exitCode, tc.class, "", nil, nil, "complete-"+attemptID, raw)
+			done, status, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, tc.exitCode, tc.class, "", nil, nil, nil, "complete-"+attemptID, raw)
 			if err != nil || status != 200 {
 				t.Fatalf("complete status=%d err=%v", status, err)
 			}
@@ -452,7 +452,45 @@ func TestOutcomeClassTerminalMapping(t *testing.T) {
 			if done.OutcomeClass == nil || *done.OutcomeClass != tc.wantClass {
 				t.Fatalf("outcome class=%v, want %s", done.OutcomeClass, tc.wantClass)
 			}
+			if done.LogComplete != nil {
+				t.Fatalf("legacy completion without runner log evidence has log_complete=%v", *done.LogComplete)
+			}
 		})
+	}
+}
+
+func TestLegacyCompletionEventOmitsLogCompleteness(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	measured := int64(1)
+	class := domain.OutcomeClassPassed
+	att := Attempt{
+		ID:               env.id(t, domain.KindAttempt),
+		JobID:            env.id(t, domain.KindJob),
+		SystemID:         env.id(t, domain.KindSystem),
+		State:            domain.AttemptSucceeded,
+		OutcomeClass:     &class,
+		MeasuredUsage:    &measured,
+		HandoffMode:      domain.HandoffJITEphemeral,
+		IsolationClass:   "moby-rootless",
+		EstimatedUnits:   1,
+		FenceToken:       1,
+		LeaseExpiresAtMs: env.clock.Now().Add(time.Minute).UnixMilli(),
+	}
+	if err := env.svc.emitAttemptCompleted(ctx, att); err != nil {
+		t.Fatal(err)
+	}
+	eventID := domain.DeterministicEntityID(domain.KindEvent, "node-attempt-completed-v1", att.ID)
+	raw, _, err := env.entities.Load(ctx, domain.KindEvent, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event domain.Event
+	if err := json.Unmarshal(raw, &event); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := event.Data["log_complete"]; ok {
+		t.Fatalf("legacy completion event invents log completeness: %#v", event.Data)
 	}
 }
 
@@ -468,7 +506,7 @@ func TestOutcomeClassRejectsFalseGreenInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"exit_code":1,"completion_id":"false-green","outcome_class":"passed"}`)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 1, "passed", "", nil, nil, "complete-false-green", raw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 1, "passed", "", nil, nil, nil, "complete-false-green", raw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("passed/nonzero err=%v", err)
 	}
 	after, err := env.svc.readAttempt(ctx, poolID, attemptID)
@@ -480,12 +518,12 @@ func TestOutcomeClassRejectsFalseGreenInput(t *testing.T) {
 	}
 
 	raw = []byte(`{"exit_code":0,"completion_id":"bad-class","outcome_class":"green"}`)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "green", "", nil, nil, "complete-bad-class", raw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "green", "", nil, nil, nil, "complete-bad-class", raw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("invalid class err=%v", err)
 	}
 
 	raw = []byte(`{"exit_code":0,"completion_id":"bad-digest","executor_digest":"sha256:not-hex"}`)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "sha256:not-hex", nil, nil, "complete-bad-digest", raw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "sha256:not-hex", nil, nil, nil, "complete-bad-digest", raw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("invalid executor digest err=%v", err)
 	}
 }
@@ -976,10 +1014,11 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	completeRaw := []byte(`{"exit_code":0,"outcome_class":"missing_evidence","measured_usage":3,"measured_duration_ms":3123}`)
+	completeRaw := []byte(`{"exit_code":0,"outcome_class":"missing_evidence","measured_usage":3,"measured_duration_ms":3123,"log_complete":true}`)
 	measured := int64(3)
 	duration := int64(3123)
-	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 0, "missing_evidence", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", &measured, &duration, "complete-canonical", completeRaw)
+	logComplete := true
+	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 0, "missing_evidence", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", &measured, &duration, &logComplete, "complete-canonical", completeRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1010,6 +1049,9 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if gotAttempt.MeasuredDurationMS == nil || *gotAttempt.MeasuredDurationMS != 3123 {
 		t.Fatalf("canonical measured duration=%v", gotAttempt.MeasuredDurationMS)
 	}
+	if gotAttempt.LogComplete == nil || !*gotAttempt.LogComplete {
+		t.Fatalf("canonical log completeness=%v", gotAttempt.LogComplete)
+	}
 
 	raw, _, err = env.entities.Load(ctx, domain.KindJob, jobID)
 	if err != nil {
@@ -1033,7 +1075,7 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if err := json.Unmarshal(raw, &event); err != nil {
 		t.Fatal(err)
 	}
-	if event.Type != "attempt.completed" || event.Data["outcome_class"] != string(domain.OutcomeClassMissingEvidence) || event.Data["state"] != string(domain.AttemptFailed) || event.Data["executor_digest"] != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" || event.Data["measured_duration_ms"] != float64(3123) {
+	if event.Type != "attempt.completed" || event.Data["outcome_class"] != string(domain.OutcomeClassMissingEvidence) || event.Data["state"] != string(domain.AttemptFailed) || event.Data["executor_digest"] != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" || event.Data["measured_duration_ms"] != float64(3123) || event.Data["log_complete"] != true {
 		t.Fatalf("completion event=%#v", event)
 	}
 	if gotAttempt.ExecutorDigest == nil || *gotAttempt.ExecutorDigest != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" {

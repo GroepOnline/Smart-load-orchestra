@@ -87,6 +87,7 @@ type completionEvidence struct {
 	OutcomeClass       domain.OutcomeClass
 	MeasuredUsage      int64
 	MeasuredDurationMS int64
+	LogComplete        bool
 	ExecutorDigest     string
 }
 
@@ -118,6 +119,14 @@ func requiredInt(data map[string]any, key string) (int64, error) {
 	default:
 		return 0, fmt.Errorf("completion event missing exact %s", key)
 	}
+}
+
+func requiredBool(data map[string]any, key string) (bool, error) {
+	value, ok := data[key].(bool)
+	if !ok {
+		return false, fmt.Errorf("completion event missing exact %s", key)
+	}
+	return value, nil
 }
 
 func requiredStrings(data map[string]any, keys ...string) (map[string]string, error) {
@@ -174,6 +183,10 @@ func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
 	if err != nil {
 		return completionEvidence{}, err
 	}
+	logComplete, err := requiredBool(event.Data, "log_complete")
+	if err != nil {
+		return completionEvidence{}, err
+	}
 	if err := validateCompletionEntityIDs(values); err != nil {
 		return completionEvidence{}, err
 	}
@@ -199,6 +212,7 @@ func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
 		OutcomeClass:       outcome,
 		MeasuredUsage:      measured,
 		MeasuredDurationMS: measuredDuration,
+		LogComplete:        logComplete,
 		ExecutorDigest:     values["executor_digest"],
 	}, nil
 }
@@ -257,6 +271,7 @@ func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *gith
 		"- outcome_class: " + markdownCode(string(ev.OutcomeClass)),
 		"- measured_usage: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredUsage)),
 		"- measured_duration_ms: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredDurationMS)),
+		"- log_complete: " + markdownCode(strconv.FormatBool(ev.LogComplete)),
 	}
 	if impact.ExecutionTimeoutSec != nil {
 		lines = append(lines, "- execution_timeout_sec: "+markdownCode(fmt.Sprintf("%d", *impact.ExecutionTimeoutSec)))

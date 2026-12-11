@@ -37,6 +37,13 @@ func sameStringPtr(a, b *string) bool {
 	return *a == *b
 }
 
+func sameBoolPtr(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func sameJSONMap(a, b map[string]any) bool {
 	araw, aerr := json.Marshal(a)
 	braw, berr := json.Marshal(b)
@@ -79,24 +86,12 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 		return fmt.Errorf("nodeapi: decode canonical attempt %q: %w", att.ID, err)
 	}
 	if terminalAttemptState(canonical.State) {
-		if canonical.State != att.State || !sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) || !sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) || !sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) || !sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) {
+		if !sameTerminalAttemptEvidence(canonical, att) {
 			return fmt.Errorf("nodeapi: canonical attempt %q already has conflicting terminal evidence", att.ID)
 		}
 		return nil
 	}
-	canonical.State = att.State
-	class := *att.OutcomeClass
-	canonical.OutcomeClass = &class
-	measured := *att.MeasuredUsage
-	canonical.MeasuredUsage = &measured
-	if att.MeasuredDurationMS != nil {
-		duration := *att.MeasuredDurationMS
-		canonical.MeasuredDurationMS = &duration
-	}
-	if att.ExecutorDigest != nil {
-		digest := *att.ExecutorDigest
-		canonical.ExecutorDigest = &digest
-	}
+	copyTerminalAttemptEvidence(&canonical, att)
 	canonical.UpdatedAt = s.deps.Clock.Now().UTC()
 	if err := canonical.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical attempt %q reconciliation is invalid: %w", att.ID, err)
@@ -109,6 +104,35 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 		return fmt.Errorf("nodeapi: save canonical attempt %q: %w", att.ID, err)
 	}
 	return nil
+}
+
+func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
+	return canonical.State == att.State &&
+		sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
+		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) &&
+		sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
+		sameBoolPtr(canonical.LogComplete, att.LogComplete) &&
+		sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest)
+}
+
+func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
+	canonical.State = att.State
+	class := *att.OutcomeClass
+	canonical.OutcomeClass = &class
+	measured := *att.MeasuredUsage
+	canonical.MeasuredUsage = &measured
+	if att.MeasuredDurationMS != nil {
+		duration := *att.MeasuredDurationMS
+		canonical.MeasuredDurationMS = &duration
+	}
+	if att.LogComplete != nil {
+		logComplete := *att.LogComplete
+		canonical.LogComplete = &logComplete
+	}
+	if att.ExecutorDigest != nil {
+		digest := *att.ExecutorDigest
+		canonical.ExecutorDigest = &digest
+	}
 }
 
 func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
@@ -184,6 +208,9 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 	}
 	if att.MeasuredDurationMS != nil {
 		data["measured_duration_ms"] = *att.MeasuredDurationMS
+	}
+	if att.LogComplete != nil {
+		data["log_complete"] = *att.LogComplete
 	}
 	if att.ExecutorDigest != nil {
 		data["executor_digest"] = *att.ExecutorDigest

@@ -133,7 +133,7 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil || node.completed.MeasuredDurationMS != nil {
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil || node.completed.MeasuredDurationMS != nil || node.completed.LogComplete == nil || !*node.completed.LogComplete {
 		t.Fatalf("completion %+v", node.completed)
 	}
 	wantDigest, err := digestExecutor("/bin/sh")
@@ -149,6 +149,65 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	if node.heartbeats < 1 || node.renews < 1 {
 		t.Fatalf("heartbeats=%d renews=%d", node.heartbeats, node.renews)
+	}
+}
+
+func TestRunnerLogCompleteEvidenceRules(t *testing.T) {
+	clean := LogStats{CapacityBytes: 4096}
+	permanentFlush := &APIError{Status: http.StatusConflict}
+	for _, tc := range []struct {
+		name     string
+		waitErr  error
+		flushErr error
+		stats    LogStats
+		want     bool
+	}{
+		{name: "clean accepted logs", stats: clean, want: true},
+		{name: "buffer drop", stats: LogStats{CapacityBytes: 4096, DroppedBytes: 1, DroppedChunks: 1}, want: false},
+		{name: "permanent flush failure", flushErr: permanentFlush, stats: clean, want: false},
+		{name: "copy loss", waitErr: errCommandOutputCopy, stats: clean, want: false},
+		{name: "drain deadline", waitErr: errOutputDrainDeadline, stats: clean, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runnerLogComplete(tc.waitErr, tc.flushErr, tc.stats); got != tc.want {
+				t.Fatalf("runnerLogComplete=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAttemptRunnerBufferDropReportsIncompleteLogs(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'kept\n'"})
+	useSchedulerTolerantDrainMargin(runner)
+	runner.logbuf.Append(make([]byte, runner.cfg.Policy.OfflineLogBufferBytes+1))
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil || code != 0 {
+		t.Fatalf("run code=%d err=%v", code, err)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.LogComplete == nil || *node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exact log_complete=false", node.completed)
+	}
+}
+
+func TestAttemptRunnerPermanentFlushFailureReportsIncompleteLogs(t *testing.T) {
+	flushErr := &APIError{Status: http.StatusUnprocessableEntity}
+	node := &fakeNodePlane{appendErr: flushErr, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'lost\n'"})
+	useSchedulerTolerantDrainMargin(runner)
+	code, err := runner.Run(context.Background(), "att-test")
+	if code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if err == nil || !strings.Contains(err.Error(), "flush logs") {
+		t.Fatalf("run err=%v, want flush failure", err)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.LogComplete == nil || *node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exact log_complete=false", node.completed)
 	}
 }
 
@@ -189,7 +248,7 @@ func TestAttemptRunnerPostStartSetupFailureCompletesAttempt(t *testing.T) {
 	fenceEpoch := runner.fence.Arm(time.Now().Add(time.Hour).UnixMilli())
 	defer runner.fence.Disarm()
 
-	code, err := runner.finishStartedCommandFailure(context.Background(), cancel, cmd, pipes, "att-startfail", 7, fenceEpoch, errors.New("close writers failed"))
+	code, err := runner.finishStartedCommandFailure(context.Background(), cancel, cmd, pipes, "att-startfail", 7, fenceEpoch, fmt.Errorf("%w: close writers failed", errCommandOutputCopy))
 	if code != 126 {
 		t.Fatalf("exit code %d; want 126", code)
 	}
@@ -198,7 +257,7 @@ func TestAttemptRunnerPostStartSetupFailureCompletesAttempt(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 126 || node.completed.CompletionID != "att-startfail:start" || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 0 {
+	if node.completed == nil || node.completed.ExitCode != 126 || node.completed.CompletionID != "att-startfail:start" || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 0 || node.completed.LogComplete == nil || *node.completed.LogComplete {
 		t.Fatalf("completion %+v", node.completed)
 	}
 }
@@ -651,8 +710,8 @@ func TestAttemptRunnerOutputDrainIsBoundedWithInheritedPipes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 1 {
-		t.Fatalf("completion %+v", node.completed)
+	if node.completed == nil || node.completed.ExitCode != 1 || node.completed.LogComplete == nil || *node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exit 1 with exact log_complete=false", node.completed)
 	}
 }
 
@@ -714,8 +773,8 @@ func TestAttemptRunnerTransientPartitionStillDrainsAndCompletes(t *testing.T) {
 	if node.appendFails != 0 || node.completeFails != 0 {
 		t.Fatalf("expected every injected failure consumed, appendFails=%d completeFails=%d", node.appendFails, node.completeFails)
 	}
-	if node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("completion %+v", node.completed)
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.LogComplete == nil || !*node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exit 0 with exact log_complete=true", node.completed)
 	}
 	if joined := strings.Join(node.logs, "\n"); !strings.Contains(joined, "kept-line") {
 		t.Fatalf("logs %q", joined)

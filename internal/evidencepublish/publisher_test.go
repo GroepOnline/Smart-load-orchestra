@@ -71,6 +71,7 @@ func testCompletionEvent() domain.Event {
 			"outcome_class":        string(domain.OutcomeClassPassed),
 			"measured_usage":       int64(42),
 			"measured_duration_ms": int64(4123),
+			"log_complete":         true,
 			"executor_digest":      testDigest,
 		},
 	}
@@ -138,7 +139,7 @@ func TestPublishCompletionCreatesExactNamespacedCheckRun(t *testing.T) {
 	if in.Conclusion != "success" || in.Status != "completed" {
 		t.Fatalf("status/conclusion = %q/%q", in.Status, in.Conclusion)
 	}
-	if in.Output == nil || !strings.Contains(in.Output.Text, testDigest) || !strings.Contains(in.Output.Text, "measured_duration_ms:") || !strings.Contains(in.Output.Text, "4123") || strings.Contains(in.Output.Text, "raw log payload") {
+	if in.Output == nil || !strings.Contains(in.Output.Text, testDigest) || !strings.Contains(in.Output.Text, "measured_duration_ms:") || !strings.Contains(in.Output.Text, "4123") || !strings.Contains(in.Output.Text, "log_complete:") || !strings.Contains(in.Output.Text, "true") || strings.Contains(in.Output.Text, "raw log payload") {
 		t.Fatalf("output does not contain exact digest/duration metadata or contains forbidden raw logs: %#v", in.Output)
 	}
 	if strings.Contains(in.Name, "required") {
@@ -421,6 +422,18 @@ func TestConclusionForOutcomeClasses(t *testing.T) {
 	}
 }
 
+func TestDecodeCompletionEvidenceAcceptsExplicitIncompleteLogs(t *testing.T) {
+	event := testCompletionEvent()
+	event.Data["log_complete"] = false
+	evidence, err := decodeCompletionEvidence(event)
+	if err != nil {
+		t.Fatalf("explicit incomplete log evidence rejected: %v", err)
+	}
+	if evidence.LogComplete {
+		t.Fatal("false log completeness decoded as true")
+	}
+}
+
 func TestDecodeCompletionEvidenceRejectsInconsistentAndMalformedEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -432,6 +445,8 @@ func TestDecodeCompletionEvidenceRejectsInconsistentAndMalformedEvidence(t *test
 		{"missing_duration", func(data map[string]any) { delete(data, "measured_duration_ms") }},
 		{"fractional_duration", func(data map[string]any) { data["measured_duration_ms"] = 1.5 }},
 		{"negative_duration", func(data map[string]any) { data["measured_duration_ms"] = int64(-1) }},
+		{"missing_log_complete", func(data map[string]any) { delete(data, "log_complete") }},
+		{"nonboolean_log_complete", func(data map[string]any) { data["log_complete"] = "true" }},
 		{"malformed_digest", func(data map[string]any) { data["executor_digest"] = "sha256:nothex" }},
 		{"malformed_attempt_id", func(data map[string]any) { data["attempt_id"] = "att_1" }},
 	} {

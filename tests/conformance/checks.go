@@ -486,7 +486,7 @@ func (s *Suite) checkAttemptMutations(t *testing.T) {
 	})
 	t.Run("complete-and-terminal", func(t *testing.T) {
 		key := "complete-key-" + att[len(att)-4:]
-		body := map[string]any{"exit_code": 0, "completion_id": "cmp-term-1"}
+		body := map[string]any{"exit_code": 0, "completion_id": "cmp-term-1", "log_complete": true}
 		r1 := s.do(t, http.MethodPost, "/v1/node/attempts/"+att+"/complete", reqOpts{
 			tokenKind: TokenValid, idem: key, fence: fence, body: body,
 		})

@@ -38,21 +38,22 @@ import (
 const localEvidenceCommand = "export SMART_STEP_LEAK=1; test \"$CI\" = true; test \"$SMART_PORTABLE_GLOBAL\" = workflow; test \"$SMART_PORTABLE_JOB\" = job; test \"$(cat checked.txt)\" = exact-content"
 
 type localEvidenceScenario struct {
-	eventType           string
-	branch              string
-	workflowFile        string
-	workflowJobID       string
-	command             string
-	secondRun           string
-	expectedExitCode    int
-	executionSemantics  string
-	sourceIdentity      string
-	sourceEventRef      string
-	pullNumber          int
-	baseRef             string
-	controlTimeout      string
-	executionTimeoutSec int64
-	toolchainNode       bool
+	eventType            string
+	branch               string
+	workflowFile         string
+	workflowJobID        string
+	command              string
+	secondRun            string
+	expectedExitCode     int
+	executionSemantics   string
+	sourceIdentity       string
+	sourceEventRef       string
+	pullNumber           int
+	baseRef              string
+	controlTimeout       string
+	executionTimeoutSec  int64
+	toolchainNode        bool
+	expectIncompleteLogs bool
 }
 
 func (s localEvidenceScenario) workflowPath() string {
@@ -1208,6 +1209,13 @@ func TestLocalDirectSourceEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, localEvidencePushScenario())
 }
 
+func TestLocalDirectSourceIncompleteLogEvidenceEndToEnd(t *testing.T) {
+	scenario := localEvidencePushScenario()
+	scenario.command = `python3 -c "print(chr(97)*16384); print(chr(98)*16384); print(chr(99)*16384); print(chr(100)*16384); print(chr(101)*16384)"`
+	scenario.expectIncompleteLogs = true
+	runLocalEvidenceScenario(t, scenario)
+}
+
 func TestLocalPullRequestDirectSourceEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, localEvidencePullRequestScenario())
 }
@@ -1900,6 +1908,10 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if measuredDurationMS > measuredUsage*1000 || measuredDurationMS <= (measuredUsage-1)*1000 {
 		t.Fatalf("completion measured_duration_ms=%v inconsistent with ceiling measured_usage seconds=%v", measuredDurationMS, measuredUsage)
 	}
+	logComplete, logCompleteOK := completion.Data["log_complete"].(bool)
+	if !logCompleteOK || logComplete == in.scenario.expectIncompleteLogs {
+		t.Fatalf("completion log_complete=%v, want exact %v", completion.Data["log_complete"], !in.scenario.expectIncompleteLogs)
+	}
 	t.Logf("measured usage=%v seconds measured duration=%v milliseconds", measuredUsage, measuredDurationMS)
 
 	deniedStatus, deniedBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/exclusive-leases/acquire", in.controlReader, `{"key":"worker:smart-ci-evidence:projection","holder_id":"read-only-denied","ttl_ms":1000}`, nil)
@@ -1969,7 +1981,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("created check output missing: %#v", createBody)
 	}
 	text, _ := output["text"].(string)
-	for _, required := range []string{in.headSHA, in.treeSHA, eventDigest, in.createdJobID, attemptID, in.systemID, in.poolID, in.profileID} {
+	for _, required := range []string{in.headSHA, in.treeSHA, eventDigest, in.createdJobID, attemptID, in.systemID, in.poolID, in.profileID, "log_complete"} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("check output omits exact evidence %q:\n%s", required, text)
 		}

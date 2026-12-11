@@ -567,6 +567,9 @@ type Attempt struct {
 	JobId            string             `json:"job_id"`
 	LeaseExpiresAtMs int                `json:"lease_expires_at_ms"`
 
+	// LogComplete Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Optional for legacy terminal attempts and absent before completion.
+	LogComplete *bool `json:"log_complete,omitempty"`
+
 	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
 	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`
 	MeasuredUsage      *int   `json:"measured_usage,omitempty"`
@@ -702,6 +705,9 @@ type Completion struct {
 	// ExecutorDigest SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
 	ExecutorDigest *string `json:"executor_digest,omitempty"`
 	ExitCode       int     `json:"exit_code"`
+
+	// LogComplete Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Present for runners with exact log evidence; absent only for legacy runner compatibility. On terminal completion replay, omitting this field is a backwards-compatible non-mutating no-op; a conflicting non-empty value is rejected.
+	LogComplete *bool `json:"log_complete,omitempty"`
 
 	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Present only when the runner has exact impact-derived timing evidence; absent for legacy execution and before completion.
 	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`

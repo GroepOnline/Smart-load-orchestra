@@ -66,6 +66,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 			"outcome_class":        "passed",
 			"measured_usage":       int64(7),
 			"measured_duration_ms": int64(7123),
+			"log_complete":         true,
 			"executor_digest":      digest,
 		},
 	}

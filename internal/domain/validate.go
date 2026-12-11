@@ -1064,6 +1064,9 @@ func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
 	if err := validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal); err != nil {
 		return err
 	}
+	if a.LogComplete != nil && !terminal {
+		return invalid(kind, "log_complete", "must be absent before a terminal outcome")
+	}
 	if a.ExecutorDigest == nil {
 		return nil
 	}
