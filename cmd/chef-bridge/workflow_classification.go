@@ -77,6 +77,30 @@ type workflowClassificationSelector struct {
 	Labels []string `json:"labels"`
 }
 
+func (s *workflowClassificationSelector) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Group  json.RawMessage `json:"group"`
+		Labels []string        `json:"labels"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if raw.Group == nil {
+		return errors.New("classification selector group must be present")
+	}
+	if string(raw.Group) == "null" {
+		s.Group = nil
+	} else {
+		var group string
+		if err := json.Unmarshal(raw.Group, &group); err != nil {
+			return fmt.Errorf("classification selector group must be string or null: %w", err)
+		}
+		s.Group = &group
+	}
+	s.Labels = raw.Labels
+	return nil
+}
+
 type workflowClassificationJob struct {
 	Workflow                 string                              `json:"workflow"`
 	Job                      string                              `json:"job"`

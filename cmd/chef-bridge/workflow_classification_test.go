@@ -72,6 +72,28 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 	}
 }
 
+func TestParseWorkflowClassificationReportRequiresSelectorGroupKey(t *testing.T) {
+	report, err := json.Marshal(directWorkflowClassificationReportForTests())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(report, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	jobs := decoded["jobs"].([]any)
+	job := jobs[0].(map[string]any)
+	selectors := job["selectors"].([]any)
+	delete(selectors[0].(map[string]any), "group")
+	withoutGroup, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseWorkflowClassificationReport(withoutGroup); err == nil {
+		t.Fatal("selector without explicit group key accepted")
+	}
+}
+
 func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 	trigger := directPolicy(t).Selectors[0].DirectTrigger
 	base := directWorkflowClassificationReportForTests()
