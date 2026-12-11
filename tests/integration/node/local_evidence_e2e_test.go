@@ -38,19 +38,20 @@ import (
 const localEvidenceCommand = "export SMART_STEP_LEAK=1; test \"$CI\" = true; test \"$SMART_PORTABLE_GLOBAL\" = workflow; test \"$SMART_PORTABLE_JOB\" = job; test \"$(cat checked.txt)\" = exact-content"
 
 type localEvidenceScenario struct {
-	eventType          string
-	branch             string
-	workflowFile       string
-	workflowJobID      string
-	command            string
-	secondRun          string
-	expectedExitCode   int
-	executionSemantics string
-	sourceIdentity     string
-	sourceEventRef     string
-	pullNumber         int
-	baseRef            string
-	controlTimeout     string
+	eventType           string
+	branch              string
+	workflowFile        string
+	workflowJobID       string
+	command             string
+	secondRun           string
+	expectedExitCode    int
+	executionSemantics  string
+	sourceIdentity      string
+	sourceEventRef      string
+	pullNumber          int
+	baseRef             string
+	controlTimeout      string
+	executionTimeoutSec int64
 }
 
 func (s localEvidenceScenario) workflowPath() string {
@@ -101,24 +102,26 @@ func (s localEvidenceScenario) expectedLogMarker() string {
 
 func localEvidencePushScenario() localEvidenceScenario {
 	return localEvidenceScenario{
-		eventType:          "push",
-		branch:             "main",
-		workflowFile:       "ci.yml",
-		executionSemantics: "EXACT_SOURCE_EVENT",
-		sourceIdentity:     "refs/heads/main",
-		sourceEventRef:     "refs/heads/main",
+		eventType:           "push",
+		branch:              "main",
+		workflowFile:        "ci.yml",
+		executionSemantics:  "EXACT_SOURCE_EVENT",
+		sourceIdentity:      "refs/heads/main",
+		sourceEventRef:      "refs/heads/main",
+		executionTimeoutSec: 60,
 	}
 }
 
 func localEvidencePullRequestScenario() localEvidenceScenario {
 	return localEvidenceScenario{
-		eventType:          "pull_request",
-		branch:             "feature",
-		workflowFile:       "pr.yml",
-		executionSemantics: "CANDIDATE_MERGE_EVENT",
-		sourceIdentity:     "pull/7",
-		sourceEventRef:     "feature",
-		pullNumber:         7,
+		eventType:           "pull_request",
+		branch:              "feature",
+		workflowFile:        "pr.yml",
+		executionSemantics:  "CANDIDATE_MERGE_EVENT",
+		sourceIdentity:      "pull/7",
+		sourceEventRef:      "feature",
+		pullNumber:          7,
+		executionTimeoutSec: 60,
 	}
 }
 
@@ -175,7 +178,11 @@ func localEvidenceWorkflowYAML(scenario localEvidenceScenario) []byte {
 
 func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigger string) []byte {
 	secondStep := strings.ReplaceAll(scenario.secondStepScript(), "\n", "\n          ")
-	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n    timeout-minutes: 1\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
+	timeout := ""
+	if scenario.executionTimeoutSec != 0 {
+		timeout = fmt.Sprintf("    timeout-minutes: %d\n", scenario.executionTimeoutSec/60)
+	}
+	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1772,9 +1779,17 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("created check output missing: %#v", createBody)
 	}
 	text, _ := output["text"].(string)
-	for _, required := range []string{in.headSHA, in.treeSHA, eventDigest, in.createdJobID, attemptID, in.systemID, in.poolID, in.profileID, "execution_timeout_sec", "<code>&#34;60&#34;</code>"} {
+	for _, required := range []string{in.headSHA, in.treeSHA, eventDigest, in.createdJobID, attemptID, in.systemID, in.poolID, in.profileID} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("check output omits exact evidence %q:\n%s", required, text)
+		}
+	}
+	if in.scenario.executionTimeoutSec != 0 {
+		expectedTimeout := fmt.Sprintf("<code>&#34;%d&#34;</code>", in.scenario.executionTimeoutSec)
+		for _, required := range []string{"execution_timeout_sec", expectedTimeout} {
+			if !strings.Contains(text, required) {
+				t.Fatalf("check output omits exact timeout evidence %q:\n%s", required, text)
+			}
 		}
 	}
 	gitBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + in.gitToken))
