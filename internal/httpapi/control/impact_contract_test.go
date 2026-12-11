@@ -78,7 +78,7 @@ func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
 	}
 	serverOwned := map[string]bool{
 		"id": true, "schema_version": true, "revision": true,
-		"created_at": true, "updated_at": true, "state": true,
+		"created_at": true, "updated_at": true,
 	}
 	for name := range admission.Properties {
 		if serverOwned[name] {
@@ -95,6 +95,17 @@ func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
 		admissionSchema, ok := admission.Properties[name]
 		if !ok {
 			t.Fatalf("JobAdmission omits client-owned field %q", name)
+		}
+		if name == "state" {
+			stateSchema, ok := admissionSchema.(map[string]any)
+			if !ok || stateSchema["type"] != "string" {
+				t.Fatalf("JobAdmission state schema has unexpected shape: %#v", admissionSchema)
+			}
+			enum, ok := stateSchema["enum"].([]any)
+			if !ok || len(enum) != 1 || enum[0] != "queued" {
+				t.Fatalf("JobAdmission state must accept only the redundant initial queued state: %#v", stateSchema["enum"])
+			}
+			continue
 		}
 		if !reflect.DeepEqual(jobSchema, admissionSchema) {
 			t.Fatalf("JobAdmission field %q schema drifted from Job", name)
@@ -115,6 +126,12 @@ func TestJobAdmissionMatchesClientOwnedJobContract(t *testing.T) {
 		}
 	}
 	for name := range jobRequired {
+		if name == "state" {
+			if admissionRequired[name] {
+				t.Fatal("JobAdmission must keep state optional; omission means queued")
+			}
+			continue
+		}
 		if !serverOwned[name] && !admissionRequired[name] {
 			t.Fatalf("JobAdmission does not require client-owned field %q", name)
 		}
@@ -146,6 +163,30 @@ func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
 	}
 	if converted.Impact == nil || converted.Impact.WorkloadID != "workload" || len(converted.Impact.DependencyClosure) != 1 || converted.Impact.ScannedAt.IsZero() {
 		t.Fatalf("admission impact conversion mismatch: %+v", converted.Impact)
+	}
+
+	for _, tt := range []struct {
+		name  string
+		state string
+		want  domain.JobState
+	}{
+		{"explicit queued", "queued", domain.JobQueued},
+		{"non queued preserved for service rejection", "running", domain.JobRunning},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var generated JobAdmission
+			withState := []byte(strings.Replace(string(raw), `"idempotency_key":"github-workflow-job:org/repo:123:456:2"`, `"idempotency_key":"github-workflow-job:org/repo:123:456:2","state":"`+tt.state+`"`, 1))
+			if err := json.Unmarshal(withState, &generated); err != nil {
+				t.Fatal(err)
+			}
+			converted, err := domainJobAdmissionFromGenerated(generated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if converted.State != tt.want {
+				t.Fatalf("converted state=%q want %q", converted.State, tt.want)
+			}
+		})
 	}
 }
 

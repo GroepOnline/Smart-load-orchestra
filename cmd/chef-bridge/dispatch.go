@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -206,15 +207,15 @@ type controlResponse struct {
 // postControlJSON posts one JSON payload to a control-plane endpoint with the
 // shared bridge HTTP identity, auth header and bounded/redacted response
 // handling. Errors written to stderr are redacted before they leave the process.
-func postControlJSON(target string, payload any, idempotencyKey string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
+func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
-		warn(stderr, "chef-bridge: encode control request body: %v\n", err)
+		warn(stderr, "chef-bridge %s: encode control request body: %v\n", command, err)
 		return controlResponse{}, err
 	}
-	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(rawPayload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(rawPayload))
 	if err != nil {
-		warn(stderr, "chef-bridge: build control request: %v\n", err)
+		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
 		return controlResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -225,19 +226,19 @@ func postControlJSON(target string, payload any, idempotencyKey string, timeout 
 	}
 	client, err := httpclient.New("bridge", version)
 	if err != nil {
-		warn(stderr, "chef-bridge: %v\n", err)
+		warn(stderr, "chef-bridge %s: %v\n", command, err)
 		return controlResponse{}, err
 	}
 	client.Timeout = timeout
 	resp, err := client.Do(req)
 	if err != nil {
-		warn(stderr, "chef-bridge: control request failed: %v\n", redact(err.Error(), token))
+		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redact(err.Error(), token))
 		return controlResponse{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
 	if err != nil {
-		warn(stderr, "chef-bridge: read control response: %v\n", redact(err.Error(), token))
+		warn(stderr, "chef-bridge %s: read control response: %v\n", command, redact(err.Error(), token))
 		return controlResponse{}, err
 	}
 	out := controlResponse{status: resp.StatusCode}
@@ -264,7 +265,12 @@ func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, 
 		Decision:       decision,
 	}
 	report.Dispatched = true
-	resp, err := postControlJSON(opts.target, payload, job.DeliveryID, opts.timeout, stderr)
+	idempotencyKey := job.DeliveryID
+	if idempotencyKey == "" {
+		idempotencyKey = admissionIdempotencyKey(job)
+		report.IdempotencyKey = idempotencyKey
+	}
+	resp, err := postControlJSON(context.Background(), "dispatch-dryrun", opts.target, payload, idempotencyKey, opts.timeout, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated

@@ -182,19 +182,17 @@ func (a *{name}Transport) Delete{name}(ctx context.Context, request Delete{name}
 def adapter_test(name: str, plural: str) -> str:
     var = lower_first(name)
     body_init = f"{name}{{}}"
-    create_body_init = body_init
     create_body_decl = ""
     create_body_var = "body"
     tenant_assert = ""
     if name in {"Job", "TenantQuota"}:
         body_init = f'{name}{{TenantId: "tenant-test"}}'
-        create_body_init = body_init
         tenant_assert = '''
 	if stub.lastOpts.TenantID != "tenant-test" {
 		t.Fatalf("create tenant=%q", stub.lastOpts.TenantID)
 	}'''
+    create_body_init = 'JobAdmission{TenantId: "tenant-test"}' if name == "Job" else body_init
     if name == "Job":
-        create_body_init = 'JobAdmission{TenantId: "tenant-test"}'
         create_body_decl = f"\n\tcreateBody := {create_body_init}"
         create_body_var = "createBody"
     return f'''

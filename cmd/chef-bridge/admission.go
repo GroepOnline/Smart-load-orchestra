@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -197,7 +198,7 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 
 	key := admissionIdempotencyKey(job)
 	report.IdempotencyKey = key
-	resp, err := postControlJSON(opts.target, admissionJobBody(selector.Admission, key), key, opts.timeout, stderr)
+	resp, err := postControlJSON(context.Background(), "dispatch-admission", opts.target, admissionJobBody(selector.Admission, key), key, opts.timeout, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
