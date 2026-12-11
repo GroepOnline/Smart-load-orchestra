@@ -405,6 +405,7 @@ func TestOutcomeClassTerminalMapping(t *testing.T) {
 		{name: "skipped is not green", exitCode: 0, class: "skipped", wantState: domain.AttemptCancelled, wantClass: domain.OutcomeClassSkipped},
 		{name: "cancelled is not green", exitCode: 0, class: "cancelled", wantState: domain.AttemptCancelled, wantClass: domain.OutcomeClassCancelled},
 		{name: "superseded is not green", exitCode: 0, class: "superseded", wantState: domain.AttemptCancelled, wantClass: domain.OutcomeClassSuperseded},
+		{name: "timed out is failed but distinct", exitCode: 124, class: "timed_out", wantState: domain.AttemptFailed, wantClass: domain.OutcomeClassTimedOut},
 		{name: "infra error is failed but distinct", exitCode: 0, class: "infra_error", wantState: domain.AttemptFailed, wantClass: domain.OutcomeClassInfraError},
 		{name: "missing evidence is failed but distinct", exitCode: 0, class: "missing_evidence", wantState: domain.AttemptFailed, wantClass: domain.OutcomeClassMissingEvidence},
 	}

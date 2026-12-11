@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 type fakeNodePlane struct {
@@ -330,13 +332,13 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 	}
 
 	fenceEpoch := fence.Arm(time.Now().Add(10 * time.Millisecond).UnixMilli())
-	done := make(chan error, 1)
+	done := make(chan commandWaitResult, 1)
 	var cancelOnce sync.Once
 	cancel := func() {
 		cancelOnce.Do(func() {
 			go func() {
 				time.Sleep(90 * time.Millisecond)
-				done <- errors.New("killed after fence")
+				done <- commandWaitResult{err: errors.New("killed after fence")}
 			}()
 		})
 	}
@@ -346,7 +348,7 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pipes.closeFiles()
-	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch)
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch, nil, time.Time{})
 	if !res.cancelledByFence {
 		t.Fatalf("expected cancelledByFence=true, got %+v", res)
 	}
@@ -720,5 +722,34 @@ func TestAttemptRunnerTransientPartitionStillDrainsAndCompletes(t *testing.T) {
 	}
 	if len(runner.logbuf.Snapshot()) != 0 {
 		t.Fatal("buffered logs must be drained after a successful flush")
+	}
+}
+
+func TestAttemptRunnerExecutionTimeoutCompletesTimedOut(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
+	runner.cfg.Command = nil
+	runner.cfg.Prepare = func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{
+			Argv:    []string{"/bin/sh", "-c", "sleep 5"},
+			Timeout: 100 * time.Millisecond,
+		}, nil
+	}
+	useSchedulerTolerantDrainMargin(runner)
+	started := time.Now()
+	code, err := runner.Run(context.Background(), "att-timeout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("timeout did not bound execution: elapsed=%s", elapsed)
+	}
+	if code != 124 {
+		t.Fatalf("exit code=%d, want timeout exit 124", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 124 || node.completed.OutcomeClass == nil || *node.completed.OutcomeClass != string(domain.OutcomeClassTimedOut) {
+		t.Fatalf("completion %+v, want exit 124 outcome timed_out", node.completed)
 	}
 }

@@ -590,6 +590,14 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
 		return err
 	}
+	if impact.ExecutionTimeoutSec != nil {
+		if *impact.ExecutionTimeoutSec <= 0 {
+			return invalid(kind, field+".execution_timeout_sec", "must be positive")
+		}
+		if *impact.ExecutionTimeoutSec > math.MaxInt64/int64(time.Second) {
+			return invalid(kind, field+".execution_timeout_sec", "exceeds the monotonic timer range")
+		}
+	}
 	if err := checkUTC(impact.ScannedAt); err != nil {
 		return invalid(kind, field+".scanned_at", err.Error())
 	}

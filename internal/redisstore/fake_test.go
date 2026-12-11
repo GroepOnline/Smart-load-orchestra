@@ -850,12 +850,12 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	}
 	validClass := map[string]bool{
 		"passed": true, "failed": true, "skipped": true, "cancelled": true,
-		"superseded": true, "infra_error": true, "missing_evidence": true,
+		"superseded": true, "timed_out": true, "infra_error": true, "missing_evidence": true,
 	}
 	if !validClass[outcomeClass] {
 		return nil, errReply("ERR_BAD_OUTCOME_CLASS")
 	}
-	failedClass := outcomeClass == "failed" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
+	failedClass := outcomeClass == "failed" || outcomeClass == "timed_out" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
 	cancelledClass := outcomeClass == "skipped" || outcomeClass == "cancelled" || outcomeClass == "superseded"
 	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
 		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")

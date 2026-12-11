@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -32,36 +35,36 @@ var (
 // execute exactly: pinned checkout materialization plus ordered, isolated
 // shell run steps. Unsupported workflow semantics fail closed instead of being
 // approximated.
-func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent, trigger *directTrigger, workflow *workflowClassificationWorkflow) (string, error) {
+func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent, trigger *directTrigger, workflow *workflowClassificationWorkflow) (*portableWorkflowExecutionBinding, error) {
 	if resolver == nil {
-		return "", errTreeResolverMissing
+		return nil, errTreeResolverMissing
 	}
 	owner, repo, err := splitGitHubRepo(event.Repo)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !domain.ValidImpactWorkflowPath(trigger.WorkflowPath) {
-		return "", errors.New("direct trigger workflow path is not a canonical workflow file path")
+		return nil, errors.New("direct trigger workflow path is not a canonical workflow file path")
 	}
 	content, blobSHA, err := resolver.GetFileContent(ctx, owner, repo, trigger.WorkflowPath, event.HeadSHA)
 	if err != nil {
-		return "", fmt.Errorf("%w: resolve exact workflow file content: %v", errWorkflowCommandBindingUnverified, err)
+		return nil, fmt.Errorf("%w: resolve exact workflow file content: %v", errWorkflowCommandBindingUnverified, err)
 	}
 	if blobSHA != workflow.BlobSHA {
-		return "", fmt.Errorf("workflow file blob %s does not match classification blob %s", blobSHA, workflow.BlobSHA)
+		return nil, fmt.Errorf("workflow file blob %s does not match classification blob %s", blobSHA, workflow.BlobSHA)
 	}
-	executionCommand, err := derivePortableWorkflowExecutionCommand(content, blobSHA, trigger.JobID, trigger.Command)
+	binding, err := derivePortableWorkflowExecutionBinding(content, blobSHA, trigger.JobID, trigger.Command)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	root, err := parseWorkflowYAMLDocument(content)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root); err != nil {
-		return "", err
+		return nil, err
 	}
-	return executionCommand, nil
+	return binding, nil
 }
 
 func validatePortableWorkflowCommand(content []byte, blobSHA, jobID, command string) error {
@@ -69,27 +72,40 @@ func validatePortableWorkflowCommand(content []byte, blobSHA, jobID, command str
 	return err
 }
 
+type portableWorkflowExecutionBinding struct {
+	Command             string
+	ExecutionTimeoutSec *int64
+}
+
 func derivePortableWorkflowExecutionCommand(content []byte, blobSHA, jobID, command string) (string, error) {
-	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
+	binding, err := derivePortableWorkflowExecutionBinding(content, blobSHA, jobID, command)
+	if err != nil {
 		return "", err
+	}
+	return binding.Command, nil
+}
+
+func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, command string) (*portableWorkflowExecutionBinding, error) {
+	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
+		return nil, err
 	}
 	root, err := parseWorkflowYAMLDocument(content)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	workflowEnv, err := portableWorkflowEnvMapping(yamlMappingValue(root, "env"), "workflow")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	steps, jobEnv, err := portableWorkflowJobSteps(root, jobID)
+	steps, jobEnv, timeoutSec, err := portableWorkflowJobSteps(root, jobID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	scripts, err := portableWorkflowRunScripts(steps, command, mergePortableWorkflowEnv(workflowEnv, jobEnv))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return portableWorkflowShellSequence(scripts), nil
+	return &portableWorkflowExecutionBinding{Command: portableWorkflowShellSequence(scripts), ExecutionTimeoutSec: timeoutSec}, nil
 }
 
 func validateWorkflowBindingInputs(content []byte, blobSHA, command string) error {
@@ -105,30 +121,53 @@ func validateWorkflowBindingInputs(content []byte, blobSHA, command string) erro
 	return nil
 }
 
-func portableWorkflowJobSteps(root *yaml.Node, jobID string) (*yaml.Node, map[string]string, error) {
+func portableWorkflowJobSteps(root *yaml.Node, jobID string) (*yaml.Node, map[string]string, *int64, error) {
 	if err := validatePortableWorkflowRootKeys(root); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	jobs := yamlMappingValue(root, "jobs")
 	if jobs == nil || jobs.Kind != yaml.MappingNode {
-		return nil, nil, errors.New("workflow jobs mapping is missing")
+		return nil, nil, nil, errors.New("workflow jobs mapping is missing")
 	}
 	job := yamlMappingValue(jobs, jobID)
 	if job == nil || job.Kind != yaml.MappingNode {
-		return nil, nil, fmt.Errorf("workflow job %q is missing", jobID)
+		return nil, nil, nil, fmt.Errorf("workflow job %q is missing", jobID)
 	}
 	if err := validatePortableWorkflowJobKeys(job); err != nil {
-		return nil, nil, fmt.Errorf("workflow job %q is not portable: %w", jobID, err)
+		return nil, nil, nil, fmt.Errorf("workflow job %q is not portable: %w", jobID, err)
 	}
 	jobEnv, err := portableWorkflowEnvMapping(yamlMappingValue(job, "env"), fmt.Sprintf("workflow job %q", jobID))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	timeoutSec, err := portableWorkflowJobTimeoutSeconds(job, jobID)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	steps := yamlMappingValue(job, "steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode || len(steps.Content) == 0 {
-		return nil, nil, fmt.Errorf("workflow job %q has no steps", jobID)
+		return nil, nil, nil, fmt.Errorf("workflow job %q has no steps", jobID)
 	}
-	return steps, jobEnv, nil
+	return steps, jobEnv, timeoutSec, nil
+}
+
+func portableWorkflowJobTimeoutSeconds(job *yaml.Node, jobID string) (*int64, error) {
+	timeout := yamlMappingValue(job, "timeout-minutes")
+	if timeout == nil {
+		return nil, nil
+	}
+	if timeout.Kind != yaml.ScalarNode || timeout.Tag != "!!int" {
+		return nil, fmt.Errorf("workflow job %q timeout-minutes is not an exact integer", jobID)
+	}
+	minutes, err := strconv.ParseInt(timeout.Value, 10, 64)
+	if err != nil || minutes <= 0 {
+		return nil, fmt.Errorf("workflow job %q timeout-minutes is not a positive integer", jobID)
+	}
+	if minutes > math.MaxInt64/(60*int64(time.Second)) {
+		return nil, fmt.Errorf("workflow job %q timeout-minutes exceeds the supported exact duration range", jobID)
+	}
+	seconds := minutes * 60
+	return &seconds, nil
 }
 
 type portableWorkflowRunScript struct {

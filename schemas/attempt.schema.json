@@ -94,6 +94,7 @@
         "skipped",
         "cancelled",
         "superseded",
+        "timed_out",
         "infra_error",
         "missing_evidence"
       ],

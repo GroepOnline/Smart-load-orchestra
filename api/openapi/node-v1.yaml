@@ -816,6 +816,7 @@ components:
             - skipped
             - cancelled
             - superseded
+            - timed_out
             - infra_error
             - missing_evidence
       required:
@@ -901,6 +902,12 @@ components:
             scan_freshness_sec:
               type: integer
               minimum: 0
+            execution_timeout_sec:
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 9223372036
+              description: Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
             scanned_at:
               type: string
               minLength: 1
@@ -1205,6 +1212,7 @@ components:
             - skipped
             - cancelled
             - superseded
+            - timed_out
             - infra_error
             - missing_evidence
       required:

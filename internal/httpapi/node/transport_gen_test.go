@@ -674,6 +674,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptOutcomeClassSuperseded.Valid() {
 		t.Errorf("AttemptOutcomeClassSuperseded should be valid")
 	}
+	if !AttemptOutcomeClassTimedOut.Valid() {
+		t.Errorf("AttemptOutcomeClassTimedOut should be valid")
+	}
 	if AttemptSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptSchemaVersion should be rejected")
 	}
@@ -811,6 +814,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !CompletionOutcomeClassSuperseded.Valid() {
 		t.Errorf("CompletionOutcomeClassSuperseded should be valid")
+	}
+	if !CompletionOutcomeClassTimedOut.Valid() {
+		t.Errorf("CompletionOutcomeClassTimedOut should be valid")
 	}
 	if PresignRequestMethod("m0-invalid").Valid() {
 		t.Errorf("invalid PresignRequestMethod should be rejected")

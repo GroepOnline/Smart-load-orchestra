@@ -404,6 +404,7 @@ func TestConclusionForOutcomeClasses(t *testing.T) {
 		{domain.OutcomeClassFailed, "failure"},
 		{domain.OutcomeClassInfraError, "failure"},
 		{domain.OutcomeClassMissingEvidence, "failure"},
+		{domain.OutcomeClassTimedOut, "timed_out"},
 		{domain.OutcomeClassSkipped, "skipped"},
 		{domain.OutcomeClassCancelled, "cancelled"},
 		{domain.OutcomeClassSuperseded, "cancelled"},
@@ -471,5 +472,15 @@ func TestCheckOutputEscapesUntrustedCommandMetadata(t *testing.T) {
 	}
 	if !strings.Contains(out.Text, "&lt;script&gt;") {
 		t.Fatalf("output text missing escaped command metadata: %q", out.Text)
+	}
+}
+
+func TestCheckOutputIncludesExactExecutionTimeoutEvidence(t *testing.T) {
+	job := testJob()
+	timeout := int64(600)
+	job.Impact.ExecutionTimeoutSec = &timeout
+	out := checkOutput(completionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassTimedOut}, job, "timed_out")
+	if out == nil || !strings.Contains(out.Text, "- execution_timeout_sec: <code>&#34;600&#34;</code>") {
+		t.Fatalf("output text missing exact timeout evidence: %q", out.Text)
 	}
 }

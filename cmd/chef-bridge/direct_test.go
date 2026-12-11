@@ -390,8 +390,9 @@ func TestDirectJobImpactUsesDeterministicNoScanSentinel(t *testing.T) {
 	trigger := selector.DirectTrigger
 	classification := directWorkflowClassificationReportForTests("push")
 	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA, TreeSHA: testDirectTreeSHA, FreshnessRef: "refs/heads/main"}
-	first := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], trigger.Command)
-	second := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], trigger.Command)
+	binding := &portableWorkflowExecutionBinding{Command: trigger.Command}
+	first := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], binding)
+	second := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], binding)
 	if !first.ScannedAt.Equal(time.Unix(0, 0).UTC()) {
 		t.Fatalf("direct impact scanned_at=%s, want deterministic no-scan epoch", first.ScannedAt)
 	}
@@ -1172,5 +1173,25 @@ func TestWebhookIngressDirectWorkflowCommandBindingResolverErrorIsUnverified(t *
 	}
 	if len(rec.requests) != 0 {
 		t.Fatalf("control-plane admission occurred despite unverified workflow command binding: %d", len(rec.requests))
+	}
+}
+
+func TestDirectJobImpactCarriesExactExecutionTimeout(t *testing.T) {
+	selector := directPolicy(t).Selectors[0]
+	trigger := selector.DirectTrigger
+	classification := directWorkflowClassificationReportForTests("push")
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA, TreeSHA: testDirectTreeSHA, FreshnessRef: "refs/heads/main"}
+	timeout := int64(600)
+	binding := &portableWorkflowExecutionBinding{Command: trigger.Command, ExecutionTimeoutSec: &timeout}
+	impact := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], binding)
+	if impact.ExecutionTimeoutSec == nil || *impact.ExecutionTimeoutSec != 600 {
+		t.Fatalf("impact execution timeout=%v, want 600", impact.ExecutionTimeoutSec)
+	}
+	*binding.ExecutionTimeoutSec = 1
+	if *impact.ExecutionTimeoutSec != 600 {
+		t.Fatalf("impact aliases workflow timeout input: %d", *impact.ExecutionTimeoutSec)
+	}
+	if err := domain.ValidateJobImpact(impact); err != nil {
+		t.Fatalf("impact with exact timeout rejected: %v", err)
 	}
 }

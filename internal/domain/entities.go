@@ -235,22 +235,23 @@ type ImpactSourceEvent struct {
 // JobImpact carries the verifiable workload identity inputs used for CI
 // impact selection and queued-work reuse. It is optional for legacy jobs.
 type JobImpact struct {
-	WorkloadID        string             `json:"workload_id"`
-	WorkloadVersion   string             `json:"workload_version"`
-	Repo              string             `json:"repo"`
-	HeadSHA           string             `json:"head_sha"`
-	CurrentHeadSHA    string             `json:"current_head_sha,omitempty"`
-	FreshnessRef      string             `json:"freshness_ref,omitempty"`
-	TreeSHA           string             `json:"tree_sha"`
-	Command           string             `json:"command"`
-	LockfileDigest    string             `json:"lockfile_digest"`
-	Platform          string             `json:"platform"`
-	PolicyDigest      string             `json:"policy_digest"`
-	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
-	ScannedAt         time.Time          `json:"scanned_at"`
-	DependencyClosure []ImpactDependency `json:"dependency_closure"`
-	UnknownChanges    bool               `json:"unknown_changes"`
-	SourceEvent       *ImpactSourceEvent `json:"source_event,omitempty"`
+	WorkloadID          string             `json:"workload_id"`
+	WorkloadVersion     string             `json:"workload_version"`
+	Repo                string             `json:"repo"`
+	HeadSHA             string             `json:"head_sha"`
+	CurrentHeadSHA      string             `json:"current_head_sha,omitempty"`
+	FreshnessRef        string             `json:"freshness_ref,omitempty"`
+	TreeSHA             string             `json:"tree_sha"`
+	Command             string             `json:"command"`
+	LockfileDigest      string             `json:"lockfile_digest"`
+	Platform            string             `json:"platform"`
+	PolicyDigest        string             `json:"policy_digest"`
+	ScanFreshnessSec    int64              `json:"scan_freshness_sec"`
+	ExecutionTimeoutSec *int64             `json:"execution_timeout_sec,omitempty"`
+	ScannedAt           time.Time          `json:"scanned_at"`
+	DependencyClosure   []ImpactDependency `json:"dependency_closure"`
+	UnknownChanges      bool               `json:"unknown_changes"`
+	SourceEvent         *ImpactSourceEvent `json:"source_event,omitempty"`
 }
 
 // Attempt is one dispatch try of a Job on a System (att_).

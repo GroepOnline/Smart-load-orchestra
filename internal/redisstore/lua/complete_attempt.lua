@@ -63,12 +63,12 @@ if outcome ~= 'succeeded' and outcome ~= 'failed' and outcome ~= 'cancelled' the
   return redis.error_reply('ERR_BAD_OUTCOME')
 end
 if outcome_class ~= 'passed' and outcome_class ~= 'failed' and outcome_class ~= 'skipped'
-  and outcome_class ~= 'cancelled' and outcome_class ~= 'superseded'
+  and outcome_class ~= 'cancelled' and outcome_class ~= 'superseded' and outcome_class ~= 'timed_out'
   and outcome_class ~= 'infra_error' and outcome_class ~= 'missing_evidence' then
   return redis.error_reply('ERR_BAD_OUTCOME_CLASS')
 end
 if (outcome_class == 'passed' and outcome ~= 'succeeded')
-  or ((outcome_class == 'failed' or outcome_class == 'infra_error' or outcome_class == 'missing_evidence') and outcome ~= 'failed')
+  or ((outcome_class == 'failed' or outcome_class == 'timed_out' or outcome_class == 'infra_error' or outcome_class == 'missing_evidence') and outcome ~= 'failed')
   or ((outcome_class == 'skipped' or outcome_class == 'cancelled' or outcome_class == 'superseded') and outcome ~= 'cancelled') then
   return redis.error_reply('ERR_OUTCOME_CLASS_MISMATCH')
 end

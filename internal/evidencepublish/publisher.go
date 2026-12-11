@@ -208,6 +208,8 @@ func conclusionFor(outcome domain.OutcomeClass) (string, error) {
 		return "success", nil
 	case domain.OutcomeClassFailed, domain.OutcomeClassInfraError, domain.OutcomeClassMissingEvidence:
 		return "failure", nil
+	case domain.OutcomeClassTimedOut:
+		return "timed_out", nil
 	case domain.OutcomeClassSkipped:
 		return "skipped", nil
 	case domain.OutcomeClassCancelled, domain.OutcomeClassSuperseded:
@@ -229,7 +231,7 @@ func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *gith
 		command = command[:2048] + "…"
 	}
 	summary := fmt.Sprintf("terminal Smart execution evidence for %s on %s is %s", markdownCode(impact.WorkloadID), markdownCode(job.PoolID), markdownCode(conclusion))
-	text := strings.Join([]string{
+	lines := []string{
 		"Exact local execution receipt metadata (raw logs are not embedded):",
 		"",
 		"- repository: " + markdownCode(impact.Repo),
@@ -245,7 +247,11 @@ func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *gith
 		"- platform: " + markdownCode(impact.Platform),
 		"- outcome_class: " + markdownCode(string(ev.OutcomeClass)),
 		"- measured_usage: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredUsage)),
-	}, "\n")
+	}
+	if impact.ExecutionTimeoutSec != nil {
+		lines = append(lines, "- execution_timeout_sec: "+markdownCode(fmt.Sprintf("%d", *impact.ExecutionTimeoutSec)))
+	}
+	text := strings.Join(lines, "\n")
 	return &githubbridge.CheckRunOutput{
 		Title:   CheckName + " exact terminal evidence",
 		Summary: summary,

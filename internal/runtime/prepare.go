@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -16,10 +18,12 @@ import (
 // Cleanup releases the fresh per-attempt workspace after the process has
 // finished; it must be idempotent enough for a single deferred call.
 type PreparedCommand struct {
-	Argv    []string
-	Dir     string
-	Env     []string
-	Cleanup func() error
+	Argv            []string
+	Dir             string
+	Env             []string
+	Timeout         time.Duration
+	TimeoutDeadline time.Time
+	Cleanup         func() error
 }
 
 // PrepareCommand derives execution input after the lease is claimed. The
@@ -147,7 +151,23 @@ func executableEnv(workspace string, allow []string) ([]string, error) {
 	return env, nil
 }
 
+func impactExecutionTimeout(seconds *int64) (time.Duration, error) {
+	if seconds == nil {
+		return 0, nil
+	}
+	if *seconds <= 0 {
+		return 0, errors.New("runtime: job impact execution timeout must be positive")
+	}
+	if *seconds > math.MaxInt64/int64(time.Second) {
+		return 0, errors.New("runtime: job impact execution timeout exceeds the monotonic timer range")
+	}
+	return time.Duration(*seconds) * time.Second, nil
+}
+
+var errImpactExecutionTimeout = errors.New("job impact execution timeout elapsed")
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
+	prepareStarted := time.Now()
 	job, err := p.plane.GetAttemptJob(ctx, attempt.ID)
 	if err != nil {
 		return PreparedCommand{}, fmt.Errorf("runtime: read attempt job impact: %w", err)
@@ -158,8 +178,23 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (Prepa
 	if err := validateImpactForLocalExecution(job.Impact); err != nil {
 		return PreparedCommand{}, err
 	}
-	checkout, err := p.materializer.Materialize(ctx, attempt.ID, job.Impact)
+	timeout, err := impactExecutionTimeout(job.Impact.ExecutionTimeoutSec)
 	if err != nil {
+		return PreparedCommand{}, err
+	}
+	executionCtx := ctx
+	cancel := context.CancelFunc(func() {})
+	deadline := time.Time{}
+	if timeout > 0 {
+		deadline = prepareStarted.Add(timeout)
+		executionCtx, cancel = context.WithTimeoutCause(ctx, timeout, errImpactExecutionTimeout)
+	}
+	defer cancel()
+	checkout, err := p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
+	if err != nil {
+		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
+			return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+		}
 		return PreparedCommand{}, err
 	}
 	env, err := executableEnv(checkout.Workspace, p.envAllow)
@@ -167,10 +202,20 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (Prepa
 		_ = checkout.Cleanup()
 		return PreparedCommand{}, fmt.Errorf("runtime: prepare execution environment: %w", err)
 	}
+	remaining := timeout
+	if timeout > 0 {
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			_ = checkout.Cleanup()
+			return PreparedCommand{}, fmt.Errorf("%w before command start", errImpactExecutionTimeout)
+		}
+	}
 	return PreparedCommand{
-		Argv:    []string{"sh", "-c", job.Impact.Command},
-		Dir:     checkout.Dir,
-		Env:     env,
-		Cleanup: checkout.Cleanup,
+		Argv:            []string{"sh", "-c", job.Impact.Command},
+		Dir:             checkout.Dir,
+		Env:             env,
+		Timeout:         remaining,
+		TimeoutDeadline: deadline,
+		Cleanup:         checkout.Cleanup,
 	}, nil
 }

@@ -159,6 +159,12 @@
               "type": "integer",
               "minimum": 0
             },
+            "execution_timeout_sec": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036,
+              "description": "Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout."
+            },
             "scanned_at": {
               "type": "string",
               "minLength": 1,

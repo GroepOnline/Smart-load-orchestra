@@ -254,3 +254,37 @@ func TestAttemptRunnerDoesNotStartAfterFenceEvenIfPrepareReturnsSuccess(t *testi
 		t.Fatalf("command started after self-fence stat err=%v", err)
 	}
 }
+
+func TestJobImpactPrepareCarriesExactExecutionTimeout(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	impact := validPrepareImpact(sha, tree, "true")
+	timeoutSec := int64(1)
+	impact.ExecutionTimeoutSec = &timeoutSec
+	job := AttemptJob{JobID: "job_test", Impact: impact}
+	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
+
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Cleanup()
+	if prepared.Timeout <= 0 || prepared.Timeout > time.Second {
+		t.Fatalf("prepared timeout=%s, want remaining positive duration within one second", prepared.Timeout)
+	}
+	if prepared.TimeoutDeadline.IsZero() || time.Until(prepared.TimeoutDeadline) > time.Second {
+		t.Fatalf("prepared timeout deadline=%s, want a live deadline within one second", prepared.TimeoutDeadline)
+	}
+}
+
+func TestJobImpactPrepareRejectsInvalidExecutionTimeout(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	for _, timeoutSec := range []int64{0, -1, 9223372037} {
+		impact := validPrepareImpact(sha, tree, "true")
+		impact.ExecutionTimeoutSec = &timeoutSec
+		job := AttemptJob{JobID: "job_test", Impact: impact}
+		prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
+		if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+			t.Fatalf("execution timeout %d accepted", timeoutSec)
+		}
+	}
+}

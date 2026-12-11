@@ -62,6 +62,12 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"checkout tag unsupported":          {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"checkout option unsupported":       {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          fetch-depth: 0\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"other uses unsupported":            {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/setup-python@1234567890123456789012345678901234567890\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"timeout zero":                      {content: []byte("jobs:\n  test:\n    timeout-minutes: 0\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"timeout negative":                  {content: []byte("jobs:\n  test:\n    timeout-minutes: -1\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"timeout string":                    {content: []byte("jobs:\n  test:\n    timeout-minutes: '10'\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"timeout expression":                {content: []byte("jobs:\n  test:\n    timeout-minutes: ${{ inputs.timeout }}\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"timeout float":                     {content: []byte("jobs:\n  test:\n    timeout-minutes: 1.5\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"timeout overflow":                  {content: []byte("jobs:\n  test:\n    timeout-minutes: 153722867280912931\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"duplicate yaml key":                {content: []byte("jobs:\n  test:\n    steps: []\n    steps: []\n"), jobID: "test", command: "go test ./..."},
 		"alias unsupported":                 {content: []byte("x: &a yes\njobs:\n  test:\n    steps:\n      - *a\n"), jobID: "test", command: "go test ./..."},
 	}
@@ -381,5 +387,60 @@ jobs:
 `)
 	if err := validatePortableWorkflowCommand(content, gitBlobSHA1(content), "ui-slop-gate", "python3 -m unittest tests/test_check_ui_slop.py -v"); err != nil {
 		t.Fatalf("live-like portable workflow shape rejected: %v", err)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    timeout-minutes: 10
+    steps:
+      - run: go test ./...
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	if err != nil {
+		t.Fatalf("portable timeout workflow rejected: %v", err)
+	}
+	if binding.ExecutionTimeoutSec == nil || *binding.ExecutionTimeoutSec != 600 {
+		t.Fatalf("execution timeout=%v, want 600 seconds", binding.ExecutionTimeoutSec)
+	}
+
+	content = []byte(`jobs:
+  test:
+    steps:
+      - run: go test ./...
+`)
+	binding, err = derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	if err != nil {
+		t.Fatalf("portable workflow without timeout rejected: %v", err)
+	}
+	if binding.ExecutionTimeoutSec != nil {
+		t.Fatalf("execution timeout=%v, want absent", *binding.ExecutionTimeoutSec)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    timeout-minutes: 153722867
+    steps:
+      - run: go test ./...
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	if err != nil {
+		t.Fatalf("maximum exact portable timeout rejected: %v", err)
+	}
+	if binding.ExecutionTimeoutSec == nil || *binding.ExecutionTimeoutSec != 9223372020 {
+		t.Fatalf("maximum timeout seconds=%v, want 9223372020", binding.ExecutionTimeoutSec)
+	}
+
+	content = []byte(`jobs:
+  test:
+    timeout-minutes: 153722868
+    steps:
+      - run: go test ./...
+`)
+	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+		t.Fatal("timeout beyond the monotonic timer range accepted")
 	}
 }

@@ -49,6 +49,7 @@ const (
 	AttemptOutcomeClassPassed          AttemptOutcomeClass = "passed"
 	AttemptOutcomeClassSkipped         AttemptOutcomeClass = "skipped"
 	AttemptOutcomeClassSuperseded      AttemptOutcomeClass = "superseded"
+	AttemptOutcomeClassTimedOut        AttemptOutcomeClass = "timed_out"
 )
 
 // Valid indicates whether the value is a known member of the AttemptOutcomeClass enum.
@@ -67,6 +68,8 @@ func (e AttemptOutcomeClass) Valid() bool {
 	case AttemptOutcomeClassSkipped:
 		return true
 	case AttemptOutcomeClassSuperseded:
+		return true
+	case AttemptOutcomeClassTimedOut:
 		return true
 	default:
 		return false
@@ -268,6 +271,7 @@ const (
 	CompletionOutcomeClassPassed          CompletionOutcomeClass = "passed"
 	CompletionOutcomeClassSkipped         CompletionOutcomeClass = "skipped"
 	CompletionOutcomeClassSuperseded      CompletionOutcomeClass = "superseded"
+	CompletionOutcomeClassTimedOut        CompletionOutcomeClass = "timed_out"
 )
 
 // Valid indicates whether the value is a known member of the CompletionOutcomeClass enum.
@@ -286,6 +290,8 @@ func (e CompletionOutcomeClass) Valid() bool {
 	case CompletionOutcomeClassSkipped:
 		return true
 	case CompletionOutcomeClassSuperseded:
+		return true
+	case CompletionOutcomeClassTimedOut:
 		return true
 	default:
 		return false
@@ -557,15 +563,18 @@ type AttemptJob struct {
 			Digest string `json:"digest"`
 			Name   string `json:"name"`
 		} `json:"dependency_closure"`
-		FreshnessRef     *string   `json:"freshness_ref,omitempty"`
-		HeadSha          string    `json:"head_sha"`
-		LockfileDigest   string    `json:"lockfile_digest"`
-		Platform         string    `json:"platform"`
-		PolicyDigest     string    `json:"policy_digest"`
-		Repo             string    `json:"repo"`
-		ScanFreshnessSec int       `json:"scan_freshness_sec"`
-		ScannedAt        time.Time `json:"scanned_at"`
-		SourceEvent      *struct {
+
+		// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+		ExecutionTimeoutSec *int64    `json:"execution_timeout_sec,omitempty"`
+		FreshnessRef        *string   `json:"freshness_ref,omitempty"`
+		HeadSha             string    `json:"head_sha"`
+		LockfileDigest      string    `json:"lockfile_digest"`
+		Platform            string    `json:"platform"`
+		PolicyDigest        string    `json:"policy_digest"`
+		Repo                string    `json:"repo"`
+		ScanFreshnessSec    int       `json:"scan_freshness_sec"`
+		ScannedAt           time.Time `json:"scanned_at"`
+		SourceEvent         *struct {
 			Capabilities struct {
 				ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
 				ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`

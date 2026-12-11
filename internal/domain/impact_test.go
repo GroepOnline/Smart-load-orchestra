@@ -42,14 +42,18 @@ func TestImpactIdentityChangesWithEveryIdentityInput(t *testing.T) {
 	}
 
 	cases := map[string]func(*Job){
-		"head_sha":           func(j *Job) { j.Impact.HeadSHA = testImpactGitSHA('1') },
-		"tree_sha":           func(j *Job) { j.Impact.TreeSHA = testImpactGitSHA('2') },
-		"command":            func(j *Job) { j.Impact.Command = "npm run build" },
-		"lockfile":           func(j *Job) { j.Impact.LockfileDigest = testImpactDigest('3') },
-		"platform":           func(j *Job) { j.Impact.Platform = "linux/arm64" },
-		"trust":              func(j *Job) { j.TrustTier = "untrusted" },
-		"policy":             func(j *Job) { j.Impact.PolicyDigest = testImpactDigest('4') },
-		"scan freshness":     func(j *Job) { j.Impact.ScanFreshnessSec++ },
+		"head_sha":       func(j *Job) { j.Impact.HeadSHA = testImpactGitSHA('1') },
+		"tree_sha":       func(j *Job) { j.Impact.TreeSHA = testImpactGitSHA('2') },
+		"command":        func(j *Job) { j.Impact.Command = "npm run build" },
+		"lockfile":       func(j *Job) { j.Impact.LockfileDigest = testImpactDigest('3') },
+		"platform":       func(j *Job) { j.Impact.Platform = "linux/arm64" },
+		"trust":          func(j *Job) { j.TrustTier = "untrusted" },
+		"policy":         func(j *Job) { j.Impact.PolicyDigest = testImpactDigest('4') },
+		"scan freshness": func(j *Job) { j.Impact.ScanFreshnessSec++ },
+		"execution timeout": func(j *Job) {
+			timeout := int64(600)
+			j.Impact.ExecutionTimeoutSec = &timeout
+		},
 		"dependency closure": func(j *Job) { j.Impact.DependencyClosure[0].Digest = testImpactDigest('5') },
 		"unknown changes":    func(j *Job) { j.Impact.UnknownChanges = true },
 		"workload":           func(j *Job) { j.Impact.WorkloadID = "other" },
@@ -236,5 +240,26 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 				t.Fatalf("%s accepted", name)
 			}
 		})
+	}
+}
+
+func TestJobImpactValidationRejectsNonPositiveExecutionTimeout(t *testing.T) {
+	for _, timeout := range []int64{0, -1} {
+		impact := testJobImpact()
+		impact.ExecutionTimeoutSec = &timeout
+		if err := ValidateJobImpact(impact); err == nil {
+			t.Fatalf("execution timeout %d accepted", timeout)
+		}
+	}
+	impact := testJobImpact()
+	timeout := int64(1)
+	impact.ExecutionTimeoutSec = &timeout
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("positive execution timeout rejected: %v", err)
+	}
+	timeout = 9223372037
+	impact.ExecutionTimeoutSec = &timeout
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("execution timeout beyond the monotonic timer range accepted")
 	}
 }

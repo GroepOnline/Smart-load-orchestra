@@ -237,6 +237,8 @@ func TestParityOutcomeClassMapping(t *testing.T) {
 		{domain.OutcomeClassInfraError, "timed_out", true},
 		{domain.OutcomeClassInfraError, "failure", true},
 		{domain.OutcomeClassMissingEvidence, "timed_out", true},
+		{domain.OutcomeClassTimedOut, "timed_out", true},
+		{domain.OutcomeClassTimedOut, "failure", false},
 		{domain.OutcomeClassSkipped, "cancelled", true},
 		{domain.OutcomeClassCancelled, "cancelled", true},
 		{domain.OutcomeClassSuperseded, "cancelled", true},

@@ -892,7 +892,7 @@ func normalizeOutcomeClass(exitCode int64, raw string) (domain.OutcomeClass, err
 	}
 	class := domain.OutcomeClass(raw)
 	if !class.Valid() {
-		return "", fmt.Errorf("%w: outcome_class must be passed, failed, skipped, cancelled, superseded, infra_error or missing_evidence", ErrUnprocessable)
+		return "", fmt.Errorf("%w: outcome_class must be passed, failed, skipped, cancelled, superseded, timed_out, infra_error or missing_evidence", ErrUnprocessable)
 	}
 	if class == domain.OutcomeClassPassed && exitCode != 0 {
 		return "", fmt.Errorf("%w: outcome_class passed requires exit_code 0", ErrUnprocessable)

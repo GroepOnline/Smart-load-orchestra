@@ -47,22 +47,23 @@ type impactSourceEventIdentity struct {
 }
 
 type impactIdentityCanonical struct {
-	IdentityVersion   string                     `json:"identity_version"`
-	WorkloadID        string                     `json:"workload_id"`
-	WorkloadVersion   string                     `json:"workload_version"`
-	Repo              string                     `json:"repo"`
-	SourceID          string                     `json:"source_id"`
-	HeadSHA           string                     `json:"head_sha"`
-	TreeSHA           string                     `json:"tree_sha"`
-	Command           string                     `json:"command"`
-	LockfileDigest    string                     `json:"lockfile_digest"`
-	Platform          string                     `json:"platform"`
-	TrustTier         string                     `json:"trust_tier"`
-	PolicyDigest      string                     `json:"policy_digest"`
-	ScanFreshnessSec  int64                      `json:"scan_freshness_sec"`
-	DependencyClosure []ImpactDependency         `json:"dependency_closure"`
-	UnknownChanges    bool                       `json:"unknown_changes"`
-	SourceEvent       *impactSourceEventIdentity `json:"source_event,omitempty"`
+	IdentityVersion     string                     `json:"identity_version"`
+	WorkloadID          string                     `json:"workload_id"`
+	WorkloadVersion     string                     `json:"workload_version"`
+	Repo                string                     `json:"repo"`
+	SourceID            string                     `json:"source_id"`
+	HeadSHA             string                     `json:"head_sha"`
+	TreeSHA             string                     `json:"tree_sha"`
+	Command             string                     `json:"command"`
+	LockfileDigest      string                     `json:"lockfile_digest"`
+	Platform            string                     `json:"platform"`
+	TrustTier           string                     `json:"trust_tier"`
+	PolicyDigest        string                     `json:"policy_digest"`
+	ScanFreshnessSec    int64                      `json:"scan_freshness_sec"`
+	ExecutionTimeoutSec *int64                     `json:"execution_timeout_sec,omitempty"`
+	DependencyClosure   []ImpactDependency         `json:"dependency_closure"`
+	UnknownChanges      bool                       `json:"unknown_changes"`
+	SourceEvent         *impactSourceEventIdentity `json:"source_event,omitempty"`
 }
 
 func canonicalImpactWorkflowCapabilities(capabilities *ImpactWorkflowCapabilities) *impactWorkflowCapabilitiesIdentity {
@@ -127,22 +128,23 @@ func (j Job) ImpactIdentitySHA256() string {
 		return closure[i].Name < closure[k].Name
 	})
 	canonical := impactIdentityCanonical{
-		IdentityVersion:   impactIdentityVersion,
-		WorkloadID:        j.Impact.WorkloadID,
-		WorkloadVersion:   j.Impact.WorkloadVersion,
-		Repo:              j.Impact.Repo,
-		SourceID:          j.SourceID,
-		HeadSHA:           j.Impact.HeadSHA,
-		TreeSHA:           j.Impact.TreeSHA,
-		Command:           j.Impact.Command,
-		LockfileDigest:    j.Impact.LockfileDigest,
-		Platform:          j.Impact.Platform,
-		TrustTier:         j.TrustTier,
-		PolicyDigest:      j.Impact.PolicyDigest,
-		ScanFreshnessSec:  j.Impact.ScanFreshnessSec,
-		DependencyClosure: closure,
-		UnknownChanges:    j.Impact.UnknownChanges,
-		SourceEvent:       canonicalImpactSourceEvent(j.Impact.SourceEvent),
+		IdentityVersion:     impactIdentityVersion,
+		WorkloadID:          j.Impact.WorkloadID,
+		WorkloadVersion:     j.Impact.WorkloadVersion,
+		Repo:                j.Impact.Repo,
+		SourceID:            j.SourceID,
+		HeadSHA:             j.Impact.HeadSHA,
+		TreeSHA:             j.Impact.TreeSHA,
+		Command:             j.Impact.Command,
+		LockfileDigest:      j.Impact.LockfileDigest,
+		Platform:            j.Impact.Platform,
+		TrustTier:           j.TrustTier,
+		PolicyDigest:        j.Impact.PolicyDigest,
+		ScanFreshnessSec:    j.Impact.ScanFreshnessSec,
+		ExecutionTimeoutSec: j.Impact.ExecutionTimeoutSec,
+		DependencyClosure:   closure,
+		UnknownChanges:      j.Impact.UnknownChanges,
+		SourceEvent:         canonicalImpactSourceEvent(j.Impact.SourceEvent),
 	}
 	raw, err := json.Marshal(canonical)
 	if err != nil {

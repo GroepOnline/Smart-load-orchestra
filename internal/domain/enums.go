@@ -51,6 +51,7 @@ const (
 	OutcomeClassSkipped         OutcomeClass = "skipped"
 	OutcomeClassCancelled       OutcomeClass = "cancelled"
 	OutcomeClassSuperseded      OutcomeClass = "superseded"
+	OutcomeClassTimedOut        OutcomeClass = "timed_out"
 	OutcomeClassInfraError      OutcomeClass = "infra_error"
 	OutcomeClassMissingEvidence OutcomeClass = "missing_evidence"
 )
@@ -58,7 +59,7 @@ const (
 func (v OutcomeClass) Valid() bool {
 	return slices.Contains([]OutcomeClass{
 		OutcomeClassPassed, OutcomeClassFailed, OutcomeClassSkipped, OutcomeClassCancelled,
-		OutcomeClassSuperseded, OutcomeClassInfraError, OutcomeClassMissingEvidence,
+		OutcomeClassSuperseded, OutcomeClassTimedOut, OutcomeClassInfraError, OutcomeClassMissingEvidence,
 	}, v)
 }
 

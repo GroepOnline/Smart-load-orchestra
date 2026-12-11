@@ -355,23 +355,29 @@ func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) strin
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, executionCommand string) *domain.JobImpact {
+func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, executionBinding *portableWorkflowExecutionBinding) *domain.JobImpact {
 	closure := make([]domain.ImpactDependency, 0, len(trigger.DependencyClosure))
 	for _, dep := range trigger.DependencyClosure {
 		closure = append(closure, domain.ImpactDependency{Name: dep.Name, Digest: dep.Digest})
 	}
+	var executionTimeoutSec *int64
+	if executionBinding.ExecutionTimeoutSec != nil {
+		value := *executionBinding.ExecutionTimeoutSec
+		executionTimeoutSec = &value
+	}
 	return &domain.JobImpact{
-		WorkloadID:       trigger.WorkloadID,
-		WorkloadVersion:  trigger.WorkloadVersion,
-		Repo:             event.Repo,
-		HeadSHA:          event.HeadSHA,
-		FreshnessRef:     event.FreshnessRef,
-		TreeSHA:          event.TreeSHA,
-		Command:          executionCommand,
-		LockfileDigest:   trigger.LockfileDigest,
-		Platform:         trigger.Platform,
-		PolicyDigest:     directPolicyDigest(trigger, mapping),
-		ScanFreshnessSec: trigger.ScanFreshnessSec,
+		WorkloadID:          trigger.WorkloadID,
+		WorkloadVersion:     trigger.WorkloadVersion,
+		Repo:                event.Repo,
+		HeadSHA:             event.HeadSHA,
+		FreshnessRef:        event.FreshnessRef,
+		TreeSHA:             event.TreeSHA,
+		Command:             executionBinding.Command,
+		LockfileDigest:      trigger.LockfileDigest,
+		Platform:            trigger.Platform,
+		PolicyDigest:        directPolicyDigest(trigger, mapping),
+		ScanFreshnessSec:    trigger.ScanFreshnessSec,
+		ExecutionTimeoutSec: executionTimeoutSec,
 		// Unix epoch is the explicit no-scan sentinel: direct source admission
 		// does not perform impact scanning, so there is no scan observation time
 		// to attest. Keeping this deterministic prevents a changing scan timestamp
@@ -635,7 +641,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		executionCommand, err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow)
+		executionBinding, err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow)
 		if err != nil {
 			reason, unverified := directWorkflowBindingFailure(err)
 			report.AdmissionReason = reason
@@ -656,7 +662,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		key := directAdmissionIdempotencyKey(event, trigger)
 		report.IdempotencyKey = key
 		body := admissionJobBody(selector.Admission, key)
-		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, executionCommand)
+		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, executionBinding)
 		if err := domain.ValidateJobImpact(body.Impact); err != nil {
 			report.AdmissionReason = "workflow_manifest_invalid"
 			warn(stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", component, trigger.JobID, err)
