@@ -33,7 +33,7 @@ type pullRequestFileResolver interface {
 }
 
 type compareCommitFileResolver interface {
-	CompareCommitFiles(ctx context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, error)
+	CompareCommitFiles(ctx context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, string, error)
 }
 
 // validateDirectWorkflowEventFilters binds admission to the subset of GitHub
@@ -299,7 +299,8 @@ func resolveDirectChangedFiles(ctx context.Context, resolver commitTreeResolver,
 			if !ok {
 				return nil, errors.New("source resolver cannot compare exact pull_request changed files")
 			}
-			return files.CompareCommitFiles(ctx, owner, repo, event.BaseSHA, event.HeadSHA)
+			changed, _, err := files.CompareCommitFiles(ctx, owner, repo, event.BaseSHA, event.HeadSHA)
+			return changed, err
 		}
 		if event.Action != discoveryObservedAction {
 			return nil, errors.New("pull_request paths filter binding requires exact base SHA provenance")
@@ -317,7 +318,14 @@ func resolveDirectChangedFiles(ctx context.Context, resolver commitTreeResolver,
 		if !ok {
 			return nil, errors.New("source resolver cannot compare exact push changed files")
 		}
-		return files.CompareCommitFiles(ctx, owner, repo, event.Before, event.HeadSHA)
+		changed, relation, err := files.CompareCommitFiles(ctx, owner, repo, event.Before, event.HeadSHA)
+		if err != nil {
+			return nil, err
+		}
+		if relation == "diverged" {
+			return nil, errors.New("push compare evidence is diverged and cannot be bound exactly")
+		}
+		return changed, nil
 	default:
 		return nil, fmt.Errorf("unsupported direct source event %q", event.Event)
 	}

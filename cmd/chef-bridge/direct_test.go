@@ -45,22 +45,23 @@ func directWorkflowBlobSHAForTests() string {
 }
 
 type fakeTreeResolver struct {
-	tree         string
-	head         string
-	err          error
-	headErr      error
-	fileContent  []byte
-	fileSHA      string
-	fileErr      error
-	pullFiles    []string
-	pullErr      error
-	compareFiles []string
-	compareErr   error
-	calls        []string
-	refCalls     []string
-	fileCalls    []string
-	pullCalls    []int
-	compareCalls []string
+	tree            string
+	head            string
+	err             error
+	headErr         error
+	fileContent     []byte
+	fileSHA         string
+	fileErr         error
+	pullFiles       []string
+	pullErr         error
+	compareFiles    []string
+	compareErr      error
+	compareRelation string
+	calls           []string
+	refCalls        []string
+	fileCalls       []string
+	pullCalls       []int
+	compareCalls    []string
 }
 
 func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitSHA string) (string, error) {
@@ -106,12 +107,16 @@ func (f *fakeTreeResolver) ListPullRequestFiles(_ context.Context, _, _ string, 
 	return append([]string(nil), f.pullFiles...), nil
 }
 
-func (f *fakeTreeResolver) CompareCommitFiles(_ context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, error) {
+func (f *fakeTreeResolver) CompareCommitFiles(_ context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, string, error) {
 	f.compareCalls = append(f.compareCalls, owner+"/"+repo+":"+beforeSHA+"..."+afterSHA)
 	if f.compareErr != nil {
-		return nil, f.compareErr
+		return nil, "", f.compareErr
 	}
-	return append([]string(nil), f.compareFiles...), nil
+	relation := f.compareRelation
+	if relation == "" {
+		relation = "ahead"
+	}
+	return append([]string(nil), f.compareFiles...), relation, nil
 }
 
 type fakeWorkflowClassifier struct {

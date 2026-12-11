@@ -172,6 +172,24 @@ func TestWorkflowFilterBindingPushCompareEvidence(t *testing.T) {
 	}
 }
 
+func TestWorkflowFilterBindingPushDivergedCompareIsUnverified(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  push:
+    paths: ["internal/**"]
+`)
+	event := directTriggerEvent{
+		Event:   "push",
+		Repo:    "org/repo",
+		Ref:     "refs/heads/main",
+		Before:  testDirectBeforeSHA,
+		HeadSHA: testDirectHeadSHA,
+	}
+	resolver := &fakeTreeResolver{compareFiles: []string{"internal/domain/job.go"}, compareRelation: "diverged"}
+	if err := validateWorkflowFilterBindingForTests(content, event, resolver); !errors.Is(err, errWorkflowFilterBindingUnverified) {
+		t.Fatalf("diverged push compare err=%v", err)
+	}
+}
+
 func TestWorkflowFilterBindingTagPushDoesNotEvaluatePaths(t *testing.T) {
 	content := filteredWorkflowBlobForTests(`on:
   push:

@@ -259,11 +259,11 @@ func TestCompareCommitFilesContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			files, err := client.CompareCommitFiles(context.Background(), "org", "repo", before, after)
+			files, relation, err := client.CompareCommitFiles(context.Background(), "org", "repo", before, after)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(files) != 2 || files[0] != "internal/a.go" || files[1] != "docs/a.md" {
+			if relation != status || len(files) != 2 || files[0] != "internal/a.go" || files[1] != "docs/a.md" {
 				t.Fatalf("files=%v", files)
 			}
 		})
@@ -286,7 +286,7 @@ func TestCompareCommitFilesFailClosedShapes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if files, err := client.CompareCommitFiles(context.Background(), "org", "repo", before, after); err == nil || files != nil {
+			if files, _, err := client.CompareCommitFiles(context.Background(), "org", "repo", before, after); err == nil || files != nil {
 				t.Fatalf("files=%v err=%v", files, err)
 			}
 		})
@@ -296,7 +296,7 @@ func TestCompareCommitFilesFailClosedShapes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CompareCommitFiles(context.Background(), "org", "repo", zero, after); err == nil {
+	if _, _, err := client.CompareCommitFiles(context.Background(), "org", "repo", zero, after); err == nil {
 		t.Fatal("zero before accepted")
 	}
 }

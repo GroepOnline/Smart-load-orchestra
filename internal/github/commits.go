@@ -212,18 +212,17 @@ func (c *ChecksClient) ListPullRequestFiles(ctx context.Context, owner, repo str
 	return nil, errors.New("github pull request file resolver exceeded the bounded evidence scan")
 }
 
-// CompareCommitFiles resolves the exact changed-file path set for one
-// before/base and after/head commit pair. GitHub compare evidence is only accepted when the
-// response is non-truncated and the relationship is not inverted. Diverged
-// compare evidence is still exact because the three-dot API diff is anchored
-// at the merge base; malformed or behind-only shapes are fail-closed evidence.
-func (c *ChecksClient) CompareCommitFiles(ctx context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, error) {
+// CompareCommitFiles resolves the exact changed-file path set and compare
+// relationship for one before/base and after/head commit pair. GitHub compare
+// evidence is only accepted when the response is non-truncated and the
+// relationship is not inverted; malformed or behind-only shapes are fail-closed evidence.
+func (c *ChecksClient) CompareCommitFiles(ctx context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, string, error) {
 	if !validNonZeroCommitSHA(beforeSHA) || !validNonZeroCommitSHA(afterSHA) {
-		return nil, errors.New("github compare file resolver requires non-zero lowercase 40-character commit SHAs")
+		return nil, "", errors.New("github compare file resolver requires non-zero lowercase 40-character commit SHAs")
 	}
 	path, err := repoPath(owner, repo)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	endpoint := path + "/compare/" + url.PathEscape(beforeSHA) + "..." + url.PathEscape(afterSHA)
 	var out struct {
@@ -231,15 +230,19 @@ func (c *ChecksClient) CompareCommitFiles(ctx context.Context, owner, repo, befo
 		Files  []commitFileEvidence `json:"files"`
 	}
 	if err := c.do(ctx, http.MethodGet, endpoint, nil, &out); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if out.Status != "ahead" && out.Status != "identical" && out.Status != "diverged" {
-		return nil, fmt.Errorf("github compare file resolver returned unsupported diff status %q", out.Status)
+		return nil, "", fmt.Errorf("github compare file resolver returned unsupported diff status %q", out.Status)
 	}
 	if len(out.Files) >= 300 {
-		return nil, errors.New("github compare file resolver returned possibly truncated file evidence")
+		return nil, "", errors.New("github compare file resolver returned possibly truncated file evidence")
 	}
-	return validatedCommitFiles(out.Files, "github compare file resolver")
+	files, err := validatedCommitFiles(out.Files, "github compare file resolver")
+	if err != nil {
+		return nil, "", err
+	}
+	return files, out.Status, nil
 }
 
 func validRepositoryFilePath(path string) bool {
