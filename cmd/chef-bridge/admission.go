@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,7 +170,7 @@ func admissionPostResult(status int, body string) (reason, jobID string, exitCod
 // executeAdmission performs the shared policy gate and canonical control-plane
 // POST for one normalized workflow_job delivery. The CLI prints the full
 // report; the webhook ingress maps the same report to fail-closed HTTP status.
-func executeAdmission(component string, policy *canaryPolicy, job webhookJob, target string, timeout time.Duration, stderr io.Writer) (admissionReport, int) {
+func executeAdmission(ctx context.Context, component string, policy *canaryPolicy, job webhookJob, target string, timeout time.Duration, stderr io.Writer) (admissionReport, int) {
 	report := admissionReport{Decision: policy.decide(job)}
 	selector, proceed, exitCode := precheckAdmission(component, policy, job, &report, stderr)
 	if !proceed {
@@ -178,7 +179,7 @@ func executeAdmission(component string, policy *canaryPolicy, job webhookJob, ta
 
 	key := admissionIdempotencyKey(job)
 	report.IdempotencyKey = key
-	resp, err := postControlJSON(target, admissionJobBody(selector.Admission, key), key, timeout, stderr)
+	resp, err := postControlJSON(ctx, component, target, admissionJobBody(selector.Admission, key), key, timeout, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
@@ -218,7 +219,7 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
 		return 1
 	}
-	report, exitCode := executeAdmission("dispatch-admission", policy, job, opts.target, opts.timeout, stderr)
+	report, exitCode := executeAdmission(context.Background(), "dispatch-admission", policy, job, opts.target, opts.timeout, stderr)
 	return printAdmissionReport(stdout, stderr, report, exitCode)
 }
 

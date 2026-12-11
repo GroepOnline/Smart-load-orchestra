@@ -634,6 +634,35 @@ func TestDispatchDryRunSelected(t *testing.T) {
 	}
 }
 
+func TestDispatchDryRunUsesStableWorkflowIdentityWithoutDeliveryID(t *testing.T) {
+	policy := canaryPolicyPath(t, "live", 100)
+	rec := &dispatchRecorder{status: http.StatusOK, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", `,"current_head_sha":"`+testHeadSHA+`"`))
+
+	code, out, _ := invoke(t, []string{
+		"dispatch-dryrun", "--policy", policy, "--endpoint", server.URL, "--payload", payload,
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q", code, out)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("expected 1 request, got %d", len(rec.requests))
+	}
+	want := "github-workflow-job:org/repo:123:456:2"
+	if got := rec.requests[0].Header.Get("Idempotency-Key"); got != want {
+		t.Fatalf("Idempotency-Key=%q want %q", got, want)
+	}
+	var report dispatchReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.IdempotencyKey != want {
+		t.Fatalf("report idempotency=%q want %q", report.IdempotencyKey, want)
+	}
+}
+
 func TestDispatchDryRunEndpointQueryMerge(t *testing.T) {
 	t.Setenv(envAuthToken, "")
 	policy := canaryPolicyPath(t, "live", 100)

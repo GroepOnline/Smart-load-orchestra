@@ -41,7 +41,7 @@ def main() -> int:
     unknown_policy = sorted(set(policy) - POLICY_KEYS)
     if unknown_policy:
         problems.append(f"canary policy has unknown fields {unknown_policy}")
-    if policy.get("schema_version") not in {"1.1", "1.2"}:
+    if policy.get("schema_version") not in ("1.1", "1.2"):
         problems.append("canary policy schema_version must be 1.1 or 1.2")
     if policy.get("dispatch_mode") != "shadow":
         problems.append("canary policy dispatch_mode must remain shadow before explicit GO")

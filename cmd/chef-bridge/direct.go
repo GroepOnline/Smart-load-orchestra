@@ -516,7 +516,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		resp, err := postControlJSONWithContext(ctx, target, body, key, timeout, stderr)
+		resp, err := postControlJSON(ctx, component, target, body, key, timeout, stderr)
 		report.HTTPStatus = resp.status
 		if err != nil {
 			report.AdmissionReason = "admission_post_unverified"

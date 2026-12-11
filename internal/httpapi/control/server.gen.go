@@ -529,31 +529,31 @@ func (e JobSchemaVersion) Valid() bool {
 
 // Defines values for JobState.
 const (
-	Cancelled   JobState = "cancelled"
-	Dispatching JobState = "dispatching"
-	Failed      JobState = "failed"
-	Queued      JobState = "queued"
-	Reconciling JobState = "reconciling"
-	Running     JobState = "running"
-	Succeeded   JobState = "succeeded"
+	JobStateCancelled   JobState = "cancelled"
+	JobStateDispatching JobState = "dispatching"
+	JobStateFailed      JobState = "failed"
+	JobStateQueued      JobState = "queued"
+	JobStateReconciling JobState = "reconciling"
+	JobStateRunning     JobState = "running"
+	JobStateSucceeded   JobState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the JobState enum.
 func (e JobState) Valid() bool {
 	switch e {
-	case Cancelled:
+	case JobStateCancelled:
 		return true
-	case Dispatching:
+	case JobStateDispatching:
 		return true
-	case Failed:
+	case JobStateFailed:
 		return true
-	case Queued:
+	case JobStateQueued:
 		return true
-	case Reconciling:
+	case JobStateReconciling:
 		return true
-	case Running:
+	case JobStateRunning:
 		return true
-	case Succeeded:
+	case JobStateSucceeded:
 		return true
 	default:
 		return false
@@ -692,6 +692,21 @@ func (e JobAdmissionImpactSourceEventSelectorState) Valid() bool {
 	case JobAdmissionImpactSourceEventSelectorStateUNKNOWN:
 		return true
 	case JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionState.
+const (
+	JobAdmissionStateQueued JobAdmissionState = "queued"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionState enum.
+func (e JobAdmissionState) Valid() bool {
+	switch e {
+	case JobAdmissionStateQueued:
 		return true
 	default:
 		return false
@@ -1535,7 +1550,7 @@ type JobSchemaVersion string
 // JobState defines model for Job.State.
 type JobState string
 
-// JobAdmission Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and initial lifecycle state.
+// JobAdmission Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and lifecycle transitions; a client-supplied state is accepted only when it is the redundant initial queued state.
 type JobAdmission struct {
 	BudgetId       *string                 `json:"budget_id,omitempty"`
 	EstimatedUnits int                     `json:"estimated_units"`
@@ -1596,9 +1611,12 @@ type JobAdmission struct {
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"resources_override,omitempty"`
-	SourceId  string `json:"source_id"`
-	TenantId  string `json:"tenant_id"`
-	TrustTier string `json:"trust_tier"`
+	SourceId string `json:"source_id"`
+
+	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
+	State     *JobAdmissionState `json:"state,omitempty"`
+	TenantId  string             `json:"tenant_id"`
+	TrustTier string             `json:"trust_tier"`
 }
 
 // JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
@@ -1618,6 +1636,9 @@ type JobAdmissionImpactSourceEventExecutionSemantics string
 
 // JobAdmissionImpactSourceEventSelectorState defines model for JobAdmission.Impact.SourceEvent.SelectorState.
 type JobAdmissionImpactSourceEventSelectorState string
+
+// JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
+type JobAdmissionState string
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {

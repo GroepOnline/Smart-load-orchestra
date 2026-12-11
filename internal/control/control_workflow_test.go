@@ -336,6 +336,13 @@ func TestShadowAndCanaryDispatchOfferAttempts(t *testing.T) {
 			if trace.ToSystemID == nil || *trace.ToSystemID != sys.ID || len(trace.Candidates) == 0 {
 				t.Fatalf("trace=%+v want placement on %s", trace, sys.ID)
 			}
+			if reserved := h.store.poolReserved[pool.ID+":"+sys.ID]; reserved != 1 {
+				t.Fatalf("poolReserved=%d want one reserved slot for %s", reserved, sys.ID)
+			}
+			offer, ok := h.store.poolOffers[pool.ID+":"+attempt.ID]
+			if !ok || offer.jobID != created.ID || offer.systemID != sys.ID || offer.fenceToken < 1 || offer.leaseExpiresAtMs == 0 {
+				t.Fatalf("pool offer=%+v ok=%v want reserved offered attempt %s on %s", offer, ok, attempt.ID, sys.ID)
+			}
 			if events := h.store.outboxEvents("attempt.offered"); len(events) != 1 {
 				t.Fatalf("attempt.offered events=%+v want exactly one dispatch event", events)
 			}
