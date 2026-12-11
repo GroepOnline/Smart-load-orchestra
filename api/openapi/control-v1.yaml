@@ -5421,6 +5421,33 @@ components:
                     - MISSING_RUNS_ON
                     - UNKNOWN
                     - UNKNOWN_REUSABLE_WORKFLOW
+                selectors:
+                  type: array
+                  minItems: 1
+                  maxItems: 1
+                  items:
+                    type: object
+                    properties:
+                      group:
+                        type:
+                          - string
+                          - "null"
+                        minLength: 1
+                        maxLength: 128
+                        pattern: ^\S+$
+                      labels:
+                        type: array
+                        minItems: 1
+                        uniqueItems: true
+                        items:
+                          type: string
+                          minLength: 1
+                          maxLength: 128
+                          pattern: ^\S+$
+                    required:
+                      - group
+                      - labels
+                    additionalProperties: false
                 target_untrusted_ephemeral:
                   type: boolean
                 capabilities:
@@ -5498,6 +5525,7 @@ components:
               - trigger_events
               - execution_semantics
               - selector_state
+              - selectors
               - target_untrusted_ephemeral
               - capabilities
               - finding_codes
@@ -5749,6 +5777,33 @@ components:
                     - MISSING_RUNS_ON
                     - UNKNOWN
                     - UNKNOWN_REUSABLE_WORKFLOW
+                selectors:
+                  type: array
+                  minItems: 1
+                  maxItems: 1
+                  items:
+                    type: object
+                    properties:
+                      group:
+                        type:
+                          - string
+                          - "null"
+                        minLength: 1
+                        maxLength: 128
+                        pattern: ^\S+$
+                      labels:
+                        type: array
+                        minItems: 1
+                        uniqueItems: true
+                        items:
+                          type: string
+                          minLength: 1
+                          maxLength: 128
+                          pattern: ^\S+$
+                    required:
+                      - group
+                      - labels
+                    additionalProperties: false
                 target_untrusted_ephemeral:
                   type: boolean
                 capabilities:
@@ -5826,6 +5881,7 @@ components:
               - trigger_events
               - execution_semantics
               - selector_state
+              - selectors
               - target_untrusted_ephemeral
               - capabilities
               - finding_codes
@@ -6081,6 +6137,33 @@ components:
                         - MISSING_RUNS_ON
                         - UNKNOWN
                         - UNKNOWN_REUSABLE_WORKFLOW
+                    selectors:
+                      type: array
+                      minItems: 1
+                      maxItems: 1
+                      items:
+                        type: object
+                        properties:
+                          group:
+                            type:
+                              - string
+                              - "null"
+                            minLength: 1
+                            maxLength: 128
+                            pattern: ^\S+$
+                          labels:
+                            type: array
+                            minItems: 1
+                            uniqueItems: true
+                            items:
+                              type: string
+                              minLength: 1
+                              maxLength: 128
+                              pattern: ^\S+$
+                        required:
+                          - group
+                          - labels
+                        additionalProperties: false
                     target_untrusted_ephemeral:
                       type: boolean
                     capabilities:
@@ -6158,6 +6241,7 @@ components:
                   - trigger_events
                   - execution_semantics
                   - selector_state
+                  - selectors
                   - target_untrusted_ephemeral
                   - capabilities
                   - finding_codes

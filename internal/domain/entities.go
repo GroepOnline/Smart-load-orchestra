@@ -242,6 +242,13 @@ type ImpactWorkflowCapabilities struct {
 	ProvenanceAttestation       bool     `json:"provenance_attestation"`
 }
 
+// ImpactWorkflowSelector is the exact static runs-on evidence for the original
+// workflow lane. It is audit evidence, not permission or a Smart scheduling lane.
+type ImpactWorkflowSelector struct {
+	Group  *string  `json:"group"`
+	Labels []string `json:"labels"`
+}
+
 // ImpactSourceEvent is the exact direct-source workflow manifest for a local
 // private/internal admission. Repo, head SHA and tree SHA remain on JobImpact;
 // this nested object carries the source-event and workflow classification
@@ -256,6 +263,7 @@ type ImpactSourceEvent struct {
 	TriggerEvents               []string                    `json:"trigger_events"`
 	ExecutionSemantics          string                      `json:"execution_semantics"`
 	SelectorState               string                      `json:"selector_state"`
+	Selectors                   []ImpactWorkflowSelector    `json:"selectors"`
 	TargetUntrustedEphemeral    bool                        `json:"target_untrusted_ephemeral"`
 	Capabilities                *ImpactWorkflowCapabilities `json:"capabilities"`
 	FindingCodes                []string                    `json:"finding_codes"`

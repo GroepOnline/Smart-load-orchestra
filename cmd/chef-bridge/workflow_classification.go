@@ -72,11 +72,17 @@ type workflowClassificationCapabilities struct {
 	ProvenanceAttestation       bool     `json:"provenance_attestation"`
 }
 
+type workflowClassificationSelector struct {
+	Group  *string  `json:"group"`
+	Labels []string `json:"labels"`
+}
+
 type workflowClassificationJob struct {
 	Workflow                 string                              `json:"workflow"`
 	Job                      string                              `json:"job"`
 	Shape                    string                              `json:"shape"`
 	SelectorState            string                              `json:"selector_state"`
+	Selectors                []workflowClassificationSelector    `json:"selectors"`
 	TargetUntrustedEphemeral bool                                `json:"target_untrusted_ephemeral"`
 	Capabilities             *workflowClassificationCapabilities `json:"capabilities"`
 	FindingCodes             []string                            `json:"finding_codes"`
@@ -336,6 +342,9 @@ func validateClassificationJobs(jobs []workflowClassificationJob) error {
 		if !exactNonEmptyContractString(job.Workflow) || !exactNonEmptyContractString(job.Job) || !exactNonEmptyContractString(job.Shape) || !exactNonEmptyContractString(job.SelectorState) {
 			return errors.New("classification job identity and shape fields must be exact non-empty")
 		}
+		if err := validateClassificationSelectors(job); err != nil {
+			return err
+		}
 		for _, code := range job.FindingCodes {
 			if !exactNonEmptyContractString(code) {
 				return errors.New("classification finding codes must be exact non-empty")
@@ -343,6 +352,45 @@ func validateClassificationJobs(jobs []workflowClassificationJob) error {
 		}
 		if err := validateClassificationCapabilities(job.Shape, job.Capabilities); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func exactSelectorContractString(value string) bool {
+	if !exactNonEmptyContractString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateClassificationSelectors(job workflowClassificationJob) error {
+	if job.Selectors == nil {
+		return errors.New("classification job selectors must be present")
+	}
+	for i, selector := range job.Selectors {
+		if selector.Group != nil && !exactSelectorContractString(*selector.Group) {
+			return fmt.Errorf("classification selector %d group must be exact non-empty or null", i)
+		}
+		if selector.Labels == nil {
+			return fmt.Errorf("classification selector %d labels must be present", i)
+		}
+		seenLabels := map[string]bool{}
+		for _, label := range selector.Labels {
+			if !exactSelectorContractString(label) || seenLabels[label] {
+				return fmt.Errorf("classification selector %d labels must be exact, whitespace-free and unique", i)
+			}
+			seenLabels[label] = true
+		}
+	}
+	if job.Shape == "JOB" && job.SelectorState == "STATIC" {
+		if len(job.Selectors) != 1 || len(job.Selectors[0].Labels) == 0 {
+			return errors.New("classification static job must have exactly one non-empty selector")
 		}
 	}
 	return nil

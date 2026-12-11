@@ -697,7 +697,27 @@ func validateImpactSourceEventShape(kind EntityKind, field string, source *Impac
 			return invalid(kind, fmt.Sprintf("%s.finding_codes[%d]", field, i), "must be exact bounded contract text")
 		}
 	}
+	if err := validateImpactWorkflowSelectors(kind, field+".selectors", source.Selectors); err != nil {
+		return err
+	}
 	return validateImpactCapabilitiesShape(kind, field+".capabilities", source.Capabilities)
+}
+
+func validateImpactWorkflowSelectors(kind EntityKind, field string, selectors []ImpactWorkflowSelector) error {
+	if selectors == nil {
+		return invalid(kind, field, "must be present (array, exactly one static selector)")
+	}
+	if len(selectors) != 1 {
+		return invalid(kind, field, "must contain exactly one static selector for direct local admission")
+	}
+	selector := selectors[0]
+	if selector.Group != nil && !validExactImpactString(*selector.Group, 128) {
+		return invalid(kind, field+"[0].group", "must be exact bounded contract text or null")
+	}
+	if len(selector.Labels) == 0 {
+		return invalid(kind, field+"[0].labels", "must be present and non-empty")
+	}
+	return validateImpactStringSet(kind, field+"[0].labels", selector.Labels)
 }
 
 func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent) error {

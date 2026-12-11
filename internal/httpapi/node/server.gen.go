@@ -631,11 +631,15 @@ type AttemptJob struct {
 			PullNumber                  *int                                                   `json:"pull_number,omitempty"`
 			Ref                         string                                                 `json:"ref"`
 			SelectorState               AttemptJobImpactSourceEventSelectorState               `json:"selector_state"`
-			TargetUntrustedEphemeral    bool                                                   `json:"target_untrusted_ephemeral"`
-			TriggerEvents               []string                                               `json:"trigger_events"`
-			WorkflowBlobSha             string                                                 `json:"workflow_blob_sha"`
-			WorkflowJobId               string                                                 `json:"workflow_job_id"`
-			WorkflowPath                string                                                 `json:"workflow_path"`
+			Selectors                   []struct {
+				Group  *string  `json:"group"`
+				Labels []string `json:"labels"`
+			} `json:"selectors"`
+			TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+			TriggerEvents            []string `json:"trigger_events"`
+			WorkflowBlobSha          string   `json:"workflow_blob_sha"`
+			WorkflowJobId            string   `json:"workflow_job_id"`
+			WorkflowPath             string   `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
 		ToolchainRequirements *[]struct {
 			Action      string                                         `json:"action"`

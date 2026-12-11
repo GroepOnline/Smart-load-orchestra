@@ -415,6 +415,7 @@ func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, c
 		TriggerEvents:               triggerEvents,
 		ExecutionSemantics:          workflow.EventSemantics[event.Event],
 		SelectorState:               job.SelectorState,
+		Selectors:                   directImpactSelectors(job.Selectors),
 		TargetUntrustedEphemeral:    job.TargetUntrustedEphemeral,
 		Capabilities:                directImpactCapabilities(job.Capabilities),
 		FindingCodes:                findingCodes,
@@ -422,6 +423,21 @@ func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, c
 		ClassificationSchemaVersion: int64(classification.SchemaVersion),
 		ClassificationObservedAt:    observedAt.UTC(),
 	}
+}
+
+func directImpactSelectors(selectors []workflowClassificationSelector) []domain.ImpactWorkflowSelector {
+	if selectors == nil {
+		return nil
+	}
+	out := make([]domain.ImpactWorkflowSelector, len(selectors))
+	for i, selector := range selectors {
+		out[i].Labels = append([]string{}, selector.Labels...)
+		if selector.Group != nil {
+			group := *selector.Group
+			out[i].Group = &group
+		}
+	}
+	return out
 }
 
 func directImpactCapabilities(capabilities *workflowClassificationCapabilities) *domain.ImpactWorkflowCapabilities {

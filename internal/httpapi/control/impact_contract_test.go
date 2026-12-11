@@ -50,6 +50,7 @@ func contractImpact() *domain.JobImpact {
 			TriggerEvents:            []string{"push"},
 			ExecutionSemantics:       "EXACT_SOURCE_EVENT",
 			SelectorState:            "STATIC",
+			Selectors:                []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
 			TargetUntrustedEphemeral: true,
 			Capabilities: &domain.ImpactWorkflowCapabilities{
 				WritePermissions: []string{},
@@ -174,7 +175,7 @@ func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
 			"command":"npm test","lockfile_digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","platform":"linux/amd64",
 			"policy_digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","scan_freshness_sec":300,"execution_timeout_sec":600,"scanned_at":"2026-11-27T12:00:00Z",
 			"dependency_closure":[{"name":"node","digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],"unknown_changes":true,
-			"source_event":{"event_type":"push","ref":"refs/heads/main","workflow_path":".github/workflows/ci.yml","workflow_job_id":"test","workflow_blob_sha":"cccccccccccccccccccccccccccccccccccccccc","trigger_events":["push"],"execution_semantics":"EXACT_SOURCE_EVENT","selector_state":"STATIC","target_untrusted_ephemeral":true,"capabilities":{"write_permissions":[],"environment":false,"secret_references":[],"secrets_inherit":false,"deploy_or_host_control_language":false,"sudo_or_docker_language":false,"actions_artifact_dependency":false,"actions_artifact_step_count":0,"provenance_attestation":false},"finding_codes":[],"classification_mode":"READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION","classification_schema_version":1,"classification_observed_at":"2026-12-10T22:00:00Z"}
+			"source_event":{"event_type":"push","ref":"refs/heads/main","workflow_path":".github/workflows/ci.yml","workflow_job_id":"test","workflow_blob_sha":"cccccccccccccccccccccccccccccccccccccccc","trigger_events":["push"],"execution_semantics":"EXACT_SOURCE_EVENT","selector_state":"STATIC","selectors":[{"group":null,"labels":["chefgroep-ci-oci"]}],"target_untrusted_ephemeral":true,"capabilities":{"write_permissions":[],"environment":false,"secret_references":[],"secrets_inherit":false,"deploy_or_host_control_language":false,"sudo_or_docker_language":false,"actions_artifact_dependency":false,"actions_artifact_step_count":0,"provenance_attestation":false},"finding_codes":[],"classification_mode":"READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION","classification_schema_version":1,"classification_observed_at":"2026-12-10T22:00:00Z"}
 		}
 	}`)
 	var generated JobAdmission

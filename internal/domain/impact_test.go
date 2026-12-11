@@ -143,6 +143,11 @@ func TestJobImpactValidationRejectsMalformedFreshnessRef(t *testing.T) {
 	}
 }
 
+func testImpactWorkflowSelector() ImpactWorkflowSelector {
+	group := "chefgroep-ci-ephemeral"
+	return ImpactWorkflowSelector{Group: &group, Labels: []string{"chefgroep-ci-oci"}}
+}
+
 func testImpactSourceEvent() *ImpactSourceEvent {
 	return &ImpactSourceEvent{
 		EventType:                "push",
@@ -153,6 +158,7 @@ func testImpactSourceEvent() *ImpactSourceEvent {
 		TriggerEvents:            []string{"push"},
 		ExecutionSemantics:       "EXACT_SOURCE_EVENT",
 		SelectorState:            "STATIC",
+		Selectors:                []ImpactWorkflowSelector{testImpactWorkflowSelector()},
 		TargetUntrustedEphemeral: true,
 		Capabilities: &ImpactWorkflowCapabilities{
 			WritePermissions: []string{},
@@ -196,6 +202,32 @@ func TestImpactSourceEventValidationAndIdentity(t *testing.T) {
 	if changed.ImpactIdentitySHA256() == baseIdentity {
 		t.Fatal("workflow classification identity input did not change impact identity")
 	}
+	selectorImpact := *impact
+	selectorSource := *impact.SourceEvent
+	selectorSource.Selectors = []ImpactWorkflowSelector{{Labels: []string{"other-label"}}}
+	selectorImpact.SourceEvent = &selectorSource
+	selectorChanged := base
+	selectorChanged.Impact = &selectorImpact
+	if selectorChanged.ImpactIdentitySHA256() == baseIdentity {
+		t.Fatal("runner selector evidence did not change canonical workload identity")
+	}
+	orderedImpact := *impact
+	orderedSource := *impact.SourceEvent
+	orderedGroup := "chefgroep-ci-ephemeral"
+	orderedSource.Selectors = []ImpactWorkflowSelector{{Group: &orderedGroup, Labels: []string{"z-label", "a-label"}}}
+	orderedImpact.SourceEvent = &orderedSource
+	reorderedImpact := *impact
+	reorderedSource := *impact.SourceEvent
+	reorderedGroup := "chefgroep-ci-ephemeral"
+	reorderedSource.Selectors = []ImpactWorkflowSelector{{Group: &reorderedGroup, Labels: []string{"a-label", "z-label"}}}
+	reorderedImpact.SourceEvent = &reorderedSource
+	orderedJob := base
+	orderedJob.Impact = &orderedImpact
+	reorderedJob := base
+	reorderedJob.Impact = &reorderedImpact
+	if orderedJob.ImpactIdentitySHA256() != reorderedJob.ImpactIdentitySHA256() {
+		t.Fatal("runner selector label order changed canonical workload identity")
+	}
 	observedImpact := *impact
 	observedSource := *impact.SourceEvent
 	observedSource.ClassificationObservedAt = observedSource.ClassificationObservedAt.Add(time.Minute)
@@ -213,10 +245,16 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 		"missing trigger":               func(s *ImpactSourceEvent) { s.TriggerEvents = []string{"pull_request"} },
 		"pull number on push":           func(s *ImpactSourceEvent) { s.PullNumber = 7 },
 		"dynamic selector":              func(s *ImpactSourceEvent) { s.SelectorState = "DYNAMIC_OR_UNRESOLVED" },
-		"capability finding":            func(s *ImpactSourceEvent) { s.FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
-		"missing findings array":        func(s *ImpactSourceEvent) { s.FindingCodes = nil },
-		"wrong classification mode":     func(s *ImpactSourceEvent) { s.ClassificationMode = "READ_ONLY" },
-		"bad workflow path":             func(s *ImpactSourceEvent) { s.WorkflowPath = "workflows/ci.yml" },
+		"missing selectors":             func(s *ImpactSourceEvent) { s.Selectors = nil },
+		"multiple selectors":            func(s *ImpactSourceEvent) { s.Selectors = append(s.Selectors, s.Selectors[0]) },
+		"empty selector labels":         func(s *ImpactSourceEvent) { s.Selectors[0].Labels = nil },
+		"duplicate selector labels": func(s *ImpactSourceEvent) {
+			s.Selectors[0].Labels = append(s.Selectors[0].Labels, s.Selectors[0].Labels[0])
+		},
+		"capability finding":        func(s *ImpactSourceEvent) { s.FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
+		"missing findings array":    func(s *ImpactSourceEvent) { s.FindingCodes = nil },
+		"wrong classification mode": func(s *ImpactSourceEvent) { s.ClassificationMode = "READ_ONLY" },
+		"bad workflow path":         func(s *ImpactSourceEvent) { s.WorkflowPath = "workflows/ci.yml" },
 		"non-UTC classification time": func(s *ImpactSourceEvent) {
 			s.ClassificationObservedAt = s.ClassificationObservedAt.In(time.FixedZone("CET", 3600))
 		},

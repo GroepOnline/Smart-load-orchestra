@@ -138,6 +138,10 @@ func (f *fakeWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, headS
 	return f.report, nil
 }
 
+func cleanWorkflowSelectorsForTests() []workflowClassificationSelector {
+	return []workflowClassificationSelector{{Labels: []string{"chefgroep-ci-oci"}}}
+}
+
 func cleanWorkflowCapabilitiesForTests() *workflowClassificationCapabilities {
 	return &workflowClassificationCapabilities{
 		WritePermissions: []string{},
@@ -174,6 +178,7 @@ func directWorkflowClassificationReportForTests(events ...string) *workflowClass
 				Job:                      "test",
 				Shape:                    "JOB",
 				SelectorState:            "STATIC",
+				Selectors:                cleanWorkflowSelectorsForTests(),
 				TargetUntrustedEphemeral: true,
 				Capabilities:             cleanWorkflowCapabilitiesForTests(),
 				FindingCodes:             []string{},
@@ -183,6 +188,7 @@ func directWorkflowClassificationReportForTests(events ...string) *workflowClass
 				Job:                      "lint",
 				Shape:                    "JOB",
 				SelectorState:            "STATIC",
+				Selectors:                cleanWorkflowSelectorsForTests(),
 				TargetUntrustedEphemeral: true,
 				Capabilities:             cleanWorkflowCapabilitiesForTests(),
 				FindingCodes:             []string{},
@@ -559,6 +565,9 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	}
 	if manifest.ExecutionSemantics != "CANDIDATE_MERGE_EVENT" || manifest.SelectorState != "STATIC" || !manifest.TargetUntrustedEphemeral || len(manifest.FindingCodes) != 0 {
 		t.Fatalf("source manifest classification=%+v", manifest)
+	}
+	if len(manifest.Selectors) != 1 || manifest.Selectors[0].Group != nil || len(manifest.Selectors[0].Labels) != 1 || manifest.Selectors[0].Labels[0] != "chefgroep-ci-oci" {
+		t.Fatalf("source manifest selectors=%+v", manifest.Selectors)
 	}
 	if manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 || manifest.Capabilities.Environment || manifest.Capabilities.ActionsArtifactDependency || manifest.Capabilities.ProvenanceAttestation {
 		t.Fatalf("source manifest capabilities=%+v", manifest.Capabilities)

@@ -44,6 +44,19 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 		"inconsistent artifact capability": func(r *workflowClassificationReport) {
 			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
 		},
+		"missing selectors": func(r *workflowClassificationReport) {
+			r.Jobs[0].Selectors = nil
+		},
+		"multiple static selectors": func(r *workflowClassificationReport) {
+			r.Jobs[0].Selectors = append(r.Jobs[0].Selectors, r.Jobs[0].Selectors[0])
+		},
+		"empty static selector labels": func(r *workflowClassificationReport) {
+			r.Jobs[0].Selectors[0].Labels = []string{}
+		},
+		"invalid selector group": func(r *workflowClassificationReport) {
+			group := "bad group"
+			r.Jobs[0].Selectors[0].Group = &group
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -103,6 +103,7 @@ func testJob() domain.Job {
 				TriggerEvents:               []string{"pull_request"},
 				ExecutionSemantics:          "CANDIDATE_MERGE_EVENT",
 				SelectorState:               "STATIC",
+				Selectors:                   []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
 				Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
 				FindingCodes:                []string{},
 				ClassificationMode:          domain.ImpactWorkflowClassificationMode,

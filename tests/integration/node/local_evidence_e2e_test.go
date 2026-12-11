@@ -426,6 +426,7 @@ cat <<EOF
       "job": "__JOB_ID__",
       "shape": "JOB",
       "selector_state": "STATIC",
+      "selectors": [{"group": null, "labels": ["chefgroep-ci-oci"]}],
       "target_untrusted_ephemeral": true,
       "capabilities": {
         "write_permissions": [],

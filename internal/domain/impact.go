@@ -39,6 +39,7 @@ type impactSourceEventIdentity struct {
 	TriggerEvents               []string                            `json:"trigger_events"`
 	ExecutionSemantics          string                              `json:"execution_semantics"`
 	SelectorState               string                              `json:"selector_state"`
+	Selectors                   []ImpactWorkflowSelector            `json:"selectors"`
 	TargetUntrustedEphemeral    bool                                `json:"target_untrusted_ephemeral"`
 	Capabilities                *impactWorkflowCapabilitiesIdentity `json:"capabilities"`
 	FindingCodes                []string                            `json:"finding_codes"`
@@ -88,6 +89,31 @@ func canonicalImpactWorkflowCapabilities(capabilities *ImpactWorkflowCapabilitie
 	}
 }
 
+func canonicalImpactSelectors(selectors []ImpactWorkflowSelector) []ImpactWorkflowSelector {
+	if selectors == nil {
+		return nil
+	}
+	out := make([]ImpactWorkflowSelector, len(selectors))
+	for i, selector := range selectors {
+		out[i].Labels = append([]string(nil), selector.Labels...)
+		sort.Strings(out[i].Labels)
+		if selector.Group != nil {
+			group := *selector.Group
+			out[i].Group = &group
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].Group == nil) != (out[j].Group == nil) {
+			return out[i].Group == nil
+		}
+		if out[i].Group != nil && out[j].Group != nil && *out[i].Group != *out[j].Group {
+			return *out[i].Group < *out[j].Group
+		}
+		return strings.Join(out[i].Labels, "\x00") < strings.Join(out[j].Labels, "\x00")
+	})
+	return out
+}
+
 func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIdentity {
 	if source == nil {
 		return nil
@@ -106,6 +132,7 @@ func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIde
 		TriggerEvents:               triggers,
 		ExecutionSemantics:          source.ExecutionSemantics,
 		SelectorState:               source.SelectorState,
+		Selectors:                   canonicalImpactSelectors(source.Selectors),
 		TargetUntrustedEphemeral:    source.TargetUntrustedEphemeral,
 		Capabilities:                canonicalImpactWorkflowCapabilities(source.Capabilities),
 		FindingCodes:                findings,

@@ -119,6 +119,7 @@ func TestJobIdempotencyIgnoresImpactObservationEvidence(t *testing.T) {
 		TriggerEvents:            []string{"push"},
 		ExecutionSemantics:       "EXACT_SOURCE_EVENT",
 		SelectorState:            "STATIC",
+		Selectors:                []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
 		TargetUntrustedEphemeral: true,
 		Capabilities: &domain.ImpactWorkflowCapabilities{
 			WritePermissions: []string{},
