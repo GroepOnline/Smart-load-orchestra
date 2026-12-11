@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -105,6 +107,32 @@ func TestWebhookIngressQueuedAdmissionPostsCanonicalJob(t *testing.T) {
 	}
 	if body.HandoffMode != "jit_ephemeral" || body.EstimatedUnits != 900 || body.IdempotencyKey != firstKey {
 		t.Fatalf("canonical body=%+v", body)
+	}
+}
+
+func TestWebhookIngressPropagatesRequestContextToAdmissionPost(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	handler := &webhookIngressHandler{
+		policy:         testIngressPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		controlTimeout: 5 * time.Second,
+		stderr:         io.Discard,
+	}
+	payload := workflowJobAdmissionPayload("queued", "", "")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-cancelled")
+	ctx, cancel := context.WithCancel(req.Context())
+	cancel()
+	req = req.WithContext(ctx)
+
+	status, body := serveIngress(handler, req)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%q, want cancelled upstream admission as 502", status, body)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatalf("cancelled request reached upstream %d times", len(rec.requests))
 	}
 }
 
@@ -286,6 +314,20 @@ func TestWebhookIngressUpstreamFailureIsFailClosedAndBounded(t *testing.T) {
 				t.Fatalf("upstream requests=%d, want 1", len(rec.requests))
 			}
 		})
+	}
+}
+
+func TestPostControlJSONHonorsContextCancellation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := postControlJSON(ctx, "test-admission", server.URL, map[string]string{"probe": "context"}, "idem-context", 5*time.Second, io.Discard)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v, want context.Canceled", err)
 	}
 }
 

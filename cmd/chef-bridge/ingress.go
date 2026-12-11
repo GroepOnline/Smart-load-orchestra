@@ -141,7 +141,7 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
 		return
 	}
-	report, exitCode := executeAdmission("serve-webhook", policy, job, h.target, h.controlTimeout, stderr)
+	report, exitCode := executeAdmission(r.Context(), "serve-webhook", policy, job, h.target, h.controlTimeout, stderr)
 	result := "error"
 	if exitCode == 0 {
 		result = "skipped"
