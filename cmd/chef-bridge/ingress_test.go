@@ -110,6 +110,32 @@ func TestWebhookIngressQueuedAdmissionPostsCanonicalJob(t *testing.T) {
 	}
 }
 
+func TestWebhookIngressControlPolicyMismatchBlocksPost(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`, controlMode: "live"}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	handler := &webhookIngressHandler{
+		policy:         testIngressPolicy(t),
+		secret:         []byte(testWebhookSecret),
+		target:         control.URL + "/v1/control/jobs",
+		controlTimeout: time.Second,
+		stderr:         io.Discard,
+	}
+	payload := workflowJobAdmissionPayload("queued", "", "")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-mode-mismatch")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%q, want deployment mismatch as 500", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if response.AdmissionReason != "control_policy_dispatch_mismatch" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 0 || rec.policyRequests != 1 {
+		t.Fatalf("posts=%d policyReads=%d, want no POST and one preflight", len(rec.requests), rec.policyRequests)
+	}
+}
+
 func TestWebhookIngressPropagatesRequestContextToAdmissionPost(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
 	control := newDispatchServer(t, rec)

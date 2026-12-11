@@ -179,6 +179,7 @@ type portableWorkflowRunScript struct {
 
 func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string) ([]portableWorkflowRunScript, error) {
 	matches := 0
+	checkoutSeen := false
 	scripts := make([]portableWorkflowRunScript, 0, len(steps.Content))
 	for index, step := range steps.Content {
 		script, checkout, err := portableWorkflowStep(index, step, inheritedEnv)
@@ -186,12 +187,22 @@ func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv m
 			return nil, err
 		}
 		if checkout {
+			if checkoutSeen {
+				return nil, errors.New("workflow job contains checkout materialization more than once")
+			}
+			checkoutSeen = true
 			continue
+		}
+		if !checkoutSeen {
+			return nil, fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
 		}
 		if script.script == command {
 			matches++
 		}
 		scripts = append(scripts, script)
+	}
+	if !checkoutSeen {
+		return nil, errors.New("workflow job does not contain pinned checkout materialization")
 	}
 	if matches == 0 {
 		return nil, errors.New("workflow job does not contain the exact portable selector command")

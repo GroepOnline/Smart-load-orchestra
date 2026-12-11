@@ -31,6 +31,9 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"script path command":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo $0\n"), jobID: "test", command: "echo $0"},
 		"bash source command":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "echo ${BASH_SOURCE[0]}"},
 		"duplicate run step":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"missing checkout":                  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"run before checkout":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo pre\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"duplicate checkout":                {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"valid plus unsupported duplicate":  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
 		"workflow env expression":           {content: []byte("env:\n  X: ${{ github.sha }}\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"workflow env not mapping":          {content: []byte("env: []\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
@@ -111,6 +114,7 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
 	multilineContent := []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |
           export SMART_STEP_LEAK=1
           printf 'one\n' >> order.txt
@@ -168,6 +172,7 @@ jobs:
       SMART_PORTABLE_OVERRIDE: job
       SMART_PORTABLE_JOB_ONLY: job
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |-
           test "$CI" = true; printf '%s|%s|%s|%s\n' "$SMART_PORTABLE_GLOBAL" "$SMART_PORTABLE_OVERRIDE" "$SMART_PORTABLE_JOB_ONLY" "$SMART_PORTABLE_LITERAL" >> env-order.txt
       - run: |-
@@ -204,6 +209,7 @@ func TestPortableWorkflowExecutionCommandDefaultShellFallsBackToSh(t *testing.T)
 	content := []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: printf 'fallback\n' > fallback.txt
 `)
 	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "printf 'fallback\\n' > fallback.txt")
@@ -243,6 +249,7 @@ func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing
 	defaultContent := []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: false | true
       - run: printf 'default-ok\n' > pipefail.txt
 `)
@@ -264,6 +271,7 @@ func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing
 	explicitContent := []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: false | true
         shell: bash
       - run: printf 'explicit-unreachable\n' > pipefail.txt
@@ -288,6 +296,7 @@ func TestPortableWorkflowExecutionCommandAppliesWorkingDirectoryAndBashShell(t *
 	content := []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: printf '%s\n' "$PWD" > cwd-evidence.txt
         working-directory: pkg
         shell: bash
@@ -333,6 +342,7 @@ func TestPortableWorkflowExecutionCommandStopsBeforeLaterSteps(t *testing.T) {
 	content := []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: exit 3
       - run: printf later > should-not-exist
 `)
@@ -395,6 +405,7 @@ func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
   test:
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: go test ./...
 `)
 	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
@@ -408,6 +419,7 @@ func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
 	content = []byte(`jobs:
   test:
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: go test ./...
 `)
 	binding, err = derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
@@ -424,6 +436,7 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
   test:
     timeout-minutes: 153722867
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: go test ./...
 `)
 	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
@@ -438,6 +451,7 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
   test:
     timeout-minutes: 153722868
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: go test ./...
 `)
 	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {

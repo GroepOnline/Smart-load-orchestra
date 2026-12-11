@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -35,14 +36,16 @@ type controlJobBody struct {
 // Posted means a complete HTTP response was received, not that the control
 // plane accepted it; http_status and job_id carry the authoritative result.
 type admissionReport struct {
-	Posted            bool          `json:"posted"`
-	HTTPStatus        int           `json:"http_status,omitempty"`
-	JobID             string        `json:"job_id,omitempty"`
-	IdempotencyKey    string        `json:"idempotency_key,omitempty"`
-	AdmissionReason   string        `json:"admission_reason,omitempty"`
-	Decision          routeDecision `json:"decision"`
-	ResponseBody      string        `json:"response_body,omitempty"`
-	ResponseTruncated bool          `json:"response_truncated,omitempty"`
+	Posted                  bool          `json:"posted"`
+	HTTPStatus              int           `json:"http_status,omitempty"`
+	JobID                   string        `json:"job_id,omitempty"`
+	IdempotencyKey          string        `json:"idempotency_key,omitempty"`
+	AdmissionReason         string        `json:"admission_reason,omitempty"`
+	Decision                routeDecision `json:"decision"`
+	ControlPolicyHTTPStatus int           `json:"control_policy_http_status,omitempty"`
+	ControlDispatchMode     string        `json:"control_dispatch_mode,omitempty"`
+	ResponseBody            string        `json:"response_body,omitempty"`
+	ResponseTruncated       bool          `json:"response_truncated,omitempty"`
 }
 
 func stableRunIdentity(job webhookJob) bool {
@@ -115,6 +118,73 @@ func canonicalJobsEndpoint(target string) (string, error) {
 	return u.String(), nil
 }
 
+func admissionEndpointWithExpectedDispatchMode(target string, mode dispatchMode) (string, error) {
+	u, err := url.Parse(target)
+	if err != nil {
+		return "", err
+	}
+	query := u.Query()
+	if existing := query.Get("expected_dispatch_mode"); existing != "" && existing != string(mode) {
+		return "", fmt.Errorf("admission endpoint expected_dispatch_mode %q conflicts with bridge policy %q", existing, mode)
+	}
+	query.Set("expected_dispatch_mode", string(mode))
+	u.RawQuery = query.Encode()
+	return u.String(), nil
+}
+
+// controlPolicyEndpoint derives the read-only policy endpoint for the same
+// canonical control-plane path shape. Custom proxy paths that do not preserve
+// the canonical suffix fail closed because the bridge cannot prove which
+// policy document the POST will use.
+func controlPolicyEndpoint(jobsEndpoint string) (string, error) {
+	u, err := url.Parse(jobsEndpoint)
+	if err != nil {
+		return "", err
+	}
+	const jobsPath = "/v1/control/jobs"
+	if !strings.HasSuffix(u.Path, jobsPath) {
+		return "", errors.New("admission endpoint does not expose the canonical jobs path needed to derive policy verification")
+	}
+	prefix := strings.TrimSuffix(u.Path, jobsPath)
+	u.Path = prefix + "/v1/control/policy"
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+func verifyControlDispatchMode(ctx context.Context, component, target string, want dispatchMode, timeout time.Duration, report *admissionReport, stderr io.Writer) bool {
+	policyEndpoint, err := controlPolicyEndpoint(target)
+	if err != nil {
+		report.AdmissionReason = "control_policy_endpoint_unverified"
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
+		return false
+	}
+	resp, err := getControlJSON(ctx, component, policyEndpoint, timeout, stderr)
+	report.ControlPolicyHTTPStatus = resp.status
+	if err != nil {
+		report.AdmissionReason = "control_policy_unverified"
+		return false
+	}
+	if resp.status != http.StatusOK {
+		report.AdmissionReason = "control_policy_unverified"
+		return false
+	}
+	var policy struct {
+		DispatchMode string `json:"dispatch_mode"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &policy); err != nil {
+		report.AdmissionReason = "control_policy_invalid"
+		return false
+	}
+	report.ControlDispatchMode = policy.DispatchMode
+	if policy.DispatchMode != string(want) {
+		report.AdmissionReason = "control_policy_dispatch_mismatch"
+		warn(stderr, "chef-bridge %s: control-plane dispatch_mode %q does not match bridge policy %q\n", component, policy.DispatchMode, want)
+		return false
+	}
+	return true
+}
+
 func precheckAdmission(component string, policy *canaryPolicy, job webhookJob, report *admissionReport, stderr io.Writer) (*canarySelector, bool, int) {
 	lifecycleReason, lifecycleErr := validateAdmissionLifecycle(job)
 	report.AdmissionReason = lifecycleReason
@@ -179,7 +249,16 @@ func executeAdmission(ctx context.Context, component string, policy *canaryPolic
 
 	key := admissionIdempotencyKey(job)
 	report.IdempotencyKey = key
-	resp, err := postControlJSON(ctx, component, target, admissionJobBody(selector.Admission, key), key, timeout, stderr)
+	postTarget, err := admissionEndpointWithExpectedDispatchMode(target, policy.DispatchMode)
+	if err != nil {
+		report.AdmissionReason = "admission_endpoint_invalid"
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
+		return report, 1
+	}
+	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, timeout, &report, stderr) {
+		return report, 1
+	}
+	resp, err := postControlJSON(ctx, component, postTarget, admissionJobBody(selector.Admission, key), key, timeout, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
