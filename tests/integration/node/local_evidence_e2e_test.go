@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cgi"
@@ -42,6 +43,8 @@ type localEvidenceScenario struct {
 	workflowFile       string
 	workflowJobID      string
 	command            string
+	secondRun          string
+	expectedExitCode   int
 	executionSemantics string
 	sourceIdentity     string
 	sourceEventRef     string
@@ -80,6 +83,20 @@ func (s localEvidenceScenario) executionCommand() string {
 		return s.command
 	}
 	return localEvidenceCommand
+}
+
+func (s localEvidenceScenario) secondStepScript() string {
+	if s.secondRun != "" {
+		return s.secondRun
+	}
+	return "test -z \"${SMART_STEP_LEAK+x}\"\nprintf 'direct-source-e2e-''log\\n'"
+}
+
+func (s localEvidenceScenario) expectedLogMarker() string {
+	if s.expectedExitCode != 0 {
+		return "direct-source-failing-step"
+	}
+	return "direct-source-e2e-log"
 }
 
 func localEvidencePushScenario() localEvidenceScenario {
@@ -157,7 +174,8 @@ func localEvidenceWorkflowYAML(scenario localEvidenceScenario) []byte {
 }
 
 func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigger string) []byte {
-	return []byte("name: local-evidence\n" + trigger + "\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          test -z \"${SMART_STEP_LEAK+x}\"\n          printf 'direct-source-e2e-''log\\n'\n")
+	secondStep := strings.ReplaceAll(scenario.secondStepScript(), "\n", "\n          ")
+	return []byte("name: local-evidence\n" + trigger + "\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1089,6 +1107,13 @@ func TestLocalPullRequestDirectSourceEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, localEvidencePullRequestScenario())
 }
 
+func TestLocalDirectSourceEvidenceFailureEndToEnd(t *testing.T) {
+	scenario := localEvidencePushScenario()
+	scenario.secondRun = "test -z \"${SMART_STEP_LEAK+x}\"\nprintf 'direct-source-failing-''step\\n'\nexit 7"
+	scenario.expectedExitCode = 7
+	runLocalEvidenceScenario(t, scenario)
+}
+
 // TestLocalDiscoverySourceEvidenceEndToEnd proves the ci-runners read-only
 // polling-discovery ingress over the same real admission/execution/evidence
 // process chain without Smart polling or fabricating webhook delivery identity.
@@ -1479,67 +1504,69 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
-		scenario:        scenario,
-		runnerBin:       runnerBin,
-		bridgeBin:       bridgeBin,
-		base:            base,
-		controlReader:   controlReader,
-		controlWriter:   controlWriter,
-		createdJobID:    createdJobID,
-		systemID:        systemID,
-		poolID:          poolID,
-		profileID:       profileID,
-		repo:            repo,
-		headSHA:         headSHA,
-		treeSHA:         treeSHA,
-		workflowBlobSHA: workflowBlobSHA,
-		remoteBase:      remoteBase,
-		gitCAFile:       gitCAFile,
-		gitToken:        gitToken,
-		caRequired:      true,
-		runningLeaseMS:  4000,
-		materializeMS:   1000,
-		logMarker:       "direct-source-e2e-log",
-		probeFile:       "checked.txt",
-		probeContent:    "exact-content\n",
-		githubURL:       github.URL,
-		checksToken:     checksToken,
-		checks:          checks,
-		nodeToken:       nodeToken,
+		scenario:         scenario,
+		runnerBin:        runnerBin,
+		bridgeBin:        bridgeBin,
+		base:             base,
+		controlReader:    controlReader,
+		controlWriter:    controlWriter,
+		createdJobID:     createdJobID,
+		systemID:         systemID,
+		poolID:           poolID,
+		profileID:        profileID,
+		repo:             repo,
+		headSHA:          headSHA,
+		treeSHA:          treeSHA,
+		workflowBlobSHA:  workflowBlobSHA,
+		remoteBase:       remoteBase,
+		gitCAFile:        gitCAFile,
+		gitToken:         gitToken,
+		caRequired:       true,
+		runningLeaseMS:   4000,
+		materializeMS:    1000,
+		logMarker:        scenario.expectedLogMarker(),
+		expectedExitCode: scenario.expectedExitCode,
+		probeFile:        "checked.txt",
+		probeContent:     "exact-content\n",
+		githubURL:        github.URL,
+		checksToken:      checksToken,
+		checks:           checks,
+		nodeToken:        nodeToken,
 	})
 }
 
 type localEvidenceExecutionInput struct {
-	scenario        localEvidenceScenario
-	runnerBin       string
-	bridgeBin       string
-	base            string
-	controlReader   string
-	controlWriter   string
-	createdJobID    string
-	systemID        string
-	poolID          string
-	profileID       string
-	repo            string
-	headSHA         string
-	treeSHA         string
-	workflowBlobSHA string
-	remoteBase      string
-	gitCAFile       string
-	gitToken        string
-	caRequired      bool
-	acceptLeaseMS   int
-	runningLeaseMS  int
-	materializeMS   int
-	probeFile       string
-	logMarker       string
-	gitTokenFile    string
-	probeContent    string
-	commandParts    []string
-	githubURL       string
-	checksToken     string
-	checks          *fakeGitHubAPI
-	nodeToken       string
+	scenario         localEvidenceScenario
+	runnerBin        string
+	bridgeBin        string
+	base             string
+	controlReader    string
+	controlWriter    string
+	createdJobID     string
+	systemID         string
+	poolID           string
+	profileID        string
+	repo             string
+	headSHA          string
+	treeSHA          string
+	workflowBlobSHA  string
+	remoteBase       string
+	gitCAFile        string
+	gitToken         string
+	caRequired       bool
+	acceptLeaseMS    int
+	runningLeaseMS   int
+	materializeMS    int
+	probeFile        string
+	logMarker        string
+	expectedExitCode int
+	gitTokenFile     string
+	probeContent     string
+	commandParts     []string
+	githubURL        string
+	checksToken      string
+	checks           *fakeGitHubAPI
+	nodeToken        string
 }
 
 func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
@@ -1639,14 +1666,26 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	out, err := runner.CombinedOutput()
 	runnerOut := string(out)
 	safeRunnerOut := redactLocalEvidenceSecretMaterial(runnerOut, in.gitToken, in.checksToken)
-	if err != nil {
-		t.Fatalf("derived chef-runner err=%v out=%s", err, safeRunnerOut)
+	expectedExitCode := in.expectedExitCode
+	if expectedExitCode == 0 {
+		if err != nil {
+			t.Fatalf("derived chef-runner err=%v out=%s", err, safeRunnerOut)
+		}
+	} else {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != expectedExitCode {
+			t.Fatalf("derived chef-runner err=%v out=%s, want exit code %d", err, safeRunnerOut, expectedExitCode)
+		}
 	}
 	if strings.Contains(runnerOut, in.gitToken) || strings.Contains(runnerOut, base64.StdEncoding.EncodeToString([]byte("x-access-token:"+in.gitToken))) {
 		t.Fatalf("runner output leaks git credential material: %s", safeRunnerOut)
 	}
-	if !strings.Contains(runnerOut, `"attempt_id":"`+attemptID+`"`) || !strings.Contains(runnerOut, `"ok":true`) {
-		t.Fatalf("runner output does not prove derived attempt %q: %s", attemptID, safeRunnerOut)
+	wantOK := "true"
+	if expectedExitCode != 0 {
+		wantOK = "false"
+	}
+	if !strings.Contains(runnerOut, `"attempt_id":"`+attemptID+`"`) || !strings.Contains(runnerOut, `"exit_code":`+strconv.Itoa(expectedExitCode)) || !strings.Contains(runnerOut, `"ok":`+wantOK) {
+		t.Fatalf("runner output does not prove derived attempt %q with exit %d: %s", attemptID, expectedExitCode, safeRunnerOut)
 	}
 	entries, err := os.ReadDir(workspaceRoot)
 	if err != nil {
@@ -1657,6 +1696,17 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	}
 	_ = waitForAttemptLog(t, in.base, in.controlReader, attemptID, in.logMarker)
 	completion := waitForLocalCompletionEvent(t, in.base, in.controlReader, attemptID)
+	wantState := string(domain.AttemptSucceeded)
+	wantOutcome := string(domain.OutcomeClassPassed)
+	wantConclusion := "success"
+	if expectedExitCode != 0 {
+		wantState = string(domain.AttemptFailed)
+		wantOutcome = string(domain.OutcomeClassFailed)
+		wantConclusion = "failure"
+	}
+	if completion.Data["state"] != wantState || completion.Data["outcome_class"] != wantOutcome {
+		t.Fatalf("completion state/outcome=%q/%q want %q/%q", completion.Data["state"], completion.Data["outcome_class"], wantState, wantOutcome)
+	}
 
 	githubTokenFile := writeLocalEvidenceSecret(t, "github-token", in.checksToken)
 	cursorFile := filepath.Join(t.TempDir(), "evidence-cursor")
@@ -1708,7 +1758,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("created check run=%#v", createdRun)
 	}
 	eventDigest, _ := completion.Data["executor_digest"].(string)
-	if createBody["status"] != "completed" || createBody["conclusion"] != "success" || createBody["details_url"] != in.base+"/v1/telemetry/attempts/"+attemptID {
+	if createBody["status"] != "completed" || createBody["conclusion"] != wantConclusion || createBody["details_url"] != in.base+"/v1/telemetry/attempts/"+attemptID {
 		t.Fatalf("created check body identity=%#v", createBody)
 	}
 	output, ok := createBody["output"].(map[string]any)
