@@ -90,6 +90,65 @@ func TestImpactAdmissionTracePreservesEmptyDependencyClosure(t *testing.T) {
 	}
 }
 
+func TestJobIdempotencyIgnoresImpactObservationEvidence(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	impact.FreshnessRef = "refs/heads/main"
+	impact.SourceEvent = &domain.ImpactSourceEvent{
+		EventType:                "push",
+		Ref:                      "refs/heads/main",
+		WorkflowPath:             ".github/workflows/ci.yml",
+		WorkflowJobID:            "test",
+		WorkflowBlobSHA:          testImpactGitSHA('c'),
+		TriggerEvents:            []string{"push"},
+		ExecutionSemantics:       "EXACT_SOURCE_EVENT",
+		SelectorState:            "STATIC",
+		TargetUntrustedEphemeral: true,
+		Capabilities: &domain.ImpactWorkflowCapabilities{
+			WritePermissions: []string{},
+			SecretReferences: []string{},
+		},
+		FindingCodes:                []string{},
+		ClassificationMode:          domain.ImpactWorkflowClassificationMode,
+		ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion,
+		ClassificationObservedAt:    h.clock.Now().UTC(),
+	}
+	first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-idem", impact)
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-idem", TenantID: "t-impact"}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	observedAgain := copyJobImpact(impact)
+	sourceAgain := *impact.SourceEvent
+	sourceAgain.ClassificationObservedAt = sourceAgain.ClassificationObservedAt.Add(time.Minute)
+	observedAgain.SourceEvent = &sourceAgain
+	observedAgain.ScannedAt = observedAgain.ScannedAt.Add(time.Minute)
+	observedAgain.CurrentHeadSHA = testImpactGitSHA('9')
+	observedAgain.FreshnessRef = "refs/heads/other"
+	replayed := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-idem", observedAgain)
+	got, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-idem", TenantID: "t-impact"}, replayed)
+	if err != nil {
+		t.Fatalf("observation-only idempotency replay rejected: %v", err)
+	}
+	if got.ID != created.ID {
+		t.Fatalf("observation-only replay job=%s want %s", got.ID, created.ID)
+	}
+
+	conflictImpact := copyJobImpact(impact)
+	conflictSource := *impact.SourceEvent
+	conflictImpact.SourceEvent = &conflictSource
+	conflictImpact.Command = "npm run build"
+	conflict := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-idem", conflictImpact)
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-idem", TenantID: "t-impact"}, conflict); err == nil {
+		t.Fatal("changed workload identity replayed under the same idempotency key")
+	}
+}
+
 func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

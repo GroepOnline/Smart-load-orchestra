@@ -174,6 +174,13 @@ func TestImpactSourceEventValidationAndIdentity(t *testing.T) {
 	if err := ValidateJobImpact(&hostedImpact); err != nil {
 		t.Fatalf("hosted-origin clean capability manifest rejected: %v", err)
 	}
+	lanePinningImpact := *impact
+	lanePinningSource := *impact.SourceEvent
+	lanePinningSource.FindingCodes = []string{"MISSING_SCALE_SET_GROUP"}
+	lanePinningImpact.SourceEvent = &lanePinningSource
+	if err := ValidateJobImpact(&lanePinningImpact); err != nil {
+		t.Fatalf("original-lane pinning marker rejected: %v", err)
+	}
 	base := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: impact}
 	baseIdentity := base.ImpactIdentitySHA256()
 	changedImpact := *impact

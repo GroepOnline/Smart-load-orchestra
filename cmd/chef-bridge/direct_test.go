@@ -311,6 +311,29 @@ func TestDirectAdmissionIdempotencySeparatesSourceIdentity(t *testing.T) {
 	}
 }
 
+func TestDirectJobImpactUsesDeterministicNoScanSentinel(t *testing.T) {
+	selector := directPolicy(t).Selectors[0]
+	trigger := selector.DirectTrigger
+	classification := directWorkflowClassificationReportForTests("push")
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA, TreeSHA: testDirectTreeSHA, FreshnessRef: "refs/heads/main"}
+	first := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0])
+	second := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0])
+	if !first.ScannedAt.Equal(time.Unix(0, 0).UTC()) {
+		t.Fatalf("direct impact scanned_at=%s, want deterministic no-scan epoch", first.ScannedAt)
+	}
+	firstJSON, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondJSON, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(firstJSON) != string(secondJSON) {
+		t.Fatal("direct impact payload is nondeterministic for one immutable exact-head source event")
+	}
+}
+
 func TestDecodeDirectTriggerEventPullRequestRequiresHeadRef(t *testing.T) {
 	payload := strings.Replace(directPullRequestPayload("opened"), `"ref":"feature",`, "", 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {

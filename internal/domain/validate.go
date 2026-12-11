@@ -705,8 +705,8 @@ func validateImpactSourceEventSemantics(kind EntityKind, field string, source *I
 		return invalid(kind, field+".selector_state", "must be STATIC for direct local admission")
 	}
 	for _, code := range source.FindingCodes {
-		if code != "GITHUB_HOSTED" {
-			return invalid(kind, field+".finding_codes", "must contain only the informational GITHUB_HOSTED origin marker for artifact/cache-free local admission")
+		if code != "GITHUB_HOSTED" && code != "MISSING_SCALE_SET_GROUP" {
+			return invalid(kind, field+".finding_codes", "must contain only informational original-lane markers for artifact/cache-free local admission")
 		}
 	}
 	return validateImpactCapabilitiesClean(kind, field+".capabilities", source.Capabilities)

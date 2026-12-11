@@ -30,6 +30,7 @@ var requiredClassificationControls = []string{
 	"execute only within the admitted trust/capability class of the selected route",
 	"treat UNKNOWN or incomplete classification as red/unknown, never as permission to execute",
 	"publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks",
+	"resolve GitHub event-specific workflow selection before execution; pull_request_target uses trusted-base workflow semantics and is never ordinary candidate execution",
 }
 
 type workflowClassifier interface {
@@ -471,6 +472,10 @@ func classifiedWorkflowEventDecision(workflow *workflowClassificationWorkflow, s
 	return ""
 }
 
+func informationalOriginalLaneFinding(code string) bool {
+	return code == "GITHUB_HOSTED" || code == "MISSING_SCALE_SET_GROUP"
+}
+
 func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowClassificationJob, string) {
 	if job.Shape != "JOB" {
 		return job, "workflow_classification_shape_blocked"
@@ -479,11 +484,12 @@ func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowC
 		return job, "workflow_classification_selector_unknown"
 	}
 	// The original YAML lane is evidence, not the Smart execution lane. A
-	// hosted job can therefore be a valid migration candidate when its
-	// lane-independent capability profile is complete and clean. GITHUB_HOSTED
-	// is the expected informational origin marker; every other finding is
-	// either already represented by capability evidence or unknown future
-	// contract surface, so it remains fail-closed.
+	// hosted or imperfectly lane-pinned job can therefore be a valid migration
+	// candidate when its lane-independent capability profile is complete and
+	// clean. GITHUB_HOSTED and MISSING_SCALE_SET_GROUP describe that original
+	// lane rather than a runtime capability; both are preserved in the canonical
+	// manifest. Every other finding is either already represented by capability
+	// evidence or unknown future contract surface, so it remains fail-closed.
 	if job.Capabilities == nil {
 		return job, "workflow_capability_coverage_missing"
 	}
@@ -491,7 +497,7 @@ func classifiedJobCapabilityDecision(job *workflowClassificationJob) (*workflowC
 		return job, "workflow_capability_blocked"
 	}
 	for _, code := range job.FindingCodes {
-		if code != "GITHUB_HOSTED" {
+		if !informationalOriginalLaneFinding(code) {
 			return job, "workflow_capability_blocked"
 		}
 	}

@@ -319,24 +319,29 @@ func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) strin
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, now time.Time) *domain.JobImpact {
+func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow) *domain.JobImpact {
 	closure := make([]domain.ImpactDependency, 0, len(trigger.DependencyClosure))
 	for _, dep := range trigger.DependencyClosure {
 		closure = append(closure, domain.ImpactDependency{Name: dep.Name, Digest: dep.Digest})
 	}
 	return &domain.JobImpact{
-		WorkloadID:        trigger.WorkloadID,
-		WorkloadVersion:   trigger.WorkloadVersion,
-		Repo:              event.Repo,
-		HeadSHA:           event.HeadSHA,
-		FreshnessRef:      event.FreshnessRef,
-		TreeSHA:           event.TreeSHA,
-		Command:           trigger.Command,
-		LockfileDigest:    trigger.LockfileDigest,
-		Platform:          trigger.Platform,
-		PolicyDigest:      directPolicyDigest(trigger, mapping),
-		ScanFreshnessSec:  trigger.ScanFreshnessSec,
-		ScannedAt:         now.UTC().Truncate(time.Second),
+		WorkloadID:       trigger.WorkloadID,
+		WorkloadVersion:  trigger.WorkloadVersion,
+		Repo:             event.Repo,
+		HeadSHA:          event.HeadSHA,
+		FreshnessRef:     event.FreshnessRef,
+		TreeSHA:          event.TreeSHA,
+		Command:          trigger.Command,
+		LockfileDigest:   trigger.LockfileDigest,
+		Platform:         trigger.Platform,
+		PolicyDigest:     directPolicyDigest(trigger, mapping),
+		ScanFreshnessSec: trigger.ScanFreshnessSec,
+		// Unix epoch is the explicit no-scan sentinel: direct source admission
+		// does not perform impact scanning, so there is no scan observation time
+		// to attest. Keeping this deterministic prevents a changing scan timestamp
+		// from pretending that a fresh impact scan exists; control-plane
+		// idempotency separately treats observation-only evidence as non-identity.
+		ScannedAt:         time.Unix(0, 0).UTC(),
 		DependencyClosure: closure,
 		// Direct source admission is not a change-impact scanner. Marking the
 		// input unknown is deliberately conservative: it prevents silent reuse
@@ -591,7 +596,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		key := directAdmissionIdempotencyKey(event, trigger)
 		report.IdempotencyKey = key
 		body := admissionJobBody(selector.Admission, key)
-		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, time.Now())
+		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow)
 		if err := domain.ValidateJobImpact(body.Impact); err != nil {
 			report.AdmissionReason = "workflow_manifest_invalid"
 			warn(stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", component, trigger.JobID, err)

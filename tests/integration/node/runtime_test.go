@@ -33,12 +33,22 @@ func (runtimeClock) Now() time.Time { return time.Now().UTC() }
 
 func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
+	return seedRuntimeEntitiesWithTiming(t, valkeyAddr, 5000, 1000)
+}
+
+func seedRuntimeEntitiesWithTiming(t *testing.T, valkeyAddr string, acceptMS, runningMS int64) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = client.Close() }()
-	return seedRuntimeEntitiesWithSlots(t, redisstore.NewStandalonePin(client))
+	return seedRuntimeEntitiesWithSlotsAndTiming(t, redisstore.NewStandalonePin(client), acceptMS, runningMS)
 }
 
 func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvider) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
+	return seedRuntimeEntitiesWithSlotsAndTiming(t, slots, 5000, 1000)
+}
+
+func seedRuntimeEntitiesWithSlotsAndTiming(t *testing.T, slots redisstore.SlotClientProvider, acceptMS, runningMS int64) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
 	clock := runtimeClock{}
 	entities, err := redisstore.NewEntityStore(slots, clock, redisstore.Pin{})
@@ -68,8 +78,8 @@ func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvi
 		v    any
 	}{
 		{domain.KindPlatformPolicy, domain.PlatformPolicy{
-			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 5000,
-			RunningLeaseTTLMs: 1000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: acceptMS,
+			RunningLeaseTTLMs: runningMS, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
 			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
 			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
 			DispatchMode: domain.DispatchLive, DedupePolicy: domain.DedupeNone,

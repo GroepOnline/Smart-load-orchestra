@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -37,14 +38,46 @@ type localEvidenceScenario struct {
 	eventType          string
 	branch             string
 	workflowFile       string
+	workflowJobID      string
+	command            string
 	executionSemantics string
 	sourceIdentity     string
 	sourceEventRef     string
 	pullNumber         int
+	baseRef            string
+	controlTimeout     string
 }
 
 func (s localEvidenceScenario) workflowPath() string {
 	return ".github/workflows/" + s.workflowFile
+}
+
+func (s localEvidenceScenario) jobID() string {
+	if s.workflowJobID != "" {
+		return s.workflowJobID
+	}
+	return "test"
+}
+
+func (s localEvidenceScenario) discoveryControlTimeout() string {
+	if s.controlTimeout != "" {
+		return s.controlTimeout
+	}
+	return "5s"
+}
+
+func (s localEvidenceScenario) pullBaseRef() string {
+	if s.baseRef != "" {
+		return s.baseRef
+	}
+	return "main"
+}
+
+func (s localEvidenceScenario) executionCommand() string {
+	if s.command != "" {
+		return s.command
+	}
+	return localEvidenceCommand
 }
 
 func localEvidencePushScenario() localEvidenceScenario {
@@ -68,6 +101,30 @@ func localEvidencePullRequestScenario() localEvidenceScenario {
 		sourceEventRef:     "feature",
 		pullNumber:         7,
 	}
+}
+
+func localEvidenceIdempotencyKey(repo string, scenario localEvidenceScenario, headSHA string) string {
+	return "github-direct:" + strings.ToLower(repo) + ":" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":" + scenario.jobID()
+}
+
+func redactLocalEvidenceSecretMaterial(text string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		text = strings.ReplaceAll(text, secret, "[REDACTED]")
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + secret))
+		text = strings.ReplaceAll(text, basic, "[REDACTED]")
+	}
+	return text
+}
+
+func validLiveEvidenceSHA(value string) bool {
+	if len(value) != 40 || strings.ToLower(value) != value {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 type localEvidenceIngressMode int
@@ -215,11 +272,11 @@ func writeLocalEvidencePolicy(t *testing.T, scenario localEvidenceScenario, repo
 			"direct_trigger": map[string]any{
 				"events":             []string{scenario.eventType},
 				"workflow_path":      scenario.workflowPath(),
-				"job_id":             "test",
+				"job_id":             scenario.jobID(),
 				"evidence_scope":     "artifact_cache_free_local",
 				"workload_id":        "direct-source-local-evidence",
 				"workload_version":   "v1",
-				"command":            localEvidenceCommand,
+				"command":            scenario.executionCommand(),
 				"platform":           goruntime.GOOS + "/" + goruntime.GOARCH,
 				"lockfile_digest":    "sha256:1111111111111111111111111111111111111111111111111111111111111111",
 				"scan_freshness_sec": 0,
@@ -281,7 +338,8 @@ cat <<EOF
     "dedupe execution by repository, source type, ref or pull number and exact head SHA in Smart-load-orchestra",
     "execute only within the admitted trust/capability class of the selected route",
     "treat UNKNOWN or incomplete classification as red/unknown, never as permission to execute",
-    "publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks"
+    "publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks",
+    "resolve GitHub event-specific workflow selection before execution; pull_request_target uses trusted-base workflow semantics and is never ordinary candidate execution"
   ],
   "workflows": [
     {
@@ -295,7 +353,7 @@ cat <<EOF
   "jobs": [
     {
       "workflow": "__WORKFLOW_PATH__",
-      "job": "test",
+      "job": "__JOB_ID__",
       "shape": "JOB",
       "selector_state": "STATIC",
       "target_untrusted_ephemeral": true,
@@ -317,6 +375,7 @@ cat <<EOF
 EOF
 `
 	script = strings.ReplaceAll(script, "__WORKFLOW_BLOB_SHA__", workflowBlobSHA)
+	script = strings.ReplaceAll(script, "__JOB_ID__", scenario.jobID())
 	script = strings.ReplaceAll(script, "__WORKFLOW_PATH__", scenario.workflowPath())
 	script = strings.ReplaceAll(script, "__EVENT_TYPE__", scenario.eventType)
 	script = strings.ReplaceAll(script, "__EXECUTION_SEMANTICS__", scenario.executionSemantics)
@@ -594,9 +653,9 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		candidate["same_repository"] = true
 		candidate["head_repo"] = repo
 		candidate["base_repo"] = repo
-		candidate["base_ref"] = "main"
+		candidate["base_ref"] = scenario.pullBaseRef()
 		candidate["updated_at"] = "2026-12-11T00:00:00Z"
-		candidate["url"] = "https://example.test/pull/7"
+		candidate["url"] = "https://github.com/" + repo + "/pull/" + strconv.Itoa(scenario.pullNumber)
 	}
 	return writeLocalEvidenceJSON(t, "discovery-report.json", map[string]any{
 		"schema_version":               1,
@@ -648,7 +707,7 @@ type localEvidenceDiscoveryReport struct {
 	} `json:"items"`
 }
 
-func runLocalEvidenceDiscoveryCommand(t *testing.T, bridgeBin, base, policyPath, discoveryPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter string) (string, string, error) {
+func runLocalEvidenceDiscoveryCommand(t *testing.T, scenario localEvidenceScenario, bridgeBin, base, policyPath, discoveryPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter string) (string, string, error) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), bridgeBin,
 		"dispatch-discovery",
@@ -659,7 +718,7 @@ func runLocalEvidenceDiscoveryCommand(t *testing.T, bridgeBin, base, policyPath,
 		"--route-inventory", routeInventoryPath,
 		"--classifier-command", classifierPath,
 		"--endpoint", base,
-		"--control-timeout", "5s",
+		"--control-timeout", scenario.discoveryControlTimeout(),
 	)
 	cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlWriter)
 	var stdout, stderr bytes.Buffer
@@ -685,7 +744,7 @@ func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScen
 	t.Helper()
 	staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
 	stalePath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, staleHeadSHA, treeSHA)
-	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, bridgeBin, base, policyPath, stalePath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, stalePath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 	if err == nil {
 		t.Fatalf("stale discovery report unexpectedly succeeded stdout=%s stderr=%s", stdout, stderr)
 	}
@@ -712,7 +771,7 @@ func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScen
 	}
 
 	validPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA)
-	stdout, stderr, err = runLocalEvidenceDiscoveryCommand(t, bridgeBin, base, policyPath, validPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	stdout, stderr, err = runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, validPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 	if err != nil {
 		t.Fatalf("valid discovery admission failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
@@ -731,7 +790,7 @@ func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScen
 		t.Fatalf("discovery item=%+v", item)
 	}
 	admission := item.Admissions[0]
-	wantKey := "github-direct:groeponline/private-evidence:" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":test"
+	wantKey := localEvidenceIdempotencyKey(repo, scenario, headSHA)
 	if !admission.Posted || admission.HTTPStatus != http.StatusCreated || !admission.Decision.Selected || admission.AdmissionReason != "admission_posted" || admission.IdempotencyKey != wantKey {
 		t.Fatalf("discovery admission=%+v want key %q", admission, wantKey)
 	}
@@ -739,7 +798,7 @@ func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScen
 		t.Fatalf("discovery admitted job id %q invalid: %v", admission.ControlJobID, err)
 	}
 
-	stdout, stderr, err = runLocalEvidenceDiscoveryCommand(t, bridgeBin, base, policyPath, validPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	stdout, stderr, err = runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, validPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 	if err != nil {
 		t.Fatalf("repeated discovery admission failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
 	}
@@ -760,6 +819,131 @@ func mutatedLocalEvidenceSHA(sha string) string {
 		return strings.Repeat("b", 40)
 	}
 	return candidate
+}
+
+// TestLivePrivateGitHubDiscoveryEvidenceEndToEnd is an opt-in live-network
+// rehearsal. It uses a caller-provided least-privilege token file for the real
+// private GitHub API and git remote, while evidence publication remains
+// projected to the bounded fake Checks API so the rehearsal performs no GitHub
+// mutation. The harness supplies exact current PR head/tree/blob identity in
+// the environment; without that explicit opt-in and metadata the test skips.
+func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
+	if os.Getenv("SMART_LIVE_PRIVATE_GITHUB_E2E") != "1" {
+		t.Skip("live private GitHub evidence rehearsal is opt-in")
+	}
+	required := []string{
+		"SMART_LIVE_GITHUB_TOKEN_FILE",
+		"SMART_LIVE_GITHUB_REPO",
+		"SMART_LIVE_GITHUB_BRANCH",
+		"SMART_LIVE_GITHUB_PULL_NUMBER",
+		"SMART_LIVE_GITHUB_BASE_REF",
+		"SMART_LIVE_GITHUB_HEAD_SHA",
+		"SMART_LIVE_GITHUB_TREE_SHA",
+		"SMART_LIVE_GITHUB_WORKFLOW_BLOB_SHA",
+	}
+	missing := make([]string, 0)
+	for _, name := range required {
+		if os.Getenv(name) == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) != 0 {
+		t.Skipf("live private GitHub metadata incomplete: %s", strings.Join(missing, ","))
+	}
+	tokenFile := os.Getenv("SMART_LIVE_GITHUB_TOKEN_FILE")
+	repo := os.Getenv("SMART_LIVE_GITHUB_REPO")
+	branch := os.Getenv("SMART_LIVE_GITHUB_BRANCH")
+	headSHA := os.Getenv("SMART_LIVE_GITHUB_HEAD_SHA")
+	treeSHA := os.Getenv("SMART_LIVE_GITHUB_TREE_SHA")
+	workflowBlobSHA := os.Getenv("SMART_LIVE_GITHUB_WORKFLOW_BLOB_SHA")
+	pullNumber, err := strconv.Atoi(os.Getenv("SMART_LIVE_GITHUB_PULL_NUMBER"))
+	if err != nil || pullNumber <= 0 {
+		t.Fatalf("SMART_LIVE_GITHUB_PULL_NUMBER is not positive: %q err=%v", os.Getenv("SMART_LIVE_GITHUB_PULL_NUMBER"), err)
+	}
+	if !validLiveEvidenceSHA(headSHA) || !validLiveEvidenceSHA(treeSHA) || !validLiveEvidenceSHA(workflowBlobSHA) {
+		t.Fatal("live head/tree/workflow blob identity must be lowercase 40-character hex")
+	}
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || repoName == "" || strings.ContainsAny(branch, "\x00\r\n") {
+		t.Fatalf("live repo/branch metadata invalid repo=%q branch=%q", repo, branch)
+	}
+	gitTokenBytes, err := os.ReadFile(tokenFile)
+	if err != nil {
+		t.Fatalf("read live GitHub token file: %v", err)
+	}
+	gitToken := strings.TrimSpace(string(gitTokenBytes))
+	if gitToken == "" {
+		t.Fatal("live GitHub token file is empty")
+	}
+
+	scenario := localEvidenceScenario{
+		eventType:          "pull_request",
+		branch:             branch,
+		workflowFile:       "ui-slop-gate.yml",
+		workflowJobID:      "ui-slop-gate",
+		command:            "python3 -m unittest tests/test_check_ui_slop.py -v",
+		executionSemantics: "CANDIDATE_MERGE_EVENT",
+		sourceIdentity:     "pull/" + strconv.Itoa(pullNumber),
+		sourceEventRef:     branch,
+		pullNumber:         pullNumber,
+		baseRef:            os.Getenv("SMART_LIVE_GITHUB_BASE_REF"),
+		controlTimeout:     "90s",
+	}
+	runnerBin := harness.BuildRunner(t)
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTiming(t, valkeyAddr, 45000, 60000)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_ACCEPT_TTL_MS":         "45000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "60000",
+		"CHEF_REAPER_INTERVAL_MS":    "100",
+		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
+		"CHEF_FAILOVER_BUDGET_MS":    "100",
+		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+	})
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+	const checksToken = "live-local-checks-token"
+	const unusedResolverToken = "unused-local-resolver-token"
+	github, checks := startFakeGitHubAPI(t, owner, repoName, branch, headSHA, treeSHA, unusedResolverToken, checksToken)
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := os.Getenv("SMART_LIVE_ROUTE_INVENTORY")
+	classifierPath := os.Getenv("SMART_LIVE_CLASSIFIER_COMMAND")
+	if routeInventoryPath == "" || classifierPath == "" {
+		t.Skip("SMART_LIVE_ROUTE_INVENTORY and SMART_LIVE_CLASSIFIER_COMMAND must name the pinned ci-runners contracts for live evidence")
+	}
+	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", tokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
+		scenario:        scenario,
+		runnerBin:       runnerBin,
+		bridgeBin:       bridgeBin,
+		base:            base,
+		controlReader:   controlReader,
+		controlWriter:   controlWriter,
+		createdJobID:    createdJobID,
+		systemID:        systemID,
+		poolID:          poolID,
+		profileID:       profileID,
+		repo:            repo,
+		headSHA:         headSHA,
+		treeSHA:         treeSHA,
+		workflowBlobSHA: workflowBlobSHA,
+		remoteBase:      "https://github.com",
+		gitToken:        gitToken,
+		caRequired:      false,
+		acceptLeaseMS:   45000,
+		runningLeaseMS:  60000,
+		materializeMS:   10000,
+		probeFile:       "tests/test_check_ui_slop.py",
+		logMarker:       "OK",
+		gitTokenFile:    tokenFile,
+		githubURL:       github.URL,
+		checksToken:     checksToken,
+		checks:          checks,
+		nodeToken:       nodeToken,
+	})
 }
 
 // TestLocalDirectSourceEvidenceEndToEnd is the artifact/cache-free local
@@ -877,7 +1061,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		if err := domain.ValidateEntityID(domain.KindJob, createdJobID); err != nil {
 			t.Fatalf("admitted job id %q invalid: %v", createdJobID, err)
 		}
-		wantKey := "github-direct:groeponline/private-evidence:" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":test"
+		wantKey := localEvidenceIdempotencyKey(repo, scenario, headSHA)
 		if admissionResult.IdempotencyKey != wantKey {
 			t.Fatalf("idempotency key=%q want %q", admissionResult.IdempotencyKey, wantKey)
 		}
@@ -898,7 +1082,73 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		t.Fatalf("resolver calls=%v want %v", resolverCalls, wantResolverCalls)
 	}
 
-	status, jobBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+createdJobID, controlReader, "", nil)
+	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
+	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
+		scenario:        scenario,
+		runnerBin:       runnerBin,
+		bridgeBin:       bridgeBin,
+		base:            base,
+		controlReader:   controlReader,
+		controlWriter:   controlWriter,
+		createdJobID:    createdJobID,
+		systemID:        systemID,
+		poolID:          poolID,
+		profileID:       profileID,
+		repo:            repo,
+		headSHA:         headSHA,
+		treeSHA:         treeSHA,
+		workflowBlobSHA: workflowBlobSHA,
+		remoteBase:      remoteBase,
+		gitCAFile:       gitCAFile,
+		gitToken:        gitToken,
+		caRequired:      true,
+		runningLeaseMS:  4000,
+		materializeMS:   1000,
+		logMarker:       "direct-source-e2e-log",
+		probeFile:       "checked.txt",
+		probeContent:    "exact-content\n",
+		githubURL:       github.URL,
+		checksToken:     checksToken,
+		checks:          checks,
+		nodeToken:       nodeToken,
+	})
+}
+
+type localEvidenceExecutionInput struct {
+	scenario        localEvidenceScenario
+	runnerBin       string
+	bridgeBin       string
+	base            string
+	controlReader   string
+	controlWriter   string
+	createdJobID    string
+	systemID        string
+	poolID          string
+	profileID       string
+	repo            string
+	headSHA         string
+	treeSHA         string
+	workflowBlobSHA string
+	remoteBase      string
+	gitCAFile       string
+	gitToken        string
+	caRequired      bool
+	acceptLeaseMS   int
+	runningLeaseMS  int
+	materializeMS   int
+	probeFile       string
+	logMarker       string
+	gitTokenFile    string
+	probeContent    string
+	githubURL       string
+	checksToken     string
+	checks          *fakeGitHubAPI
+	nodeToken       string
+}
+
+func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
+	t.Helper()
+	status, jobBody, _ := harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs/"+in.createdJobID, in.controlReader, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("read admitted job status=%d body=%s", status, jobBody)
 	}
@@ -906,7 +1156,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	if err := json.Unmarshal(jobBody, &admittedJob); err != nil {
 		t.Fatalf("decode admitted job: %v\n%s", err, jobBody)
 	}
-	status, listBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs", controlReader, "", nil)
+	status, listBody, _ := harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs", in.controlReader, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list admitted jobs status=%d body=%s", status, listBody)
 	}
@@ -916,14 +1166,14 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	if err := json.Unmarshal(listBody, &jobPage); err != nil {
 		t.Fatalf("decode admitted job list: %v\n%s", err, listBody)
 	}
-	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != createdJobID {
+	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != in.createdJobID {
 		t.Fatalf("stale provenance created extra control-plane jobs: %#v", jobPage.Items)
 	}
-	status, deniedReadBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+createdJobID, controlWriter, "", nil)
+	status, deniedReadBody, _ := harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs/"+in.createdJobID, in.controlWriter, "", nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("write-only admission credential read status=%d body=%s", status, deniedReadBody)
 	}
-	status, deniedWriteBody, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", controlReader, "{}", nil)
+	status, deniedWriteBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/jobs", in.controlReader, "{}", nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("read-only evidence credential write status=%d body=%s", status, deniedWriteBody)
 	}
@@ -931,50 +1181,66 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		t.Fatal("admitted job misses canonical impact")
 	}
 	impact := admittedJob.Impact
-	if impact.Repo != repo || impact.HeadSHA != headSHA || impact.TreeSHA != treeSHA || impact.FreshnessRef != "refs/heads/"+scenario.branch || impact.Command != localEvidenceCommand || !impact.UnknownChanges {
+	if impact.Repo != in.repo || impact.HeadSHA != in.headSHA || impact.TreeSHA != in.treeSHA || impact.FreshnessRef != "refs/heads/"+in.scenario.branch || impact.Command != in.scenario.executionCommand() || !impact.UnknownChanges {
 		t.Fatalf("canonical impact=%+v", impact)
 	}
 	if impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
 		t.Fatalf("canonical dependency closure lost empty-array shape: %#v", impact.DependencyClosure)
 	}
-	if impact.SourceEvent == nil || impact.SourceEvent.EventType != scenario.eventType || impact.SourceEvent.Ref != scenario.sourceEventRef || impact.SourceEvent.PullNumber != scenario.pullNumber || impact.SourceEvent.WorkflowPath != scenario.workflowPath() || impact.SourceEvent.WorkflowJobID != "test" || impact.SourceEvent.WorkflowBlobSHA != workflowBlobSHA {
+	if impact.SourceEvent == nil || impact.SourceEvent.EventType != in.scenario.eventType || impact.SourceEvent.Ref != in.scenario.sourceEventRef || impact.SourceEvent.PullNumber != in.scenario.pullNumber || impact.SourceEvent.WorkflowPath != in.scenario.workflowPath() || impact.SourceEvent.WorkflowJobID != in.scenario.jobID() || impact.SourceEvent.WorkflowBlobSHA != in.workflowBlobSHA {
 		t.Fatalf("canonical source event=%+v", impact.SourceEvent)
 	}
-	if len(impact.SourceEvent.TriggerEvents) != 1 || impact.SourceEvent.TriggerEvents[0] != scenario.eventType || impact.SourceEvent.ExecutionSemantics != scenario.executionSemantics || impact.SourceEvent.SelectorState != "STATIC" || !impact.SourceEvent.TargetUntrustedEphemeral {
+	if len(impact.SourceEvent.TriggerEvents) != 1 || impact.SourceEvent.TriggerEvents[0] != in.scenario.eventType || impact.SourceEvent.ExecutionSemantics != in.scenario.executionSemantics || impact.SourceEvent.SelectorState != "STATIC" || !impact.SourceEvent.TargetUntrustedEphemeral {
 		t.Fatalf("canonical classification evidence=%+v", impact.SourceEvent)
 	}
 	if impact.SourceEvent.Capabilities == nil || impact.SourceEvent.Capabilities.WritePermissions == nil || impact.SourceEvent.Capabilities.SecretReferences == nil {
 		t.Fatalf("canonical capability evidence incomplete: %+v", impact.SourceEvent.Capabilities)
 	}
 
-	proveLocalEvidenceAuthenticatedMaterialization(t, remoteBase, gitCAFile, gitToken, *impact)
+	proveLocalEvidenceAuthenticatedMaterialization(t, in.remoteBase, in.gitCAFile, in.gitToken, *impact, in.caRequired, in.probeFile, in.probeContent)
 
-	attemptID := offeredAttemptIDForJob(t, base, controlReader, createdJobID)
+	acceptLeaseMS := in.acceptLeaseMS
+	if acceptLeaseMS == 0 {
+		acceptLeaseMS = 5000
+	}
+	runningLeaseMS := in.runningLeaseMS
+	if runningLeaseMS == 0 {
+		runningLeaseMS = 4000
+	}
+	materializeMS := in.materializeMS
+	if materializeMS == 0 {
+		materializeMS = 1000
+	}
+	attemptID := offeredAttemptIDForJob(t, in.base, in.controlReader, in.createdJobID)
 	tokenFile := filepath.Join(t.TempDir(), "node-token")
-	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
-	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
+	if err := os.WriteFile(tokenFile, []byte(in.nodeToken), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
-	gitTokenFile := writeLocalEvidenceSecret(t, "git-token", gitToken)
+	gitTokenFile := in.gitTokenFile
+	if gitTokenFile == "" {
+		gitTokenFile = writeLocalEvidenceSecret(t, "git-token", in.gitToken)
+	}
 	ctx, cancel := contextWithLocalEvidenceTimeout(t)
 	defer cancel()
-	runner := exec.CommandContext(ctx, runnerBin,
-		"--run-next", "--derive-job-command", "--node-endpoints", "http://127.0.0.1:1,"+base, "--system-id", systemID, "--token-file", tokenFile,
+	runner := exec.CommandContext(ctx, in.runnerBin,
+		"--run-next", "--derive-job-command", "--node-endpoints", "http://127.0.0.1:1,"+in.base, "--system-id", in.systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
-		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "4000",
+		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", strconv.Itoa(acceptLeaseMS), "--running-lease-ttl-ms", strconv.Itoa(runningLeaseMS),
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"--workspace-root", workspaceRoot, "--git-base-url", remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", gitCAFile, "--repo-materialize-timeout-ms", "1000", "--exec-env-allow", "PATH",
+		"--workspace-root", workspaceRoot, "--git-base-url", in.remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", in.gitCAFile, "--repo-materialize-timeout-ms", strconv.Itoa(materializeMS), "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()
+	runnerOut := string(out)
+	safeRunnerOut := redactLocalEvidenceSecretMaterial(runnerOut, in.gitToken, in.checksToken)
 	if err != nil {
-		t.Fatalf("derived chef-runner err=%v out=%s", err, out)
+		t.Fatalf("derived chef-runner err=%v out=%s", err, safeRunnerOut)
 	}
-	if strings.Contains(string(out), gitToken) || strings.Contains(string(out), base64.StdEncoding.EncodeToString([]byte("x-access-token:"+gitToken))) {
-		t.Fatalf("runner output leaks git credential material: %s", out)
+	if strings.Contains(runnerOut, in.gitToken) || strings.Contains(runnerOut, base64.StdEncoding.EncodeToString([]byte("x-access-token:"+in.gitToken))) {
+		t.Fatalf("runner output leaks git credential material: %s", safeRunnerOut)
 	}
-	if !strings.Contains(string(out), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(string(out), `"ok":true`) {
-		t.Fatalf("runner output does not prove derived attempt %q: %s", attemptID, out)
+	if !strings.Contains(runnerOut, `"attempt_id":"`+attemptID+`"`) || !strings.Contains(runnerOut, `"ok":true`) {
+		t.Fatalf("runner output does not prove derived attempt %q: %s", attemptID, safeRunnerOut)
 	}
 	entries, err := os.ReadDir(workspaceRoot)
 	if err != nil {
@@ -983,24 +1249,24 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	if len(entries) != 0 {
 		t.Fatalf("derived execution leaked workspace entries=%v", entries)
 	}
-	_ = waitForAttemptLog(t, base, controlReader, attemptID, "direct-source-e2e-log")
-	completion := waitForLocalCompletionEvent(t, base, controlReader, attemptID)
+	_ = waitForAttemptLog(t, in.base, in.controlReader, attemptID, in.logMarker)
+	completion := waitForLocalCompletionEvent(t, in.base, in.controlReader, attemptID)
 
-	githubTokenFile := writeLocalEvidenceSecret(t, "github-token", checksToken)
+	githubTokenFile := writeLocalEvidenceSecret(t, "github-token", in.checksToken)
 	cursorFile := filepath.Join(t.TempDir(), "evidence-cursor")
 	runPublisher := func(cursor string) (string, string, error) {
 		t.Helper()
 		args := []string{
 			"publish-local-evidence",
-			"--control-url", base,
-			"--telemetry-url", base,
-			"--github-api-url", github.URL,
+			"--control-url", in.base,
+			"--telemetry-url", in.base,
+			"--github-api-url", in.githubURL,
 			"--github-token-file", githubTokenFile,
 			"--cursor-file", cursor,
 			"--max-events", "500",
 		}
-		cmd := exec.CommandContext(t.Context(), bridgeBin, args...)
-		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlReader)
+		cmd := exec.CommandContext(t.Context(), in.bridgeBin, args...)
+		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+in.controlReader)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
@@ -1009,7 +1275,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	}
 	stdout, stderr, err := runPublisher(cursorFile)
 	if err != nil {
-		t.Fatalf("publish-local-evidence failed: %v\nstderr=%s\nstdout=%s", err, stderr, stdout)
+		t.Fatalf("publish-local-evidence failed: %v\nstderr=%s\nstdout=%s", err, redactLocalEvidenceSecretMaterial(stderr, in.gitToken, in.checksToken), redactLocalEvidenceSecretMaterial(stdout, in.gitToken, in.checksToken))
 	}
 	var report struct {
 		Published     int  `json:"published"`
@@ -1021,22 +1287,22 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	if report.Published != 1 || report.TerminalError {
 		t.Fatalf("evidence report=%+v output=%s", report, stdout)
 	}
-	checks.mu.Lock()
-	createdCount := len(checks.created)
+	in.checks.mu.Lock()
+	createdCount := len(in.checks.created)
 	var createdRun, createBody map[string]any
 	if createdCount != 0 {
-		createdRun = checks.created[0]
-		createBody = checks.createBodies[0]
+		createdRun = in.checks.created[0]
+		createBody = in.checks.createBodies[0]
 	}
-	checks.mu.Unlock()
+	in.checks.mu.Unlock()
 	if createdCount != 1 {
 		t.Fatalf("created check count=%d", createdCount)
 	}
-	if createdRun["name"] != "local/smart-ci" || createdRun["head_sha"] != headSHA || createdRun["external_id"] != "smart-local-ci:v1:"+createdJobID+":"+attemptID {
+	if createdRun["name"] != "local/smart-ci" || createdRun["head_sha"] != in.headSHA || createdRun["external_id"] != "smart-local-ci:v1:"+in.createdJobID+":"+attemptID {
 		t.Fatalf("created check run=%#v", createdRun)
 	}
 	eventDigest, _ := completion.Data["executor_digest"].(string)
-	if createBody["status"] != "completed" || createBody["conclusion"] != "success" || createBody["details_url"] != base+"/v1/telemetry/attempts/"+attemptID {
+	if createBody["status"] != "completed" || createBody["conclusion"] != "success" || createBody["details_url"] != in.base+"/v1/telemetry/attempts/"+attemptID {
 		t.Fatalf("created check body identity=%#v", createBody)
 	}
 	output, ok := createBody["output"].(map[string]any)
@@ -1044,14 +1310,14 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		t.Fatalf("created check output missing: %#v", createBody)
 	}
 	text, _ := output["text"].(string)
-	for _, required := range []string{headSHA, treeSHA, eventDigest, createdJobID, attemptID, systemID, poolID, profileID} {
+	for _, required := range []string{in.headSHA, in.treeSHA, eventDigest, in.createdJobID, attemptID, in.systemID, in.poolID, in.profileID} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("check output omits exact evidence %q:\n%s", required, text)
 		}
 	}
-	gitBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + gitToken))
-	if strings.Contains(text, "direct-source-e2e-log") || strings.Contains(text, checksToken) || strings.Contains(stdout+stderr, checksToken) || strings.Contains(text, gitToken) || strings.Contains(text, gitBasic) || strings.Contains(stdout+stderr, gitToken) || strings.Contains(stdout+stderr, gitBasic) {
-		t.Fatalf("publisher output violates evidence boundary stdout=%q stderr=%q text=%q", stdout, stderr, text)
+	gitBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + in.gitToken))
+	if strings.Contains(text, in.logMarker) || strings.Contains(text, in.checksToken) || strings.Contains(stdout+stderr, in.checksToken) || strings.Contains(text, in.gitToken) || strings.Contains(text, gitBasic) || strings.Contains(stdout+stderr, in.gitToken) || strings.Contains(stdout+stderr, gitBasic) {
+		t.Fatalf("publisher output violates evidence boundary stdout=%q stderr=%q text=%q", redactLocalEvidenceSecretMaterial(stdout, in.gitToken, in.checksToken), redactLocalEvidenceSecretMaterial(stderr, in.gitToken, in.checksToken), redactLocalEvidenceSecretMaterial(text, in.gitToken, in.checksToken))
 	}
 	cursorRaw, err := os.ReadFile(cursorFile)
 	if err != nil || strings.TrimSpace(string(cursorRaw)) == "" {
@@ -1061,18 +1327,18 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	secondCursor := filepath.Join(t.TempDir(), "evidence-cursor-second")
 	stdout, stderr, err = runPublisher(secondCursor)
 	if err != nil {
-		t.Fatalf("second publish-local-evidence failed: %v\nstderr=%s\nstdout=%s", err, stderr, stdout)
+		t.Fatalf("second publish-local-evidence failed: %v\nstderr=%s\nstdout=%s", err, redactLocalEvidenceSecretMaterial(stderr, in.gitToken, in.checksToken), redactLocalEvidenceSecretMaterial(stdout, in.gitToken, in.checksToken))
 	}
-	checks.mu.Lock()
-	createdCount = len(checks.created)
-	patchedCount := len(checks.patched)
-	checks.mu.Unlock()
+	in.checks.mu.Lock()
+	createdCount = len(in.checks.created)
+	patchedCount := len(in.checks.patched)
+	in.checks.mu.Unlock()
 	if createdCount != 1 || patchedCount != 1 {
 		t.Fatalf("dedupe convergence created=%d patched=%d, want 1/1", createdCount, patchedCount)
 	}
 }
 
-func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, caFile, gitToken string, impact domain.JobImpact) {
+func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, caFile, gitToken string, impact domain.JobImpact, caRequired bool, probeFile, probeContent string) {
 	t.Helper()
 	workspaceRoot := filepath.Join(t.TempDir(), "materialize-probes")
 	newMaterializer := func(token, caPath string) *smartruntime.ExactRepoMaterializer {
@@ -1082,7 +1348,7 @@ func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, ca
 			RemoteBase:         remoteBase,
 			GitToken:           token,
 			GitCAFile:          caPath,
-			MaterializeTimeout: 3 * time.Second,
+			MaterializeTimeout: 15 * time.Second,
 		})
 		if err != nil {
 			t.Fatalf("authenticated materializer config: %v", err)
@@ -1110,23 +1376,29 @@ func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, ca
 		}
 		assertWorkspaceEmpty()
 	}
-	checkout, err := newMaterializer(gitToken, "").Materialize(t.Context(), "att_auth_no_ca", impact)
-	if err == nil {
-		_ = checkout.Cleanup()
-		t.Fatal("private HTTPS materialization trusted the fixture without the explicit CA bundle")
+	if caRequired {
+		checkout, err := newMaterializer(gitToken, "").Materialize(t.Context(), "att_auth_no_ca", impact)
+		if err == nil {
+			_ = checkout.Cleanup()
+			t.Fatal("private HTTPS materialization trusted the fixture without the explicit CA bundle")
+		}
+		assertWorkspaceEmpty()
 	}
-	assertWorkspaceEmpty()
 
-	checkout, err = newMaterializer(gitToken, caFile).Materialize(t.Context(), "att_auth_positive", impact)
+	checkout, err := newMaterializer(gitToken, caFile).Materialize(t.Context(), "att_auth_positive", impact)
 	if err != nil {
 		t.Fatalf("authenticated HTTPS materialization failed: %v", err)
 	}
-	content, err := os.ReadFile(filepath.Join(checkout.Dir, "checked.txt"))
+	content, err := os.ReadFile(filepath.Join(checkout.Dir, probeFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(content) != "exact-content\n" {
-		t.Fatalf("authenticated checkout content=%q", content)
+	if probeContent != "" {
+		if string(content) != probeContent {
+			t.Fatalf("authenticated checkout content=%q", content)
+		}
+	} else if len(content) == 0 {
+		t.Fatalf("authenticated checkout probe %s is empty", probeFile)
 	}
 	configRaw, err := os.ReadFile(filepath.Join(checkout.Dir, ".git", "config"))
 	if err != nil {
@@ -1144,5 +1416,5 @@ func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, ca
 
 func contextWithLocalEvidenceTimeout(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
-	return context.WithTimeout(t.Context(), 20*time.Second)
+	return context.WithTimeout(t.Context(), 120*time.Second)
 }

@@ -123,6 +123,15 @@ func TestDirectJobClassificationDecisionAcceptsCleanHostedMigrationCandidate(t *
 	}
 }
 
+func TestDirectJobClassificationDecisionAcceptsOriginalLanePinningFinding(t *testing.T) {
+	trigger := directPolicy(t).Selectors[0].DirectTrigger
+	report := directWorkflowClassificationReportForTests()
+	report.Jobs[0].FindingCodes = []string{"MISSING_SCALE_SET_GROUP"}
+	if job, _, reason := directJobClassificationDecision(report, trigger, "pull_request"); reason != "" || job == nil {
+		t.Fatalf("clean original-lane pinning finding blocked: job=%+v reason=%q", job, reason)
+	}
+}
+
 func TestDirectJobClassificationDecisionUsesConcretePushSemantics(t *testing.T) {
 	trigger := directPolicy(t).Selectors[0].DirectTrigger
 	report := directWorkflowClassificationReportForTests("push")
