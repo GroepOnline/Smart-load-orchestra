@@ -986,12 +986,84 @@ func mutatedLocalEvidenceSHA(sha string) string {
 	return candidate
 }
 
+func liveEvidenceEnvDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func liveEvidenceEnvPositiveInt(t *testing.T, name string, fallback int) int {
+	t.Helper()
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value <= 0 {
+		t.Fatalf("%s must be a positive integer millisecond value: %q", name, raw)
+	}
+	return value
+}
+
+func liveEvidenceStringListJSON(t *testing.T, name string, fallback []string, maxLen int) []string {
+	t.Helper()
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	var values []string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil || len(values) == 0 || len(values) > 20 {
+		t.Fatalf("%s must be a bounded JSON string array: %v", name, err)
+	}
+	for _, value := range values {
+		if value == "" || len(value) > maxLen || strings.ContainsRune(value, '\x00') {
+			t.Fatalf("%s contains an invalid value %q", name, value)
+		}
+	}
+	return values
+}
+
+func liveEvidenceCommandParts(t *testing.T, fallback []string) []string {
+	t.Helper()
+	return liveEvidenceStringListJSON(t, "SMART_LIVE_COMMAND_PARTS_JSON", fallback, 512)
+}
+
+func liveEvidenceOptionalBool(t *testing.T, name string) *bool {
+	t.Helper()
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		t.Fatalf("%s must be a boolean: %q", name, raw)
+	}
+	return &value
+}
+
+func probeLiveNode22Version(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("node", "--version").Output()
+	if err != nil {
+		t.Fatalf("probe live node toolchain: %v", err)
+	}
+	version := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	if !domain.ToolchainVersionSatisfies("22", version) {
+		t.Fatalf("live node probe output %q does not satisfy exact major version 22", strings.TrimSpace(string(out)))
+	}
+	return version
+}
+
 // TestLivePrivateGitHubDiscoveryEvidenceEndToEnd is an opt-in live-network
 // rehearsal. It uses a caller-provided least-privilege token file for the real
 // private GitHub API and git remote, while evidence publication remains
 // projected to the bounded fake Checks API so the rehearsal performs no GitHub
 // mutation. The harness supplies exact current PR head/tree/blob identity in
 // the environment; without that explicit opt-in and metadata the test skips.
+// SMART_LIVE_* overrides select the exact workflow/job/command and expected
+// trigger, concurrency and toolchain evidence; the defaults preserve the
+// original chefgroep-auth rehearsal.
 func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	if os.Getenv("SMART_LIVE_PRIVATE_GITHUB_E2E") != "1" {
 		t.Skip("live private GitHub evidence rehearsal is opt-in")
@@ -1048,24 +1120,32 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	scenario := localEvidenceScenario{
 		eventType:          "pull_request",
 		branch:             branch,
-		workflowFile:       "ui-slop-gate.yml",
-		workflowJobID:      "ui-slop-gate",
-		command:            "python3 -m unittest tests/test_check_ui_slop.py -v",
+		workflowFile:       liveEvidenceEnvDefault("SMART_LIVE_WORKFLOW_FILE", "ui-slop-gate.yml"),
+		workflowJobID:      liveEvidenceEnvDefault("SMART_LIVE_WORKFLOW_JOB_ID", "ui-slop-gate"),
+		command:            liveEvidenceEnvDefault("SMART_LIVE_COMMAND", "python3 -m unittest tests/test_check_ui_slop.py -v"),
 		executionSemantics: "CANDIDATE_MERGE_EVENT",
 		sourceIdentity:     "pull/" + strconv.Itoa(pullNumber),
 		sourceEventRef:     branch,
 		pullNumber:         pullNumber,
 		baseRef:            os.Getenv("SMART_LIVE_GITHUB_BASE_REF"),
-		controlTimeout:     "90s",
+		controlTimeout:     liveEvidenceEnvDefault("SMART_LIVE_CONTROL_TIMEOUT", "90s"),
+		toolchainNode:      os.Getenv("SMART_LIVE_TOOLCHAIN_NODE") == "true",
+	}
+	acceptLeaseMS := liveEvidenceEnvPositiveInt(t, "SMART_LIVE_ACCEPT_LEASE_MS", 45000)
+	runningLeaseMS := liveEvidenceEnvPositiveInt(t, "SMART_LIVE_RUNNING_LEASE_MS", 60000)
+	materializeMS := liveEvidenceEnvPositiveInt(t, "SMART_LIVE_MATERIALIZE_MS", 10000)
+	nodeVersion := "22.23.2"
+	if scenario.toolchainNode {
+		nodeVersion = probeLiveNode22Version(t)
 	}
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
-	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTiming(t, valkeyAddr, 45000, 60000)
+	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNode(t, valkeyAddr, int64(acceptLeaseMS), int64(runningLeaseMS), nodeVersion)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
-		"CHEF_ACCEPT_TTL_MS":         "45000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "60000",
+		"CHEF_ACCEPT_TTL_MS":         strconv.Itoa(acceptLeaseMS),
+		"CHEF_RUNNING_LEASE_TTL_MS":  strconv.Itoa(runningLeaseMS),
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -1086,35 +1166,38 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
-		scenario:        scenario,
-		runnerBin:       runnerBin,
-		bridgeBin:       bridgeBin,
-		base:            base,
-		controlReader:   controlReader,
-		controlEvidence: controlEvidence,
-		controlWriter:   controlWriter,
-		createdJobID:    createdJobID,
-		systemID:        systemID,
-		poolID:          poolID,
-		profileID:       profileID,
-		repo:            repo,
-		headSHA:         headSHA,
-		treeSHA:         treeSHA,
-		workflowBlobSHA: workflowBlobSHA,
-		remoteBase:      "https://github.com",
-		gitToken:        gitToken,
-		caRequired:      false,
-		acceptLeaseMS:   45000,
-		runningLeaseMS:  60000,
-		materializeMS:   10000,
-		probeFile:       "tests/test_check_ui_slop.py",
-		logMarker:       "OK",
-		commandParts:    []string{scenario.executionCommand(), "scripts/check-ui-slop.py --format github"},
-		gitTokenFile:    tokenFile,
-		githubURL:       github.URL,
-		checksToken:     checksToken,
-		checks:          checks,
-		nodeToken:       nodeToken,
+		scenario:          scenario,
+		runnerBin:         runnerBin,
+		bridgeBin:         bridgeBin,
+		base:              base,
+		controlReader:     controlReader,
+		controlEvidence:   controlEvidence,
+		controlWriter:     controlWriter,
+		createdJobID:      createdJobID,
+		systemID:          systemID,
+		poolID:            poolID,
+		profileID:         profileID,
+		repo:              repo,
+		headSHA:           headSHA,
+		treeSHA:           treeSHA,
+		workflowBlobSHA:   workflowBlobSHA,
+		remoteBase:        "https://github.com",
+		gitToken:          gitToken,
+		caRequired:        false,
+		acceptLeaseMS:     acceptLeaseMS,
+		runningLeaseMS:    runningLeaseMS,
+		materializeMS:     materializeMS,
+		probeFile:         liveEvidenceEnvDefault("SMART_LIVE_PROBE_FILE", "tests/test_check_ui_slop.py"),
+		logMarker:         liveEvidenceEnvDefault("SMART_LIVE_LOG_MARKER", "OK"),
+		commandParts:      liveEvidenceCommandParts(t, []string{scenario.executionCommand(), "scripts/check-ui-slop.py --format github"}),
+		triggerEvents:     liveEvidenceStringListJSON(t, "SMART_LIVE_TRIGGER_EVENTS_JSON", []string{scenario.eventType}, 64),
+		concurrencyGroup:  os.Getenv("SMART_LIVE_CONCURRENCY_GROUP"),
+		concurrencyCancel: liveEvidenceOptionalBool(t, "SMART_LIVE_CONCURRENCY_CANCEL_IN_PROGRESS"),
+		gitTokenFile:      tokenFile,
+		githubURL:         github.URL,
+		checksToken:       checksToken,
+		checks:            checks,
+		nodeToken:         nodeToken,
 	})
 }
 
@@ -1572,38 +1655,41 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 }
 
 type localEvidenceExecutionInput struct {
-	scenario         localEvidenceScenario
-	runnerBin        string
-	bridgeBin        string
-	base             string
-	controlReader    string
-	controlEvidence  string
-	controlWriter    string
-	createdJobID     string
-	systemID         string
-	poolID           string
-	profileID        string
-	repo             string
-	headSHA          string
-	treeSHA          string
-	workflowBlobSHA  string
-	remoteBase       string
-	gitCAFile        string
-	gitToken         string
-	caRequired       bool
-	acceptLeaseMS    int
-	runningLeaseMS   int
-	materializeMS    int
-	probeFile        string
-	logMarker        string
-	expectedExitCode int
-	gitTokenFile     string
-	probeContent     string
-	commandParts     []string
-	githubURL        string
-	checksToken      string
-	checks           *fakeGitHubAPI
-	nodeToken        string
+	scenario          localEvidenceScenario
+	runnerBin         string
+	bridgeBin         string
+	base              string
+	controlReader     string
+	controlEvidence   string
+	controlWriter     string
+	createdJobID      string
+	systemID          string
+	poolID            string
+	profileID         string
+	repo              string
+	headSHA           string
+	treeSHA           string
+	workflowBlobSHA   string
+	remoteBase        string
+	gitCAFile         string
+	gitToken          string
+	caRequired        bool
+	acceptLeaseMS     int
+	runningLeaseMS    int
+	materializeMS     int
+	probeFile         string
+	logMarker         string
+	expectedExitCode  int
+	gitTokenFile      string
+	probeContent      string
+	commandParts      []string
+	triggerEvents     []string
+	concurrencyGroup  string
+	concurrencyCancel *bool
+	githubURL         string
+	checksToken       string
+	checks            *fakeGitHubAPI
+	nodeToken         string
 }
 
 func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
@@ -1700,8 +1786,12 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if impact.SourceEvent == nil || impact.SourceEvent.EventType != in.scenario.eventType || impact.SourceEvent.Ref != in.scenario.sourceEventRef || impact.SourceEvent.PullNumber != in.scenario.pullNumber || impact.SourceEvent.WorkflowPath != in.scenario.workflowPath() || impact.SourceEvent.WorkflowJobID != in.scenario.jobID() || impact.SourceEvent.WorkflowBlobSHA != in.workflowBlobSHA {
 		t.Fatalf("canonical source event=%+v", impact.SourceEvent)
 	}
-	if len(impact.SourceEvent.TriggerEvents) != 1 || impact.SourceEvent.TriggerEvents[0] != in.scenario.eventType || impact.SourceEvent.ExecutionSemantics != in.scenario.executionSemantics || impact.SourceEvent.SelectorState != "STATIC" || !impact.SourceEvent.TargetUntrustedEphemeral {
-		t.Fatalf("canonical classification evidence=%+v", impact.SourceEvent)
+	triggerEvents := in.triggerEvents
+	if len(triggerEvents) == 0 {
+		triggerEvents = []string{in.scenario.eventType}
+	}
+	if !slices.Equal(impact.SourceEvent.TriggerEvents, triggerEvents) || impact.SourceEvent.ExecutionSemantics != in.scenario.executionSemantics || impact.SourceEvent.SelectorState != "STATIC" || !impact.SourceEvent.TargetUntrustedEphemeral {
+		t.Fatalf("canonical classification evidence=%+v want triggers=%q", impact.SourceEvent, triggerEvents)
 	}
 	if impact.SourceEvent.Capabilities == nil || impact.SourceEvent.Capabilities.WritePermissions == nil || impact.SourceEvent.Capabilities.SecretReferences == nil {
 		t.Fatalf("canonical capability evidence incomplete: %+v", impact.SourceEvent.Capabilities)
@@ -1711,6 +1801,12 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if in.scenario.eventType == "pull_request" {
 		wantGroup = fmt.Sprintf("local-evidence-%d", in.scenario.pullNumber)
 		wantCancel = true
+	}
+	if in.concurrencyGroup != "" {
+		wantGroup = in.concurrencyGroup
+	}
+	if in.concurrencyCancel != nil {
+		wantCancel = *in.concurrencyCancel
 	}
 	if impact.SourceEvent.Concurrency == nil || impact.SourceEvent.Concurrency.Group != wantGroup || impact.SourceEvent.Concurrency.CancelInProgress != wantCancel {
 		t.Fatalf("canonical concurrency evidence=%+v want group=%q cancel=%v", impact.SourceEvent.Concurrency, wantGroup, wantCancel)
@@ -1918,6 +2014,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if status != http.StatusCreated {
 		t.Fatalf("workflow concurrency admission after terminal release status=%d body=%s, want 201", status, releaseBody)
 	}
+	t.Logf("direct-source evidence proved repo=%s head=%s tree=%s workflow=%s job=%s exit=%d marker=%q conclusion=%s check=%s", in.repo, in.headSHA, in.treeSHA, in.scenario.workflowPath(), in.scenario.jobID(), expectedExitCode, in.logMarker, wantConclusion, createdRun["name"])
 }
 
 func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, caFile, gitToken string, impact domain.JobImpact, caRequired bool, probeFile, probeContent string) {

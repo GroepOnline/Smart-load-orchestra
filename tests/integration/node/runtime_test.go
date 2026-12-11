@@ -38,9 +38,14 @@ func seedRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, pro
 
 func seedRuntimeEntitiesWithTiming(t *testing.T, valkeyAddr string, acceptMS, runningMS int64) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
+	return seedRuntimeEntitiesWithTimingAndNode(t, valkeyAddr, acceptMS, runningMS, "22.23.2")
+}
+
+func seedRuntimeEntitiesWithTimingAndNode(t *testing.T, valkeyAddr string, acceptMS, runningMS int64, nodeVersion string) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = client.Close() }()
-	return seedRuntimeEntitiesWithSlotsAndTiming(t, redisstore.NewStandalonePin(client), acceptMS, runningMS)
+	return seedRuntimeEntitiesWithSlotsAndTimingAndNode(t, redisstore.NewStandalonePin(client), acceptMS, runningMS, nodeVersion)
 }
 
 func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvider) (poolID, systemID, profileID, sourceID string) {
@@ -49,6 +54,11 @@ func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvi
 }
 
 func seedRuntimeEntitiesWithSlotsAndTiming(t *testing.T, slots redisstore.SlotClientProvider, acceptMS, runningMS int64) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
+	return seedRuntimeEntitiesWithSlotsAndTimingAndNode(t, slots, acceptMS, runningMS, "22.23.2")
+}
+
+func seedRuntimeEntitiesWithSlotsAndTimingAndNode(t *testing.T, slots redisstore.SlotClientProvider, acceptMS, runningMS int64, nodeVersion string) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
 	clock := runtimeClock{}
 	entities, err := redisstore.NewEntityStore(slots, clock, redisstore.Pin{})
@@ -98,7 +108,7 @@ func seedRuntimeEntitiesWithSlotsAndTiming(t *testing.T, slots redisstore.SlotCl
 			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
 			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 4, Status: domain.SystemOnline,
-			ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: "22.23.2", ProbeOutput: "v22.23.2", ProbedAt: now}},
+			ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: nodeVersion, ProbeOutput: "v" + nodeVersion, ProbedAt: now}},
 		}},
 		{domain.KindRule, domain.Rule{
 			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
@@ -429,7 +439,7 @@ func waitForAttemptLog(t *testing.T, base, operator, attemptID, line string) str
 		combined = ""
 		cursor := ""
 		status := 0
-		for page := 0; page < 10; page++ {
+		for page := 0; page < 100; page++ {
 			url := base + "/v1/telemetry/attempts/" + attemptID + "/logs"
 			if cursor != "" {
 				url += "?cursor=" + cursor
