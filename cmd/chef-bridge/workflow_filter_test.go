@@ -172,6 +172,37 @@ func TestWorkflowFilterBindingPushCompareEvidence(t *testing.T) {
 	}
 }
 
+func TestWorkflowFilterBindingTagPushDoesNotEvaluatePaths(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  push:
+    paths: ["internal/**"]
+`)
+	event := directTriggerEvent{
+		Event:   "push",
+		Repo:    "org/repo",
+		Ref:     "refs/tags/v1",
+		Before:  strings.Repeat("0", 40),
+		HeadSHA: testDirectHeadSHA,
+	}
+	resolver := &fakeTreeResolver{compareErr: errors.New("compare must not be read")}
+	if err := validateWorkflowFilterBindingForTests(content, event, resolver); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.compareCalls) != 0 {
+		t.Fatal("compare evidence was read for a tag push")
+	}
+
+	content = filteredWorkflowBlobForTests(`on:
+  push:
+    branches: [main]
+    paths: ["internal/**"]
+`)
+	err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{})
+	if !errors.Is(err, errWorkflowEventFilterInvalid) {
+		t.Fatalf("branch-filtered tag push err=%v", err)
+	}
+}
+
 func TestWorkflowFilterBindingRejectsUnsupportedShapes(t *testing.T) {
 	for name, onBlock := range map[string]string{
 		"activity types": `on:

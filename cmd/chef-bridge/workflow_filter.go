@@ -51,6 +51,13 @@ func validateDirectWorkflowEventFiltersBound(ctx context.Context, resolver commi
 	if err != nil {
 		return err
 	}
+	// GitHub does not evaluate path filters for tag pushes; branch filters exclude them.
+	if event.Event == "push" && strings.HasPrefix(event.Ref, "refs/tags/") {
+		if len(filter.branches) != 0 || len(filter.branchesIgnore) != 0 {
+			return errors.New("push branches filter does not admit tag refs")
+		}
+		return nil
+	}
 	if err := validateWorkflowBranchFilter(filter, event); err != nil {
 		return err
 	}
