@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -68,6 +69,13 @@ func localEvidencePullRequestScenario() localEvidenceScenario {
 		pullNumber:         7,
 	}
 }
+
+type localEvidenceIngressMode int
+
+const (
+	localEvidenceWebhookIngress localEvidenceIngressMode = iota
+	localEvidenceDiscoveryIngress
+)
 
 func runLocalEvidenceGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -565,6 +573,187 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 	return raw
 }
 
+func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScenario, repo, headSHA, treeSHA string) string {
+	t.Helper()
+	candidate := map[string]any{
+		"source_type":             "default_branch",
+		"ref":                     "refs/heads/" + scenario.branch,
+		"head_sha":                headSHA,
+		"tree_sha":                treeSHA,
+		"tree_resolution":         "RESOLVED_AUTHENTICATED_READ",
+		"admission_ready":         false,
+		"freshness_check":         "REQUIRED_BEFORE_EXECUTION",
+		"event_dedupe":            "REQUIRED_BY_CONSUMER",
+		"workload_classification": "REQUIRED_BEFORE_EXECUTION",
+	}
+	if scenario.eventType == "pull_request" {
+		candidate["source_type"] = "pull_request"
+		candidate["ref"] = scenario.branch
+		candidate["pull_number"] = scenario.pullNumber
+		candidate["draft"] = false
+		candidate["same_repository"] = true
+		candidate["head_repo"] = repo
+		candidate["base_repo"] = repo
+		candidate["base_ref"] = "main"
+		candidate["updated_at"] = "2026-12-11T00:00:00Z"
+		candidate["url"] = "https://example.test/pull/7"
+	}
+	return writeLocalEvidenceJSON(t, "discovery-report.json", map[string]any{
+		"schema_version":               1,
+		"mode":                         "READ_ONLY_SOURCE_DISCOVERY_NO_ADMISSION",
+		"observed_at":                  "2026-12-11T00:00:00Z",
+		"repositories_total":           1,
+		"repositories_by_status":       map[string]any{"OBSERVED": 1},
+		"source_candidates":            1,
+		"workflow_routing_observed_at": "2026-12-11",
+		"required_controls": []string{
+			"treat every item as a current-state observation, not proof that a new event occurred",
+			"dedupe by repository, source type, ref or pull number and exact head SHA in the consumer ledger",
+			"compare the candidate head with the current branch/pull-request head immediately before execution",
+			"classify workflow jobs for secrets, write authority, deployment environments, artifacts, provenance, sudo and docker before execution",
+			"execute only within the admitted trust/capability class of the selected route",
+			"publish evidence only as distinct local/* check-runs for the exact head/tree, never as replacement required checks",
+		},
+		"repositories": []any{map[string]any{
+			"repository":     repo,
+			"status":         "OBSERVED",
+			"visibility":     "private",
+			"private":        true,
+			"archived":       false,
+			"default_branch": scenario.branch,
+			"errors":         []any{},
+			"candidates":     []any{candidate},
+		}},
+	})
+}
+
+type localEvidenceDiscoveryReport struct {
+	CandidatesSeen     int `json:"candidates_seen"`
+	CandidatesEligible int `json:"candidates_eligible"`
+	Items              []struct {
+		SourceType         string `json:"source_type"`
+		Ref                string `json:"ref"`
+		SourceProvenanceID string `json:"source_provenance_id"`
+		BlockedReason      string `json:"blocked_reason"`
+		Admissions         []struct {
+			Posted          bool   `json:"posted"`
+			HTTPStatus      int    `json:"http_status"`
+			ControlJobID    string `json:"control_job_id"`
+			IdempotencyKey  string `json:"idempotency_key"`
+			AdmissionReason string `json:"admission_reason"`
+			Decision        struct {
+				Selected bool `json:"selected"`
+			} `json:"decision"`
+		} `json:"admissions"`
+	} `json:"items"`
+}
+
+func runLocalEvidenceDiscoveryCommand(t *testing.T, bridgeBin, base, policyPath, discoveryPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter string) (string, string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), bridgeBin,
+		"dispatch-discovery",
+		"--policy", policyPath,
+		"--discovery", discoveryPath,
+		"--github-api-url", githubURL,
+		"--github-token-file", resolverTokenFile,
+		"--route-inventory", routeInventoryPath,
+		"--classifier-command", classifierPath,
+		"--endpoint", base,
+		"--control-timeout", "5s",
+	)
+	cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlWriter)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if token, readErr := os.ReadFile(resolverTokenFile); readErr == nil && len(token) != 0 && strings.Contains(stdout.String()+stderr.String(), string(token)) {
+		t.Fatalf("discovery command output leaks resolver credential stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	return stdout.String(), stderr.String(), err
+}
+
+func decodeLocalEvidenceDiscoveryReport(t *testing.T, stdout string) localEvidenceDiscoveryReport {
+	t.Helper()
+	var report localEvidenceDiscoveryReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("decode discovery admission report %q: %v", stdout, err)
+	}
+	return report
+}
+
+func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScenario, bridgeBin, base, controlReader, controlWriter, policyPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA string) string {
+	t.Helper()
+	staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
+	stalePath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, staleHeadSHA, treeSHA)
+	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, bridgeBin, base, policyPath, stalePath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err == nil {
+		t.Fatalf("stale discovery report unexpectedly succeeded stdout=%s stderr=%s", stdout, stderr)
+	}
+	staleReport := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if staleReport.CandidatesSeen != 1 || staleReport.CandidatesEligible != 1 || len(staleReport.Items) != 1 || len(staleReport.Items[0].Admissions) != 1 {
+		t.Fatalf("stale discovery report shape=%+v stdout=%s stderr=%s", staleReport, stdout, stderr)
+	}
+	staleAdmission := staleReport.Items[0].Admissions[0]
+	if staleAdmission.AdmissionReason != "stale_source_head" || staleAdmission.ControlJobID != "" {
+		t.Fatalf("stale discovery provenance was not fail-closed: %+v", staleAdmission)
+	}
+	status, listBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs", controlReader, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list jobs after stale discovery status=%d body=%s", status, listBody)
+	}
+	var emptyJobPage struct {
+		Items []domain.Job `json:"items"`
+	}
+	if err := json.Unmarshal(listBody, &emptyJobPage); err != nil {
+		t.Fatalf("decode jobs after stale discovery: %v\n%s", err, listBody)
+	}
+	if len(emptyJobPage.Items) != 0 {
+		t.Fatalf("stale discovery created control-plane jobs: %#v", emptyJobPage.Items)
+	}
+
+	validPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA)
+	stdout, stderr, err = runLocalEvidenceDiscoveryCommand(t, bridgeBin, base, policyPath, validPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err != nil {
+		t.Fatalf("valid discovery admission failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	report := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if report.CandidatesSeen != 1 || report.CandidatesEligible != 1 || len(report.Items) != 1 {
+		t.Fatalf("discovery report shape=%+v stdout=%s", report, stdout)
+	}
+	item := report.Items[0]
+	wantSourceType := "default_branch"
+	wantRef := "refs/heads/" + scenario.branch
+	if scenario.eventType == "pull_request" {
+		wantSourceType = "pull_request"
+		wantRef = scenario.branch
+	}
+	if item.SourceType != wantSourceType || item.Ref != wantRef || item.SourceProvenanceID == "" || item.BlockedReason != "" || len(item.Admissions) != 1 {
+		t.Fatalf("discovery item=%+v", item)
+	}
+	admission := item.Admissions[0]
+	wantKey := "github-direct:groeponline/private-evidence:" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":test"
+	if !admission.Posted || admission.HTTPStatus != http.StatusCreated || !admission.Decision.Selected || admission.AdmissionReason != "admission_posted" || admission.IdempotencyKey != wantKey {
+		t.Fatalf("discovery admission=%+v want key %q", admission, wantKey)
+	}
+	if err := domain.ValidateEntityID(domain.KindJob, admission.ControlJobID); err != nil {
+		t.Fatalf("discovery admitted job id %q invalid: %v", admission.ControlJobID, err)
+	}
+
+	stdout, stderr, err = runLocalEvidenceDiscoveryCommand(t, bridgeBin, base, policyPath, validPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err != nil {
+		t.Fatalf("repeated discovery admission failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	repeatReport := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if len(repeatReport.Items) != 1 || len(repeatReport.Items[0].Admissions) != 1 {
+		t.Fatalf("repeated discovery report shape=%+v stdout=%s", repeatReport, stdout)
+	}
+	repeatAdmission := repeatReport.Items[0].Admissions[0]
+	if !repeatAdmission.Posted || (repeatAdmission.HTTPStatus != http.StatusOK && repeatAdmission.HTTPStatus != http.StatusCreated) || repeatAdmission.ControlJobID != admission.ControlJobID || repeatAdmission.IdempotencyKey != admission.IdempotencyKey {
+		t.Fatalf("repeated discovery did not converge on the same control job: first=%+v repeat=%+v", admission, repeatAdmission)
+	}
+	return admission.ControlJobID
+}
+
 func mutatedLocalEvidenceSHA(sha string) string {
 	candidate := strings.Repeat("a", 40)
 	if candidate == sha {
@@ -584,7 +773,23 @@ func TestLocalPullRequestDirectSourceEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, localEvidencePullRequestScenario())
 }
 
+// TestLocalDiscoverySourceEvidenceEndToEnd proves the ci-runners read-only
+// polling-discovery ingress over the same real admission/execution/evidence
+// process chain without Smart polling or fabricating webhook delivery identity.
+func TestLocalDiscoverySourceEvidenceEndToEnd(t *testing.T) {
+	runLocalEvidenceScenarioWithIngress(t, localEvidencePushScenario(), localEvidenceDiscoveryIngress)
+}
+
+func TestLocalDiscoveryPullRequestSourceEvidenceEndToEnd(t *testing.T) {
+	runLocalEvidenceScenarioWithIngress(t, localEvidencePullRequestScenario(), localEvidenceDiscoveryIngress)
+}
+
 func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
+	t.Helper()
+	runLocalEvidenceScenarioWithIngress(t, scenario, localEvidenceWebhookIngress)
+}
+
+func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceScenario, ingressMode localEvidenceIngressMode) {
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
 	valkeyAddr := harness.StartValkey(t)
@@ -616,71 +821,81 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
 	secretPath := writeLocalEvidenceSecret(t, "webhook-secret", webhookSecret)
 	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
-	webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	var createdJobID string
+	if ingressMode == localEvidenceWebhookIngress {
+		webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 
-	staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
-	staleStatus, staleBody := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-stale-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, staleHeadSHA, treeSHA))
-	if staleStatus != http.StatusBadGateway {
-		t.Fatalf("stale direct source webhook status=%d body=%s", staleStatus, staleBody)
-	}
-	var staleIngress struct {
-		Result          string `json:"result"`
-		AdmissionReason string `json:"admission_reason"`
-		Results         []struct {
-			ControlJobID    string `json:"control_job_id"`
+		staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
+		staleStatus, staleBody := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-stale-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, staleHeadSHA, treeSHA))
+		if staleStatus != http.StatusBadGateway {
+			t.Fatalf("stale direct source webhook status=%d body=%s", staleStatus, staleBody)
+		}
+		var staleIngress struct {
+			Result          string `json:"result"`
 			AdmissionReason string `json:"admission_reason"`
-		} `json:"results"`
-	}
-	if err := json.Unmarshal(staleBody, &staleIngress); err != nil {
-		t.Fatalf("decode stale ingress response %q: %v", staleBody, err)
-	}
-	if staleIngress.Result != "error" || staleIngress.AdmissionReason != "stale_source_head" || len(staleIngress.Results) != 1 || staleIngress.Results[0].AdmissionReason != "stale_source_head" || staleIngress.Results[0].ControlJobID != "" {
-		t.Fatalf("stale provenance was not fail-closed: response=%+v body=%s", staleIngress, staleBody)
+			Results         []struct {
+				ControlJobID    string `json:"control_job_id"`
+				AdmissionReason string `json:"admission_reason"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(staleBody, &staleIngress); err != nil {
+			t.Fatalf("decode stale ingress response %q: %v", staleBody, err)
+		}
+		if staleIngress.Result != "error" || staleIngress.AdmissionReason != "stale_source_head" || len(staleIngress.Results) != 1 || staleIngress.Results[0].AdmissionReason != "stale_source_head" || staleIngress.Results[0].ControlJobID != "" {
+			t.Fatalf("stale provenance was not fail-closed: response=%+v body=%s", staleIngress, staleBody)
+		}
+
+		status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-valid-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA))
+		if status != http.StatusOK {
+			t.Fatalf("direct source webhook admission status=%d body=%s", status, body)
+		}
+		var ingress struct {
+			Result          string `json:"result"`
+			AdmissionReason string `json:"admission_reason"`
+			Results         []struct {
+				Posted          bool   `json:"posted"`
+				HTTPStatus      int    `json:"http_status"`
+				ControlJobID    string `json:"control_job_id"`
+				IdempotencyKey  string `json:"idempotency_key"`
+				AdmissionReason string `json:"admission_reason"`
+				Decision        struct {
+					Selected bool `json:"selected"`
+				} `json:"decision"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(body, &ingress); err != nil {
+			t.Fatalf("decode ingress response %q: %v", body, err)
+		}
+		if ingress.Result != "admitted" || ingress.AdmissionReason != "admission_posted" || len(ingress.Results) != 1 {
+			t.Fatalf("ingress response=%+v body=%s", ingress, body)
+		}
+		admissionResult := ingress.Results[0]
+		if !admissionResult.Posted || admissionResult.HTTPStatus != http.StatusCreated || !admissionResult.Decision.Selected || admissionResult.AdmissionReason != "admission_posted" {
+			t.Fatalf("direct admission result=%+v", admissionResult)
+		}
+		createdJobID = admissionResult.ControlJobID
+		if err := domain.ValidateEntityID(domain.KindJob, createdJobID); err != nil {
+			t.Fatalf("admitted job id %q invalid: %v", createdJobID, err)
+		}
+		wantKey := "github-direct:groeponline/private-evidence:" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":test"
+		if admissionResult.IdempotencyKey != wantKey {
+			t.Fatalf("idempotency key=%q want %q", admissionResult.IdempotencyKey, wantKey)
+		}
+	} else {
+		createdJobID = runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
 	}
 
-	status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-valid-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA))
-	if status != http.StatusOK {
-		t.Fatalf("direct source webhook admission status=%d body=%s", status, body)
-	}
-	var ingress struct {
-		Result          string `json:"result"`
-		AdmissionReason string `json:"admission_reason"`
-		Results         []struct {
-			Posted          bool   `json:"posted"`
-			HTTPStatus      int    `json:"http_status"`
-			ControlJobID    string `json:"control_job_id"`
-			IdempotencyKey  string `json:"idempotency_key"`
-			AdmissionReason string `json:"admission_reason"`
-			Decision        struct {
-				Selected bool `json:"selected"`
-			} `json:"decision"`
-		} `json:"results"`
-	}
-	if err := json.Unmarshal(body, &ingress); err != nil {
-		t.Fatalf("decode ingress response %q: %v", body, err)
-	}
-	if ingress.Result != "admitted" || ingress.AdmissionReason != "admission_posted" || len(ingress.Results) != 1 {
-		t.Fatalf("ingress response=%+v body=%s", ingress, body)
-	}
-	admissionResult := ingress.Results[0]
-	if !admissionResult.Posted || admissionResult.HTTPStatus != http.StatusCreated || !admissionResult.Decision.Selected || admissionResult.AdmissionReason != "admission_posted" {
-		t.Fatalf("direct admission result=%+v", admissionResult)
-	}
-	createdJobID := admissionResult.ControlJobID
-	if err := domain.ValidateEntityID(domain.KindJob, createdJobID); err != nil {
-		t.Fatalf("admitted job id %q invalid: %v", createdJobID, err)
-	}
-	wantKey := "github-direct:groeponline/private-evidence:" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":test"
-	if admissionResult.IdempotencyKey != wantKey {
-		t.Fatalf("idempotency key=%q want %q", admissionResult.IdempotencyKey, wantKey)
-	}
 	checks.mu.Lock()
 	resolverCalls := append([]string(nil), checks.resolverCalls...)
 	checks.mu.Unlock()
 	wantRefCall := "/repos/" + repo + "/git/ref/heads/" + scenario.branch
 	wantCommitCall := "/repos/" + repo + "/commits/" + headSHA
-	if len(resolverCalls) != 3 || resolverCalls[0] != wantRefCall || resolverCalls[1] != wantRefCall || resolverCalls[2] != wantCommitCall {
-		t.Fatalf("resolver calls=%v want stale ref readback, valid ref readback, then commit readback", resolverCalls)
+	wantResolverCalls := []string{wantRefCall, wantRefCall, wantCommitCall}
+	if ingressMode == localEvidenceDiscoveryIngress {
+		wantResolverCalls = append(wantResolverCalls, wantRefCall, wantCommitCall)
+	}
+	if !slices.Equal(resolverCalls, wantResolverCalls) {
+		t.Fatalf("resolver calls=%v want %v", resolverCalls, wantResolverCalls)
 	}
 
 	status, jobBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+createdJobID, controlReader, "", nil)
