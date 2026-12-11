@@ -778,6 +778,9 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		candidate["head_repo"] = repo
 		candidate["base_repo"] = repo
 		candidate["base_ref"] = scenario.pullBaseRef()
+		if baseSHA := os.Getenv("SMART_LIVE_GITHUB_BASE_SHA"); baseSHA != "" {
+			candidate["base_sha"] = baseSHA
+		}
 		candidate["updated_at"] = "2026-12-11T00:00:00Z"
 		candidate["url"] = "https://github.com/" + repo + "/pull/" + strconv.Itoa(scenario.pullNumber)
 	}
@@ -962,6 +965,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		"SMART_LIVE_GITHUB_BRANCH",
 		"SMART_LIVE_GITHUB_PULL_NUMBER",
 		"SMART_LIVE_GITHUB_BASE_REF",
+		"SMART_LIVE_GITHUB_BASE_SHA",
 		"SMART_LIVE_GITHUB_HEAD_SHA",
 		"SMART_LIVE_GITHUB_TREE_SHA",
 		"SMART_LIVE_GITHUB_WORKFLOW_BLOB_SHA",
