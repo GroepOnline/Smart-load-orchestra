@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,13 +24,37 @@ const (
 	testLockDigest      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 )
 
+func directWorkflowBlobForTests() []byte {
+	return []byte(`name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: chefgroep-ci-oci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: go test ./...
+  lint:
+    runs-on: chefgroep-ci-oci
+    steps:
+      - run: go test ./...
+`)
+}
+
+func directWorkflowBlobSHAForTests() string {
+	return gitBlobSHA1(directWorkflowBlobForTests())
+}
+
 type fakeTreeResolver struct {
-	tree     string
-	head     string
-	err      error
-	headErr  error
-	calls    []string
-	refCalls []string
+	tree        string
+	head        string
+	err         error
+	headErr     error
+	fileContent []byte
+	fileSHA     string
+	fileErr     error
+	calls       []string
+	refCalls    []string
+	fileCalls   []string
 }
 
 func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitSHA string) (string, error) {
@@ -49,6 +74,22 @@ func (f *fakeTreeResolver) GetRefHead(_ context.Context, owner, repo, ref string
 		return f.head, nil
 	}
 	return testDirectHeadSHA, nil
+}
+
+func (f *fakeTreeResolver) GetFileContent(_ context.Context, owner, repo, filePath, commitSHA string) ([]byte, string, error) {
+	f.fileCalls = append(f.fileCalls, owner+"/"+repo+":"+filePath+":"+commitSHA)
+	if f.fileErr != nil {
+		return nil, "", f.fileErr
+	}
+	content := f.fileContent
+	if content == nil {
+		content = directWorkflowBlobForTests()
+	}
+	sha := f.fileSHA
+	if sha == "" {
+		sha = gitBlobSHA1(content)
+	}
+	return append([]byte(nil), content...), sha, nil
 }
 
 type fakeWorkflowClassifier struct {
@@ -93,7 +134,7 @@ func directWorkflowClassificationReportForTests(events ...string) *workflowClass
 			TriggerEvents:      []string{triggerEvent},
 			ExecutionSemantics: classificationExecutionSemantics([]string{triggerEvent}),
 			EventSemantics:     map[string]string{triggerEvent: classificationEventSemantics(triggerEvent)},
-			BlobSHA:            strings.Repeat("c", 40),
+			BlobSHA:            directWorkflowBlobSHAForTests(),
 		}},
 		Jobs: []workflowClassificationJob{
 			{
@@ -461,7 +502,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if manifest.EventType != "pull_request" || manifest.Ref != "feature" || manifest.PullNumber != 7 {
 		t.Fatalf("source manifest event=%+v", manifest)
 	}
-	if manifest.WorkflowPath != ".github/workflows/ci.yml" || manifest.WorkflowJobID != "test" || manifest.WorkflowBlobSHA != strings.Repeat("c", 40) {
+	if manifest.WorkflowPath != ".github/workflows/ci.yml" || manifest.WorkflowJobID != "test" || manifest.WorkflowBlobSHA != directWorkflowBlobSHAForTests() {
 		t.Fatalf("source manifest workflow=%+v", manifest)
 	}
 	if manifest.ExecutionSemantics != "CANDIDATE_MERGE_EVENT" || manifest.SelectorState != "STATIC" || !manifest.TargetUntrustedEphemeral || len(manifest.FindingCodes) != 0 {
@@ -1014,5 +1055,84 @@ func TestWebhookIngressDirectAcceptsCleanHostedMigrationCandidate(t *testing.T) 
 	}
 	if manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 {
 		t.Fatalf("hosted capability manifest=%+v", manifest.Capabilities)
+	}
+}
+
+func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
+	valid := directWorkflowBlobForTests()
+	duplicate := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n")
+	unsupported := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: y\n")
+	missing := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./pkg/...\n")
+	for name, tc := range map[string]struct {
+		content []byte
+		sha     string
+	}{
+		"command missing":          {content: missing},
+		"duplicate command":        {content: duplicate},
+		"unsupported step shape":   {content: unsupported},
+		"classifier blob mismatch": {content: valid, sha: strings.Repeat("d", 40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+			control := newDispatchServer(t, rec)
+			defer control.Close()
+			resolver := &fakeTreeResolver{tree: testDirectTreeSHA, fileContent: tc.content, fileSHA: tc.sha}
+			report := directWorkflowClassificationReportForTests("pull_request")
+			report.Workflows[0].BlobSHA = gitBlobSHA1(tc.content)
+			classifier := &fakeWorkflowClassifier{report: report}
+			handler := &webhookIngressHandler{
+				policy:             directPolicy(t),
+				secret:             []byte(testWebhookSecret),
+				target:             control.URL + "/v1/control/jobs",
+				directTrigger:      true,
+				treeResolver:       resolver,
+				workflowClassifier: classifier,
+				routeInventory:     directRouteInventoryForTests(t),
+				controlTimeout:     time.Second,
+				stderr:             io.Discard,
+			}
+			req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-binding-invalid")
+			status, body := serveIngress(handler, req)
+			if status != http.StatusAccepted {
+				t.Fatalf("status=%d body=%q", status, body)
+			}
+			response := decodeIngressResponse(t, body)
+			if response.Result != "skipped" || response.AdmissionReason != "workflow_command_binding_invalid" || len(response.Results) != 1 || response.Results[0].AdmissionReason != "workflow_command_binding_invalid" {
+				t.Fatalf("response=%+v body=%s", response, body)
+			}
+			if len(rec.requests) != 0 {
+				t.Fatalf("control-plane admission occurred despite invalid workflow command binding: %d", len(rec.requests))
+			}
+		})
+	}
+}
+
+func TestWebhookIngressDirectWorkflowCommandBindingResolverErrorIsUnverified(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA, fileErr: errors.New("contents api unavailable")}
+	handler := &webhookIngressHandler{
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-binding-unverified")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if response.Result != "error" || response.AdmissionReason != "workflow_command_binding_unverified" {
+		t.Fatalf("response=%+v body=%s", response, body)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatalf("control-plane admission occurred despite unverified workflow command binding: %d", len(rec.requests))
 	}
 }

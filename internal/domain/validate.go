@@ -795,6 +795,12 @@ func validExactImpactString(value string, maxLength int) bool {
 	return true
 }
 
+// ValidImpactWorkflowPath reports whether path is the canonical relative
+// GitHub Actions workflow path accepted in impact/source-event evidence.
+func ValidImpactWorkflowPath(path string) bool {
+	return validImpactWorkflowPath(path)
+}
+
 func validImpactWorkflowPath(path string) bool {
 	if !strings.HasPrefix(path, ".github/workflows/") {
 		return false

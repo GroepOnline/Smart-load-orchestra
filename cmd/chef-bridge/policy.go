@@ -265,6 +265,9 @@ func validateDirectTriggerWorkload(selectorIndex int, d *directTrigger) error {
 			return fmt.Errorf("selectors[%d].direct_trigger.%s must be non-empty", selectorIndex, required.field)
 		}
 	}
+	if !domain.ValidImpactWorkflowPath(d.WorkflowPath) {
+		return fmt.Errorf("selectors[%d].direct_trigger.workflow_path must be a canonical .github/workflows yaml path", selectorIndex)
+	}
 	if strings.ContainsRune(d.Command, '\x00') {
 		return fmt.Errorf("selectors[%d].direct_trigger.command contains NUL", selectorIndex)
 	}

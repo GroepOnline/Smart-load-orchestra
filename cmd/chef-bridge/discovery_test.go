@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -142,6 +143,20 @@ func (m discoveryTreeResolver) GetRefHead(_ context.Context, owner, repo, ref st
 	default:
 		return "", fmt.Errorf("unknown ref %s", ref)
 	}
+}
+
+func (m discoveryTreeResolver) GetFileContent(_ context.Context, owner, repo, filePath, commitSHA string) ([]byte, string, error) {
+	if owner+"/"+repo != "org/repo" {
+		return nil, "", fmt.Errorf("unknown repository %s/%s", owner, repo)
+	}
+	if filePath != ".github/workflows/ci.yml" {
+		return nil, "", fmt.Errorf("unknown workflow file %s", filePath)
+	}
+	if commitSHA != testDirectHeadSHA && commitSHA != testDiscoveryPRHeadSHA {
+		return nil, "", fmt.Errorf("unknown file commit %s", commitSHA)
+	}
+	content := directWorkflowBlobForTests()
+	return append([]byte(nil), content...), gitBlobSHA1(content), nil
 }
 
 func TestLoadSourceDiscoveryReportAcceptsAdditiveCIRunnersShape(t *testing.T) {
@@ -298,6 +313,19 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 			return
 		case "/repos/org/repo/git/ref/heads/feature":
 			_, _ = fmt.Fprintf(w, `{"ref":"refs/heads/feature","object":{"sha":"%s","type":"commit"}}`, testDiscoveryPRHeadSHA)
+			return
+		}
+		if r.URL.Path == "/repos/org/repo/contents/.github/workflows/ci.yml" {
+			content := directWorkflowBlobForTests()
+			reference := r.URL.Query().Get("ref")
+			if reference != testDirectHeadSHA && reference != testDiscoveryPRHeadSHA {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type": "file", "path": ".github/workflows/ci.yml", "sha": gitBlobSHA1(content),
+				"size": len(content), "encoding": "base64", "content": base64.StdEncoding.EncodeToString(content),
+			})
 			return
 		}
 		var tree string

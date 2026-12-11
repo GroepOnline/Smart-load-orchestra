@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -84,4 +85,67 @@ func (c *ChecksClient) GetRefHead(ctx context.Context, owner, repo, ref string) 
 		return "", fmt.Errorf("github ref resolver returned malformed commit SHA for %s", ref)
 	}
 	return out.Object.SHA, nil
+}
+
+// GetFileContent resolves one exact file blob at one immutable commit through
+// the authenticated GitHub contents API. The returned blob SHA is reported
+// separately so callers can pin it to independent exact-head classification
+// evidence instead of trusting path lookup alone.
+func (c *ChecksClient) GetFileContent(ctx context.Context, owner, repo, filePath, commitSHA string) ([]byte, string, error) {
+	if !validNonZeroCommitSHA(commitSHA) {
+		return nil, "", errors.New("github file resolver requires a non-zero lowercase 40-character commit SHA")
+	}
+	if !validRepositoryFilePath(filePath) {
+		return nil, "", errors.New("github file resolver requires a conservative relative file path")
+	}
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return nil, "", err
+	}
+	segments := strings.Split(filePath, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	var out struct {
+		Type     string `json:"type"`
+		Path     string `json:"path"`
+		SHA      string `json:"sha"`
+		Size     int64  `json:"size"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+	}
+	endpoint := path + "/contents/" + strings.Join(segments, "/") + "?ref=" + url.QueryEscape(commitSHA)
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &out); err != nil {
+		return nil, "", err
+	}
+	if out.Type != "file" || out.Path != filePath {
+		return nil, "", fmt.Errorf("github file resolver returned mismatched file evidence for %s", filePath)
+	}
+	if !validNonZeroCommitSHA(out.SHA) {
+		return nil, "", fmt.Errorf("github file resolver returned malformed blob SHA for %s", filePath)
+	}
+	if out.Encoding != "base64" || out.Size <= 0 {
+		return nil, "", fmt.Errorf("github file resolver returned unsupported content encoding for %s", filePath)
+	}
+	encoded := strings.ReplaceAll(out.Content, "\n", "")
+	content, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, "", fmt.Errorf("github file resolver returned malformed base64 content for %s: %w", filePath, err)
+	}
+	if int64(len(content)) != out.Size {
+		return nil, "", fmt.Errorf("github file resolver returned size mismatch for %s", filePath)
+	}
+	return content, out.SHA, nil
+}
+
+func validRepositoryFilePath(path string) bool {
+	if path == "" || strings.TrimSpace(path) != path || strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\\\x00") {
+		return false
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }

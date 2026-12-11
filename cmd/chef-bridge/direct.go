@@ -60,6 +60,7 @@ type directTriggerProbe struct {
 type commitTreeResolver interface {
 	GetCommitTree(ctx context.Context, owner, repo, commitSHA string) (string, error)
 	GetRefHead(ctx context.Context, owner, repo, ref string) (string, error)
+	GetFileContent(ctx context.Context, owner, repo, filePath, commitSHA string) ([]byte, string, error)
 }
 
 var (
@@ -583,6 +584,16 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		if classificationReason != "" {
 			report.AdmissionReason = classificationReason
 			warn(stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", component, trigger.JobID, classificationReason)
+			reports = append(reports, report)
+			continue
+		}
+		if err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow); err != nil {
+			report.AdmissionReason = "workflow_command_binding_invalid"
+			if errors.Is(err, errWorkflowCommandBindingUnverified) {
+				report.AdmissionReason = "workflow_command_binding_unverified"
+				exitCode = 1
+			}
+			warn(stderr, "chef-bridge %s: direct workflow command binding blocked %q: %v\n", component, trigger.JobID, err)
 			reports = append(reports, report)
 			continue
 		}
