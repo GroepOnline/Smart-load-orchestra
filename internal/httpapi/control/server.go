@@ -120,6 +120,13 @@ func hasAnyScope(granted, required []string) bool {
 
 func requiredScopes(policy ScopePolicy, r *http.Request) []string {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if r.URL.Path == "/v1/control/policy" {
+			// Admission writers must verify rollout consistency before POSTing a
+			// job. Permit their write scope on this one policy read without
+			// turning it into a general control-plane read permission.
+			scopes := append([]string{}, policy.Read...)
+			return append(scopes, policy.Write...)
+		}
 		return policy.Read
 	}
 	if isApprovalDecision(r.Method, r.URL.Path) {
