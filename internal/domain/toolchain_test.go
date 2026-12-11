@@ -42,3 +42,11 @@ func TestSystemToolchainCapabilityValidationFailClosed(t *testing.T) {
 		t.Fatal("leading-zero exact toolchain version accepted")
 	}
 }
+
+func TestImpactToolchainRequirementRejectsMismatchedSetupAction(t *testing.T) {
+	impact := testJobImpact()
+	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: ToolchainNode, VersionSpec: "22", Action: "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"}}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("mismatched setup action accepted as node toolchain evidence")
+	}
+}
