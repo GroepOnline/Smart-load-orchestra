@@ -153,7 +153,11 @@ func runLocalEvidenceGit(t *testing.T, dir string, args ...string) string {
 }
 
 func localEvidenceWorkflowYAML(scenario localEvidenceScenario) []byte {
-	return []byte("name: local-evidence\non: [" + scenario.eventType + "]\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: >-\n          " + scenario.executionCommand() + "\n")
+	return localEvidenceWorkflowYAMLWithTrigger(scenario, "on: ["+scenario.eventType+"]")
+}
+
+func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigger string) []byte {
+	return []byte("name: local-evidence\n" + trigger + "\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: >-\n          " + scenario.executionCommand() + "\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -458,6 +462,8 @@ type fakeGitHubAPI struct {
 	patched       []map[string]any
 	resolverCalls []string
 	filesByPath   map[string]fakeGitHubFile
+	pullFiles     map[int][]string
+	compareFiles  map[string][]string
 }
 
 func (f *fakeGitHubAPI) setFile(file fakeGitHubFile) {
@@ -466,9 +472,29 @@ func (f *fakeGitHubAPI) setFile(file fakeGitHubFile) {
 	f.filesByPath[file.path] = file
 }
 
+func (f *fakeGitHubAPI) setPullFiles(pullNumber int, files []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pullFiles[pullNumber] = append([]string(nil), files...)
+}
+
+func (f *fakeGitHubAPI) setCompareFiles(beforeSHA, afterSHA string, files []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.compareFiles[beforeSHA+"..."+afterSHA] = append([]string(nil), files...)
+}
+
+func fakeGitHubFileEvidence(files []string) []map[string]any {
+	out := make([]map[string]any, 0, len(files))
+	for _, file := range files {
+		out = append(out, map[string]any{"filename": file, "status": "modified"})
+	}
+	return out
+}
+
 func startFakeGitHubAPI(t *testing.T, owner, repo, refName, headSHA, treeSHA, resolverToken, checksToken string, files ...fakeGitHubFile) (*httptest.Server, *fakeGitHubAPI) {
 	t.Helper()
-	state := &fakeGitHubAPI{filesByPath: map[string]fakeGitHubFile{}}
+	state := &fakeGitHubAPI{filesByPath: map[string]fakeGitHubFile{}, pullFiles: map[int][]string{}, compareFiles: map[string][]string{}}
 	repoPrefix := "/repos/" + owner + "/" + repo
 	checksPrefix := repoPrefix + "/check-runs"
 	listPath := repoPrefix + "/commits/" + headSHA + "/check-runs"
@@ -490,7 +516,7 @@ func startFakeGitHubAPI(t *testing.T, owner, repo, refName, headSHA, treeSHA, re
 		state.mu.Lock()
 		defer state.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodGet && (r.URL.Path == refPath || r.URL.Path == commitPath || strings.HasPrefix(r.URL.Path, repoPrefix+"/contents/")) {
+		if r.Method == http.MethodGet && (r.URL.Path == refPath || r.URL.Path == commitPath || strings.HasPrefix(r.URL.Path, repoPrefix+"/contents/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/pulls/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/compare/")) {
 			state.resolverCalls = append(state.resolverCalls, r.URL.Path)
 		}
 		switch {
@@ -503,6 +529,27 @@ func startFakeGitHubAPI(t *testing.T, owner, repo, refName, headSHA, treeSHA, re
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"commit": map[string]any{"tree": map[string]any{"sha": treeSHA}},
 			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, repoPrefix+"/pulls/") && strings.HasSuffix(r.URL.Path, "/files"):
+			if r.URL.Query().Get("page") != "1" {
+				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				return
+			}
+			numberText := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, repoPrefix+"/pulls/"), "/files")
+			pullNumber, err := strconv.Atoi(numberText)
+			files, ok := state.pullFiles[pullNumber]
+			if err != nil || !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(fakeGitHubFileEvidence(files))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, repoPrefix+"/compare/"):
+			key := strings.TrimPrefix(r.URL.Path, repoPrefix+"/compare/")
+			files, ok := state.compareFiles[key]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ahead", "files": fakeGitHubFileEvidence(files)})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, repoPrefix+"/contents/"):
 			filePath := strings.TrimPrefix(r.URL.Path, repoPrefix+"/contents/")
 			file, ok := state.filesByPath[filePath]
@@ -644,6 +691,21 @@ func postLocalEvidenceSignedEvent(t *testing.T, url, secret, eventType, delivery
 	return status, body
 }
 
+func listLocalEvidenceJobCount(t *testing.T, base, controlReader string) int {
+	t.Helper()
+	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs", controlReader, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list jobs status=%d body=%s", status, body)
+	}
+	var page struct {
+		Items []domain.Job `json:"items"`
+	}
+	if err := json.Unmarshal(body, &page); err != nil {
+		t.Fatalf("decode jobs: %v\n%s", err, body)
+	}
+	return len(page.Items)
+}
+
 func localEvidenceRepositoryPayload(repo string) map[string]any {
 	return map[string]any{
 		"full_name":  repo,
@@ -666,6 +728,11 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 				"head": map[string]any{
 					"sha":  headSHA,
 					"ref":  scenario.branch,
+					"repo": localEvidenceRepositoryPayload(repo),
+				},
+				"base": map[string]any{
+					"sha":  strings.Repeat("3", 40),
+					"ref":  scenario.pullBaseRef(),
 					"repo": localEvidenceRepositoryPayload(repo),
 				},
 			},
@@ -890,6 +957,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	}
 	required := []string{
 		"SMART_LIVE_GITHUB_TOKEN_FILE",
+		"SMART_LIVE_GITHUB_RESOLVER_TOKEN_FILE",
 		"SMART_LIVE_GITHUB_REPO",
 		"SMART_LIVE_GITHUB_BRANCH",
 		"SMART_LIVE_GITHUB_PULL_NUMBER",
@@ -908,6 +976,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		t.Skipf("live private GitHub metadata incomplete: %s", strings.Join(missing, ","))
 	}
 	tokenFile := os.Getenv("SMART_LIVE_GITHUB_TOKEN_FILE")
+	resolverTokenFile := os.Getenv("SMART_LIVE_GITHUB_RESOLVER_TOKEN_FILE")
 	repo := os.Getenv("SMART_LIVE_GITHUB_REPO")
 	branch := os.Getenv("SMART_LIVE_GITHUB_BRANCH")
 	headSHA := os.Getenv("SMART_LIVE_GITHUB_HEAD_SHA")
@@ -970,7 +1039,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	if routeInventoryPath == "" || classifierPath == "" {
 		t.Skip("SMART_LIVE_ROUTE_INVENTORY and SMART_LIVE_CLASSIFIER_COMMAND must name the pinned ci-runners contracts for live evidence")
 	}
-	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", tokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
+	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
 		scenario:        scenario,
@@ -1099,6 +1168,191 @@ func TestLocalDirectSourceWorkflowCommandBindingFailClosed(t *testing.T) {
 				t.Fatalf("invalid workflow binding created control-plane jobs: %#v", page.Items)
 			}
 		})
+	}
+}
+
+func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	initialTrigger := "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - checked.txt"
+	initialContent := localEvidenceWorkflowYAMLWithTrigger(scenario, initialTrigger)
+	initialSHA := localEvidenceGitBlobSHA(initialContent)
+	const resolverToken = "filter-resolver-token"
+	const checksToken = "filter-checks-token"
+	const webhookSecret = "filter-webhook-secret"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: initialSHA, content: initialContent})
+	githubState.setCompareFiles(strings.Repeat("3", 40), headSHA, []string{"checked.txt"})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, initialSHA)
+	secretPath := writeLocalEvidenceSecret(t, "webhook-secret", webhookSecret)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+
+	payload := localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA)
+	status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "workflow-filter-positive", payload)
+	if status != http.StatusOK {
+		t.Fatalf("positive filter admission status=%d body=%s", status, body)
+	}
+	var positive struct {
+		Result  string `json:"result"`
+		Results []struct {
+			Posted       bool   `json:"posted"`
+			ControlJobID string `json:"control_job_id"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(body, &positive); err != nil {
+		t.Fatalf("decode positive response: %v\n%s", err, body)
+	}
+	if positive.Result != "admitted" || len(positive.Results) != 1 || !positive.Results[0].Posted || positive.Results[0].ControlJobID == "" {
+		t.Fatalf("positive filter response=%+v body=%s", positive, body)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+		t.Fatalf("positive filter created %d jobs, want 1", count)
+	}
+
+	cases := []struct {
+		name    string
+		trigger string
+	}{
+		{name: "paths mismatch", trigger: "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - unrelated.txt"},
+		{name: "branch mismatch", trigger: "on:\n  pull_request:\n    branches: [dev]\n    paths:\n      - checked.txt"},
+		{name: "unsupported path glob", trigger: "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - \"**.txt\""},
+		{name: "unsupported activity types", trigger: "on:\n  pull_request:\n    types: [opened]\n    paths:\n      - checked.txt"},
+	}
+	previousSHA := initialSHA
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			content := localEvidenceWorkflowYAMLWithTrigger(scenario, tc.trigger)
+			blobSHA := localEvidenceGitBlobSHA(content)
+			githubState.setFile(fakeGitHubFile{path: scenario.workflowPath(), sha: blobSHA, content: content})
+			rewriteLocalEvidenceClassifierBlob(t, classifierPath, previousSHA, blobSHA)
+			previousSHA = blobSHA
+			status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "workflow-filter-invalid-"+strconv.Itoa(i), payload)
+			if status != http.StatusAccepted {
+				t.Fatalf("status=%d body=%s", status, body)
+			}
+			var response struct {
+				Result          string `json:"result"`
+				AdmissionReason string `json:"admission_reason"`
+			}
+			if err := json.Unmarshal(body, &response); err != nil {
+				t.Fatalf("decode ingress response: %v\n%s", err, body)
+			}
+			if response.Result != "skipped" || response.AdmissionReason != "workflow_filter_binding_invalid" {
+				t.Fatalf("response=%+v body=%s", response, body)
+			}
+			if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+				t.Fatalf("invalid workflow filter created extra control-plane jobs: count=%d", count)
+			}
+		})
+	}
+}
+
+func TestLocalDiscoveryPullRequestWorkflowFilterUsesCurrentFileEvidence(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	trigger := "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - checked.txt"
+	content := localEvidenceWorkflowYAMLWithTrigger(scenario, trigger)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	const resolverToken = "discovery-pr-filter-resolver-token"
+	const checksToken = "discovery-pr-filter-checks-token"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content})
+	githubState.setPullFiles(scenario.pullNumber, []string{"checked.txt"})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA)
+
+	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, discoveryPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err != nil {
+		t.Fatalf("paths-filtered pull_request discovery failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	report := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if len(report.Items) != 1 || len(report.Items[0].Admissions) != 1 {
+		t.Fatalf("discovery report shape=%+v stdout=%s", report, stdout)
+	}
+	admission := report.Items[0].Admissions[0]
+	if !admission.Posted || admission.ControlJobID == "" || admission.AdmissionReason != "admission_posted" {
+		t.Fatalf("paths-filtered pull_request discovery admission=%+v", admission)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+		t.Fatalf("paths-filtered pull_request discovery created %d control-plane jobs", count)
+	}
+}
+
+func TestLocalDiscoveryWorkflowFilterNeedsExactDiffEvidence(t *testing.T) {
+	scenario := localEvidencePushScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	trigger := "on:\n  push:\n    branches: [main]\n    paths:\n      - checked.txt"
+	content := localEvidenceWorkflowYAMLWithTrigger(scenario, trigger)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	const resolverToken = "discovery-filter-resolver-token"
+	const checksToken = "discovery-filter-checks-token"
+	github, _ := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA)
+
+	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, discoveryPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err == nil {
+		t.Fatalf("paths-filtered discovery without exact diff evidence unexpectedly succeeded stdout=%s stderr=%s", stdout, stderr)
+	}
+	report := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if len(report.Items) != 1 || len(report.Items[0].Admissions) != 1 {
+		t.Fatalf("discovery report shape=%+v stdout=%s", report, stdout)
+	}
+	admission := report.Items[0].Admissions[0]
+	if admission.AdmissionReason != "workflow_filter_binding_unverified" || admission.ControlJobID != "" {
+		t.Fatalf("paths-filtered discovery was not fail-closed: %+v", admission)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 0 {
+		t.Fatalf("paths-filtered discovery created %d control-plane jobs", count)
 	}
 }
 

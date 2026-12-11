@@ -288,6 +288,10 @@ func decodeCloudflarePullRequestPayload(raw json.RawMessage, delivery string) (d
 		return event, err
 	}
 	event.Ref = payload.HeadRef
+	event.BaseRef = payload.BaseRef
+	if payload.BaseSHA != nil {
+		event.BaseSHA = *payload.BaseSHA
+	}
 	event.FreshnessRef = "refs/heads/" + event.Ref
 	event.HeadSHA = payload.HeadSHA
 	if payload.URL != fmt.Sprintf("https://github.com/%s/pull/%d", payload.Repository, payload.Number) {

@@ -45,16 +45,22 @@ func directWorkflowBlobSHAForTests() string {
 }
 
 type fakeTreeResolver struct {
-	tree        string
-	head        string
-	err         error
-	headErr     error
-	fileContent []byte
-	fileSHA     string
-	fileErr     error
-	calls       []string
-	refCalls    []string
-	fileCalls   []string
+	tree         string
+	head         string
+	err          error
+	headErr      error
+	fileContent  []byte
+	fileSHA      string
+	fileErr      error
+	pullFiles    []string
+	pullErr      error
+	compareFiles []string
+	compareErr   error
+	calls        []string
+	refCalls     []string
+	fileCalls    []string
+	pullCalls    []int
+	compareCalls []string
 }
 
 func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitSHA string) (string, error) {
@@ -90,6 +96,22 @@ func (f *fakeTreeResolver) GetFileContent(_ context.Context, owner, repo, filePa
 		sha = gitBlobSHA1(content)
 	}
 	return append([]byte(nil), content...), sha, nil
+}
+
+func (f *fakeTreeResolver) ListPullRequestFiles(_ context.Context, _, _ string, pullNumber int) ([]string, error) {
+	f.pullCalls = append(f.pullCalls, pullNumber)
+	if f.pullErr != nil {
+		return nil, f.pullErr
+	}
+	return append([]string(nil), f.pullFiles...), nil
+}
+
+func (f *fakeTreeResolver) CompareCommitFiles(_ context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, error) {
+	f.compareCalls = append(f.compareCalls, owner+"/"+repo+":"+beforeSHA+"..."+afterSHA)
+	if f.compareErr != nil {
+		return nil, f.compareErr
+	}
+	return append([]string(nil), f.compareFiles...), nil
 }
 
 type fakeWorkflowClassifier struct {
@@ -248,7 +270,7 @@ func directPushPayload() string {
 }
 
 func directPullRequestPayload(action string) string {
-	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"head":{"sha":%q,"ref":"feature","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON())
+	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
@@ -309,8 +331,12 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.HeadSHA != testDirectHeadSHA || event.TreeSHA != "" || event.FreshnessRef != "refs/heads/feature" || event.Action != "synchronize" || event.RepositoryID != 1001 || event.RepositoryVisibility != "private" || !event.RepositoryPrivate {
+	if event.HeadSHA != testDirectHeadSHA || event.BaseSHA != "3333333333333333333333333333333333333333" || event.TreeSHA != "" || event.FreshnessRef != "refs/heads/feature" || event.Action != "synchronize" || event.RepositoryID != 1001 || event.RepositoryVisibility != "private" || !event.RepositoryPrivate {
 		t.Fatalf("event=%+v", event)
+	}
+	missingBaseSHA := strings.Replace(directPullRequestPayload("synchronize"), `"sha":"3333333333333333333333333333333333333333",`, ``, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingBaseSHA), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without exact base SHA accepted")
 	}
 	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"other/repo","id":2002,"private":true,"visibility":"private"}`, 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "delivery-pr"); err == nil {
@@ -978,7 +1004,7 @@ func TestDecodeCloudflareQueueEventPushAndPullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pull.Event != "pull_request" || pull.Action != "synchronize" || pull.PullNumber != 7 || pull.Ref != "feature" || pull.FreshnessRef != "refs/heads/feature" || pull.HeadSHA != testDirectHeadSHA || pull.TreeSHA != "" || pull.RepositoryID != 1001 || pull.RepositoryVisibility != "private" || !pull.RepositoryPrivate {
+	if pull.Event != "pull_request" || pull.Action != "synchronize" || pull.PullNumber != 7 || pull.Ref != "feature" || pull.FreshnessRef != "refs/heads/feature" || pull.HeadSHA != testDirectHeadSHA || pull.BaseSHA != testDirectBeforeSHA || pull.TreeSHA != "" || pull.RepositoryID != 1001 || pull.RepositoryVisibility != "private" || !pull.RepositoryPrivate {
 		t.Fatalf("pull=%+v", pull)
 	}
 }

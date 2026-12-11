@@ -29,6 +29,8 @@ type directTriggerEvent struct {
 	RepositoryPrivate    bool
 	DeliveryID           string
 	Ref                  string
+	BaseRef              string
+	BaseSHA              string
 	Before               string
 	HeadSHA              string
 	TreeSHA              string
@@ -54,6 +56,11 @@ type directTriggerProbe struct {
 			Ref  string             `json:"ref"`
 			Repo *webhookRepository `json:"repo"`
 		} `json:"head"`
+		Base struct {
+			SHA  string             `json:"sha"`
+			Ref  string             `json:"ref"`
+			Repo *webhookRepository `json:"repo"`
+		} `json:"base"`
 	} `json:"pull_request"`
 }
 
@@ -223,6 +230,34 @@ func validatePullRequestHead(event *directTriggerEvent, probe *directTriggerProb
 	}
 	if headID != event.RepositoryID || headVisibility != event.RepositoryVisibility || headPrivate != event.RepositoryPrivate {
 		return errors.New("pull_request head repository metadata must match the target repository")
+	}
+	return validatePullRequestBase(event, probe)
+}
+
+func validatePullRequestBase(event *directTriggerEvent, probe *directTriggerProbe) error {
+	event.BaseSHA = probe.PullRequest.Base.SHA
+	if !validNonZeroBridgeGitSHA(event.BaseSHA) {
+		return errors.New("pull_request base SHA must be exact non-zero lowercase provenance")
+	}
+	event.BaseRef = probe.PullRequest.Base.Ref
+	if !exactNonEmptyContractString(event.BaseRef) || strings.HasPrefix(event.BaseRef, "refs/") {
+		return errors.New("pull_request base ref must be exact branch-name provenance")
+	}
+	if !domain.ValidFreshnessRef("refs/heads/" + event.BaseRef) {
+		return errors.New("pull_request base ref must form a conservative exact branch freshness ref")
+	}
+	if probe.PullRequest.Base.Repo == nil || probe.PullRequest.Base.Repo.FullName == "" {
+		return errors.New("pull_request base repo is required")
+	}
+	if !strings.EqualFold(probe.PullRequest.Base.Repo.FullName, event.Repo) {
+		return errors.New("pull_request base repo must match the target repository in the direct trigger scope")
+	}
+	baseID, baseVisibility, basePrivate, err := directRepositoryMetadata(probe.PullRequest.Base.Repo)
+	if err != nil {
+		return fmt.Errorf("pull_request base repository metadata invalid: %w", err)
+	}
+	if baseID != event.RepositoryID || baseVisibility != event.RepositoryVisibility || basePrivate != event.RepositoryPrivate {
+		return errors.New("pull_request base repository metadata must match the target repository")
 	}
 	return nil
 }
@@ -538,6 +573,19 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 	return out
 }
 
+func directWorkflowBindingFailure(err error) (string, bool) {
+	if errors.Is(err, errWorkflowEventFilterInvalid) {
+		return "workflow_filter_binding_invalid", false
+	}
+	if errors.Is(err, errWorkflowCommandBindingUnverified) {
+		return "workflow_command_binding_unverified", true
+	}
+	if errors.Is(err, errWorkflowFilterBindingUnverified) {
+		return "workflow_filter_binding_unverified", true
+	}
+	return "workflow_command_binding_invalid", false
+}
+
 // executeDirectAdmissions materializes every matching explicit workflow intent
 // for one direct source event. POSTs use stable idempotency and canonical
 // impact input; a webhook retry after partial fanout therefore converges
@@ -588,12 +636,12 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			continue
 		}
 		if err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow); err != nil {
-			report.AdmissionReason = "workflow_command_binding_invalid"
-			if errors.Is(err, errWorkflowCommandBindingUnverified) {
-				report.AdmissionReason = "workflow_command_binding_unverified"
+			reason, unverified := directWorkflowBindingFailure(err)
+			report.AdmissionReason = reason
+			if unverified {
 				exitCode = 1
 			}
-			warn(stderr, "chef-bridge %s: direct workflow command binding blocked %q: %v\n", component, trigger.JobID, err)
+			warn(stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", component, trigger.JobID, err)
 			reports = append(reports, report)
 			continue
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -136,6 +137,109 @@ func (c *ChecksClient) GetFileContent(ctx context.Context, owner, repo, filePath
 		return nil, "", fmt.Errorf("github file resolver returned size mismatch for %s", filePath)
 	}
 	return content, out.SHA, nil
+}
+
+type commitFileEvidence struct {
+	Filename         string `json:"filename"`
+	Status           string `json:"status"`
+	PreviousFilename string `json:"previous_filename"`
+}
+
+func validatedCommitFiles(raw []commitFileEvidence, evidenceKind string) ([]string, error) {
+	files := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		switch item.Status {
+		case "added", "removed", "modified":
+		default:
+			return nil, fmt.Errorf("%s returned unsupported file status %q", evidenceKind, item.Status)
+		}
+		if item.PreviousFilename != "" {
+			return nil, fmt.Errorf("%s returned unsupported rename/copy file evidence", evidenceKind)
+		}
+		if !validRepositoryFilePath(item.Filename) {
+			return nil, fmt.Errorf("%s returned malformed file path evidence", evidenceKind)
+		}
+		if seen[item.Filename] {
+			return nil, fmt.Errorf("%s returned duplicate file path evidence", evidenceKind)
+		}
+		seen[item.Filename] = true
+		files = append(files, item.Filename)
+	}
+	return files, nil
+}
+
+// ListPullRequestFiles resolves the current authenticated changed-file path
+// set for one pull request through bounded pagination. Unsupported file shapes fail
+// closed because silently dropping them could invert a paths-filter decision.
+func (c *ChecksClient) ListPullRequestFiles(ctx context.Context, owner, repo string, pullNumber int) ([]string, error) {
+	if pullNumber <= 0 {
+		return nil, errors.New("github pull request file resolver requires a positive pull request number")
+	}
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	base := fmt.Sprintf("%s/pulls/%d/files", path, pullNumber)
+	files := make([]string, 0, 100)
+	for page := 1; page <= 10; page++ {
+		query := url.Values{}
+		query.Set("per_page", "100")
+		query.Set("page", strconv.Itoa(page))
+		var out []commitFileEvidence
+		if err := c.do(ctx, http.MethodGet, base+"?"+query.Encode(), nil, &out); err != nil {
+			return nil, err
+		}
+		if len(out) > 100 {
+			return nil, errors.New("github pull request file resolver returned an unbounded page")
+		}
+		pageFiles, err := validatedCommitFiles(out, "github pull request file resolver")
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range pageFiles {
+			for _, existing := range files {
+				if existing == file {
+					return nil, errors.New("github pull request file resolver repeated file evidence across pages")
+				}
+			}
+			files = append(files, file)
+		}
+		if len(out) < 100 {
+			return files, nil
+		}
+	}
+	return nil, errors.New("github pull request file resolver exceeded the bounded evidence scan")
+}
+
+// CompareCommitFiles resolves the exact changed-file path set for one
+// before/base and after/head commit pair. GitHub compare evidence is only accepted when the
+// response is non-truncated and the relationship is not inverted. Diverged
+// compare evidence is still exact because the three-dot API diff is anchored
+// at the merge base; malformed or behind-only shapes are fail-closed evidence.
+func (c *ChecksClient) CompareCommitFiles(ctx context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, error) {
+	if !validNonZeroCommitSHA(beforeSHA) || !validNonZeroCommitSHA(afterSHA) {
+		return nil, errors.New("github compare file resolver requires non-zero lowercase 40-character commit SHAs")
+	}
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := path + "/compare/" + url.PathEscape(beforeSHA) + "..." + url.PathEscape(afterSHA)
+	var out struct {
+		Status string               `json:"status"`
+		Files  []commitFileEvidence `json:"files"`
+	}
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &out); err != nil {
+		return nil, err
+	}
+	if out.Status != "ahead" && out.Status != "identical" && out.Status != "diverged" {
+		return nil, fmt.Errorf("github compare file resolver returned unsupported diff status %q", out.Status)
+	}
+	if len(out.Files) >= 300 {
+		return nil, errors.New("github compare file resolver returned possibly truncated file evidence")
+	}
+	return validatedCommitFiles(out.Files, "github compare file resolver")
 }
 
 func validRepositoryFilePath(path string) bool {

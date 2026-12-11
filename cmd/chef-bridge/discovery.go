@@ -63,6 +63,8 @@ type sourceDiscoveryCandidate struct {
 	PullNumber             int    `json:"pull_number"`
 	SameRepository         bool   `json:"same_repository"`
 	HeadRepo               string `json:"head_repo"`
+	BaseRef                string `json:"base_ref"`
+	BaseSHA                string `json:"base_sha"`
 }
 
 type discoveryAdmissionItem struct {
@@ -291,6 +293,12 @@ func validatePullRequestDiscoveryCandidate(repo string, candidate sourceDiscover
 	if strings.HasPrefix(candidate.Ref, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.Ref) {
 		return errors.New("pull_request ref must be exact branch-name provenance")
 	}
+	if !exactNonEmptyContractString(candidate.BaseRef) || strings.HasPrefix(candidate.BaseRef, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.BaseRef) {
+		return errors.New("pull_request base_ref must be exact branch-name provenance")
+	}
+	if candidate.BaseSHA != "" && !validNonZeroBridgeGitSHA(candidate.BaseSHA) {
+		return errors.New("pull_request base_sha must be exact non-zero lowercase provenance when present")
+	}
 	if candidate.TreeResolution != "RESOLVED_AUTHENTICATED_READ" {
 		return nil
 	}
@@ -329,6 +337,8 @@ func directEventFromDiscovery(repository sourceDiscoveryRepository, candidate so
 		base.Event = "pull_request"
 		base.Action = discoveryObservedAction
 		base.Ref = candidate.Ref
+		base.BaseRef = candidate.BaseRef
+		base.BaseSHA = candidate.BaseSHA
 		base.PullNumber = candidate.PullNumber
 		base.FreshnessRef = "refs/heads/" + candidate.Ref
 		base.DeliveryID = fmt.Sprintf("discovery:%s:pull_request:%d:%s", strings.ToLower(repo), candidate.PullNumber, candidate.HeadSHA)

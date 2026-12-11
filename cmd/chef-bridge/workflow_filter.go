@@ -1,0 +1,344 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+var (
+	errWorkflowFilterBindingUnverified = errors.New("direct workflow event filter binding could not be verified")
+	errWorkflowEventFilterInvalid      = errors.New("direct workflow event filter binding is invalid")
+)
+
+type workflowPathPattern struct {
+	exact  string
+	prefix string
+}
+
+type workflowTriggerFilter struct {
+	branches       []string
+	branchesIgnore []string
+	paths          []workflowPathPattern
+	pathsIgnore    []workflowPathPattern
+}
+
+type pullRequestFileResolver interface {
+	ListPullRequestFiles(ctx context.Context, owner, repo string, pullNumber int) ([]string, error)
+}
+
+type compareCommitFileResolver interface {
+	CompareCommitFiles(ctx context.Context, owner, repo, beforeSHA, afterSHA string) ([]string, error)
+}
+
+// validateDirectWorkflowEventFilters binds admission to the subset of GitHub
+// workflow trigger filters Smart can evaluate exactly. Unsupported filter
+// syntax is not approximated: it is invalid for admission. Missing or
+// untrusted changed-file evidence is unverified infrastructure evidence.
+func validateDirectWorkflowEventFilters(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent, root *yaml.Node) error {
+	err := validateDirectWorkflowEventFiltersBound(ctx, resolver, event, root)
+	if err != nil && !errors.Is(err, errWorkflowFilterBindingUnverified) {
+		return fmt.Errorf("%w: %v", errWorkflowEventFilterInvalid, err)
+	}
+	return err
+}
+
+func validateDirectWorkflowEventFiltersBound(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent, root *yaml.Node) error {
+	filter, err := parseWorkflowEventFilter(root, event.Event)
+	if err != nil {
+		return err
+	}
+	if err := validateWorkflowBranchFilter(filter, event); err != nil {
+		return err
+	}
+	if len(filter.paths) == 0 && len(filter.pathsIgnore) == 0 {
+		return nil
+	}
+	files, err := resolveDirectChangedFiles(ctx, resolver, event)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errWorkflowFilterBindingUnverified, err)
+	}
+	if len(files) == 0 {
+		return errors.New("workflow paths filter has empty exact changed-file evidence")
+	}
+	if !workflowPathsFilterMatches(filter, files) {
+		return errors.New("workflow paths filter does not match exact changed-file evidence")
+	}
+	return nil
+}
+
+func parseWorkflowEventFilter(root *yaml.Node, eventType string) (*workflowTriggerFilter, error) {
+	on := yamlMappingValue(root, "on")
+	if on == nil {
+		return nil, errors.New("workflow trigger configuration is missing")
+	}
+	switch on.Kind {
+	case yaml.ScalarNode:
+		if on.Tag == "!!str" && on.Value == eventType {
+			return &workflowTriggerFilter{}, nil
+		}
+	case yaml.SequenceNode:
+		for _, item := range on.Content {
+			if item.Kind == yaml.ScalarNode && item.Tag == "!!str" && item.Value == eventType {
+				return &workflowTriggerFilter{}, nil
+			}
+		}
+	case yaml.MappingNode:
+		return parseWorkflowEventMappingFilter(on, eventType)
+	}
+	return nil, fmt.Errorf("workflow does not trigger on exact source event %q", eventType)
+}
+
+func parseWorkflowEventMappingFilter(on *yaml.Node, eventType string) (*workflowTriggerFilter, error) {
+	node := yamlMappingValue(on, eventType)
+	if node == nil {
+		return nil, fmt.Errorf("workflow does not trigger on exact source event %q", eventType)
+	}
+	if node.Tag == "!!null" {
+		return &workflowTriggerFilter{}, nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("workflow trigger %q uses an unsupported event configuration shape", eventType)
+	}
+	filter := &workflowTriggerFilter{}
+	var err error
+	if filter.branches, err = workflowTriggerStringList(node, "branches"); err != nil {
+		return nil, err
+	}
+	if filter.branchesIgnore, err = workflowTriggerStringList(node, "branches-ignore"); err != nil {
+		return nil, err
+	}
+	if len(filter.branches) != 0 && len(filter.branchesIgnore) != 0 {
+		return nil, errors.New("workflow trigger uses branches and branches-ignore together")
+	}
+	if err := validateExactBranchPatterns(filter.branches, "branches"); err != nil {
+		return nil, err
+	}
+	if err := validateExactBranchPatterns(filter.branchesIgnore, "branches-ignore"); err != nil {
+		return nil, err
+	}
+	if err := parseWorkflowPathsFilter(node, filter); err != nil {
+		return nil, err
+	}
+	return filter, validateWorkflowTriggerConfigKeys(node)
+}
+
+func validateWorkflowTriggerConfigKeys(node *yaml.Node) error {
+	allowed := map[string]bool{
+		"branches": true, "branches-ignore": true, "paths": true, "paths-ignore": true,
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key := node.Content[i].Value
+		if !allowed[key] {
+			return fmt.Errorf("workflow trigger key %q is unsupported for exact filter binding", key)
+		}
+	}
+	return nil
+}
+
+func parseWorkflowPathsFilter(node *yaml.Node, filter *workflowTriggerFilter) error {
+	paths, err := workflowTriggerStringList(node, "paths")
+	if err != nil {
+		return err
+	}
+	pathsIgnore, err := workflowTriggerStringList(node, "paths-ignore")
+	if err != nil {
+		return err
+	}
+	if len(paths) != 0 && len(pathsIgnore) != 0 {
+		return errors.New("workflow trigger uses paths and paths-ignore together")
+	}
+	filter.paths, err = compileWorkflowPathPatterns(paths, "paths")
+	if err != nil {
+		return err
+	}
+	filter.pathsIgnore, err = compileWorkflowPathPatterns(pathsIgnore, "paths-ignore")
+	return err
+}
+
+func workflowTriggerStringList(node *yaml.Node, key string) ([]string, error) {
+	value := yamlMappingValue(node, key)
+	if value == nil {
+		return nil, nil
+	}
+	if value.Kind != yaml.SequenceNode || len(value.Content) == 0 {
+		return nil, fmt.Errorf("workflow trigger %s must be a non-empty string list", key)
+	}
+	out := make([]string, 0, len(value.Content))
+	seen := map[string]bool{}
+	for _, item := range value.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || item.Value == "" || strings.TrimSpace(item.Value) != item.Value || strings.ContainsAny(item.Value, "\r\n\x00") || seen[item.Value] {
+			return nil, fmt.Errorf("workflow trigger %s must contain unique exact non-empty strings", key)
+		}
+		seen[item.Value] = true
+		out = append(out, item.Value)
+	}
+	return out, nil
+}
+
+func validateExactBranchPatterns(patterns []string, key string) error {
+	for _, pattern := range patterns {
+		if strings.ContainsAny(pattern, "*?[") || strings.Contains(pattern, "\\") {
+			return fmt.Errorf("workflow trigger %s pattern %q uses unsupported glob syntax", key, pattern)
+		}
+	}
+	return nil
+}
+
+func compileWorkflowPathPatterns(patterns []string, key string) ([]workflowPathPattern, error) {
+	out := make([]workflowPathPattern, 0, len(patterns))
+	for _, raw := range patterns {
+		pattern, err := compileWorkflowPathPattern(raw)
+		if err != nil {
+			return nil, fmt.Errorf("workflow trigger %s pattern %q is unsupported: %w", key, raw, err)
+		}
+		out = append(out, pattern)
+	}
+	return out, nil
+}
+
+func compileWorkflowPathPattern(raw string) (workflowPathPattern, error) {
+	if strings.HasPrefix(raw, "!") || strings.ContainsAny(raw, "\r\n\x00\\") {
+		return workflowPathPattern{}, errors.New("negative, escaped or multiline path patterns are unsupported")
+	}
+	if strings.HasSuffix(raw, "/**") {
+		prefix := strings.TrimSuffix(raw, "/**")
+		if prefix == "" || !validWorkflowChangedFilePath(prefix) || strings.ContainsAny(prefix, "*?[") {
+			return workflowPathPattern{}, errors.New("recursive prefix must be one exact repository path")
+		}
+		return workflowPathPattern{prefix: prefix}, nil
+	}
+	if !validWorkflowChangedFilePath(raw) || strings.ContainsAny(raw, "*?[") {
+		return workflowPathPattern{}, errors.New("only exact paths and literal recursive /** prefixes are supported")
+	}
+	return workflowPathPattern{exact: raw}, nil
+}
+
+func validWorkflowChangedFilePath(path string) bool {
+	if path == "" || strings.TrimSpace(path) != path || strings.HasPrefix(path, "/") {
+		return false
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validateWorkflowBranchFilter(filter *workflowTriggerFilter, event directTriggerEvent) error {
+	if len(filter.branches) == 0 && len(filter.branchesIgnore) == 0 {
+		return nil
+	}
+	branch, err := directEventBranch(event)
+	if err != nil {
+		return fmt.Errorf("%w: %v", errWorkflowFilterBindingUnverified, err)
+	}
+	if branch == "" {
+		return errors.New("workflow branch filter does not apply to this exact source ref")
+	}
+	if len(filter.branches) != 0 && !exactStringIn(branch, filter.branches) {
+		return fmt.Errorf("workflow branches filter does not match exact branch %q", branch)
+	}
+	if len(filter.branchesIgnore) != 0 && exactStringIn(branch, filter.branchesIgnore) {
+		return fmt.Errorf("workflow branches-ignore filter excludes exact branch %q", branch)
+	}
+	return nil
+}
+
+func directEventBranch(event directTriggerEvent) (string, error) {
+	switch event.Event {
+	case "pull_request":
+		if event.BaseRef == "" {
+			return "", errors.New("pull_request base ref provenance is required for branch filter binding")
+		}
+		return event.BaseRef, nil
+	case "push":
+		if strings.HasPrefix(event.Ref, "refs/heads/") {
+			return strings.TrimPrefix(event.Ref, "refs/heads/"), nil
+		}
+		return "", nil
+	default:
+		return "", fmt.Errorf("unsupported direct source event %q", event.Event)
+	}
+}
+
+func exactStringIn(value string, patterns []string) bool {
+	for _, pattern := range patterns {
+		if value == pattern {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveDirectChangedFiles(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent) ([]string, error) {
+	if resolver == nil {
+		return nil, errTreeResolverMissing
+	}
+	owner, repo, err := splitGitHubRepo(event.Repo)
+	if err != nil {
+		return nil, err
+	}
+	switch event.Event {
+	case "pull_request":
+		if event.BaseSHA != "" {
+			files, ok := resolver.(compareCommitFileResolver)
+			if !ok {
+				return nil, errors.New("source resolver cannot compare exact pull_request changed files")
+			}
+			return files.CompareCommitFiles(ctx, owner, repo, event.BaseSHA, event.HeadSHA)
+		}
+		if event.Action != discoveryObservedAction {
+			return nil, errors.New("pull_request paths filter binding requires exact base SHA provenance")
+		}
+		files, ok := resolver.(pullRequestFileResolver)
+		if !ok {
+			return nil, errors.New("source resolver cannot read exact pull_request changed files")
+		}
+		return files.ListPullRequestFiles(ctx, owner, repo, event.PullNumber)
+	case "push":
+		if !validNonZeroBridgeGitSHA(event.Before) {
+			return nil, errors.New("push paths filter binding requires exact non-zero before provenance")
+		}
+		files, ok := resolver.(compareCommitFileResolver)
+		if !ok {
+			return nil, errors.New("source resolver cannot compare exact push changed files")
+		}
+		return files.CompareCommitFiles(ctx, owner, repo, event.Before, event.HeadSHA)
+	default:
+		return nil, fmt.Errorf("unsupported direct source event %q", event.Event)
+	}
+}
+
+func workflowPathsFilterMatches(filter *workflowTriggerFilter, files []string) bool {
+	if len(filter.paths) != 0 {
+		for _, file := range files {
+			if workflowAnyPathPatternMatches(filter.paths, file) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, file := range files {
+		if !workflowAnyPathPatternMatches(filter.pathsIgnore, file) {
+			return true
+		}
+	}
+	return false
+}
+
+func workflowAnyPathPatternMatches(patterns []workflowPathPattern, file string) bool {
+	for _, pattern := range patterns {
+		if pattern.exact == file {
+			return true
+		}
+		if pattern.prefix != "" && strings.HasPrefix(file, pattern.prefix+"/") {
+			return true
+		}
+	}
+	return false
+}

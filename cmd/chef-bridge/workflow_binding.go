@@ -47,7 +47,14 @@ func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTr
 	if blobSHA != workflow.BlobSHA {
 		return fmt.Errorf("workflow file blob %s does not match classification blob %s", blobSHA, workflow.BlobSHA)
 	}
-	return validatePortableWorkflowCommand(content, blobSHA, trigger.JobID, trigger.Command)
+	if err := validatePortableWorkflowCommand(content, blobSHA, trigger.JobID, trigger.Command); err != nil {
+		return err
+	}
+	root, err := parseWorkflowYAMLDocument(content)
+	if err != nil {
+		return err
+	}
+	return validateDirectWorkflowEventFilters(ctx, resolver, event, root)
 }
 
 func validatePortableWorkflowCommand(content []byte, blobSHA, jobID, command string) error {

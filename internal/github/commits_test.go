@@ -2,8 +2,10 @@ package github
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -177,5 +179,124 @@ func TestGetFileContentValidation(t *testing.T) {
 				t.Fatal("invalid input reached the API")
 			}
 		})
+	}
+}
+
+func TestListPullRequestFilesPaginationAndShape(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/org/repo/pulls/7/files" {
+			t.Fatalf("path=%q", r.URL.Path)
+		}
+		if r.URL.Query().Get("per_page") != "100" {
+			t.Fatalf("query=%q", r.URL.RawQuery)
+		}
+		w.WriteHeader(http.StatusOK)
+		switch r.URL.Query().Get("page") {
+		case "1":
+			items := make([]string, 0, 100)
+			for i := 0; i < 100; i++ {
+				items = append(items, fmt.Sprintf(`{"filename":"internal/f%03d.go","status":"modified"}`, i))
+			}
+			_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
+		case "2":
+			_, _ = w.Write([]byte(`[{"filename":"README.md","status":"added"}]`))
+		default:
+			t.Fatalf("unexpected page=%q", r.URL.RawQuery)
+		}
+	}))
+	defer server.Close()
+	client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := client.ListPullRequestFiles(context.Background(), "org", "repo", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 101 || files[100] != "README.md" {
+		t.Fatalf("files len=%d tail=%v", len(files), files[len(files)-1])
+	}
+}
+
+func TestListPullRequestFilesFailClosedShapes(t *testing.T) {
+	for name, body := range map[string]string{
+		"rename unsupported": `[{"filename":"new.go","status":"renamed","previous_filename":"old.go"}]`,
+		"copy unsupported":   `[{"filename":"copy.go","status":"copied"}]`,
+		"bad path":           `[{"filename":"../escape","status":"modified"}]`,
+		"duplicate":          `[{"filename":"a.go","status":"modified"},{"filename":"a.go","status":"modified"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if files, err := client.ListPullRequestFiles(context.Background(), "org", "repo", 7); err == nil || files != nil {
+				t.Fatalf("files=%v err=%v", files, err)
+			}
+		})
+	}
+}
+
+func TestCompareCommitFilesContract(t *testing.T) {
+	before := "1111111111111111111111111111111111111111"
+	after := "2222222222222222222222222222222222222222"
+	for _, status := range []string{"ahead", "identical", "diverged"} {
+		t.Run(status, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/repos/org/repo/compare/"+before+"..."+after {
+					t.Fatalf("path=%q", r.URL.Path)
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"status":"` + status + `","files":[{"filename":"internal/a.go","status":"modified"},{"filename":"docs/a.md","status":"added"}]}`))
+			}))
+			defer server.Close()
+			client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, err := client.CompareCommitFiles(context.Background(), "org", "repo", before, after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(files) != 2 || files[0] != "internal/a.go" || files[1] != "docs/a.md" {
+				t.Fatalf("files=%v", files)
+			}
+		})
+	}
+}
+
+func TestCompareCommitFilesFailClosedShapes(t *testing.T) {
+	before := "1111111111111111111111111111111111111111"
+	after := "2222222222222222222222222222222222222222"
+	for name, body := range map[string]string{
+		"rename unsupported": `{"status":"ahead","files":[{"filename":"new.go","status":"renamed","previous_filename":"old.go"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if files, err := client.CompareCommitFiles(context.Background(), "org", "repo", before, after); err == nil || files != nil {
+				t.Fatalf("files=%v err=%v", files, err)
+			}
+		})
+	}
+	zero := "0000000000000000000000000000000000000000"
+	client, err := NewChecksClient("http://127.0.0.1", "token", "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CompareCommitFiles(context.Background(), "org", "repo", zero, after); err == nil {
+		t.Fatal("zero before accepted")
 	}
 }

@@ -76,6 +76,7 @@ func discoveryReportJSON() string {
 					"head_repo":"org/repo",
 					"base_repo":"org/repo",
 					"base_ref":"main",
+					"base_sha":%q,
 					"updated_at":"2026-12-10T21:00:00Z",
 					"url":"https://example.test/pr/7"
 				},
@@ -98,7 +99,7 @@ func discoveryReportJSON() string {
 				}
 			]
 		}]
-	}`, testDiscoveryObservedAt, testDirectHeadSHA, testDirectTreeSHA, testDiscoveryPRHeadSHA, testDiscoveryPRTreeSHA, testDiscoveryForkSHA)
+	}`, testDiscoveryObservedAt, testDirectHeadSHA, testDirectTreeSHA, testDiscoveryPRHeadSHA, testDiscoveryPRTreeSHA, testDirectBeforeSHA, testDiscoveryForkSHA)
 }
 
 type discoveryWorkflowClassifier struct{}
@@ -195,6 +196,9 @@ func TestLoadSourceDiscoveryReportRejectsInconsistentSummaryOrReportControls(t *
 		},
 		"missing report control": func(raw string) string {
 			return strings.Replace(raw, `"treat every item as a current-state observation, not proof that a new event occurred",`, ``, 1)
+		},
+		"invalid pull request base sha": func(raw string) string {
+			return strings.Replace(raw, `"base_sha":"`+testDirectBeforeSHA+`"`, `"base_sha":"bad"`, 1)
 		},
 	} {
 		base := discoveryReportJSON()
