@@ -1,0 +1,22 @@
+cmd/chef-runner/main.go
+  h_1ef368c051bbc1 303,308
+internal/runtime/fence.go
+  h_1ef368c051bbc1 4,39,42,47-49,70-72,74-75,77,79,84-132,135,140-145,147-148,156-159,161,178,182-185,187-191,194-200
+internal/runtime/fence_test.go
+  h_1ef368c051bbc1 438-474
+internal/runtime/runner.go
+  h_1ef368c051bbc1 147-148,151,154-157,163-165,167-171,174-176,179-187,245-248,255,257-267,270-271,284
+internal/runtime/runner_test.go
+  h_1ef368c051bbc1 7-9,133-134,171,186-336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c1c63e4ff531c2af56afc77b185de50535309344",
+  "prompts": {},
+  "humans": {
+    "h_1ef368c051bbc1": {
+      "author": "chefgroep <chefadmin@chefgroep.online>"
+    }
+  }
+}
