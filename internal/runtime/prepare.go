@@ -24,7 +24,11 @@ type PreparedCommand struct {
 	Env             []string
 	Timeout         time.Duration
 	TimeoutDeadline time.Time
-	Cleanup         func() error
+	// WallClockUsageStartedAt is nonzero only for CI-03 impact-derived
+	// execution, whose budget unit is wall-clock seconds. The runner measures
+	// from runner-side job preparation through direct workload process exit.
+	WallClockUsageStartedAt time.Time
+	Cleanup                 func() error
 }
 
 // PrepareCommand derives execution input after the lease is claimed. The
@@ -192,8 +196,29 @@ func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []doma
 	return nil
 }
 
-func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (PreparedCommand, error) {
+type measuredPreparationError struct {
+	startedAt time.Time
+	err       error
+}
+
+func (e *measuredPreparationError) Error() string { return e.err.Error() }
+func (e *measuredPreparationError) Unwrap() error { return e.err }
+
+func wallClockUsageStartedAtFromError(err error) time.Time {
+	var measured *measuredPreparationError
+	if errors.As(err, &measured) {
+		return measured.startedAt
+	}
+	return time.Time{}
+}
+
+func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := time.Now()
+	defer func() {
+		if err != nil {
+			err = &measuredPreparationError{startedAt: prepareStarted, err: err}
+		}
+	}()
 	job, err := p.plane.GetAttemptJob(ctx, attempt.ID)
 	if err != nil {
 		return PreparedCommand{}, fmt.Errorf("runtime: read attempt job impact: %w", err)
@@ -244,11 +269,12 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (Prepa
 		}
 	}
 	return PreparedCommand{
-		Argv:            []string{"sh", "-c", job.Impact.Command},
-		Dir:             checkout.Dir,
-		Env:             env,
-		Timeout:         remaining,
-		TimeoutDeadline: deadline,
-		Cleanup:         checkout.Cleanup,
+		Argv:                    []string{"sh", "-c", job.Impact.Command},
+		Dir:                     checkout.Dir,
+		Env:                     env,
+		Timeout:                 remaining,
+		TimeoutDeadline:         deadline,
+		WallClockUsageStartedAt: prepareStarted,
+		Cleanup:                 checkout.Cleanup,
 	}, nil
 }

@@ -731,8 +731,9 @@ func TestAttemptRunnerExecutionTimeoutCompletesTimedOut(t *testing.T) {
 	runner.cfg.Command = nil
 	runner.cfg.Prepare = func(context.Context, Attempt) (PreparedCommand, error) {
 		return PreparedCommand{
-			Argv:    []string{"/bin/sh", "-c", "sleep 5"},
-			Timeout: 100 * time.Millisecond,
+			Argv:                    []string{"/bin/sh", "-c", "sleep 5"},
+			Timeout:                 100 * time.Millisecond,
+			WallClockUsageStartedAt: time.Now(),
 		}, nil
 	}
 	useSchedulerTolerantDrainMargin(runner)
@@ -751,5 +752,27 @@ func TestAttemptRunnerExecutionTimeoutCompletesTimedOut(t *testing.T) {
 	defer node.mu.Unlock()
 	if node.completed == nil || node.completed.ExitCode != 124 || node.completed.OutcomeClass == nil || *node.completed.OutcomeClass != string(domain.OutcomeClassTimedOut) {
 		t.Fatalf("completion %+v, want exit 124 outcome timed_out", node.completed)
+	}
+	if node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage < 1 || *node.completed.MeasuredUsage > 3 {
+		t.Fatalf("timeout measured usage=%v, want bounded positive wall-clock seconds", node.completed.MeasuredUsage)
+	}
+}
+
+func TestCeilDurationSecondsExactRounding(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		elapsed time.Duration
+		want    int64
+	}{
+		{elapsed: -time.Nanosecond, want: 0},
+		{elapsed: 0, want: 0},
+		{elapsed: time.Nanosecond, want: 1},
+		{elapsed: 999 * time.Millisecond, want: 1},
+		{elapsed: time.Second, want: 1},
+		{elapsed: time.Second + time.Nanosecond, want: 2},
+	} {
+		if got := ceilDurationSeconds(tt.elapsed); got != tt.want {
+			t.Errorf("ceilDurationSeconds(%s)=%d, want %d", tt.elapsed, got, tt.want)
+		}
 	}
 }

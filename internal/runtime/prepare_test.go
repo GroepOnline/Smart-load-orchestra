@@ -69,9 +69,14 @@ func TestJobImpactPrepareMaterializesExactTreeAndSanitizesEnvironment(t *testing
 	job := AttemptJob{JobID: "job_test", Impact: impact}
 	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
 
+	beforePrepare := time.Now()
 	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	afterPrepare := time.Now()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if prepared.WallClockUsageStartedAt.IsZero() || prepared.WallClockUsageStartedAt.Before(beforePrepare) || prepared.WallClockUsageStartedAt.After(afterPrepare) {
+		t.Fatalf("wall-clock usage start=%s outside prepare window %s..%s", prepared.WallClockUsageStartedAt, beforePrepare, afterPrepare)
 	}
 	if len(prepared.Argv) != 3 || prepared.Argv[0] != "sh" || prepared.Argv[1] != "-c" || prepared.Argv[2] != "cat checked.txt" {
 		t.Fatalf("argv=%v", prepared.Argv)
@@ -135,8 +140,14 @@ func TestJobImpactPreparePropagatesReadFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); !errors.Is(err, want) {
+	beforePrepare := time.Now()
+	_, err = prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if !errors.Is(err, want) {
 		t.Fatalf("err=%v, want read failure", err)
+	}
+	var measured *measuredPreparationError
+	if !errors.As(err, &measured) || measured.startedAt.IsZero() || measured.startedAt.Before(beforePrepare) || measured.startedAt.After(time.Now()) {
+		t.Fatalf("preparation error missing bounded usage start: %v", err)
 	}
 }
 
@@ -144,7 +155,7 @@ func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
 	remoteBase, sha, tree := createExactGitRemote(t)
 	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "test \"$(cat checked.txt)\" = exact-content")}
 	prepare, workspaceRoot := newTestJobImpactPrepare(t, remoteBase, job)
-	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), EstimatedUnits: 900}}
 	policy := runnerTestPolicy()
 	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
 	if err != nil {
@@ -169,6 +180,12 @@ func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
 	}
 	if code != 0 {
 		t.Fatalf("exit=%d", code)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	node.mu.Unlock()
+	if completed == nil || completed.MeasuredUsage == nil || *completed.MeasuredUsage < 1 || *completed.MeasuredUsage > 10 || *completed.MeasuredUsage == 900 {
+		t.Fatalf("impact completion measured usage=%v, want positive wall-clock seconds distinct from estimate fallback", completed)
 	}
 	entries, readErr := os.ReadDir(workspaceRoot)
 	if readErr != nil {
@@ -326,5 +343,56 @@ func TestJobImpactPrepareRejectsMissingOrExtraToolchainBindings(t *testing.T) {
 	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
 	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
 		t.Fatal("missing toolchain binding accepted")
+	}
+}
+
+func TestAttemptRunnerMeasuresImpactPreparationFailure(t *testing.T) {
+	materializer, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{
+		WorkspaceRoot:      t.TempDir(),
+		RemoteBase:         "file:///tmp",
+		MaterializeTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readErr := errors.New("read failed")
+	prepare, err := NewJobImpactPrepareCommand(&fakeAttemptJobPlane{err: readErr}, materializer, []string{"PATH"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := &fakeNodePlane{attempt: Attempt{JobID: "job_test", FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), EstimatedUnits: 900}}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{
+		Policy:         policy,
+		Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20},
+		AvailableSlots: 1,
+		Prepare:        prepare,
+	}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := runner.Run(context.Background(), "att_test")
+	if !errors.Is(err, readErr) {
+		t.Fatalf("err=%v, want preparation read failure", err)
+	}
+	if code != 126 {
+		t.Fatalf("exit=%d, want start failure 126", code)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	node.mu.Unlock()
+	if completed == nil || completed.MeasuredUsage == nil || *completed.MeasuredUsage < 0 || *completed.MeasuredUsage > 5 || *completed.MeasuredUsage == 900 {
+		t.Fatalf("preparation failure measured usage=%v, want bounded impact preparation seconds distinct from estimate fallback", completed)
+	}
+	if completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassInfraError) {
+		t.Fatalf("preparation failure outcome=%v, want infra_error", completed.OutcomeClass)
 	}
 }

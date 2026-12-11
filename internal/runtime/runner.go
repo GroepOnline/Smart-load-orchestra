@@ -194,11 +194,12 @@ type commandWaitResult struct {
 }
 
 type attemptWaitResult struct {
-	waitErr          error
-	cancelledByFence bool
-	timedOut         bool
-	logOffset        int64
-	fenceEpoch       <-chan struct{}
+	waitErr           error
+	cancelledByFence  bool
+	timedOut          bool
+	logOffset         int64
+	processFinishedAt time.Time
+	fenceEpoch        <-chan struct{}
 }
 
 type commandOutputPipes struct {
@@ -340,13 +341,16 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 		select {
 		case result := <-done:
 			out.waitErr = result.err
+			out.processFinishedAt = result.processFinishedAt
 			out.fenceEpoch = fenceEpoch
 			return out
 		case <-fenceEpoch:
 			out.cancelledByFence = true
 			cancel()
 			pipes.closeReaders()
-			out.waitErr = (<-done).err
+			result := <-done
+			out.waitErr = result.err
+			out.processFinishedAt = result.processFinishedAt
 			out.fenceEpoch = fenceEpoch
 			return out
 		case <-timeout:
@@ -354,13 +358,16 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 			pipes.closeReaders()
 			result := <-done
 			out.waitErr = result.err
+			out.processFinishedAt = result.processFinishedAt
 			out.timedOut = timeoutDeadline.IsZero() || result.processFinishedAt.IsZero() || result.processFinishedAt.After(timeoutDeadline)
 			out.fenceEpoch = fenceEpoch
 			return out
 		case <-ctx.Done():
 			cancel()
 			pipes.closeReaders()
-			out.waitErr = (<-done).err
+			result := <-done
+			out.waitErr = result.err
+			out.processFinishedAt = result.processFinishedAt
 			out.fenceEpoch = fenceEpoch
 			return out
 		case <-ticker.C:
@@ -370,7 +377,9 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 				out.cancelledByFence = true
 				cancel()
 				pipes.closeReaders()
-				out.waitErr = (<-done).err
+				result := <-done
+				out.waitErr = result.err
+				out.processFinishedAt = result.processFinishedAt
 				out.fenceEpoch = fenceEpoch
 				return out
 			}
@@ -397,6 +406,25 @@ func ptrZeroInt64() *int64 {
 	return &zero
 }
 
+func ceilDurationSeconds(elapsed time.Duration) int64 {
+	if elapsed <= 0 {
+		return 0
+	}
+	seconds := int64(elapsed / time.Second)
+	if elapsed%time.Second != 0 {
+		seconds++
+	}
+	return seconds
+}
+
+func measuredWallClockUsage(startedAt, finishedAt time.Time) *int64 {
+	if startedAt.IsZero() || finishedAt.IsZero() {
+		return nil
+	}
+	usage := ceilDurationSeconds(finishedAt.Sub(startedAt))
+	return &usage
+}
+
 func ptrOutcomeClass(class domain.OutcomeClass) *string {
 	value := string(class)
 	return &value
@@ -409,12 +437,14 @@ func ptrOutcomeClass(class domain.OutcomeClass) *string {
 // buffered log lines that a retry would still deliver. The retry budget is
 // the lease itself: once the fence epoch fires the runner is no longer the
 // lease holder and completion is intentionally abandoned.
-func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int, executorDigest *string) (errFlush, errComplete error) {
+func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int, executorDigest *string, usageStartedAt time.Time) (errFlush, errComplete error) {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
-	// This runner has no usage meter. The node API settles the estimate when
-	// measured_usage is omitted.
 	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", ExecutorDigest: executorDigest}
+	// CI-03 impact-derived execution measures integer wall-clock seconds from
+	// job preparation through direct workload process exit. Legacy argv execution
+	// has no trustworthy unit evidence and keeps the node API's estimate fallback.
+	completion.MeasuredUsage = measuredWallClockUsage(usageStartedAt, result.processFinishedAt)
 	if result.timedOut {
 		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassTimedOut)
 	}
@@ -467,7 +497,7 @@ func finishError(errFlush, errComplete error) error {
 	return nil
 }
 
-func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, err error) (int, error) {
+func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID string, fenceToken int64, fenceEpoch <-chan struct{}, err error, usageStartedAt time.Time) (int, error) {
 	if fenceFired(fenceEpoch) {
 		return 125, nil
 	}
@@ -477,7 +507,11 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 		exitCode = 124
 		outcome = domain.OutcomeClassTimedOut
 	}
-	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: ptrZeroInt64(), OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
+	measuredUsage := ptrZeroInt64()
+	if measured := measuredWallClockUsage(usageStartedAt, time.Now()); measured != nil {
+		measuredUsage = measured
+	}
+	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
 		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return exitCode, err
@@ -487,7 +521,7 @@ func (r *AttemptRunner) finishStartedCommandFailure(ctx context.Context, cancel 
 	cancel()
 	_ = cmd.Wait()
 	pipes.closeFiles()
-	return r.completeStartFailure(ctx, attemptID, fenceToken, fenceEpoch, err)
+	return r.completeStartFailure(ctx, attemptID, fenceToken, fenceEpoch, err, time.Time{})
 }
 
 var errOutputDrainDeadline = errors.New("command output drain deadline exceeded")
@@ -684,7 +718,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 
 	prepared, err := r.prepareExecutionCommand(ctx, att, fenceEpoch)
 	if err != nil {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err, wallClockUsageStartedAtFromError(err))
 	}
 	defer cleanupPreparedCommand(prepared.Cleanup, &runErr)
 
@@ -692,7 +726,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	defer cancel()
 	timeout, timeoutTimer, timeoutDeadline, timeoutExpired := newExecutionTimeoutTimer(prepared)
 	if timeoutExpired {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, errImpactExecutionTimeout)
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, errImpactExecutionTimeout, prepared.WallClockUsageStartedAt)
 	}
 	defer stopExecutionTimeoutTimer(timeoutTimer)
 	if fenceFired(fenceEpoch) {
@@ -700,14 +734,14 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	}
 	process, err := r.newPreparedProcess(runCtx, prepared)
 	if err != nil {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err, prepared.WallClockUsageStartedAt)
 	}
 	if fenceFired(fenceEpoch) {
 		process.pipes.closeFiles()
 		return 125, nil
 	}
 	if err := process.start(cancel); err != nil {
-		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err, prepared.WallClockUsageStartedAt)
 	}
 	processDone := make(chan error, 1)
 	go func() { processDone <- process.cmd.Wait() }()
@@ -720,7 +754,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		return 125, nil
 	}
 
-	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest)
+	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest, prepared.WallClockUsageStartedAt)
 }
 
 func cleanupPreparedCommand(cleanup func() error, runErr *error) {
@@ -732,11 +766,11 @@ func cleanupPreparedCommand(cleanup func() error, runErr *error) {
 	}
 }
 
-func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string) (int, error) {
+func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string, usageStartedAt time.Time) (int, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence, result.timedOut)
-	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest)
+	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest, usageStartedAt)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}

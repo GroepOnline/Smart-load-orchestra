@@ -1889,6 +1889,10 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if completion.Data["state"] != wantState || completion.Data["outcome_class"] != wantOutcome {
 		t.Fatalf("completion state/outcome=%q/%q want %q/%q", completion.Data["state"], completion.Data["outcome_class"], wantState, wantOutcome)
 	}
+	measuredUsage, measuredOK := completion.Data["measured_usage"].(float64)
+	if !measuredOK || measuredUsage < 1 || measuredUsage > 30 {
+		t.Fatalf("completion measured_usage=%v, want bounded positive wall-clock seconds", completion.Data["measured_usage"])
+	}
 
 	deniedStatus, deniedBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/exclusive-leases/acquire", in.controlReader, `{"key":"worker:smart-ci-evidence:projection","holder_id":"read-only-denied","ttl_ms":1000}`, nil)
 	if deniedStatus != http.StatusForbidden {
