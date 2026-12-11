@@ -135,6 +135,7 @@ type portableWorkflowRunScript struct {
 	script           string
 	env              map[string]string
 	workingDirectory string
+	explicitBash     bool
 }
 
 func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string) ([]portableWorkflowRunScript, error) {
@@ -183,7 +184,8 @@ func portableWorkflowRunStep(index int, step, run *yaml.Node, inheritedEnv map[s
 	if run.Kind != yaml.ScalarNode || run.Tag != "!!str" || run.Value == "" || strings.ContainsRune(run.Value, '\x00') || strings.Contains(run.Value, "${{") || portableWorkflowRuntimeReference(run.Value) {
 		return portableWorkflowRunScript{}, false, fmt.Errorf("workflow run step %d is not an exact portable shell script", index)
 	}
-	if err := portableWorkflowStepShell(step, index); err != nil {
+	explicitBash, err := portableWorkflowStepShell(step, index)
+	if err != nil {
 		return portableWorkflowRunScript{}, false, err
 	}
 	workingDirectory, err := portableWorkflowStepWorkingDirectory(step, index)
@@ -194,18 +196,18 @@ func portableWorkflowRunStep(index int, step, run *yaml.Node, inheritedEnv map[s
 	if err != nil {
 		return portableWorkflowRunScript{}, false, err
 	}
-	return portableWorkflowRunScript{script: run.Value, env: mergePortableWorkflowEnv(inheritedEnv, stepEnv), workingDirectory: workingDirectory}, false, nil
+	return portableWorkflowRunScript{script: run.Value, env: mergePortableWorkflowEnv(inheritedEnv, stepEnv), workingDirectory: workingDirectory, explicitBash: explicitBash}, false, nil
 }
 
-func portableWorkflowStepShell(step *yaml.Node, index int) error {
+func portableWorkflowStepShell(step *yaml.Node, index int) (bool, error) {
 	shell := yamlMappingValue(step, "shell")
 	if shell == nil {
-		return nil
+		return false, nil
 	}
 	if shell.Kind != yaml.ScalarNode || shell.Tag != "!!str" || shell.Value != "bash" {
-		return fmt.Errorf("workflow run step %d shell is not the portable default bash shell", index)
+		return false, fmt.Errorf("workflow run step %d shell is not the portable explicit bash shell", index)
 	}
-	return nil
+	return true, nil
 }
 
 func portableWorkflowStepWorkingDirectory(step *yaml.Node, index int) (string, error) {
@@ -286,32 +288,43 @@ func portableWorkflowShellSequence(scripts []portableWorkflowRunScript) string {
 		out.WriteString("printf '%s' ")
 		out.WriteString(portableShellQuote(script.script))
 		out.WriteString(" > \"$smart_step_file\" || { rm -f \"$smart_step_file\"; exit 1; }\n")
+		if !script.explicitBash {
+			out.WriteString("if command -v bash >/dev/null 2>&1; then smart_step_shell=bash; else smart_step_shell=sh; fi\n")
+		}
 		out.WriteString("if (\n")
 		if script.workingDirectory != "" {
 			out.WriteString("cd -- ")
 			out.WriteString(portableShellQuote(script.workingDirectory))
 			out.WriteString(" &&\n")
 		}
-		out.WriteString("env ")
-		out.WriteString(portableShellQuote("CI=true"))
-		if len(script.env) != 0 {
-			keys := make([]string, 0, len(script.env))
-			for key := range script.env {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			for _, key := range keys {
-				out.WriteByte(' ')
-				out.WriteString(portableShellQuote(key + "=" + script.env[key]))
-			}
+		writePortableWorkflowEnvPrefix(&out, script)
+		if script.explicitBash {
+			out.WriteString("bash --noprofile --norc -eo pipefail \"$smart_step_file\"\n")
+		} else {
+			out.WriteString("\"$smart_step_shell\" -e \"$smart_step_file\"\n")
 		}
-		out.WriteByte(' ')
-		out.WriteString("bash --noprofile --norc -eo pipefail \"$smart_step_file\"\n")
 		out.WriteString("); then smart_step_rc=0; else smart_step_rc=$?; fi\n")
 		out.WriteString("rm -f \"$smart_step_file\"\n")
 		out.WriteString("if [ \"$smart_step_rc\" -ne 0 ]; then exit \"$smart_step_rc\"; fi\n")
 	}
 	return out.String()
+}
+
+func writePortableWorkflowEnvPrefix(out *strings.Builder, script portableWorkflowRunScript) {
+	out.WriteString("env ")
+	out.WriteString(portableShellQuote("CI=true"))
+	if len(script.env) != 0 {
+		keys := make([]string, 0, len(script.env))
+		for key := range script.env {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			out.WriteByte(' ')
+			out.WriteString(portableShellQuote(key + "=" + script.env[key]))
+		}
+	}
+	out.WriteByte(' ')
 }
 
 func portableWorkflowEnvMapping(env *yaml.Node, scope string) (map[string]string, error) {

@@ -133,8 +133,8 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
 	if err != nil {
 		t.Fatalf("portable multistep workflow rejected: %v", err)
 	}
-	if strings.Count(command, "bash --noprofile --norc -eo pipefail") != 2 || !strings.Contains(command, "SMART_STEP_LEAK") || !strings.Contains(command, "order.txt") {
-		t.Fatalf("generated command does not contain both exact scripts: %q", command)
+	if strings.Count(command, "\"$smart_step_shell\" -e") != 2 || strings.Count(command, "command -v bash") != 2 || !strings.Contains(command, "SMART_STEP_LEAK") || !strings.Contains(command, "order.txt") {
+		t.Fatalf("generated command does not contain both exact default-shell scripts: %q", command)
 	}
 	dir := t.TempDir()
 	cmd := exec.Command("sh", "-c", command)
@@ -194,6 +194,90 @@ jobs:
 	}
 }
 
+func TestPortableWorkflowExecutionCommandDefaultShellFallsBackToSh(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - run: printf 'fallback\n' > fallback.txt
+`)
+	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "printf 'fallback\\n' > fallback.txt")
+	if err != nil {
+		t.Fatalf("portable default-shell workflow rejected: %v", err)
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"env", "mktemp", "rm", "sh"} {
+		target, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + bin}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated default-shell fallback command failed: %v\n%s\ncommand=%q", err, out, command)
+	}
+	evidence, err := os.ReadFile(filepath.Join(dir, "fallback.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(evidence) != "fallback\n" {
+		t.Fatalf("default-shell fallback evidence=%q", evidence)
+	}
+}
+
+func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing.T) {
+	defaultContent := []byte(`jobs:
+  test:
+    steps:
+      - run: false | true
+      - run: printf 'default-ok\n' > pipefail.txt
+`)
+	defaultCommand, err := derivePortableWorkflowExecutionCommand(defaultContent, gitBlobSHA1(defaultContent), "test", "false | true")
+	if err != nil {
+		t.Fatalf("portable default-shell pipe workflow rejected: %v", err)
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("sh", "-c", defaultCommand)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("default-shell pipeline command failed: %v\n%s\ncommand=%q", err, out, defaultCommand)
+	}
+	if evidence, err := os.ReadFile(filepath.Join(dir, "pipefail.txt")); err != nil || string(evidence) != "default-ok\n" {
+		t.Fatalf("default-shell pipeline evidence=%q err=%v", evidence, err)
+	}
+
+	explicitContent := []byte(`jobs:
+  test:
+    steps:
+      - run: false | true
+        shell: bash
+      - run: printf 'explicit-unreachable\n' > pipefail.txt
+`)
+	explicitCommand, err := derivePortableWorkflowExecutionCommand(explicitContent, gitBlobSHA1(explicitContent), "test", "false | true")
+	if err != nil {
+		t.Fatalf("portable explicit-bash pipe workflow rejected: %v", err)
+	}
+	dir = t.TempDir()
+	cmd = exec.Command("sh", "-c", explicitCommand)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("explicit-bash pipefail command unexpectedly succeeded: %s\ncommand=%q", out, explicitCommand)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pipefail.txt")); !os.IsNotExist(err) {
+		t.Fatalf("explicit-bash pipefail step did not stop the workflow: %v", err)
+	}
+}
+
 func TestPortableWorkflowExecutionCommandAppliesWorkingDirectoryAndBashShell(t *testing.T) {
 	content := []byte(`jobs:
   test:
@@ -213,8 +297,8 @@ func TestPortableWorkflowExecutionCommandAppliesWorkingDirectoryAndBashShell(t *
 	if err != nil {
 		t.Fatalf("portable working-directory workflow rejected: %v", err)
 	}
-	if strings.Count(command, "bash --noprofile --norc -eo pipefail") != 2 || strings.Count(command, "cd -- ") != 1 {
-		t.Fatalf("generated command does not use exact bash shell and one working directory: %q", command)
+	if strings.Count(command, "bash --noprofile --norc -eo pipefail") != 1 || strings.Count(command, "\"$smart_step_shell\" -e") != 1 || strings.Count(command, "cd -- ") != 1 {
+		t.Fatalf("generated command does not use exact explicit/default shell forms and one working directory: %q", command)
 	}
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "pkg"), 0o700); err != nil {
