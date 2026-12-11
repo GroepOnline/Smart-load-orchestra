@@ -203,7 +203,7 @@ func TestCompleteAttempt(t *testing.T) {
 	}
 
 	t.Run("succeeded clears lease and streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +223,7 @@ func TestCompleteAttempt(t *testing.T) {
 	})
 
 	t.Run("failed bumps streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, domain.OutcomeClassFailed, "oom", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, domain.OutcomeClassFailed, "oom", "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -247,7 +247,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("nil fence", func(t *testing.T) {
 		env.seedAttempt(t, "p1", "a4", "offered", "cd")
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -259,7 +259,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), domain.OutcomeClassPassed, "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrBadOutcome) {
 			t.Fatalf("err=%v, want ErrBadOutcome", err)
 		}
@@ -267,7 +267,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("exact terminal completion replay is idempotent", func(t *testing.T) {
 		before := env.hashField(t, ctr, "inflight")
-		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{}); err != nil {
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{}); err != nil {
 			t.Fatalf("exact terminal replay err=%v, want nil", err)
 		}
 		if got := env.hashField(t, ctr, "inflight"); got != before {
@@ -276,7 +276,7 @@ func TestCompleteAttempt(t *testing.T) {
 	})
 
 	t.Run("conflicting terminal completion rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}
@@ -515,8 +515,8 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
 		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", ""}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", ""}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", ""}},
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a2"}},
 		{"reap arity", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},

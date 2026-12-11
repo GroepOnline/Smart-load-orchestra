@@ -69,6 +69,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "executor_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion."
+    },
     "state": {
       "type": "string",
       "enum": [

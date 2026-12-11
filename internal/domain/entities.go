@@ -264,6 +264,7 @@ type Attempt struct {
 	IsolationClass   string        `json:"isolation_class"`
 	EstimatedUnits   int64         `json:"estimated_units"`
 	MeasuredUsage    *int64        `json:"measured_usage,omitempty"`
+	ExecutorDigest   *string       `json:"executor_digest,omitempty"`
 	State            AttemptState  `json:"state"`
 	OutcomeClass     *OutcomeClass `json:"outcome_class,omitempty"`
 }

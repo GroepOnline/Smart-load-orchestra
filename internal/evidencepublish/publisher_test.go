@@ -1,0 +1,353 @@
+package evidencepublish
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+)
+
+const testDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+type fakeControl struct {
+	job domain.Job
+	err error
+}
+
+func (f fakeControl) GetJob(context.Context, string) (domain.Job, error) { return f.job, f.err }
+
+type checkCall struct {
+	kind string
+	id   int64
+	in   any
+}
+
+type fakeChecks struct {
+	runs                 []githubbridge.CheckRun
+	calls                []checkCall
+	listErr              error
+	createErr            error
+	updateErr            error
+	createDuplicateProof bool
+}
+
+func (f *fakeChecks) ListCheckRunsForRef(context.Context, string, string, string) ([]githubbridge.CheckRun, error) {
+	return append([]githubbridge.CheckRun(nil), f.runs...), f.listErr
+}
+
+func (f *fakeChecks) CreateCheckRun(_ context.Context, _, _ string, in githubbridge.CreateCheckRunInput) (int64, error) {
+	f.calls = append(f.calls, checkCall{kind: "create", in: in})
+	if f.createErr == nil {
+		f.runs = append(f.runs, githubbridge.CheckRun{ID: 123, Name: in.Name, HeadSHA: in.HeadSHA, ExternalID: in.ExternalID})
+		if f.createDuplicateProof {
+			f.runs = append(f.runs, githubbridge.CheckRun{ID: 124, Name: in.Name, HeadSHA: in.HeadSHA, ExternalID: in.ExternalID})
+		}
+	}
+	return 123, f.createErr
+}
+
+func (f *fakeChecks) UpdateCheckRun(_ context.Context, _, _ string, id int64, in githubbridge.UpdateCheckRunInput) error {
+	f.calls = append(f.calls, checkCall{kind: "update", id: id, in: in})
+	return f.updateErr
+}
+
+func testCompletionEvent() domain.Event {
+	now := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
+	return domain.Event{
+		Envelope: domain.Envelope{ID: "evt_1", CreatedAt: now, UpdatedAt: now, Revision: 1, SchemaVersion: domain.SchemaV1},
+		Type:     "attempt.completed",
+		Data: map[string]any{
+			"attempt_id":      "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"job_id":          "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"system_id":       "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"state":           string(domain.AttemptSucceeded),
+			"outcome_class":   string(domain.OutcomeClassPassed),
+			"measured_usage":  int64(42),
+			"executor_digest": testDigest,
+		},
+	}
+}
+
+func testJob() domain.Job {
+	return domain.Job{
+		Envelope:  domain.Envelope{ID: "job_01ARZ3NDEKTSV4RRFFQ69G5FAV", Revision: 1, SchemaVersion: domain.SchemaV1},
+		PoolID:    "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		ProfileID: "prf_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		Impact: &domain.JobImpact{
+			WorkloadID:        "verify-unit",
+			WorkloadVersion:   "v1",
+			Repo:              "GroepOnline/private-repo",
+			HeadSHA:           "0123456789abcdef0123456789abcdef01234567",
+			TreeSHA:           "89abcdef0123456789abcdef0123456789abcdef",
+			Command:           "go test ./...",
+			LockfileDigest:    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			Platform:          "linux/amd64",
+			PolicyDigest:      "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			ScanFreshnessSec:  300,
+			ScannedAt:         time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
+			DependencyClosure: []domain.ImpactDependency{},
+			SourceEvent: &domain.ImpactSourceEvent{
+				EventType:                   "pull_request",
+				Ref:                         "feature-branch",
+				PullNumber:                  7,
+				WorkflowPath:                ".github/workflows/verify.yml",
+				WorkflowJobID:               "unit",
+				WorkflowBlobSHA:             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				TriggerEvents:               []string{"pull_request"},
+				ExecutionSemantics:          "CANDIDATE_MERGE_EVENT",
+				SelectorState:               "STATIC",
+				Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
+				FindingCodes:                []string{},
+				ClassificationMode:          domain.ImpactWorkflowClassificationMode,
+				ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion,
+				ClassificationObservedAt:    time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
+			},
+		},
+	}
+}
+
+func newTestPublisher(control ControlPlane, checks *fakeChecks) *Publisher {
+	return &Publisher{Control: control, Checks: checks, DetailsBaseURL: "https://telemetry.example.test/"}
+}
+
+func TestPublishCompletionCreatesExactNamespacedCheckRun(t *testing.T) {
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	if err := publisher.PublishCompletion(context.Background(), testCompletionEvent()); err != nil {
+		t.Fatalf("PublishCompletion: %v", err)
+	}
+	if len(checks.calls) != 1 || checks.calls[0].kind != "create" {
+		t.Fatalf("calls = %#v, want one create", checks.calls)
+	}
+	in := checks.calls[0].in.(githubbridge.CreateCheckRunInput)
+	if in.Name != CheckName {
+		t.Fatalf("name = %q, want %q", in.Name, CheckName)
+	}
+	if in.ExternalID != "smart-local-ci:v1:job_01ARZ3NDEKTSV4RRFFQ69G5FAV:att_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		t.Fatalf("external id = %q", in.ExternalID)
+	}
+	if in.Conclusion != "success" || in.Status != "completed" {
+		t.Fatalf("status/conclusion = %q/%q", in.Status, in.Conclusion)
+	}
+	if in.Output == nil || !strings.Contains(in.Output.Text, testDigest) || strings.Contains(in.Output.Text, "raw log payload") {
+		t.Fatalf("output does not contain exact digest metadata or contains forbidden raw logs: %#v", in.Output)
+	}
+	if strings.Contains(in.Name, "required") {
+		t.Fatalf("check name must not use a required-check namespace: %q", in.Name)
+	}
+}
+
+func TestPublishCompletionUpdatesExistingExternalIDWithoutDuplicate(t *testing.T) {
+	externalID := "smart-local-ci:v1:job_01ARZ3NDEKTSV4RRFFQ69G5FAV:att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	checks := &fakeChecks{runs: []githubbridge.CheckRun{{ID: 99, Name: CheckName, HeadSHA: testJob().Impact.HeadSHA, ExternalID: externalID}}}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	if err := publisher.PublishCompletion(context.Background(), testCompletionEvent()); err != nil {
+		t.Fatalf("PublishCompletion: %v", err)
+	}
+	if len(checks.calls) != 1 || checks.calls[0].kind != "update" || checks.calls[0].id != 99 {
+		t.Fatalf("calls = %#v, want one update id 99", checks.calls)
+	}
+}
+
+func TestPublishCompletionFailsClosedOnDuplicateOrCollidingRemoteEvidence(t *testing.T) {
+	externalID := "smart-local-ci:v1:job_01ARZ3NDEKTSV4RRFFQ69G5FAV:att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	for _, tc := range []struct {
+		name string
+		runs []githubbridge.CheckRun
+	}{
+		{"duplicate", []githubbridge.CheckRun{{ID: 1, ExternalID: externalID}, {ID: 2, ExternalID: externalID}}},
+		{"collision", []githubbridge.CheckRun{{ID: 1, Name: "required/check", ExternalID: externalID, HeadSHA: testJob().Impact.HeadSHA}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks := &fakeChecks{runs: tc.runs}
+			publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+			if err := publisher.PublishCompletion(context.Background(), testCompletionEvent()); err == nil {
+				t.Fatal("PublishCompletion succeeded; want fail-closed error")
+			}
+			if len(checks.calls) != 0 {
+				t.Fatalf("mutation calls = %#v, want none", checks.calls)
+			}
+		})
+	}
+}
+
+func TestPublisherRejectsTrustedBaseSourceImpact(t *testing.T) {
+	control := &fakeControl{job: testJob()}
+	control.job.Impact.SourceEvent.EventType = "pull_request_target"
+	control.job.Impact.SourceEvent.ExecutionSemantics = "TRUSTED_BASE_EVENT"
+	control.job.Impact.SourceEvent.TriggerEvents = []string{"pull_request_target"}
+	publisher := &Publisher{Control: control, Checks: &fakeChecks{}, DetailsBaseURL: "https://telemetry.example.test"}
+	err := publisher.PublishCompletion(context.Background(), testCompletionEvent())
+	if !IsUnpublishable(err) {
+		t.Fatalf("err=%v, want permanent unpublishable trusted-base impact rejection", err)
+	}
+}
+
+func TestPublishCompletionSkipsLegacyMissingExecutorDigestWithoutSuccess(t *testing.T) {
+	event := testCompletionEvent()
+	delete(event.Data, "executor_digest")
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	err := publisher.PublishCompletion(context.Background(), event)
+	if !IsUnpublishable(err) {
+		t.Fatalf("error = %v, want permanent unpublishable evidence error", err)
+	}
+	if len(checks.calls) != 0 {
+		t.Fatalf("mutation calls = %#v, want none", checks.calls)
+	}
+}
+
+func TestPublishCompletionDetectsDuplicateAfterCreateRace(t *testing.T) {
+	checks := &fakeChecks{createDuplicateProof: true}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	if err := publisher.PublishCompletion(context.Background(), testCompletionEvent()); err == nil {
+		t.Fatal("PublishCompletion succeeded after duplicate create race; want fail-closed error")
+	}
+}
+
+func TestPublishCompletionRejectsOutcomeStateMismatch(t *testing.T) {
+	event := testCompletionEvent()
+	event.Data["state"] = string(domain.AttemptFailed)
+	event.Data["outcome_class"] = string(domain.OutcomeClassPassed)
+	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
+	err := publisher.PublishCompletion(context.Background(), event)
+	if !IsUnpublishable(err) {
+		t.Fatalf("error = %v, want unpublishable fail-closed evidence error", err)
+	}
+}
+
+func TestPublishCompletionDoesNotMutateWhenJobImpactMissing(t *testing.T) {
+	job := testJob()
+	job.Impact = nil
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: job}, checks)
+	err := publisher.PublishCompletion(context.Background(), testCompletionEvent())
+	if !IsUnpublishable(err) {
+		t.Fatalf("error = %v, want permanent unpublishable job evidence error", err)
+	}
+	if len(checks.calls) != 0 {
+		t.Fatalf("mutation calls = %#v, want none", checks.calls)
+	}
+}
+
+type fakeSource struct {
+	pages []EventPage
+	err   error
+	seen  []string
+}
+
+func (f *fakeSource) ListEvents(_ context.Context, cursor string) (EventPage, error) {
+	f.seen = append(f.seen, cursor)
+	if len(f.pages) == 0 {
+		return EventPage{}, f.err
+	}
+	page := f.pages[0]
+	f.pages = f.pages[1:]
+	return page, nil
+}
+
+func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
+	event := testCompletionEvent()
+	delete(event.Data, "executor_digest")
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	saved := []string{}
+	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, func(cursor string) error {
+		saved = append(saved, cursor)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ProcessBatch: %v", err)
+	}
+	if result.Scanned != 1 || result.Skipped != 1 || result.Published != 0 || result.LastCursor != event.ID {
+		t.Fatalf("result = %#v", result)
+	}
+	if len(saved) != 1 || saved[0] != event.ID {
+		t.Fatalf("saved cursors = %#v", saved)
+	}
+	if len(checks.calls) != 0 {
+		t.Fatalf("mutation calls = %#v, want none", checks.calls)
+	}
+}
+
+func TestProcessBatchStopsBeforeCursorOnRemoteFailure(t *testing.T) {
+	event := testCompletionEvent()
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	checks := &fakeChecks{createErr: errors.New("github unavailable")}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	saved := []string{}
+	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, func(cursor string) error {
+		saved = append(saved, cursor)
+		return nil
+	})
+	if err == nil {
+		t.Fatal("ProcessBatch succeeded; want remote failure")
+	}
+	if !result.TerminalError || result.Published != 0 || result.LastCursor != "" {
+		t.Fatalf("result = %#v", result)
+	}
+	if len(saved) != 0 {
+		t.Fatalf("saved cursors = %#v, want none before confirmed disposition", saved)
+	}
+}
+
+func TestAPIClientGetJobListEventsAndRedaction(t *testing.T) {
+	job := testJob()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer secret-token" {
+			t.Errorf("authorization=%q", got)
+		}
+		switch r.URL.Path {
+		case "/v1/control/jobs/job_01ARZ3NDEKTSV4RRFFQ69G5FAV":
+			_ = json.NewEncoder(w).Encode(job)
+		case "/v1/telemetry/events":
+			if r.URL.Query().Get("cursor") != "evt_0" {
+				t.Errorf("cursor=%q", r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []domain.Event{testCompletionEvent()}})
+		default:
+			w.WriteHeader(http.StatusTeapot)
+			_, _ = w.Write([]byte("upstream echoed secret-token"))
+		}
+	}))
+	defer server.Close()
+	client, err := NewAPIClient(server.URL, "secret-token", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotJob, err := client.GetJob(context.Background(), "job_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotJob.ID != job.ID {
+		t.Fatalf("job=%#v", gotJob)
+	}
+	page, err := client.ListEvents(context.Background(), "evt_0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != "evt_1" {
+		t.Fatalf("page=%#v", page)
+	}
+	var out any
+	err = client.getJSON(context.Background(), "/missing", &out)
+	if err == nil || strings.Contains(err.Error(), "secret-token") || !strings.Contains(err.Error(), "[redacted]") {
+		t.Fatalf("API error did not redact bearer token: %v", err)
+	}
+}
+
+func TestAPIClientRejectsCredentialCarryingBaseURL(t *testing.T) {
+	for _, raw := range []string{"https://user:pass@example.test", "https://example.test?token=x", "ftp://example.test"} {
+		if _, err := NewAPIClient(raw, "token", "test-version", time.Second); err == nil {
+			t.Errorf("base URL %q accepted", raw)
+		}
+	}
+}

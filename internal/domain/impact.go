@@ -207,6 +207,10 @@ func (i JobImpact) ScanFreshAt(now time.Time) bool {
 	return age >= 0 && age < i.ScanFreshnessSec
 }
 
+// ValidSHA256Digest reports whether v is the exact canonical sha256 digest
+// representation used in evidence contracts.
+func ValidSHA256Digest(v string) bool { return validSHA256Digest(v) }
+
 func validSHA256Digest(v string) bool {
 	if !strings.HasPrefix(v, "sha256:") || len(v) != len("sha256:")+64 {
 		return false

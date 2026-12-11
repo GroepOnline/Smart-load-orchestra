@@ -129,7 +129,7 @@ func TestOfferAttemptLeaseExpiryAndCompletionReleaseCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", 1, Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", claimFence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", "", 1, Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a3", "j3"), Pin{}); err != nil {

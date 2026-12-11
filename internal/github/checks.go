@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -143,13 +144,14 @@ type CheckRunOutput struct {
 
 // CreateCheckRunInput is the create-a-check-run request body subset.
 type CreateCheckRunInput struct {
-	Name       string          `json:"name"`
-	HeadSHA    string          `json:"head_sha"`
-	DetailsURL string          `json:"details_url,omitempty"`
-	ExternalID string          `json:"external_id,omitempty"`
-	Status     string          `json:"status,omitempty"`
-	Conclusion string          `json:"conclusion,omitempty"`
-	Output     *CheckRunOutput `json:"output,omitempty"`
+	Name        string          `json:"name"`
+	HeadSHA     string          `json:"head_sha"`
+	DetailsURL  string          `json:"details_url,omitempty"`
+	ExternalID  string          `json:"external_id,omitempty"`
+	Status      string          `json:"status,omitempty"`
+	Conclusion  string          `json:"conclusion,omitempty"`
+	CompletedAt *time.Time      `json:"completed_at,omitempty"`
+	Output      *CheckRunOutput `json:"output,omitempty"`
 }
 
 // UpdateCheckRunInput is the update-a-check-run request body subset.
@@ -161,6 +163,59 @@ type UpdateCheckRunInput struct {
 	Conclusion  string          `json:"conclusion,omitempty"`
 	CompletedAt *time.Time      `json:"completed_at,omitempty"`
 	Output      *CheckRunOutput `json:"output,omitempty"`
+}
+
+// CheckRun is the response subset needed for deterministic external-id
+// dedupe. The Checks API may omit nullable fields, so all mutable evidence
+// fields are pointers here.
+type CheckRun struct {
+	ID         int64           `json:"id"`
+	Name       string          `json:"name"`
+	HeadSHA    string          `json:"head_sha"`
+	ExternalID string          `json:"external_id"`
+	Status     string          `json:"status"`
+	Conclusion *string         `json:"conclusion"`
+	DetailsURL *string         `json:"details_url"`
+	Output     *CheckRunOutput `json:"output"`
+}
+
+// ListCheckRunsForRef lists every check-run page for one exact commit ref.
+// Pagination is total-count bounded and hard-limited at ten pages so a bad
+// upstream response cannot turn evidence dedupe into an unbounded scan.
+func (c *ChecksClient) ListCheckRunsForRef(ctx context.Context, owner, repo, ref string) ([]CheckRun, error) {
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(ref) == "" {
+		return nil, errors.New("check run list requires a non-empty commit ref")
+	}
+	base := path + "/commits/" + url.PathEscape(ref) + "/check-runs"
+	runs := make([]CheckRun, 0, 100)
+	for page := 1; page <= 10; page++ {
+		query := url.Values{}
+		query.Set("filter", "all")
+		query.Set("per_page", "100")
+		query.Set("page", strconv.Itoa(page))
+		var out struct {
+			TotalCount int        `json:"total_count"`
+			CheckRuns  []CheckRun `json:"check_runs"`
+		}
+		if err := c.do(ctx, http.MethodGet, base+"?"+query.Encode(), nil, &out); err != nil {
+			return nil, err
+		}
+		if out.TotalCount < 0 || out.TotalCount > 1000 || len(out.CheckRuns) > 100 {
+			return nil, errors.New("checks API returned invalid or unbounded check-run page shape")
+		}
+		runs = append(runs, out.CheckRuns...)
+		if len(runs) >= out.TotalCount {
+			return runs, nil
+		}
+		if len(out.CheckRuns) == 0 {
+			return nil, errors.New("checks API pagination ended before its declared total_count")
+		}
+	}
+	return nil, errors.New("checks API pagination exceeded the bounded evidence dedupe scan")
 }
 
 func repoPath(owner, repo string) (string, error) {

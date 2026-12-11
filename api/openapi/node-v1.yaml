@@ -793,6 +793,10 @@ components:
         measured_usage:
           type: integer
           minimum: 0
+        executor_digest:
+          description: SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion.
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
         state:
           type: string
           enum:
@@ -1188,6 +1192,10 @@ components:
           type: integer
           minimum: 0
           maximum: 9007199254740991
+        executor_digest:
+          description: SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
+          type: string
+          pattern: ^sha256:[0-9a-f]{64}$
         outcome_class:
           description: Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
           type: string

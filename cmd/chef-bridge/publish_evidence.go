@@ -1,0 +1,183 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/evidencepublish"
+	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+)
+
+type publishEvidenceOptions struct {
+	controlURL      string
+	telemetryURL    string
+	githubAPIURL    string
+	githubTokenFile string
+	cursorFile      string
+	maxEvents       int
+	httpTimeout     time.Duration
+}
+
+func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEvidenceOptions, int) {
+	fs := newFlagSet("publish-local-evidence", stderr)
+	controlURL := fs.String("control-url", "", "control-plane base URL")
+	telemetryURL := fs.String("telemetry-url", "", "telemetry-plane base URL")
+	githubAPIURL := fs.String("github-api-url", githubbridge.DefaultAPIBaseURL, "GitHub REST API base URL")
+	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub Checks token")
+	cursorFile := fs.String("cursor-file", "", "durable local evidence cursor file")
+	maxEvents := fs.Int("max-events", 500, "bounded number of telemetry events to scan")
+	httpTimeout := fs.Duration("http-timeout", 10*time.Second, "bounded outbound HTTP timeout")
+	if code := parseFlags(fs, args); code >= 0 {
+		return publishEvidenceOptions{}, code
+	}
+	opts := publishEvidenceOptions{
+		controlURL:      *controlURL,
+		telemetryURL:    *telemetryURL,
+		githubAPIURL:    *githubAPIURL,
+		githubTokenFile: *githubTokenFile,
+		cursorFile:      *cursorFile,
+		maxEvents:       *maxEvents,
+		httpTimeout:     *httpTimeout,
+	}
+	for _, item := range []struct {
+		name  string
+		value string
+	}{
+		{"control-url", opts.controlURL},
+		{"telemetry-url", opts.telemetryURL},
+		{"github-token-file", opts.githubTokenFile},
+		{"cursor-file", opts.cursorFile},
+	} {
+		if strings.TrimSpace(item.value) == "" {
+			warn(stderr, "chef-bridge publish-local-evidence: --%s is required\n", item.name)
+			return publishEvidenceOptions{}, 1
+		}
+	}
+	if opts.maxEvents < 1 || opts.maxEvents > 10000 {
+		warn(stderr, "chef-bridge publish-local-evidence: --max-events must be in [1,10000]\n")
+		return publishEvidenceOptions{}, 1
+	}
+	if opts.httpTimeout <= 0 {
+		warn(stderr, "chef-bridge publish-local-evidence: --http-timeout must be positive\n")
+		return publishEvidenceOptions{}, 1
+	}
+	return opts, -1
+}
+
+func loadEvidenceCursor(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read cursor file: %w", err)
+	}
+	cursor := strings.TrimSpace(string(raw))
+	if strings.ContainsAny(cursor, "\x00\r\n") {
+		return "", errors.New("cursor file is malformed")
+	}
+	return cursor, nil
+}
+
+func evidenceCursorSaver(path string) func(string) error {
+	return func(cursor string) error {
+		if cursor == "" || strings.ContainsAny(cursor, "\x00\r\n") {
+			return errors.New("refusing to persist malformed evidence cursor")
+		}
+		dir := filepath.Dir(path)
+		tmp, err := os.CreateTemp(dir, ".smart-ci-cursor-*")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		defer func() { _ = os.Remove(tmpName) }()
+		if err := tmp.Chmod(0o600); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if _, err := io.WriteString(tmp, cursor+"\n"); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		return os.Rename(tmpName, path)
+	}
+}
+
+type publishEvidenceReport struct {
+	Scanned       int            `json:"scanned"`
+	Published     int            `json:"published"`
+	Skipped       int            `json:"skipped"`
+	LastCursor    string         `json:"last_cursor"`
+	SkipReasons   map[string]int `json:"skip_reasons,omitempty"`
+	CheckName     string         `json:"check_name"`
+	TerminalError bool           `json:"terminal_error"`
+}
+
+func cmdPublishLocalEvidence(args []string, stdout, stderr io.Writer) int {
+	opts, code := parsePublishEvidenceOptions(args, stderr)
+	if code >= 0 {
+		return code
+	}
+	tokenBytes, err := readWebhookSecretFile(opts.githubTokenFile)
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: read github token: %v\n", err)
+		return 1
+	}
+	authToken := os.Getenv(envAuthToken)
+	control, err := evidencepublish.NewAPIClient(opts.controlURL, authToken, version, opts.httpTimeout)
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: control client: %v\n", err)
+		return 1
+	}
+	telemetry, err := evidencepublish.NewAPIClient(opts.telemetryURL, authToken, version, opts.httpTimeout)
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: telemetry client: %v\n", err)
+		return 1
+	}
+	checks, err := githubbridge.NewChecksClient(opts.githubAPIURL, strings.TrimSpace(string(tokenBytes)), version, opts.httpTimeout)
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: checks client: %v\n", err)
+		return 1
+	}
+	cursor, err := loadEvidenceCursor(opts.cursorFile)
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: %v\n", err)
+		return 1
+	}
+	publisher := &evidencepublish.Publisher{Control: control, Checks: checks, DetailsBaseURL: opts.telemetryURL}
+	result, err := evidencepublish.ProcessBatch(context.Background(), telemetry, publisher, cursor, opts.maxEvents, evidenceCursorSaver(opts.cursorFile))
+	report := publishEvidenceReport{
+		Scanned:       result.Scanned,
+		Published:     result.Published,
+		Skipped:       result.Skipped,
+		LastCursor:    result.LastCursor,
+		SkipReasons:   result.SkipReasons,
+		CheckName:     evidencepublish.CheckName,
+		TerminalError: result.TerminalError,
+	}
+	raw, marshalErr := json.Marshal(report)
+	if marshalErr != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: marshal report: %v\n", marshalErr)
+		return 1
+	}
+	_, _ = stdout.Write(append(raw, '\n'))
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: %v\n", redact(err.Error(), strings.TrimSpace(string(tokenBytes))))
+		return 1
+	}
+	return 0
+}

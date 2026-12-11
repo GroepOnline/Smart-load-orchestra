@@ -513,8 +513,11 @@ type Accepted struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
-	CreatedAt        time.Time          `json:"created_at"`
-	EstimatedUnits   int                `json:"estimated_units"`
+	CreatedAt      time.Time `json:"created_at"`
+	EstimatedUnits int       `json:"estimated_units"`
+
+	// ExecutorDigest SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion.
+	ExecutorDigest   *string            `json:"executor_digest,omitempty"`
 	FenceToken       int                `json:"fence_token"`
 	HandoffMode      AttemptHandoffMode `json:"handoff_mode"`
 	Id               string             `json:"id"`
@@ -620,9 +623,12 @@ type AttemptJobImpactSourceEventSelectorState string
 
 // Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
 type Completion struct {
-	CompletionId  string `json:"completion_id"`
-	ExitCode      int    `json:"exit_code"`
-	MeasuredUsage *int   `json:"measured_usage,omitempty"`
+	CompletionId string `json:"completion_id"`
+
+	// ExecutorDigest SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
+	ExecutorDigest *string `json:"executor_digest,omitempty"`
+	ExitCode       int     `json:"exit_code"`
+	MeasuredUsage  *int    `json:"measured_usage,omitempty"`
 
 	// OutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
 	OutcomeClass *CompletionOutcomeClass `json:"outcome_class,omitempty"`

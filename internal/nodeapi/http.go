@@ -314,7 +314,11 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 	if body.OutcomeClass != nil {
 		outcomeClass = string(*body.OutcomeClass)
 	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, measuredUsage, params.IdempotencyKey, raw)
+	executorDigest := ""
+	if body.ExecutorDigest != nil {
+		executorDigest = *body.ExecutorDigest
+	}
+	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return

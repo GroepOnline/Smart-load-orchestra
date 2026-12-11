@@ -18,9 +18,10 @@
 -- ARGV[7] = measured_usage integer units consumed by the attempt (>= 0)
 -- ARGV[8] = outcome_class  semantic terminal classification
 -- ARGV[9] = legacy_budget_id optional resolved Job budget ('' means none)
+-- ARGV[10] = executor_digest optional exact sha256:<64 lowercase hex> evidence ('' means legacy/unknown)
 -- Returns the outcome string or redis.error_reply.
 
-if #ARGV ~= 9 then
+if #ARGV ~= 10 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -34,6 +35,12 @@ local reason = ARGV[6]
 local measured_usage = tonumber(ARGV[7])
 local outcome_class = ARGV[8]
 local legacy_budget_id = ARGV[9]
+local executor_digest = ARGV[10]
+if executor_digest ~= '' then
+  if #executor_digest ~= 71 or executor_digest:sub(1, 7) ~= 'sha256:' or executor_digest:sub(8):match('[^0-9a-f]') then
+    return redis.error_reply('ERR_BAD_EXECUTOR_DIGEST')
+  end
+end
 if measured_usage == nil or measured_usage < 0 or measured_usage > 9007199254740991 or measured_usage % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_MEASURED_USAGE')
 end
@@ -66,10 +73,11 @@ if (outcome_class == 'passed' and outcome ~= 'succeeded')
   return redis.error_reply('ERR_OUTCOME_CLASS_MISMATCH')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class', 'executor_digest')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
+local current_executor_digest = att[9] or ''
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
@@ -95,7 +103,7 @@ local function queue_settlement()
 end
 
 if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
-  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class then
+  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class and current_executor_digest == executor_digest then
     -- Exact terminal replays must converge on the first immutable completion
     -- and may requeue the durable settlement intent after a lost ack.
     queue_settlement()
@@ -116,6 +124,9 @@ redis.call('HSET', KEYS[2],
   'outcome_reason', reason,
   'outcome_class', outcome_class,
   'measured_usage', measured_raw)
+if executor_digest ~= '' then
+  redis.call('HSET', KEYS[2], 'executor_digest', executor_digest)
+end
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)

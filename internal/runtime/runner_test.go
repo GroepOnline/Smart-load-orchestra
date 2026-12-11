@@ -134,6 +134,13 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil {
 		t.Fatalf("completion %+v", node.completed)
 	}
+	wantDigest, err := digestExecutor("/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.completed.ExecutorDigest == nil || *node.completed.ExecutorDigest != *wantDigest {
+		t.Fatalf("executor digest=%v, want %s", node.completed.ExecutorDigest, *wantDigest)
+	}
 	joined := strings.Join(node.logs, "\n")
 	if !strings.Contains(joined, "out-one") || !strings.Contains(joined, "err-one") {
 		t.Fatalf("logs %q", joined)

@@ -85,7 +85,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	}
 	// Commit only the terminal pool transition, as if the node process crashed
 	// before making any budget-slot write or sending the HTTP response.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	// A crash after the pool claim but before promotion leaves an ordinary

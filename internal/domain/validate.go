@@ -961,6 +961,14 @@ func (a *Attempt) Validate() error {
 			return err
 		}
 	}
+	if a.ExecutorDigest != nil {
+		if !validSHA256Digest(*a.ExecutorDigest) {
+			return invalid(kind, "executor_digest", "must use sha256:<64 lowercase hex>")
+		}
+		if !terminalAttemptState(a.State) {
+			return invalid(kind, "executor_digest", "must be absent before a terminal outcome")
+		}
+	}
 	if !a.State.Valid() {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
 	}

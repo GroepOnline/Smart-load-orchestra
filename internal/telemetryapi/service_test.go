@@ -571,3 +571,36 @@ func TestTelemetryDependencyValidationBranches(t *testing.T) {
 		}
 	}
 }
+
+func TestGetAttemptExposesOnlyValidExecutorDigest(t *testing.T) {
+	entities := newMemEntities()
+	logs := memLogs{"pool_1/runtime/att_1": {
+		"job":             "job_1",
+		"sys":             "sys_1",
+		"fence":           "1",
+		"estimated_units": "1",
+		"revision":        "1",
+		"created_ms":      "1700000000000",
+		"updated_ms":      "1700000000000",
+		"kind":            "jit_ephemeral",
+		"isolation":       "moby-rootless",
+		"state":           "succeeded",
+		"executor_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}}
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, entities)
+	attempt, err := svc.GetAttempt(context.Background(), "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.ExecutorDigest == nil || *attempt.ExecutorDigest != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" {
+		t.Fatalf("executor digest=%v", attempt.ExecutorDigest)
+	}
+	logs["pool_1/runtime/att_1"]["executor_digest"] = "sha256:not-hex"
+	if _, err := svc.GetAttempt(context.Background(), "att_1"); err == nil {
+		t.Fatal("invalid executor digest accepted")
+	}
+}

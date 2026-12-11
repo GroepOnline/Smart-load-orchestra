@@ -562,3 +562,60 @@ func TestWithBodyLimits(t *testing.T) {
 		t.Error("negative snippet limit accepted")
 	}
 }
+
+func TestListCheckRunsForRefPaginatesBoundedAndFiltersAll(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		paths = append(paths, req.URL.RequestURI())
+		if req.URL.Path != "/repos/acme/widgets/commits/abc123/check-runs" {
+			t.Errorf("path = %q", req.URL.Path)
+		}
+		page := req.URL.Query().Get("page")
+		w.Header().Set("Content-Type", "application/json")
+		switch page {
+		case "1":
+			if req.URL.Query().Get("filter") != "all" || req.URL.Query().Get("per_page") != "100" {
+				t.Errorf("query = %q", req.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[{"id":1,"name":"local/smart-ci","head_sha":"abc123","external_id":"e1","status":"completed"}]}`))
+		case "2":
+			_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[{"id":2,"name":"other","head_sha":"abc123","status":"completed"}]}`))
+		default:
+			t.Errorf("unexpected page %q", page)
+		}
+	}))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "tok", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := c.ListCheckRunsForRef(context.Background(), "acme", "widgets", "abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].ID != 1 || runs[1].ID != 2 {
+		t.Fatalf("runs = %#v", runs)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("requests = %#v; want exactly two pages", paths)
+	}
+}
+
+func TestListCheckRunsForRefFailsClosedOnMalformedPagination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"total_count":101,"check_runs":[]}`))
+	}))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "tok", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := c.ListCheckRunsForRef(context.Background(), "acme", "widgets", "abc123")
+	if err == nil {
+		t.Fatal("empty page before declared total succeeded; want fail-closed pagination error")
+	}
+	if runs != nil {
+		t.Fatalf("runs = %#v; want nil on fail-closed pagination error", runs)
+	}
+}

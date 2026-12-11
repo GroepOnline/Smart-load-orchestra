@@ -428,7 +428,7 @@ func TestOutcomeClassTerminalMapping(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			done, status, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, tc.exitCode, tc.class, nil, "complete-"+attemptID, raw)
+			done, status, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, tc.exitCode, tc.class, "", nil, "complete-"+attemptID, raw)
 			if err != nil || status != 200 {
 				t.Fatalf("complete status=%d err=%v", status, err)
 			}
@@ -454,7 +454,7 @@ func TestOutcomeClassRejectsFalseGreenInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"exit_code":1,"completion_id":"false-green","outcome_class":"passed"}`)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 1, "passed", nil, "complete-false-green", raw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 1, "passed", "", nil, "complete-false-green", raw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("passed/nonzero err=%v", err)
 	}
 	after, err := env.svc.readAttempt(ctx, poolID, attemptID)
@@ -466,8 +466,13 @@ func TestOutcomeClassRejectsFalseGreenInput(t *testing.T) {
 	}
 
 	raw = []byte(`{"exit_code":0,"completion_id":"bad-class","outcome_class":"green"}`)
-	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "green", nil, "complete-bad-class", raw); !errors.Is(err, ErrUnprocessable) {
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "green", "", nil, "complete-bad-class", raw); !errors.Is(err, ErrUnprocessable) {
 		t.Fatalf("invalid class err=%v", err)
+	}
+
+	raw = []byte(`{"exit_code":0,"completion_id":"bad-digest","executor_digest":"sha256:not-hex"}`)
+	if _, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, att.FenceToken, 0, "", "sha256:not-hex", nil, "complete-bad-digest", raw); !errors.Is(err, ErrUnprocessable) {
+		t.Fatalf("invalid executor digest err=%v", err)
 	}
 }
 
@@ -499,7 +504,7 @@ func TestCompletionSettlementRecoversFromDurableIntent(t *testing.T) {
 	}
 	// Commit the pool-slot completion without performing the inline settlement,
 	// modeling a process crash immediately after the atomic write. No Job exists.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	processed, err := env.svc.ReconcileBudgetActions(ctx, env.svc.cfg.SettlementRetryInterval)
@@ -550,7 +555,7 @@ func TestSettlementFailureDoesNotBlockLaterIntents(t *testing.T) {
 			}
 			return
 		}
-		if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, redisstore.Pin{}); err != nil {
+		if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, att.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := env.store.BudgetRelease(ctx, budgetID, attemptID, redisstore.Pin{}); err != nil {
@@ -959,7 +964,7 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	}
 	completeRaw := []byte(`{"exit_code":0,"outcome_class":"missing_evidence","measured_usage":3}`)
 	measured := int64(3)
-	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 0, "missing_evidence", &measured, "complete-canonical", completeRaw)
+	completed, _, _, err := env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 0, "missing_evidence", "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", &measured, "complete-canonical", completeRaw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1010,8 +1015,11 @@ func TestCompletionReconcilesCanonicalEntitiesAndEvent(t *testing.T) {
 	if err := json.Unmarshal(raw, &event); err != nil {
 		t.Fatal(err)
 	}
-	if event.Type != "attempt.completed" || event.Data["outcome_class"] != string(domain.OutcomeClassMissingEvidence) || event.Data["state"] != string(domain.AttemptFailed) {
+	if event.Type != "attempt.completed" || event.Data["outcome_class"] != string(domain.OutcomeClassMissingEvidence) || event.Data["state"] != string(domain.AttemptFailed) || event.Data["executor_digest"] != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" {
 		t.Fatalf("completion event=%#v", event)
+	}
+	if gotAttempt.ExecutorDigest == nil || *gotAttempt.ExecutorDigest != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" {
+		t.Fatalf("canonical executor digest=%v", gotAttempt.ExecutorDigest)
 	}
 	pending, err := env.svc.deps.Outbox.Pending(ctx, event.Shard, "", 10)
 	if err != nil {

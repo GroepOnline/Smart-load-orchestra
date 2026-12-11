@@ -456,6 +456,12 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 		return telemetryhttp.RuntimeAttempt{}, err
 	}
 	out.MeasuredUsage = measured
+	if digest := fields["executor_digest"]; digest != "" {
+		if !domain.ValidSHA256Digest(digest) {
+			return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid executor_digest")
+		}
+		out.ExecutorDigest = &digest
+	}
 	return out, nil
 }
 

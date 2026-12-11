@@ -2,12 +2,15 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -391,12 +394,12 @@ func ptrOutcomeClass(class domain.OutcomeClass) *string {
 // buffered log lines that a retry would still deliver. The retry budget is
 // the lease itself: once the fence epoch fires the runner is no longer the
 // lease holder and completion is intentionally abandoned.
-func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int) (errFlush, errComplete error) {
+func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, exitCode int, executorDigest *string) (errFlush, errComplete error) {
 	interval := msDuration(r.cfg.Policy.HeartbeatIntervalMs)
 	logOffset := result.logOffset
 	// This runner has no usage meter. The node API settles the estimate when
 	// measured_usage is omitted.
-	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete"}
+	completion := Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":complete", ExecutorDigest: executorDigest}
 	for {
 		if fenceFired(result.fenceEpoch) {
 			return errFlush, errComplete
@@ -533,10 +536,29 @@ func (r *AttemptRunner) prepareExecutionCommand(ctx context.Context, att Attempt
 }
 
 type preparedProcess struct {
-	cmd    *exec.Cmd
-	pipes  *commandOutputPipes
-	stdout *lineWriter
-	stderr *lineWriter
+	cmd            *exec.Cmd
+	pipes          *commandOutputPipes
+	stdout         *lineWriter
+	stderr         *lineWriter
+	executorDigest *string
+}
+
+func digestExecutor(path string) (*string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	sum := sha256.New()
+	if _, err := io.Copy(sum, file); err != nil {
+		return nil, err
+	}
+	digest := "sha256:" + hex.EncodeToString(sum.Sum(nil))
+	return &digest, nil
 }
 
 func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared PreparedCommand) (*preparedProcess, error) {
@@ -553,13 +575,19 @@ func (r *AttemptRunner) newPreparedProcess(ctx context.Context, prepared Prepare
 	}
 	cmd.Stdout = pipes.stdoutWriter
 	cmd.Stderr = pipes.stderrWriter
+	digest, err := digestExecutor(cmd.Path)
+	if err != nil {
+		pipes.closeFiles()
+		return nil, fmt.Errorf("runtime: digest executor: %w", err)
+	}
 	appendLine := func(line string) { r.logbuf.Append([]byte(line)) }
 	pendingLimit := byteCountForInt64(r.cfg.Policy.OfflineLogBufferBytes)
 	return &preparedProcess{
-		cmd:    cmd,
-		pipes:  pipes,
-		stdout: &lineWriter{append: appendLine, maxPending: pendingLimit},
-		stderr: &lineWriter{append: appendLine, maxPending: pendingLimit},
+		cmd:            cmd,
+		pipes:          pipes,
+		stdout:         &lineWriter{append: appendLine, maxPending: pendingLimit},
+		stderr:         &lineWriter{append: appendLine, maxPending: pendingLimit},
+		executorDigest: digest,
 	}, nil
 }
 
@@ -622,7 +650,7 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 		return 125, nil
 	}
 
-	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result)
+	return r.completeCommandResult(ctx, attemptID, att.FenceToken, result, process.executorDigest)
 }
 
 func cleanupPreparedCommand(cleanup func() error, runErr *error) {
@@ -634,11 +662,11 @@ func cleanupPreparedCommand(cleanup func() error, runErr *error) {
 	}
 }
 
-func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult) (int, error) {
+func (r *AttemptRunner) completeCommandResult(ctx context.Context, attemptID string, fenceToken int64, result attemptWaitResult, executorDigest *string) (int, error) {
 	finalCtx, finalCancel := contextUntilFence(ctx, result.fenceEpoch)
 	defer finalCancel()
 	exitCode := commandExitCode(result.waitErr, result.cancelledByFence)
-	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode)
+	errFlush, errComplete := r.flushAndComplete(finalCtx, attemptID, fenceToken, result, exitCode, executorDigest)
 	if leaseConflict(errFlush) || leaseConflict(errComplete) || fenceFired(result.fenceEpoch) {
 		return 125, nil
 	}

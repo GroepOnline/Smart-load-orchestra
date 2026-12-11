@@ -79,7 +79,7 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 		return fmt.Errorf("nodeapi: decode canonical attempt %q: %w", att.ID, err)
 	}
 	if terminalAttemptState(canonical.State) {
-		if canonical.State != att.State || !sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) || !sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) {
+		if canonical.State != att.State || !sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) || !sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) || !sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest) {
 			return fmt.Errorf("nodeapi: canonical attempt %q already has conflicting terminal evidence", att.ID)
 		}
 		return nil
@@ -89,6 +89,10 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 	canonical.OutcomeClass = &class
 	measured := *att.MeasuredUsage
 	canonical.MeasuredUsage = &measured
+	if att.ExecutorDigest != nil {
+		digest := *att.ExecutorDigest
+		canonical.ExecutorDigest = &digest
+	}
 	canonical.UpdatedAt = s.deps.Clock.Now().UTC()
 	if err := canonical.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical attempt %q reconciliation is invalid: %w", att.ID, err)
@@ -153,6 +157,9 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 		"state":          string(att.State),
 		"outcome_class":  string(*att.OutcomeClass),
 		"measured_usage": *att.MeasuredUsage,
+	}
+	if att.ExecutorDigest != nil {
+		data["executor_digest"] = *att.ExecutorDigest
 	}
 	event := domain.Event{
 		Envelope: domain.Envelope{

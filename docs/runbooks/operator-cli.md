@@ -78,7 +78,22 @@ ci-runners owns the read-only polling implementation and route inventory. Smart 
 The existing ChefFactory event-mesh edge/queue is a convergence candidate rather than a parallel ingress. Smart supports two strict contract-only input shapes for a future consumer. The strongest is `ci03-direct-source-queue/v1`: exact event type and delivery id, exact push or pull_request provenance, validated edge-HMAC evidence, and a raw archive reference whose digest equals the verified raw-body digest. Smart also recognizes the existing `github-ingress-v1` normalized event emitted by `chefgroep-egress-dispatcher` after the exact direct-source contract expansion: `github.push` carries exact repository/ref/before/after evidence plus positive `repository_id`, exact scope-authoritative `repository_visibility` and boolean `repository_private` provenance; `github.pull_request` additionally carries exact number/action/head SHA/head ref/base ref, numeric head/base repository ids that must equal `repository_id` for the same-repository scope, and same-repository equality evidence. That normalized event is source evidence only, not admission: Smart requires exact envelope/idempotency/correlation consistency, rejects fork or inconsistent repository identity, treats `github.pull_request_target` as trusted-base evidence that is never candidate execution, and still re-reads current branch head plus exact commit tree before admission and repeats freshness before execution. No queue consumer or production activation is implemented here.
 
 
-The bridge does not publish success evidence at admission time. Local CI evidence may only be published by a later terminal-execution component under an explicitly namespaced context such as `local/smart-ci`, with exact head/tree, host/pool, executor digest, command/profile, outcome and log/receipt links; it must never reuse a GitHub Actions required-check context or weaken branch protection. Review output remains COMMENT-only and independent review requirements are unchanged.
+The bridge does not publish success evidence at admission time. Local CI evidence is projected only after canonical terminal execution by `publish-local-evidence`:
+
+```sh
+chef-bridge publish-local-evidence \
+  --control-url <control-plane-base-url> \
+  --telemetry-url <telemetry-plane-base-url> \
+  --github-api-url <github-api-url> \
+  --github-token-file <github-checks-token-file> \
+  --cursor-file <durable-cursor-file> \
+  --max-events 500 \
+  --http-timeout 10s
+```
+
+The projector consumes canonical `attempt.completed` telemetry events with a durable cursor, re-reads the canonical job through the control plane and publishes exactly one `local/smart-ci` check-run per job/attempt through deterministic remote `external_id` dedupe. It requires exact direct-source impact plus a valid executor digest, never publishes raw logs, never uses a required-check context and never converts missing/legacy evidence into success. Transport, control-plane, GitHub, duplicate or collision failures stop before the cursor advances; permanent legacy/unpublishable evidence is counted as skipped without mutation. The command is one bounded projection pass, not a scheduler or admission source; production operation requires an explicit deployment supervisor and is outside this repository slice. Because GitHub does not enforce `external_id` uniqueness, that supervisor must run at most one projector instance for a control plane; running competing replicas is invalid deployment configuration. A replica race that nevertheless creates duplicate remote evidence is detected by post-create readback and later exact-head listings and fails closed rather than being converged silently.
+
+Review output remains COMMENT-only and independent review requirements are unchanged.
 
 
 ## Runner job-impact derivation

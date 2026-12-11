@@ -185,20 +185,21 @@ func validateFenceToken(fenceToken int64) error {
 // Attempt mirrors the node Attempt schema returned by claim, renew and
 // complete.
 type Attempt struct {
-	ID               string `json:"id"`
-	SchemaVersion    string `json:"schema_version"`
-	Revision         int64  `json:"revision"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
-	JobID            string `json:"job_id"`
-	SystemID         string `json:"system_id"`
-	FenceToken       int64  `json:"fence_token"`
-	LeaseExpiresAtMs int64  `json:"lease_expires_at_ms"`
-	HandoffMode      string `json:"handoff_mode"`
-	IsolationClass   string `json:"isolation_class"`
-	EstimatedUnits   int64  `json:"estimated_units"`
-	MeasuredUsage    int64  `json:"measured_usage"`
-	State            string `json:"state"`
+	ID               string  `json:"id"`
+	SchemaVersion    string  `json:"schema_version"`
+	Revision         int64   `json:"revision"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+	JobID            string  `json:"job_id"`
+	SystemID         string  `json:"system_id"`
+	FenceToken       int64   `json:"fence_token"`
+	LeaseExpiresAtMs int64   `json:"lease_expires_at_ms"`
+	HandoffMode      string  `json:"handoff_mode"`
+	IsolationClass   string  `json:"isolation_class"`
+	EstimatedUnits   int64   `json:"estimated_units"`
+	MeasuredUsage    int64   `json:"measured_usage"`
+	ExecutorDigest   *string `json:"executor_digest,omitempty"`
+	State            string  `json:"state"`
 }
 
 // AttemptJob is the exact execution identity exposed for a live claimed or
@@ -215,10 +216,11 @@ type AttemptJob struct {
 
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
-	ExitCode      int64   `json:"exit_code"`
-	CompletionID  string  `json:"completion_id"`
-	MeasuredUsage *int64  `json:"measured_usage,omitempty"`
-	OutcomeClass  *string `json:"outcome_class,omitempty"`
+	ExitCode       int64   `json:"exit_code"`
+	CompletionID   string  `json:"completion_id"`
+	MeasuredUsage  *int64  `json:"measured_usage,omitempty"`
+	ExecutorDigest *string `json:"executor_digest,omitempty"`
+	OutcomeClass   *string `json:"outcome_class,omitempty"`
 }
 
 type claimRequest struct {

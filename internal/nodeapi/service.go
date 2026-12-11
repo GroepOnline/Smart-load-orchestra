@@ -182,6 +182,7 @@ type Attempt struct {
 	IsolationClass   string               `json:"isolation_class"`
 	EstimatedUnits   int64                `json:"estimated_units"`
 	MeasuredUsage    *int64               `json:"measured_usage,omitempty"`
+	ExecutorDigest   *string              `json:"executor_digest,omitempty"`
 	State            domain.AttemptState  `json:"state"`
 	OutcomeClass     *domain.OutcomeClass `json:"outcome_class,omitempty"`
 	Revision         int64                `json:"revision"`
@@ -284,6 +285,12 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	if v := fields["measured_usage"]; v != "" {
 		n := parseInt(v)
 		out.MeasuredUsage = &n
+	}
+	if v := fields["executor_digest"]; v != "" {
+		if !domain.ValidSHA256Digest(v) {
+			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has invalid executor digest", attemptID)
+		}
+		out.ExecutorDigest = &v
 	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
@@ -930,10 +937,10 @@ func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err er
 }
 
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", measuredUsage, idemKey, rawBody)
+	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, idemKey, rawBody)
 }
 
-func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	scope := "complete/" + attemptID
 	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
 	if err != nil {
@@ -957,6 +964,10 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
+	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, fmt.Errorf("%w: executor_digest must use sha256:<64 lowercase hex>", ErrUnprocessable)
+	}
 	measured, err := completionMeasuredUsage(before, measuredUsage)
 	if err != nil {
 		s.abortIdem(ctx, scope, idemKey, rawBody)
@@ -969,7 +980,7 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttemptWithLegacyBudget(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), measured, legacyBudgetID, s.cfg.WritePin); err != nil {
+	if err := s.deps.Store.CompleteAttemptWithLegacyBudget(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, legacyBudgetID, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, scope, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)

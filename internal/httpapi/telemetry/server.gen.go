@@ -576,8 +576,11 @@ type ProblemCode string
 
 // RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
 type RuntimeAttempt struct {
-	CreatedAt        time.Time                   `json:"created_at"`
-	EstimatedUnits   int64                       `json:"estimated_units"`
+	CreatedAt      time.Time `json:"created_at"`
+	EstimatedUnits int64     `json:"estimated_units"`
+
+	// ExecutorDigest SHA-256 digest of the exact executor binary reported at completion. Absent for legacy attempts or attempts completed before this evidence field existed.
+	ExecutorDigest   *string                     `json:"executor_digest,omitempty"`
 	FenceToken       int64                       `json:"fence_token"`
 	HandoffMode      RuntimeAttemptHandoffMode   `json:"handoff_mode"`
 	Id               string                      `json:"id"`

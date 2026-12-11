@@ -277,7 +277,7 @@ func completeWithoutInlineSettlement(t *testing.T, client *redis.ClusterClient, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CompleteAttempt(ctx, poolID, systemID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, pin); err != nil {
+	if err := store.CompleteAttempt(ctx, poolID, systemID, attemptID, fence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, pin); err != nil {
 		t.Fatal(err)
 	}
 	return attemptID
