@@ -2016,6 +2016,8 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("dedupe convergence created=%d patched=%d, want 1/1", createdCount, patchedCount)
 	}
 
+	proveLocalParityProjection(t, in, completion)
+
 	releaseInput := map[string]any{
 		"tenant_id":       admittedJob.TenantID,
 		"pool_id":         admittedJob.PoolID,
@@ -2039,6 +2041,142 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("workflow concurrency admission after terminal release status=%d body=%s, want 201", status, releaseBody)
 	}
 	t.Logf("direct-source evidence proved repo=%s head=%s tree=%s workflow=%s job=%s exit=%d marker=%q conclusion=%s check=%s", in.repo, in.headSHA, in.treeSHA, in.scenario.workflowPath(), in.scenario.jobID(), expectedExitCode, in.logMarker, wantConclusion, createdRun["name"])
+}
+
+func proveLocalParityProjection(t *testing.T, in localEvidenceExecutionInput, completion domain.Event) {
+	t.Helper()
+	cohortPath := writeLocalEvidenceJSON(t, "parity-cohort.json", map[string]any{
+		"schema_version":       "ci03-shadow-cohort/v2",
+		"repo":                 in.repo,
+		"workflow":             in.scenario.workflowPath(),
+		"workflow_name":        "Local Evidence CI",
+		"runner_labels":        []string{"chefgroep-ci-oci"},
+		"minimum_events":       1,
+		"minimum_comparisons":  1,
+		"required_event_types": []string{in.scenario.eventType},
+		"required_injections":  []string{"none"},
+		"required_gates": []map[string]any{{
+			"job":                    in.scenario.jobID(),
+			"gate":                   in.scenario.jobID(),
+			"fixture_duration_scale": 100,
+		}},
+		"required_checks_evidence": map[string]any{
+			"type":                   "documented-required-checks",
+			"source_repository":      in.repo,
+			"source_sha":             in.headSHA,
+			"path":                   "docs/evidence.md",
+			"live_branch_protection": "not-verified",
+		},
+	})
+	outputPath := filepath.Join(t.TempDir(), "orchestrator.jsonl")
+	cmd := exec.CommandContext(t.Context(), in.bridgeBin,
+		"project-parity-evidence",
+		"--control-url", in.base,
+		"--telemetry-url", in.base,
+		"--cohort", cohortPath,
+		"--output", outputPath,
+		"--stability-min-runs", "2",
+	)
+	cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+in.controlEvidence)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	var report struct {
+		ScannedEvents      int            `json:"scanned_events"`
+		CompletionEvents   int            `json:"completion_events"`
+		ProjectedRecords   int            `json:"projected_records"`
+		SkippedCompletions int            `json:"skipped_completions"`
+		SkipReasons        map[string]int `json:"skip_reasons"`
+		CostModel          string         `json:"cost_model"`
+		ArtifactMode       string         `json:"artifact_mode"`
+		CacheState         string         `json:"cache_state"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatalf("decode parity projection report %q: %v stderr=%s", stdout.String(), err, stderr.String())
+	}
+	if report.ScannedEvents == 0 || report.CompletionEvents == 0 || report.CostModel != "runner_budget_seconds_microunits_v1" || report.ArtifactMode != "logs-only" || report.CacheState != "disabled" {
+		t.Fatalf("parity projection report=%+v stderr=%s", report, stderr.String())
+	}
+	if in.scenario.eventType == "pull_request" {
+		if runErr == nil || report.ProjectedRecords != 0 || report.SkipReasons["pull_request_merge_semantics_unproven"] != 1 {
+			t.Fatalf("pull_request parity projection did not fail closed: err=%v report=%+v stderr=%s", runErr, report, stderr.String())
+		}
+		if _, err := os.Stat(outputPath); !os.IsNotExist(err) {
+			t.Fatalf("pull_request projection wrote comparator input despite unproven merge semantics: %v", err)
+		}
+		return
+	}
+	if runErr != nil {
+		t.Fatalf("project-parity-evidence failed: %v\nstderr=%s\nstdout=%s", runErr, stderr.String(), stdout.String())
+	}
+	if report.ProjectedRecords != 1 || report.SkippedCompletions != 0 {
+		t.Fatalf("parity projection report=%+v", report)
+	}
+	raw, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("parity JSONL lines=%d raw=%q", len(lines), raw)
+	}
+	var record map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &record); err != nil {
+		t.Fatalf("decode parity record: %v\n%s", err, lines[0])
+	}
+	wantEventID := "direct-src-v1:push:" + in.repo + ":" + in.scenario.sourceEventRef + ":" + in.headSHA
+	for field, want := range map[string]string{
+		"event_id":      wantEventID,
+		"repo":          in.repo,
+		"ref":           in.scenario.sourceEventRef,
+		"head_sha":      in.headSHA,
+		"workflow":      in.scenario.workflowPath(),
+		"job":           in.scenario.jobID(),
+		"gate":          in.scenario.jobID(),
+		"event_type":    in.scenario.eventType,
+		"injection":     "none",
+		"cost_model":    "runner_budget_seconds_microunits_v1",
+		"cache_state":   "disabled",
+		"stability":     "unknown",
+		"artifact_mode": "logs-only",
+	} {
+		if record[field] != want {
+			t.Fatalf("parity record %s=%v want %q record=%v", field, record[field], want, record)
+		}
+	}
+	artifacts, ok := record["artifact_hashes"].(map[string]any)
+	if !ok || len(artifacts) != 0 {
+		t.Fatalf("parity artifact_hashes=%v, want exact empty object", record["artifact_hashes"])
+	}
+	durationValue, ok := completion.Data["measured_duration_ms"].(float64)
+	if !ok {
+		t.Fatalf("completion measured duration missing: %+v", completion.Data)
+	}
+	durationMS := int64(durationValue)
+	measuredUsageValue, ok := completion.Data["measured_usage"].(float64)
+	if !ok {
+		t.Fatalf("completion measured usage missing: %+v", completion.Data)
+	}
+	wantCostMicros := int64(measuredUsageValue) * 1000000
+	if int64(record["duration_ms"].(float64)) != durationMS || int64(record["cost_micros"].(float64)) != wantCostMicros {
+		t.Fatalf("parity duration/cost=%v/%v want duration %d and exact budget-second micro-units %d", record["duration_ms"], record["cost_micros"], durationMS, wantCostMicros)
+	}
+	if record["log_complete"] != completion.Data["log_complete"] {
+		t.Fatalf("parity log_complete=%v completion=%v", record["log_complete"], completion.Data["log_complete"])
+	}
+	wantOutcome := "failure"
+	switch completion.Data["outcome_class"] {
+	case string(domain.OutcomeClassPassed):
+		wantOutcome = "success"
+	case string(domain.OutcomeClassTimedOut):
+		wantOutcome = "timed_out"
+	case string(domain.OutcomeClassSkipped), string(domain.OutcomeClassCancelled), string(domain.OutcomeClassSuperseded):
+		wantOutcome = "cancelled"
+	}
+	if record["outcome"] != wantOutcome || record["outcome_class"] != completion.Data["outcome_class"] {
+		t.Fatalf("parity outcome=%v/%v completion outcome=%v", record["outcome"], record["outcome_class"], completion.Data["outcome_class"])
+	}
 }
 
 func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, caFile, gitToken string, impact domain.JobImpact, caRequired bool, probeFile, probeContent string) {

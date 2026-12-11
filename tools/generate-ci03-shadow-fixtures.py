@@ -84,7 +84,7 @@ def record(index: int, event: tuple[str, str, str, str, int, str], gate_spec: tu
     duration_ms = duration_ms * duration_scale // 100
     if side == "orchestrator":
         duration_ms = duration_ms * 105 // 100
-    cost_micros = duration_ms * 40
+    cost_micros = ((duration_ms + 999) // 1000) * 1000000
     head_sha = hashlib.sha256(f"{event_id}:head".encode()).hexdigest()[:40]
     if event_type == "pull_request":
         ref = f"refs/pull/{index}/merge"
@@ -105,6 +105,7 @@ def record(index: int, event: tuple[str, str, str, str, int, str], gate_spec: tu
         "outcome": outcome,
         "duration_ms": duration_ms,
         "cost_micros": cost_micros,
+        "cost_model": "runner_budget_seconds_microunits_v1",
         "cache_state": cache_state,
         "stability": "stable",
         "artifact_hashes": artifact_hashes(event_id, gate),
@@ -197,6 +198,10 @@ def validate(files: dict[str, bytes]) -> list[str]:
             problems.append(f"missing orchestrator outcome class {required}")
     if any(row.get("outcome_class") != outcome_class(row["outcome"], row["injection"]) for row in orchestrator):
         problems.append("orchestrator outcome_class mapping is inconsistent")
+    if any(int(row["cost_micros"]) != ((int(row["duration_ms"]) + 999) // 1000) * 1000000 for row in incumbent + orchestrator):
+        problems.append("cost_micros must be exact runner budget seconds in micro-units")
+    if any(row.get("cost_model") != "runner_budget_seconds_microunits_v1" for row in incumbent + orchestrator):
+        problems.append("cost_model must be runner_budget_seconds_microunits_v1")
     expected_gates = {(job, gate) for job, gate, _ in GATES}
     if gates != expected_gates:
         problems.append(f"fixture gates {sorted(gates)} do not match {sorted(expected_gates)}")

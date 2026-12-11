@@ -106,6 +106,21 @@ Before scanning telemetry, the projector acquires a control-plane worker lease t
 
 Run the projector as a separate control-plane service identity, never inside the workload execution environment. Its control-plane credential must have exactly the evidence projection needs (`control:read control:lease:worker` in this repository’s local scope model) and be distinct from the admission writer credential (`control:write`) and deploy-lease administrator (`control:lease:deploy`); the direct-source rehearsal probes the read-only and write boundaries fail-closed. The lease holder id must be unique for every projector process invocation. The GitHub credential must be a least-privilege Checks-writing installation/token scoped to the intended repositories; it is read only by the projector process and is never part of runner `--exec-env-allow`, workload env, check output or logs. Review output remains COMMENT-only and independent review requirements are unchanged.
 
+## Orchestrator parity evidence projection
+
+```sh
+chef-bridge project-parity-evidence \
+  --control-url <control-plane-base-url> \
+  --telemetry-url <telemetry-plane-base-url> \
+  --cohort <ci03-shadow-cohort.json> \
+  --output <orchestrator.jsonl> \
+  --stability-min-runs 2 \
+  --max-events 10000 \
+  --http-timeout 10s
+```
+
+This read-only projection pass scans bounded telemetry history, re-reads canonical jobs and writes orchestrator JSONL for `parity-report` atomically and never replaces an existing output file; use a fresh evidence path per projection run. It requires exact direct-source terminal duration, budget usage, log completeness and executor/source-event evidence, then validates the projected records against the cohort minimums, required event types, injections and exact per-input required-gate coverage before writing output. Artifact-free jobs project as `artifact_mode=logs-only` with empty hashes, cache state `disabled`, injection `none` and exact `runner_budget_seconds_microunits_v1` budget-second cost micro-units. Stability is `unknown` unless repeated substantive terminal outcomes in the scanned history satisfy the explicit `--stability-min-runs` policy; ordinary admission dedupe means organic repeats are not expected, so controlled-repeat execution evidence is a separate future gate. The telemetry scan is paginated rather than an atomic cluster snapshot, so use it only inside an externally controlled quiet measurement window until that control-plane snapshot exists. The projector currently accepts only exact `push` inputs; pull_request and merge_group are not approximated because merge-ref/input freshness is not yet proven. It does not execute workloads, mutate GitHub, publish checks or substitute for the incumbent evidence projector.
+
 ## Local direct-source evidence rehearsal
 
 ```sh

@@ -22,19 +22,47 @@ Elke regel bevat daarnaast:
 | `outcome` | genormaliseerde gate-uitkomst: `success`, `failure`, `cancelled` of `timed_out` |
 | `outcome_class` | canonieke orchestratorclassificatie uit O3; verplicht in orchestrator-input, optioneel/afwezig in incumbent-input |
 | `duration_ms` | gemeten werkduur in milliseconden |
-| `cost_micros` | budgetsignaal in micro-eenheden |
+| `cost_micros` | budgetsignaal in micro-eenheden; bij het verplichte `cost_model` `runner_budget_seconds_microunits_v1` exact `ceiling(duration_ms/1000) * 1_000_000` micro-budgetseconden, geen dollar- of RateCard-claim |
+| `cost_model` | verplichte machineleesbare semantiek voor `cost_micros`; nu alleen `runner_budget_seconds_microunits_v1`, zodat budgetseconden nooit stilletjes met geld of providerbilling worden verward |
 | `cache_state` | `hit`, `miss` of `disabled` |
 | `stability` | `stable`, `flaky` of `unknown` op basis van retry/historiebewijs voor dezelfde logische input |
 | `artifact_hashes` | map van artifactnaam naar `sha256:<64 lowercase hex>`; verplicht als veld, maar alleen vergelijkbaar leeg bij expliciete logs-only artifactmode |
 | `artifact_mode` | optioneel bewijs van het artifactcontract: `logs-only` voor artifactvrije jobs of `artifact-contract-required` voor jobs met artifactcontract; beide zijden moeten dezelfde mode hebben |
 | `log_complete` | verplichte boolean; afwezigheid is een inputfout |
 
-Voor nieuwe impact-afgeleide orchestratorexecutie is canonical `attempt.completed.measured_duration_ms` de bron voor `duration_ms`; het budgetveld `measured_usage` blijft afgeronde hele seconden en mag niet als millisecondinput worden gebruikt.
+Voor nieuwe impact-afgeleide orchestratorexecutie is canonical `attempt.completed.measured_duration_ms` de bron voor `duration_ms`; het budgetveld `measured_usage` blijft afgeronde hele seconden en mag niet als millisecondinput worden gebruikt. Wel is `measured_usage` voor diezelfde impact-afgeleide executie de enige toegestane bron voor `cost_micros`: exact `measured_usage * 1_000_000` micro-budgetseconden. De comparator valideert die waarde ook tegen `duration_ms` als `ceiling(duration_ms/1000) * 1_000_000`. Dit is een runner-budget/occupancysignaal voor vergelijkbare self-hosted lanes, geen monetaire kostprijs en geen bewijs dat RateCard-pricing al operationeel is gekoppeld.
 Canonical `attempt.completed.log_complete` is voor diezelfde executie de bron voor `log_complete`; `false` blijft bewust een bruikbare negatieve parity-input in plaats van een ontbrekende of als succes verhulde waarde.
 
 Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met timestamps of andere vluchtige metadata. Die vluchtige content wordt eerst genormaliseerd of uitgesloten; `log_complete` bewijst alleen of het logbewijs compleet is.
 
 `event_type` is `pull_request`, `push` of `merge_group`. `injection` is `none`, `error`, `timeout`, `tamper`, `cachemiss`, `cancel` of `supersede`. Onbekende velden, dubbele sleutels en lege records zijn inputfouten.
+
+
+## Orchestrator evidenceprojectie
+
+`chef-bridge project-parity-evidence` is de enige orchestratorprojector naar deze JSONL; hij voert zelf geen workload uit en verandert geen GitHub-status. Hij leest de bounded telemetryhistory vanaf het begin, leest elke canonical Job terug via de control-plane en projecteert alleen terminal direct-source evidence die binnen het expliciete cohortmanifest valt. Het commando faalt closed bij een afgekapte history, ontbrekende duration/log/executor/source-event evidence voor een identificeerbare cohortjob, ontbrekende gate-mapping, incomplete per-input cohortcoverage of duplicaat-terminalbewijs; legacy/non-cohort evidence wordt alleen geteld als skip en mag cohortcoverage nooit maskeren. De JSONL wordt atomisch met mode `0600` geschreven en een bestaand outputbestand wordt nooit vervangen; gebruik voor elke projectorrun een nieuw evidencepad. stdout is alleen het projectierapport. De huidige telemetry-API leest gepagineerd en niet als atomair clustersnapshot; een parityrun mag deze projector daarom alleen gebruiken binnen een extern gecontroleerd stil measurement-window waarin geen nieuwe completions worden geschreven. Die windowgrens is bewust operationeel en geen verborgen correctnessaanname van de comparator; een atomic telemetry-snapshot blijft een aparte control-plane root-gap voordat online/onbeperkt draaiende history als exacte stabiliteitsinput mag gelden.
+
+Voor deze artifact/cache-vrije direct-source lane gelden de afgeleide velden als exact contract, niet als operatorinvulling:
+
+- `event_id` is de deterministische logische input `direct-src-v1:<event_type>:<repo>:<source-ref>:<head_sha>`; transportdelivery-id's zijn geen parity-inputidentiteit.
+- `injection` is alleen `none`. Canonieke runtime-evidence bevat nu geen chaosinjectie-identiteit, dus error/timeout/tamper/cachemiss/cancel/supersede-injecties mogen nooit uit outcome worden geraden; die vereisen aparte harnessmetadata voordat ze in een echte cohort mogen worden gebruikt.
+- `artifact_mode` is `logs-only` met exact lege `artifact_hashes` omdat admission alleen classifier-evidence zonder artifactdependency, artifactsteps of provenance attestation accepteert.
+- `cache_state` is `disabled` omdat de runner ephemeral cache/home-directories afdwingt en deze lane geen gedeelde dependency/buildcache consumeert.
+- `cost_model` is `runner_budget_seconds_microunits_v1` en `cost_micros` is exact `measured_usage * 1_000_000` micro-budgetseconden onder dat model; het is geen monetaire RateCard- of cloudbillingclaim.
+- `stability` wordt alleen uit herhaalde substantive terminal outcomes voor dezelfde logische key in de gelezen history afgeleid: `flaky` bij verschillende substantive outcomes, `stable` pas bij minstens de expliciete `--stability-min-runs` gelijke substantive outcomes, anders `unknown`. `cancelled`, `superseded` en `skipped` zijn control-flow outcomes en tellen niet als substantive stabiliteitsbewijs. Bij meerdere records voor dezelfde key wordt deterministisch de nieuwste terminal completion als per-run record gebruikt. Normale direct-source admissiondedupe convergeert op één canonieke Job voor dezelfde input; organische repeats zijn daarom geen verwachte bron van `stable`. Eerlijke `stable`/`flaky` classification vereist een toekomstige expliciete controlled-repeat harness met afzonderlijke executions van dezelfde logische input; tot die tijd blijft `unknown` de correcte uitkomst en de comparator `uncomparable` in plaats van parity te verzinnen.
+
+De projector ondersteunt nu alleen exacte `push` inputs. `pull_request` wordt bewust met `pull_request_merge_semantics_unproven` geweigerd: Smart materialiseert en ververst nu de exacte candidate head-branch, terwijl de cohortfixture/GitHub-pull_requestsemantiek normaal gesproken `refs/pull/<n>/merge` als input gebruikt. Zolang exacte merge-commitmaterialisatie en freshness daarvan niet zijn bewezen, is het projecteren van een pull_request als gelijke parity-input een stille benadering en daarom fail-closed. `merge_group` is eveneens nog niet beschikbaar in direct-source admission.
+
+Voorbeeld:
+
+```sh
+chef-bridge project-parity-evidence \
+  --control-url <control-url> \
+  --telemetry-url <telemetry-url> \
+  --cohort <measurement-cohort.json> \
+  --output orchestrator.jsonl \
+  --stability-min-runs 2
+```
 
 ## Vergelijking
 
@@ -50,7 +78,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 - Een afwijkende `cache_state` (`hit`/`miss`/`disabled`) tussen incumbent en orchestrator is `cache_state_mismatch` en telt als parity failure.
 - Een incomplete orchestratorlog is een parity failure. Een incomplete incumbentlog maakt de vergelijking `uncomparable`.
 - Duration en cost worden numeriek vergeleken. De toegestane stijging is geen hardcode: de caller geeft `--max-duration-increase-percent` en `--max-cost-increase-percent` expliciet mee.
-- Het rapport gebruikt schemaversie `1.3` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
+- Het rapport gebruikt schemaversie `1.4` en bevat de gebruikte regressiegrenzen, de exacte orchestrator-release en het cost-model per vergelijking plus tellers voor false green, flaky-classificaties en ongeclassificeerde stability, zodat de go/no-go zelf reproduceerbaar is.
 - Het rapport is alleen `go` als alle records vergelijkbaar zijn, geen issue hebben en `false_green=0` is.
 
 ## Fixturecorpus

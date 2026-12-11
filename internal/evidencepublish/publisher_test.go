@@ -425,7 +425,7 @@ func TestConclusionForOutcomeClasses(t *testing.T) {
 func TestDecodeCompletionEvidenceAcceptsExplicitIncompleteLogs(t *testing.T) {
 	event := testCompletionEvent()
 	event.Data["log_complete"] = false
-	evidence, err := decodeCompletionEvidence(event)
+	evidence, err := DecodeCompletionEvidence(event)
 	if err != nil {
 		t.Fatalf("explicit incomplete log evidence rejected: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestDecodeCompletionEvidenceRejectsInconsistentAndMalformedEvidence(t *test
 			}
 			tc.mutate(data)
 			event.Data = data
-			if _, err := decodeCompletionEvidence(event); err == nil {
+			if _, err := DecodeCompletionEvidence(event); err == nil {
 				t.Fatal("malformed completion evidence accepted")
 			}
 		})
@@ -486,7 +486,7 @@ func TestProcessBatchRejectsInvalidInputsAndNonAdvancingCursor(t *testing.T) {
 func TestCheckOutputEscapesUntrustedCommandMetadata(t *testing.T) {
 	job := testJob()
 	job.Impact.Command = "<script>alert(1)</script>\n`markdown`"
-	out := checkOutput(completionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassPassed}, job, "success")
+	out := checkOutput(CompletionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassPassed}, job, "success")
 	if out == nil || strings.Contains(out.Text, "<script>") || strings.Contains(out.Text, "\n`markdown`") {
 		t.Fatalf("output text does not escape command metadata: %q", out.Text)
 	}
@@ -499,7 +499,7 @@ func TestCheckOutputIncludesExactExecutionTimeoutEvidence(t *testing.T) {
 	job := testJob()
 	timeout := int64(600)
 	job.Impact.ExecutionTimeoutSec = &timeout
-	out := checkOutput(completionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassTimedOut}, job, "timed_out")
+	out := checkOutput(CompletionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassTimedOut}, job, "timed_out")
 	if out == nil || !strings.Contains(out.Text, "- execution_timeout_sec: <code>&#34;600&#34;</code>") {
 		t.Fatalf("output text missing exact timeout evidence: %q", out.Text)
 	}

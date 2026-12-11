@@ -79,7 +79,10 @@ func unpublishable(reason string, err error) error {
 	return &UnpublishableError{Reason: reason, Err: err}
 }
 
-type completionEvidence struct {
+// CompletionEvidence is the exact terminal execution evidence carried by a
+// canonical attempt.completed event. It is shared by evidence publication and
+// parity projection so both consume the same fail-closed evidence contract.
+type CompletionEvidence struct {
 	AttemptID          string
 	JobID              string
 	SystemID           string
@@ -167,44 +170,46 @@ func validateCompletionOutcome(state domain.AttemptState, outcome domain.Outcome
 	return nil
 }
 
-func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
+// DecodeCompletionEvidence decodes and validates the exact terminal execution
+// evidence contract for one canonical attempt.completed event.
+func DecodeCompletionEvidence(event domain.Event) (CompletionEvidence, error) {
 	if event.Type != "attempt.completed" {
-		return completionEvidence{}, errors.New("event is not attempt.completed")
+		return CompletionEvidence{}, errors.New("event is not attempt.completed")
 	}
 	values, err := requiredStrings(event.Data, "attempt_id", "job_id", "system_id", "state", "outcome_class", "executor_digest")
 	if err != nil {
-		return completionEvidence{}, err
+		return CompletionEvidence{}, err
 	}
 	measured, err := requiredInt(event.Data, "measured_usage")
 	if err != nil {
-		return completionEvidence{}, err
+		return CompletionEvidence{}, err
 	}
 	measuredDuration, err := requiredInt(event.Data, "measured_duration_ms")
 	if err != nil {
-		return completionEvidence{}, err
+		return CompletionEvidence{}, err
 	}
 	logComplete, err := requiredBool(event.Data, "log_complete")
 	if err != nil {
-		return completionEvidence{}, err
+		return CompletionEvidence{}, err
 	}
 	if err := validateCompletionEntityIDs(values); err != nil {
-		return completionEvidence{}, err
+		return CompletionEvidence{}, err
 	}
 	state := domain.AttemptState(values["state"])
 	outcome := domain.OutcomeClass(values["outcome_class"])
 	if err := validateCompletionOutcome(state, outcome); err != nil {
-		return completionEvidence{}, err
+		return CompletionEvidence{}, err
 	}
 	if measured < 0 || measured > 1<<53-1 {
-		return completionEvidence{}, errors.New("completion event measured usage is outside the exact evidence range")
+		return CompletionEvidence{}, errors.New("completion event measured usage is outside the exact evidence range")
 	}
 	if measuredDuration < 0 || measuredDuration > 1<<53-1 {
-		return completionEvidence{}, errors.New("completion event measured duration is outside the exact evidence range")
+		return CompletionEvidence{}, errors.New("completion event measured duration is outside the exact evidence range")
 	}
 	if !domain.ValidSHA256Digest(values["executor_digest"]) {
-		return completionEvidence{}, errors.New("completion event executor digest is malformed")
+		return CompletionEvidence{}, errors.New("completion event executor digest is malformed")
 	}
-	return completionEvidence{
+	return CompletionEvidence{
 		AttemptID:          values["attempt_id"],
 		JobID:              values["job_id"],
 		SystemID:           values["system_id"],
@@ -247,7 +252,7 @@ func markdownCode(value string) string {
 	return "<code>" + html.EscapeString(quoted) + "</code>"
 }
 
-func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *githubbridge.CheckRunOutput {
+func checkOutput(ev CompletionEvidence, job domain.Job, conclusion string) *githubbridge.CheckRunOutput {
 	impact := job.Impact
 	command := impact.Command
 	if len(command) > 2048 {
@@ -284,7 +289,7 @@ func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *gith
 	}
 }
 
-func validateJobEvidenceIdentity(ev completionEvidence, job domain.Job) error {
+func validateJobEvidenceIdentity(ev CompletionEvidence, job domain.Job) error {
 	if job.ID != ev.JobID {
 		return errors.New("control job id does not match completion event")
 	}
@@ -328,7 +333,10 @@ func validateJobImpactEvidence(impact *domain.JobImpact) error {
 	return err
 }
 
-func validateJobEvidence(ev completionEvidence, job domain.Job) error {
+// ValidateJobEvidence validates that the canonical job impact belongs to the
+// completion evidence and is sufficient for exact direct-source downstream
+// evidence projection.
+func ValidateJobEvidence(ev CompletionEvidence, job domain.Job) error {
 	if err := validateJobEvidenceIdentity(ev, job); err != nil {
 		return err
 	}
@@ -378,7 +386,7 @@ func (p *Publisher) preparePublication(ctx context.Context, event domain.Event) 
 	if err := p.validate(); err != nil {
 		return preparedPublication{}, err
 	}
-	ev, err := decodeCompletionEvidence(event)
+	ev, err := DecodeCompletionEvidence(event)
 	if err != nil {
 		return preparedPublication{}, unpublishable("completion evidence input is incomplete or invalid", err)
 	}
@@ -386,7 +394,7 @@ func (p *Publisher) preparePublication(ctx context.Context, event domain.Event) 
 	if err != nil {
 		return preparedPublication{}, fmt.Errorf("load canonical job evidence: %w", err)
 	}
-	if err := validateJobEvidence(ev, job); err != nil {
+	if err := ValidateJobEvidence(ev, job); err != nil {
 		return preparedPublication{}, unpublishable("canonical job impact cannot support exact local evidence", err)
 	}
 	owner, repo, err := splitRepository(job.Impact.Repo)
