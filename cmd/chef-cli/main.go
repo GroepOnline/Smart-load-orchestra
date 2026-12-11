@@ -40,23 +40,24 @@ var versionToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 type commandFunc func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error
 
 var commands = map[string]commandFunc{
-	"version":            versionCmd,
-	"whoami":             whoamiCmd,
-	"apply":              applyCmd,
-	"validate":           validateCmd,
-	"validate-bootstrap": validateBootstrapCmd,
-	"migrate-config":     migrateConfigCmd,
-	"import-ci-runners":  importCIRunnersCmd,
-	"insight":            insightCmd,
-	"health":             fixedGetCmd("/healthz"),
-	"ready":              fixedGetCmd("/readyz"),
-	"job":                idGetCmd("job", "/v1/control/jobs/{id}"),
-	"attempt":            idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
-	"system":             idGetCmd("system", "/v1/control/systems/{id}"),
-	"enrollment":         idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
-	"logs":               idGetCmd("logs", "/v1/telemetry/attempts/{id}/logs"),
-	"export-config":      fixedGetCmd("/v1/control/config/export"),
-	"import-config":      importConfigCmd,
+	"version":             versionCmd,
+	"whoami":              whoamiCmd,
+	"apply":               applyCmd,
+	"validate":            validateCmd,
+	"validate-bootstrap":  validateBootstrapCmd,
+	"migrate-config":      migrateConfigCmd,
+	"import-ci-runners":   importCIRunnersCmd,
+	"insight":             insightCmd,
+	"register-toolchains": registerToolchainsCmd,
+	"health":              fixedGetCmd("/healthz"),
+	"ready":               fixedGetCmd("/readyz"),
+	"job":                 idGetCmd("job", "/v1/control/jobs/{id}"),
+	"attempt":             idGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
+	"system":              idGetCmd("system", "/v1/control/systems/{id}"),
+	"enrollment":          idGetCmd("enrollment", "/v1/node/enroll/{id}/status"),
+	"logs":                idGetCmd("logs", "/v1/telemetry/attempts/{id}/logs"),
+	"export-config":       fixedGetCmd("/v1/control/config/export"),
+	"import-config":       importConfigCmd,
 }
 
 func main() {
@@ -101,6 +102,7 @@ Commands:
   migrate-config   Upgrade a config document to the current schema version (dry-run only)
   import-ci-runners  Map source inventory documents into entities (dry-run only)
   insight      Aggregate error signals into deduplicated GitHub issue plans
+  register-toolchains  Probe node/python exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
   job          Inspect one control-plane job

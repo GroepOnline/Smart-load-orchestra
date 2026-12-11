@@ -384,6 +384,53 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 			t.Fatalf("chef-cli %v err=%v out=%s; want %q", tc.args, err, out, tc.want)
 		}
 	}
+
+	probeDir := t.TempDir()
+	for name, output := range map[string]string{"node": "v22.23.5", "python": "Python 3.12.3"} {
+		script := "#!/bin/sh\nprintf '%s\\n' '" + output + "'\n"
+		if err := os.WriteFile(filepath.Join(probeDir, name), []byte(script), 0o755); err != nil {
+			t.Fatalf("write %s probe: %v", name, err)
+		}
+	}
+	probeEnv := make([]string, 0, len(cliEnv)+1)
+	for _, item := range cliEnv {
+		if !strings.HasPrefix(item, "PATH=") {
+			probeEnv = append(probeEnv, item)
+		}
+	}
+	probeEnv = append(probeEnv, "PATH="+probeDir)
+	runToolchainRegistration := func(extraArgs ...string) {
+		t.Helper()
+		args := append([]string{"register-toolchains", systemID, "--toolchains", "node,python", "--probe-timeout", "2s"}, extraArgs...)
+		cmd := exec.CommandContext(t.Context(), cli, args...)
+		cmd.Env = probeEnv
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), `"probe_output":"v22.23.5"`) || !strings.Contains(string(out), `"probe_output":"Python 3.12.3"`) {
+			t.Fatalf("chef-cli %v err=%v out=%s; want exact node/python toolchain evidence", args, err, out)
+		}
+	}
+	readToolchainCapabilities := func() []domain.ToolchainCapability {
+		t.Helper()
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/control/systems/"+systemID, operator, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("registered system status=%d body=%s", status, body)
+		}
+		var registeredSystem struct {
+			ToolchainCapabilities []domain.ToolchainCapability `json:"toolchain_capabilities"`
+		}
+		if err := json.Unmarshal(body, &registeredSystem); err != nil {
+			t.Fatalf("registered system decode err=%v body=%s", err, body)
+		}
+		return registeredSystem.ToolchainCapabilities
+	}
+	runToolchainRegistration("--dry-run")
+	if capabilities := readToolchainCapabilities(); len(capabilities) != 1 || capabilities[0].ProbeOutput != "v22.23.2" {
+		t.Fatalf("dry-run changed persisted toolchain capabilities=%+v", capabilities)
+	}
+	runToolchainRegistration()
+	if capabilities := readToolchainCapabilities(); len(capabilities) != 2 || capabilities[0].ProbeOutput != "v22.23.5" || capabilities[1].ProbeOutput != "Python 3.12.3" {
+		t.Fatalf("registered toolchain capabilities=%+v", capabilities)
+	}
 	badCLI := exec.CommandContext(t.Context(), cli, "job", createdJob.ID)
 	badCLI.Env = append(os.Environ(), "CHEF_CONTROL_ENDPOINT="+base, "CHEF_AUTH_TOKEN="+"invalid-token")
 	if out, err := badCLI.CombinedOutput(); err == nil || !strings.Contains(string(out), "401") && !strings.Contains(string(out), "403") {

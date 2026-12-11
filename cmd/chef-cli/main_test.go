@@ -55,7 +55,7 @@ func TestRunDispatch(t *testing.T) {
 
 func TestSubcommandHelp(t *testing.T) {
 	isolateEnv(t)
-	for _, cmd := range []string{"version", "whoami", "apply", "validate"} {
+	for _, cmd := range []string{"version", "whoami", "apply", "validate", "register-toolchains"} {
 		if _, _, err := runCLI(t, []string{cmd, "-h"}, ""); err != nil {
 			t.Errorf("run(%s -h) = %v; want nil", cmd, err)
 		}

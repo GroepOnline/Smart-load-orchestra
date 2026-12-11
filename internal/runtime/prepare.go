@@ -171,27 +171,9 @@ func impactExecutionTimeout(seconds *int64) (time.Duration, error) {
 
 var errImpactExecutionTimeout = errors.New("job impact execution timeout elapsed")
 
-func toolchainProbeCommand(toolchain string) ([]string, error) {
-	switch toolchain {
-	case domain.ToolchainNode:
-		return []string{"node", "--version"}, nil
-	case domain.ToolchainPython:
-		return []string{"python", "--version"}, nil
-	default:
-		return nil, fmt.Errorf("runtime: unsupported toolchain %q", toolchain)
-	}
-}
-
-func exactToolchainProbeOutput(raw []byte) string {
-	text := string(raw)
-	text = strings.TrimSuffix(text, "\n")
-	text = strings.TrimSuffix(text, "\r")
-	return text
-}
-
 func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []domain.ToolchainBinding, env []string) error {
 	for _, binding := range bindings {
-		argv, err := toolchainProbeCommand(binding.Toolchain)
+		argv, err := domain.ToolchainProbeCommand(binding.Toolchain)
 		if err != nil {
 			return err
 		}
@@ -203,7 +185,7 @@ func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []doma
 		if err != nil {
 			return fmt.Errorf("runtime: %s toolchain version probe failed: %w", binding.Toolchain, err)
 		}
-		if exactToolchainProbeOutput(out) != binding.ProbeOutput {
+		if domain.ExactToolchainProbeOutput(out) != binding.ProbeOutput {
 			return fmt.Errorf("runtime: %s toolchain probe readback does not match the bound system capability", binding.Toolchain)
 		}
 	}

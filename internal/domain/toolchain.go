@@ -15,6 +15,29 @@ func validToolchainName(name string) bool {
 	return name == ToolchainNode || name == ToolchainPython
 }
 
+// ToolchainProbeCommand is the exact version probe shape shared by system
+// capability registration and runtime readback verification.
+func ToolchainProbeCommand(toolchain string) ([]string, error) {
+	switch toolchain {
+	case ToolchainNode:
+		return []string{"node", "--version"}, nil
+	case ToolchainPython:
+		return []string{"python", "--version"}, nil
+	default:
+		return nil, fmt.Errorf("unsupported toolchain %q", toolchain)
+	}
+}
+
+// ExactToolchainProbeOutput normalizes only the terminal newline sequence of
+// a successful version probe. Any other output remains part of the exact
+// readback evidence.
+func ExactToolchainProbeOutput(raw []byte) string {
+	text := string(raw)
+	text = strings.TrimSuffix(text, "\n")
+	text = strings.TrimSuffix(text, "\r")
+	return text
+}
+
 func validToolchainVersionPart(part string) bool {
 	if part == "" || len(part) > 4 {
 		return false

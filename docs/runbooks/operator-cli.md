@@ -118,6 +118,23 @@ These integration rehearsals use real `chef-server`, `chef-runner` and `chef-bri
 A separate opt-in live rehearsal, `TestLivePrivateGitHubDiscoveryEvidenceEndToEnd`, uses the same real Smart processes against the real private `GroepOnline/chefgroep-auth` GitHub repository and the pinned ci-runners route inventory/classifier. Its harness must supply exact current PR head/tree/workflow-blob identity and a least-privilege token file; the execution installation token used for the proven rehearsal had exactly `contents:read` plus `metadata:read`, while a separate outside-execution resolver token with `metadata:read` plus `pull_requests:read` resolved PR metadata. Evidence publication deliberately remains inside the bounded fake Checks API, so the live rehearsal performs GitHub reads and local execution but no GitHub mutation. It is not production activation, a queue consumer, a polling daemon, artifact support or parity completion.
 
 
+## System toolchain capability registration
+
+```sh
+chef-cli register-toolchains <system-id> \
+  --endpoint <control-endpoint> \
+  --toolchains node,python \
+  --probe-timeout 5s \
+  --dry-run
+
+chef-cli register-toolchains <system-id> \
+  --endpoint <control-endpoint> \
+  --toolchains node,python \
+  --probe-timeout 5s
+```
+
+Run this command on the target execution host with the same `PATH` the runner will use. It probes the exact portable toolchain commands (`node --version`, `python --version`), accepts only exact numeric `major.minor.patch` readbacks, and stores canonical `toolchain_capabilities` with exact probe output and UTC probe time on the existing System through `GET` + `If-Match` `PUT`. The command replaces the System toolchain capability set with the explicitly selected probe result: omitting a toolchain withdraws that declaration rather than leaving unprobed evidence behind. Malformed, partial, missing or polluted probe output fails closed before mutation; `--dry-run` exercises the same read-modify-write and control-plane validation without persisting. Registration is provisioning evidence, not execution permission: admission still requires the normal policy and trust path, ILB only matches exact declared requirements, and the runner repeats the probe immediately before execution. If the registered host or `PATH` drifts, that runtime readback fails closed instead of executing with the wrong toolchain.
+
 ## Runner job-impact derivation
 
 ```sh
