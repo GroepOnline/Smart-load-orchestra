@@ -222,7 +222,7 @@ func TestJobAdmissionRejectsUnknownAndServerOwnedFields(t *testing.T) {
 }
 
 func TestCreateJobTransportPropagatesExpectedDispatchMode(t *testing.T) {
-	stub := &stubJobService{item: domain.Job{ID: "job_01KE5Q8600YP1F1M7WM20HANKA"}, rev: 1}
+	stub := &stubJobService{item: domain.Job{Envelope: domain.Envelope{ID: "job_01KE5Q8600YP1F1M7WM20HANKA"}}, rev: 1}
 	adapter := NewJobTransport(stub, 20)
 	mode := ExpectedDispatchModeShadow
 	dry := true
