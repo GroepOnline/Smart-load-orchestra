@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ type ExactRepoMaterializerConfig struct {
 	WorkspaceRoot      string
 	RemoteBase         string
 	GitToken           string
+	GitCAFile          string
 	MaterializeTimeout time.Duration
 }
 
@@ -34,6 +36,7 @@ type ExactRepoMaterializer struct {
 	workspaceRoot string
 	remoteBase    string
 	gitToken      string
+	gitCAFile     string
 	timeout       time.Duration
 }
 
@@ -66,6 +69,9 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 	if cfg.GitToken != "" && !strings.HasPrefix(strings.ToLower(cfg.RemoteBase), "https://") {
 		return nil, errors.New("runtime: git token requires an https remote base")
 	}
+	if err := validateGitCAFile(cfg.GitCAFile, cfg.RemoteBase); err != nil {
+		return nil, err
+	}
 	if cfg.MaterializeTimeout <= 0 {
 		return nil, errors.New("runtime: repository materialize timeout must be positive")
 	}
@@ -73,8 +79,34 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 		workspaceRoot: cfg.WorkspaceRoot,
 		remoteBase:    strings.TrimSuffix(cfg.RemoteBase, "/"),
 		gitToken:      cfg.GitToken,
+		gitCAFile:     cfg.GitCAFile,
 		timeout:       cfg.MaterializeTimeout,
 	}, nil
+}
+
+func validateGitCAFile(path, remoteBase string) error {
+	if path == "" {
+		return nil
+	}
+	for _, r := range path {
+		if r < 32 || r == 127 {
+			return errors.New("runtime: git CA file contains a control character")
+		}
+	}
+	if !filepath.IsAbs(path) {
+		return errors.New("runtime: git CA file must be an absolute path")
+	}
+	if !strings.HasPrefix(strings.ToLower(remoteBase), "https://") {
+		return errors.New("runtime: git CA file requires an https remote base")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("runtime: stat git CA file: %w", err)
+	}
+	if info.IsDir() {
+		return errors.New("runtime: git CA file must be a file")
+	}
+	return nil
 }
 
 func validateRemoteBase(raw string) error {
@@ -187,13 +219,23 @@ func (m *ExactRepoMaterializer) gitEnv(workspace, remote string) ([]string, erro
 		"GIT_CONFIG_GLOBAL="+emptyConfig,
 		"GIT_TERMINAL_PROMPT=0",
 	)
+	type gitConfigEntry struct{ key, value string }
+	entries := make([]gitConfigEntry, 0, 2)
 	if m.gitToken != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + m.gitToken))
-		env = append(env,
-			"GIT_CONFIG_COUNT=1",
-			"GIT_CONFIG_KEY_0=http."+remote+".extraheader",
-			"GIT_CONFIG_VALUE_0=AUTHORIZATION: basic "+basic,
-		)
+		entries = append(entries, gitConfigEntry{key: "http." + remote + ".extraheader", value: "AUTHORIZATION: basic " + basic})
+	}
+	if m.gitCAFile != "" {
+		entries = append(entries, gitConfigEntry{key: "http." + remote + ".sslcainfo", value: m.gitCAFile})
+	}
+	if len(entries) != 0 {
+		env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(entries)))
+		for i, entry := range entries {
+			env = append(env,
+				"GIT_CONFIG_KEY_"+strconv.Itoa(i)+"="+entry.key,
+				"GIT_CONFIG_VALUE_"+strconv.Itoa(i)+"="+entry.value,
+			)
+		}
 	}
 	return env, nil
 }

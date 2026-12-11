@@ -176,6 +176,25 @@ func TestExactRepoMaterializerValidation(t *testing.T) {
 	if _, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: root, RemoteBase: "file:///tmp", MaterializeTimeout: time.Second, GitToken: "token"}); err == nil {
 		t.Fatal("token with non-https remote accepted")
 	}
+	caFile := filepath.Join(root, "ca.pem")
+	if err := os.WriteFile(caFile, []byte("test ca\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: root, RemoteBase: "https://example.invalid", GitCAFile: caFile, MaterializeTimeout: time.Second}); err != nil {
+		t.Fatalf("valid explicit https CA file rejected: %v", err)
+	}
+	if _, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: root, RemoteBase: "https://example.invalid", GitCAFile: "relative-ca.pem", MaterializeTimeout: time.Second}); err == nil {
+		t.Fatal("relative git CA file accepted")
+	}
+	if _, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: root, RemoteBase: "file:///tmp", GitCAFile: caFile, MaterializeTimeout: time.Second}); err == nil {
+		t.Fatal("git CA file with non-https remote accepted")
+	}
+	if _, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: root, RemoteBase: "https://example.invalid", GitCAFile: filepath.Join(root, "missing-ca.pem"), MaterializeTimeout: time.Second}); err == nil {
+		t.Fatal("missing git CA file accepted")
+	}
+	if _, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: root, RemoteBase: "https://example.invalid", GitCAFile: root, MaterializeTimeout: time.Second}); err == nil {
+		t.Fatal("directory git CA file accepted")
+	}
 	m := newTestExactMaterializer(t, "file:///tmp")
 	if _, err := m.Materialize(context.Background(), "att_test", testExactImpact("org/../repo", strings.Repeat("1", 40), strings.Repeat("2", 40))); err == nil {
 		t.Fatal("repository traversal accepted")

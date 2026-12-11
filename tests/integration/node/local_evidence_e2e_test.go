@@ -7,9 +7,12 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -23,6 +26,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	smartruntime "github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
@@ -81,7 +85,7 @@ func runLocalEvidenceGit(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario) (remoteBase, repo, headSHA, treeSHA, workflowBlobSHA string) {
+func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, gitToken string) (remoteBase, repo, headSHA, treeSHA, workflowBlobSHA, caFile string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git unavailable")
@@ -111,7 +115,59 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario) 
 		t.Fatal(err)
 	}
 	runLocalEvidenceGit(t, root, "clone", "--quiet", "--bare", src, remote)
-	return "file://" + filepath.Join(root, "remotes"), repo, headSHA, treeSHA, workflowBlobSHA
+	remoteBase, caFile = startLocalEvidenceAuthenticatedGitHTTP(t, filepath.Join(root, "remotes"), gitToken)
+	return remoteBase, repo, headSHA, treeSHA, workflowBlobSHA, caFile
+}
+
+func localEvidenceGitHTTPBackendPath(t *testing.T) string {
+	t.Helper()
+	cmd := exec.Command("git", "--exec-path")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Skipf("git exec path unavailable: %v", err)
+	}
+	backend := filepath.Join(strings.TrimSpace(string(out)), "git-http-backend")
+	info, err := os.Stat(backend)
+	if err != nil || info.IsDir() {
+		t.Skipf("git http backend unavailable at %q: %v", backend, err)
+	}
+	return backend
+}
+
+func startLocalEvidenceAuthenticatedGitHTTP(t *testing.T, projectRoot, token string) (baseURL, caFile string) {
+	t.Helper()
+	backend := localEvidenceGitHTTPBackendPath(t)
+	wantBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, encoded, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(scheme, "basic") || encoded != wantBasic {
+			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		cgiHandler := &cgi.Handler{
+			Path: backend,
+			Root: "/",
+			Env: []string{
+				"GIT_PROJECT_ROOT=" + projectRoot,
+				"GIT_HTTP_EXPORT_ALL=1",
+			},
+		}
+		cgiHandler.ServeHTTP(w, r)
+	})
+	server := httptest.NewTLSServer(handler)
+	t.Cleanup(server.Close)
+	certificate := server.Certificate()
+	if certificate == nil {
+		server.Close()
+		t.Fatal("local git TLS test server has no certificate")
+	}
+	caFile = filepath.Join(t.TempDir(), "git-ca.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})
+	if err := os.WriteFile(caFile, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return server.URL, caFile
 }
 
 func writeLocalEvidenceJSON(t *testing.T, name string, value any) string {
@@ -544,7 +600,8 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
 	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
-	remoteBase, repo, headSHA, treeSHA, workflowBlobSHA := createLocalEvidenceGitRemote(t, scenario)
+	const gitToken = "private-git-token"
+	remoteBase, repo, headSHA, treeSHA, workflowBlobSHA, gitCAFile := createLocalEvidenceGitRemote(t, scenario, gitToken)
 	owner, repoName, ok := strings.Cut(repo, "/")
 	if !ok {
 		t.Fatalf("repo %q is not owner/repo", repo)
@@ -675,6 +732,8 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 		t.Fatalf("canonical capability evidence incomplete: %+v", impact.SourceEvent.Capabilities)
 	}
 
+	proveLocalEvidenceAuthenticatedMaterialization(t, remoteBase, gitCAFile, gitToken, *impact)
+
 	attemptID := offeredAttemptIDForJob(t, base, controlReader, createdJobID)
 	tokenFile := filepath.Join(t.TempDir(), "node-token")
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
@@ -682,6 +741,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 		t.Fatal(err)
 	}
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	gitTokenFile := writeLocalEvidenceSecret(t, "git-token", gitToken)
 	ctx, cancel := contextWithLocalEvidenceTimeout(t)
 	defer cancel()
 	runner := exec.CommandContext(ctx, runnerBin,
@@ -689,11 +749,14 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "4000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"--workspace-root", workspaceRoot, "--git-base-url", remoteBase, "--repo-materialize-timeout-ms", "1000", "--exec-env-allow", "PATH",
+		"--workspace-root", workspaceRoot, "--git-base-url", remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", gitCAFile, "--repo-materialize-timeout-ms", "1000", "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()
 	if err != nil {
 		t.Fatalf("derived chef-runner err=%v out=%s", err, out)
+	}
+	if strings.Contains(string(out), gitToken) || strings.Contains(string(out), base64.StdEncoding.EncodeToString([]byte("x-access-token:"+gitToken))) {
+		t.Fatalf("runner output leaks git credential material: %s", out)
 	}
 	if !strings.Contains(string(out), `"attempt_id":"`+attemptID+`"`) || !strings.Contains(string(out), `"ok":true`) {
 		t.Fatalf("runner output does not prove derived attempt %q: %s", attemptID, out)
@@ -771,7 +834,8 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 			t.Fatalf("check output omits exact evidence %q:\n%s", required, text)
 		}
 	}
-	if strings.Contains(text, "direct-source-e2e-log") || strings.Contains(text, checksToken) || strings.Contains(stdout+stderr, checksToken) {
+	gitBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + gitToken))
+	if strings.Contains(text, "direct-source-e2e-log") || strings.Contains(text, checksToken) || strings.Contains(stdout+stderr, checksToken) || strings.Contains(text, gitToken) || strings.Contains(text, gitBasic) || strings.Contains(stdout+stderr, gitToken) || strings.Contains(stdout+stderr, gitBasic) {
 		t.Fatalf("publisher output violates evidence boundary stdout=%q stderr=%q text=%q", stdout, stderr, text)
 	}
 	cursorRaw, err := os.ReadFile(cursorFile)
@@ -791,6 +855,76 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	if createdCount != 1 || patchedCount != 1 {
 		t.Fatalf("dedupe convergence created=%d patched=%d, want 1/1", createdCount, patchedCount)
 	}
+}
+
+func proveLocalEvidenceAuthenticatedMaterialization(t *testing.T, remoteBase, caFile, gitToken string, impact domain.JobImpact) {
+	t.Helper()
+	workspaceRoot := filepath.Join(t.TempDir(), "materialize-probes")
+	newMaterializer := func(token, caPath string) *smartruntime.ExactRepoMaterializer {
+		t.Helper()
+		materializer, err := smartruntime.NewExactRepoMaterializer(smartruntime.ExactRepoMaterializerConfig{
+			WorkspaceRoot:      workspaceRoot,
+			RemoteBase:         remoteBase,
+			GitToken:           token,
+			GitCAFile:          caPath,
+			MaterializeTimeout: 3 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("authenticated materializer config: %v", err)
+		}
+		return materializer
+	}
+	assertWorkspaceEmpty := func() {
+		t.Helper()
+		entries, err := os.ReadDir(workspaceRoot)
+		if os.IsNotExist(err) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("failed authenticated materialization leaked workspace entries=%v", entries)
+		}
+	}
+	for _, token := range []string{"", "wrong-git-token"} {
+		checkout, err := newMaterializer(token, caFile).Materialize(t.Context(), "att_auth_negative", impact)
+		if err == nil {
+			_ = checkout.Cleanup()
+			t.Fatal("missing or wrong git token materialized a private HTTPS repository")
+		}
+		assertWorkspaceEmpty()
+	}
+	checkout, err := newMaterializer(gitToken, "").Materialize(t.Context(), "att_auth_no_ca", impact)
+	if err == nil {
+		_ = checkout.Cleanup()
+		t.Fatal("private HTTPS materialization trusted the fixture without the explicit CA bundle")
+	}
+	assertWorkspaceEmpty()
+
+	checkout, err = newMaterializer(gitToken, caFile).Materialize(t.Context(), "att_auth_positive", impact)
+	if err != nil {
+		t.Fatalf("authenticated HTTPS materialization failed: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(checkout.Dir, "checked.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "exact-content\n" {
+		t.Fatalf("authenticated checkout content=%q", content)
+	}
+	configRaw, err := os.ReadFile(filepath.Join(checkout.Dir, ".git", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + gitToken))
+	if strings.Contains(string(configRaw), gitToken) || strings.Contains(string(configRaw), basic) || strings.Contains(string(configRaw), "extraheader") {
+		t.Fatalf("git credential material persisted in checkout config:\n%s", configRaw)
+	}
+	if err := checkout.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+	assertWorkspaceEmpty()
 }
 
 func contextWithLocalEvidenceTimeout(t *testing.T) (context.Context, context.CancelFunc) {

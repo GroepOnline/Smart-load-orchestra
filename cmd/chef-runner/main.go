@@ -44,6 +44,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
 	gitTokenFile := fs.String("git-token-file", "", "optional file containing the git authentication token for private repositories")
+	gitCAFile := fs.String("git-ca-file", "", "optional absolute CA bundle file for an https git remote")
 	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
 	execEnvAllow := fs.String("exec-env-allow", "", "comma-separated environment variable allowlist for artifact/cache-free execution")
 
@@ -89,7 +90,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, repoMaterializeMS: *repoMaterializeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes,
@@ -294,10 +295,10 @@ type runnerClock struct{}
 func (runnerClock) Now() time.Time { return time.Now().UTC() }
 
 type derivationCLIInput struct {
-	enabled                                 bool
-	workspaceRoot, gitBaseURL, gitTokenFile string
-	execEnvAllow                            string
-	repoMaterializeMS                       int64
+	enabled                                            bool
+	workspaceRoot, gitBaseURL, gitTokenFile, gitCAFile string
+	execEnvAllow                                       string
+	repoMaterializeMS                                  int64
 }
 
 type attemptCLIInput struct {
@@ -335,7 +336,7 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 }
 
 func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0
 	if !in.enabled {
 		if configured {
 			return fmt.Errorf("job derivation flags require --derive-job-command")
@@ -428,6 +429,7 @@ func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) 
 		WorkspaceRoot:      in.workspaceRoot,
 		RemoteBase:         in.gitBaseURL,
 		GitToken:           gitToken,
+		GitCAFile:          in.gitCAFile,
 		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
 	})
 	if err != nil {
