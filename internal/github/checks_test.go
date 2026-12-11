@@ -615,6 +615,21 @@ func TestListCheckRunsForRefPaginatesBoundedAndFiltersAll(t *testing.T) {
 	}
 }
 
+func TestListCheckRunsForRefFailsClosedWhenPageExceedsDeclaredTotal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1},{"id":2}]}`))
+	}))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "tok", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := c.ListCheckRunsForRef(context.Background(), "acme", "widgets", "abc123"); err == nil || runs != nil {
+		t.Fatalf("runs=%#v err=%v; want fail-closed pagination error", runs, err)
+	}
+}
+
 func TestListCheckRunsForRefFailsClosedOnMalformedPagination(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

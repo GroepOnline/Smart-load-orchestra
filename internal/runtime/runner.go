@@ -636,6 +636,10 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 	if err != nil {
 		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
 	}
+	if fenceFired(fenceEpoch) {
+		process.pipes.closeFiles()
+		return 125, nil
+	}
 	if err := process.start(cancel); err != nil {
 		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, err)
 	}

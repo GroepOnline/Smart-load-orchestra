@@ -381,3 +381,82 @@ func TestAPIClientRejectsCredentialCarryingBaseURL(t *testing.T) {
 		}
 	}
 }
+
+func TestConclusionForOutcomeClasses(t *testing.T) {
+	for _, tc := range []struct {
+		outcome domain.OutcomeClass
+		want    string
+	}{
+		{domain.OutcomeClassPassed, "success"},
+		{domain.OutcomeClassFailed, "failure"},
+		{domain.OutcomeClassInfraError, "failure"},
+		{domain.OutcomeClassMissingEvidence, "failure"},
+		{domain.OutcomeClassSkipped, "skipped"},
+		{domain.OutcomeClassCancelled, "cancelled"},
+		{domain.OutcomeClassSuperseded, "cancelled"},
+	} {
+		got, err := conclusionFor(tc.outcome)
+		if err != nil || got != tc.want {
+			t.Errorf("conclusionFor(%q)=%q,%v; want %q", tc.outcome, got, err, tc.want)
+		}
+	}
+	if _, err := conclusionFor(domain.OutcomeClass("unknown")); err == nil {
+		t.Fatal("unknown outcome mapped to a check conclusion")
+	}
+}
+
+func TestDecodeCompletionEvidenceRejectsInconsistentAndMalformedEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"outcome_state_mismatch", func(data map[string]any) { data["outcome_class"] = string(domain.OutcomeClassFailed) }},
+		{"fractional_usage", func(data map[string]any) { data["measured_usage"] = 1.5 }},
+		{"negative_usage", func(data map[string]any) { data["measured_usage"] = int64(-1) }},
+		{"malformed_digest", func(data map[string]any) { data["executor_digest"] = "sha256:nothex" }},
+		{"malformed_attempt_id", func(data map[string]any) { data["attempt_id"] = "att_1" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := testCompletionEvent()
+			data := make(map[string]any, len(event.Data))
+			for key, value := range event.Data {
+				data[key] = value
+			}
+			tc.mutate(data)
+			event.Data = data
+			if _, err := decodeCompletionEvidence(event); err == nil {
+				t.Fatal("malformed completion evidence accepted")
+			}
+		})
+	}
+}
+
+func TestProcessBatchRejectsInvalidInputsAndNonAdvancingCursor(t *testing.T) {
+	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
+	save := func(string) error { return nil }
+	if _, err := ProcessBatch(context.Background(), nil, publisher, "", 1, save); err == nil {
+		t.Fatal("nil source accepted")
+	}
+	if _, err := ProcessBatch(context.Background(), &fakeSource{}, publisher, "", 0, save); err == nil {
+		t.Fatal("zero max events accepted")
+	}
+	event := testCompletionEvent()
+	next := "evt_0"
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, NextCursor: &next}}}
+	result, err := ProcessBatch(context.Background(), source, publisher, "evt_0", 10, save)
+	if err == nil || !result.TerminalError {
+		t.Fatalf("result=%#v err=%v; want non-advancing cursor terminal error", result, err)
+	}
+}
+
+func TestCheckOutputEscapesUntrustedCommandMetadata(t *testing.T) {
+	job := testJob()
+	job.Impact.Command = "<script>alert(1)</script>\n`markdown`"
+	out := checkOutput(completionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassPassed}, job, "success")
+	if out == nil || strings.Contains(out.Text, "<script>") || strings.Contains(out.Text, "\n`markdown`") {
+		t.Fatalf("output text does not escape command metadata: %q", out.Text)
+	}
+	if !strings.Contains(out.Text, "&lt;script&gt;") {
+		t.Fatalf("output text missing escaped command metadata: %q", out.Text)
+	}
+}
