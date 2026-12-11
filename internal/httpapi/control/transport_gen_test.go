@@ -192,6 +192,15 @@ func (f strictFixture) ListExclusiveLease(_ context.Context, _ ListExclusiveLeas
 func (f strictFixture) CreateExclusiveLease(_ context.Context, _ CreateExclusiveLeaseRequestObject) (CreateExclusiveLeaseResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) AcquireExclusiveLease(_ context.Context, _ AcquireExclusiveLeaseRequestObject) (AcquireExclusiveLeaseResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RenewExclusiveLease(_ context.Context, _ RenewExclusiveLeaseRequestObject) (RenewExclusiveLeaseResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) ReleaseExclusiveLease(_ context.Context, _ ReleaseExclusiveLeaseRequestObject) (ReleaseExclusiveLeaseResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) DeleteExclusiveLease(_ context.Context, _ DeleteExclusiveLeaseRequestObject) (DeleteExclusiveLeaseResponseObject, error) {
 	return nil, f.err
 }
@@ -1051,6 +1060,46 @@ func TestStrictTransportResponses(t *testing.T) {
 				return CreateExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"DELETE", "/v1/control/exclusive-leases/m0", "DeleteExclusiveLease", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return DeleteExclusiveLease204Response{}, nil
@@ -1169,6 +1218,116 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/exclusive-leases/m0", "PutExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease204Response{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/jobs", "ListJob", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -3923,6 +4082,12 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"CreateExclusiveLease/malformed_json", "POST", "/v1/control/exclusive-leases", "{", "", ""},
 		{"CreateExclusiveLease/duplicate_Idempotency-Key", "POST", "/v1/control/exclusive-leases", "{}", "Idempotency-Key", ""},
 		{"CreateExclusiveLease/missing_Idempotency-Key", "POST", "/v1/control/exclusive-leases", "{}", "", "Idempotency-Key"},
+		{"AcquireExclusiveLease/malformed_json", "POST", "/v1/control/exclusive-leases/acquire", "{", "", ""},
+		{"RenewExclusiveLease/malformed_json", "POST", "/v1/control/exclusive-leases/m0/renew", "{", "", ""},
+		{"RenewExclusiveLease/duplicate_If-Match", "POST", "/v1/control/exclusive-leases/m0/renew", "{}", "If-Match", ""},
+		{"RenewExclusiveLease/missing_If-Match", "POST", "/v1/control/exclusive-leases/m0/renew", "{}", "", "If-Match"},
+		{"ReleaseExclusiveLease/duplicate_If-Match", "POST", "/v1/control/exclusive-leases/m0/release", "{}", "If-Match", ""},
+		{"ReleaseExclusiveLease/missing_If-Match", "POST", "/v1/control/exclusive-leases/m0/release", "{}", "", "If-Match"},
 		{"DeleteExclusiveLease/duplicate_If-Match", "DELETE", "/v1/control/exclusive-leases/m0", "{}", "If-Match", ""},
 		{"DeleteExclusiveLease/missing_If-Match", "DELETE", "/v1/control/exclusive-leases/m0", "{}", "", "If-Match"},
 		{"PutExclusiveLease/malformed_json", "PUT", "/v1/control/exclusive-leases/m0", "{", "", ""},

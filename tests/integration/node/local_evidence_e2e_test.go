@@ -1065,6 +1065,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
 	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
 	const checksToken = "live-local-checks-token"
 	const unusedResolverToken = "unused-local-resolver-token"
@@ -1083,6 +1084,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		bridgeBin:       bridgeBin,
 		base:            base,
 		controlReader:   controlReader,
+		controlEvidence: controlEvidence,
 		controlWriter:   controlWriter,
 		createdJobID:    createdJobID,
 		systemID:        systemID,
@@ -1420,6 +1422,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
 	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
 	const gitToken = "private-git-token"
 	remoteBase, repo, headSHA, treeSHA, workflowBlobSHA, gitCAFile := createLocalEvidenceGitRemote(t, scenario, gitToken)
@@ -1522,6 +1525,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		bridgeBin:        bridgeBin,
 		base:             base,
 		controlReader:    controlReader,
+		controlEvidence:  controlEvidence,
 		controlWriter:    controlWriter,
 		createdJobID:     createdJobID,
 		systemID:         systemID,
@@ -1554,6 +1558,7 @@ type localEvidenceExecutionInput struct {
 	bridgeBin        string
 	base             string
 	controlReader    string
+	controlEvidence  string
 	controlWriter    string
 	createdJobID     string
 	systemID         string
@@ -1721,6 +1726,11 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("completion state/outcome=%q/%q want %q/%q", completion.Data["state"], completion.Data["outcome_class"], wantState, wantOutcome)
 	}
 
+	deniedStatus, deniedBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/exclusive-leases/acquire", in.controlReader, `{"key":"worker:smart-ci-evidence:projection","holder_id":"read-only-denied","ttl_ms":1000}`, nil)
+	if deniedStatus != http.StatusForbidden {
+		t.Fatalf("read-only control token acquired worker lease status=%d body=%s", deniedStatus, deniedBody)
+	}
+
 	githubTokenFile := writeLocalEvidenceSecret(t, "github-token", in.checksToken)
 	cursorFile := filepath.Join(t.TempDir(), "evidence-cursor")
 	runPublisher := func(cursor string) (string, string, error) {
@@ -1732,10 +1742,14 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 			"--github-api-url", in.githubURL,
 			"--github-token-file", githubTokenFile,
 			"--cursor-file", cursor,
+			"--lease-key", "worker:smart-ci-evidence:projection",
+			"--lease-holder-id", "integration-projector-" + in.scenario.eventType,
+			"--lease-ttl", "2s",
+			"--lease-renew-interval", "500ms",
 			"--max-events", "500",
 		}
 		cmd := exec.CommandContext(t.Context(), in.bridgeBin, args...)
-		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+in.controlReader)
+		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+in.controlEvidence)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr

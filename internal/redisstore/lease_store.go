@@ -57,6 +57,27 @@ func (s *ExclusiveLeaseStore) Acquire(ctx context.Context, key, holderID string,
 	return n == 1, nil
 }
 
+// AcquireNext atomically allocates the next fence for key and claims it for
+// holderID until expiresAt. Unlike Acquire it has no same-holder reentry mode:
+// every invocation is a new lock owner and fails while any unexpired lease is held.
+func (s *ExclusiveLeaseStore) AcquireNext(ctx context.Context, key, holderID string, expiresAt time.Time) (int64, error) {
+	if holderID == "" || expiresAt.IsZero() {
+		return 0, ErrBadInput
+	}
+	leaseKey, err := ExclusiveLeaseKey(key)
+	if err != nil {
+		return 0, err
+	}
+	reply, err := s.pin.Run(ctx, ControlExlAcquireNext,
+		[]string{leaseKey, ExclusiveLeaseIndexKey()},
+		[]any{s.nowMs(), expiresAt.UnixMilli(), key, holderID},
+		s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	return int64Reply(reply)
+}
+
 // Renew extends a held lease under matching holderID and fenceToken.
 func (s *ExclusiveLeaseStore) Renew(ctx context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) error {
 	if holderID == "" || fenceToken < 1 || expiresAt.IsZero() {

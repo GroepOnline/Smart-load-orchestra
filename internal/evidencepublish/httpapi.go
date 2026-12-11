@@ -1,6 +1,7 @@
 package evidencepublish
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,42 +58,105 @@ func NewAPIClient(baseURL, token, version string, timeout time.Duration) (*APICl
 	return &APIClient{base: base, token: token, client: hc}, nil
 }
 
-func (c *APIClient) getJSON(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+// StatusError preserves the control-plane status needed for lease contention
+// decisions. The response snippet is bounded and token-redacted before it is
+// stored in the error value.
+type StatusError struct {
+	Method string
+	Path   string
+	Status int
+	Code   string
+	Body   string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: status %d: %s", e.Method, e.Path, e.Status, e.Body)
+}
+
+func (c *APIClient) redactSecretMaterial(text string) string {
+	if c.token == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, c.token, "[redacted]")
+}
+
+func encodeJSONRequestBody(body any) (io.Reader, error) {
+	if body == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("build GET %s request: %w", path, err)
+		return nil, err
+	}
+	return bytes.NewReader(raw), nil
+}
+
+func statusAllowed(status int, expected ...int) bool {
+	if len(expected) == 0 {
+		return status >= http.StatusOK && status < http.StatusMultipleChoices
+	}
+	for _, want := range expected {
+		if status == want {
+			return true
+		}
+	}
+	return false
+}
+
+func unexpectedStatusError(method, path string, status int, raw []byte, redact func(string) string) error {
+	snippet := string(raw)
+	if len(snippet) > 1024 {
+		snippet = snippet[:1024]
+	}
+	problem := struct {
+		Code string `json:"code"`
+	}{}
+	_ = json.Unmarshal(raw, &problem)
+	return &StatusError{Method: method, Path: path, Status: status, Code: problem.Code, Body: redact(snippet)}
+}
+
+func (c *APIClient) requestJSON(ctx context.Context, method, path string, body any, out any, headers map[string]string, expected ...int) (http.Header, error) {
+	reader, err := encodeJSONRequestBody(body)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s %s request: %w", method, path, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
+	if err != nil {
+		return nil, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		message := err.Error()
-		if c.token != "" {
-			message = strings.ReplaceAll(message, c.token, "[redacted]")
-		}
-		return fmt.Errorf("GET %s: %s", path, message)
+		return nil, fmt.Errorf("%s %s: %s", method, path, c.redactSecretMaterial(err.Error()))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
 	if err != nil {
-		return fmt.Errorf("read GET %s response: %w", path, err)
+		return nil, fmt.Errorf("read %s %s response: %w", method, path, err)
 	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		snippet := string(raw)
-		if len(snippet) > 1024 {
-			snippet = snippet[:1024]
+	if !statusAllowed(resp.StatusCode, expected...) {
+		return nil, unexpectedStatusError(method, path, resp.StatusCode, raw, c.redactSecretMaterial)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return nil, fmt.Errorf("decode %s %s response: %w", method, path, err)
 		}
-		if c.token != "" {
-			snippet = strings.ReplaceAll(snippet, c.token, "[redacted]")
-		}
-		return fmt.Errorf("GET %s: status %d: %s", path, resp.StatusCode, snippet)
 	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("decode GET %s response: %w", path, err)
-	}
-	return nil
+	return resp.Header, nil
+}
+
+func (c *APIClient) getJSON(ctx context.Context, path string, out any) error {
+	_, err := c.requestJSON(ctx, http.MethodGet, path, nil, out, nil, http.StatusOK)
+	return err
 }
 
 // GetJob implements ControlPlane against GET /v1/control/jobs/{id}.
@@ -126,6 +190,87 @@ func (c *APIClient) ListEvents(ctx context.Context, cursor string) (EventPage, e
 		return page, err
 	}
 	return page, nil
+}
+
+type exclusiveLeaseAcquireBody struct {
+	Key      string `json:"key"`
+	HolderID string `json:"holder_id"`
+	TTLMS    int64  `json:"ttl_ms"`
+}
+
+type exclusiveLeaseRenewBody struct {
+	TTLMS int64 `json:"ttl_ms"`
+}
+
+func responseETag(headers http.Header) (string, error) {
+	values := headers.Values("ETag")
+	if len(values) != 1 || values[0] == "" {
+		return "", errors.New("control-plane lease response must contain exactly one ETag")
+	}
+	return values[0], nil
+}
+
+// AcquireExclusiveLease atomically allocates the next worker-lease fence in
+// the control plane. No Idempotency-Key is sent: lock acquisition is
+// deliberately non-idempotent because replaying it after expiry is unsafe.
+func (c *APIClient) AcquireExclusiveLease(ctx context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, string, error) {
+	if strings.TrimSpace(key) == "" || strings.TrimSpace(holderID) == "" || ttlMS < 1 {
+		return domain.ExclusiveLease{}, "", errors.New("exclusive lease key, holder id and positive ttl are required")
+	}
+	var created domain.ExclusiveLease
+	headers, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/acquire", exclusiveLeaseAcquireBody{Key: key, HolderID: holderID, TTLMS: ttlMS}, &created, nil, http.StatusCreated)
+	if err != nil {
+		return domain.ExclusiveLease{}, "", err
+	}
+	etag, err := responseETag(headers)
+	if err != nil {
+		return domain.ExclusiveLease{}, "", err
+	}
+	return created, etag, nil
+}
+
+// RenewExclusiveLease renews one held worker lease through optimistic
+// concurrency. The control plane computes the new expiry from its own clock.
+func (c *APIClient) RenewExclusiveLease(ctx context.Context, id string, ttlMS int64, etag string) (domain.ExclusiveLease, string, error) {
+	if strings.TrimSpace(id) == "" {
+		return domain.ExclusiveLease{}, "", errors.New("exclusive lease id is required")
+	}
+	if ttlMS < 1 {
+		return domain.ExclusiveLease{}, "", errors.New("exclusive lease ttl must be positive")
+	}
+	if strings.TrimSpace(etag) == "" {
+		return domain.ExclusiveLease{}, "", errors.New("exclusive lease ETag is required")
+	}
+	var updated domain.ExclusiveLease
+	headers, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/"+url.PathEscape(id)+"/renew", exclusiveLeaseRenewBody{TTLMS: ttlMS}, &updated, map[string]string{"If-Match": etag}, http.StatusOK)
+	if err != nil {
+		return domain.ExclusiveLease{}, "", err
+	}
+	nextETag, err := responseETag(headers)
+	if err != nil {
+		return domain.ExclusiveLease{}, "", err
+	}
+	return updated, nextETag, nil
+}
+
+// ReleaseExclusiveLease releases one held worker lease through the control
+// plane's journaled delete projection. The exact strong ETag binds the release
+// to the last renewal observed by this holder. Because this client acquired the
+// exact entity earlier, a 404 here means the deletion path has already begun or
+// completed and therefore represents the desired terminal state.
+func (c *APIClient) ReleaseExclusiveLease(ctx context.Context, id string, etag string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("exclusive lease id is required")
+	}
+	if strings.TrimSpace(etag) == "" {
+		return errors.New("exclusive lease ETag is required")
+	}
+	_, err := c.requestJSON(ctx, http.MethodPost, "/v1/control/exclusive-leases/"+url.PathEscape(id)+"/release", nil, nil, map[string]string{"If-Match": etag}, http.StatusNoContent)
+	var statusErr *StatusError
+	if errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
+		return nil
+	}
+	return err
 }
 
 // EventSource is the telemetry read surface consumed by ProcessBatch.

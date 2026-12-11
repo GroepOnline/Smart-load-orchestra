@@ -467,6 +467,12 @@ func TestEntityValidation(t *testing.T) {
 				HolderID: "h", FenceToken: 2, ExpiresAt: t0,
 			}
 		}, true},
+		{"worker lease valid", func() validator {
+			return &ExclusiveLease{
+				Envelope: env("exl"), Key: "worker:smart-ci-evidence:projection",
+				HolderID: "h", FenceToken: 2, ExpiresAt: t0,
+			}
+		}, true},
 		{"lease bad key", func() validator {
 			l := &ExclusiveLease{
 				Envelope: env("exl"), Key: "deploy:onlyenv:",

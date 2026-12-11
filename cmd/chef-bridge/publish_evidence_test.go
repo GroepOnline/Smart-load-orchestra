@@ -105,12 +105,37 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	}
 
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/control/jobs/job_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
-			t.Errorf("control path=%q", r.URL.Path)
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/exclusive-leases/acquire":
+			var request struct {
+				Key      string `json:"key"`
+				HolderID string `json:"holder_id"`
+				TTLMS    int64  `json:"ttl_ms"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Errorf("decode lease acquire: %v", err)
+			}
+			lease := domain.ExclusiveLease{
+				Envelope:   domain.Envelope{ID: "exl_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				Key:        request.Key,
+				HolderID:   request.HolderID,
+				FenceToken: 1,
+				ExpiresAt:  now.Add(time.Duration(request.TTLMS) * time.Millisecond),
+			}
+			w.Header().Set("ETag", `"rev-1"`)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(lease)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/exclusive-leases/exl_01ARZ3NDEKTSV4RRFFQ69G5FAV/release":
+			if got := r.Header.Get("If-Match"); got != `"rev-1"` {
+				t.Errorf("release If-Match=%q", got)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/jobs/job_01ARZ3NDEKTSV4RRFFQ69G5FAV":
+			_ = json.NewEncoder(w).Encode(job)
+		default:
+			t.Errorf("control request %s %q", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
-			return
 		}
-		_ = json.NewEncoder(w).Encode(job)
 	}))
 	defer control.Close()
 
@@ -151,6 +176,10 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 		"--github-api-url", github.URL,
 		"--github-token-file", writeSecretFile(t, "checks-token"),
 		"--cursor-file", cursorFile,
+		"--lease-key", "worker:smart-ci-evidence:projection",
+		"--lease-holder-id", "test-projector-1",
+		"--lease-ttl", "10s",
+		"--lease-renew-interval", "5s",
 	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())

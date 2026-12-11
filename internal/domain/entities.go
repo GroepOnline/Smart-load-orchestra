@@ -351,7 +351,7 @@ type Approval struct {
 	Consumption *ApprovalConsumption `json:"consumption,omitempty"`
 }
 
-// ExclusiveLease serializes deploy:<env>:<service> mutations (exl_).
+// ExclusiveLease serializes deploy:<env>:<service> or worker:<component>:<duty> mutations (exl_).
 type ExclusiveLease struct {
 	Envelope
 	Key        string    `json:"key"`

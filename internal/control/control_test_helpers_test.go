@@ -1136,6 +1136,20 @@ func (m *memStore) Acquire(_ context.Context, key, holderID string, fenceToken i
 	return true, nil
 }
 
+func (m *memStore) AcquireNext(_ context.Context, key, holderID string, expiresAt time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	cur := m.leases[key]
+	if cur.state == "held" && cur.exp.After(now) {
+		return 0, redisstore.ErrLeaseHeld
+	}
+	fence := cur.lastFence + 1
+	m.leases[key] = memLeaseEntry{holder: holderID, fence: fence, lastFence: fence, exp: expiresAt, state: "held"}
+	m.writes++
+	return fence, nil
+}
+
 func (m *memStore) Renew(_ context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

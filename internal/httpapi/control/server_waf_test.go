@@ -161,6 +161,67 @@ func TestControlPolicyReadAllowsAdmissionWriterPreflightOnly(t *testing.T) {
 	}
 }
 
+func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
+	policy := ScopePolicy{
+		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
+		LeaseWrite: []string{"control:lease:deploy"}, WorkerLease: []string{"control:lease:worker"},
+	}
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{"create", http.MethodPost, "/v1/control/exclusive-leases"},
+		{"deploy renew", http.MethodPut, "/v1/control/exclusive-leases/exl_1"},
+		{"delete", http.MethodDelete, "/v1/control/exclusive-leases/exl_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if !hasAnyScope([]string{"control:lease:deploy"}, requiredScopes(policy, req)) {
+				t.Fatal("deploy lease credential cannot mutate exclusive lease")
+			}
+			for _, denied := range []string{"control:write", "control:lease:worker"} {
+				if hasAnyScope([]string{denied}, requiredScopes(policy, req)) {
+					t.Fatalf("%s unexpectedly retains exclusive-lease mutation", denied)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{"worker acquire", http.MethodPost, "/v1/control/exclusive-leases/acquire"},
+		{"worker renew", http.MethodPost, "/v1/control/exclusive-leases/exl_1/renew"},
+		{"worker release", http.MethodPost, "/v1/control/exclusive-leases/exl_1/release"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if !hasAnyScope([]string{"control:lease:worker"}, requiredScopes(policy, req)) {
+				t.Fatal("worker lease credential cannot mutate worker lease")
+			}
+			for _, denied := range []string{"control:write", "control:lease:deploy"} {
+				if hasAnyScope([]string{denied}, requiredScopes(policy, req)) {
+					t.Fatalf("%s unexpectedly retains worker-lease mutation", denied)
+				}
+			}
+		})
+	}
+	jobReq := httptest.NewRequest(http.MethodPost, "/v1/control/jobs", nil)
+	for _, denied := range []string{"control:lease:deploy", "control:lease:worker"} {
+		if hasAnyScope([]string{denied}, requiredScopes(policy, jobReq)) {
+			t.Fatalf("%s unexpectedly gained job mutation", denied)
+		}
+	}
+	leaseReadReq := httptest.NewRequest(http.MethodGet, "/v1/control/exclusive-leases/exl_1", nil)
+	for _, denied := range []string{"control:lease:deploy", "control:lease:worker"} {
+		if hasAnyScope([]string{denied}, requiredScopes(policy, leaseReadReq)) {
+			t.Fatalf("%s unexpectedly gained lease read without control read", denied)
+		}
+	}
+}
+
 func TestControlHTTPScopeAuthorization(t *testing.T) {
 	now := time.Now
 	handler, _ := testControlChain(t, testWAFConfig(now))

@@ -37,6 +37,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_remove_journal":      mirrorControlJobRemoveJournal,
 	"control_rule_version_put":        mirrorControlRuleVersionPut,
 	"control_exl_acquire":             mirrorControlExlAcquire,
+	"control_exl_acquire_next":        mirrorControlExlAcquireNext,
 	"control_exl_renew":               mirrorControlExlRenew,
 	"control_exl_release":             mirrorControlExlRelease,
 	"control_exl_reap":                mirrorControlExlReap,
@@ -532,6 +533,38 @@ func mirrorControlExlAcquire(f *fakeServer, keys, args []string) (any, *replyErr
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
 	f.zset(keys[1])[key] = expMs
 	return int64(1), nil
+}
+
+func mirrorControlExlAcquireNext(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) < 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, expMs := atoi(args[0]), atoi(args[1])
+	key, holderID := args[2], args[3]
+	base, ok := poolShapeBase(keys[1], ":exp")
+	if !ok || expMs <= nowMs || key == "" || holderID == "" || keys[0] != base+":lease:"+key {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.db[keys[0]]
+	lastFence := atoi(h["last_fence"])
+	curExp := atoi(h["exp_ms"])
+	if h["state"] == "held" && curExp > nowMs {
+		return nil, errReply("ERR_LEASE_HELD")
+	}
+	if lastFence >= 9007199254740991 {
+		return nil, errReply("ERR_FENCE_MISMATCH")
+	}
+	fence := lastFence + 1
+	h = f.hash(keys[0])
+	h["key"] = key
+	h["state"] = "held"
+	h["holder"] = holderID
+	h["fence"] = strconv.FormatInt(fence, 10)
+	h["last_fence"] = strconv.FormatInt(fence, 10)
+	h["exp_ms"] = strconv.FormatInt(expMs, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	f.zset(keys[1])[key] = expMs
+	return fence, nil
 }
 
 func mirrorControlExlRenew(f *fakeServer, keys, args []string) (any, *replyError) {

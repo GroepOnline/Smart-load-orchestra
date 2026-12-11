@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/evidencepublish"
@@ -16,13 +18,17 @@ import (
 )
 
 type publishEvidenceOptions struct {
-	controlURL      string
-	telemetryURL    string
-	githubAPIURL    string
-	githubTokenFile string
-	cursorFile      string
-	maxEvents       int
-	httpTimeout     time.Duration
+	controlURL         string
+	telemetryURL       string
+	githubAPIURL       string
+	githubTokenFile    string
+	cursorFile         string
+	leaseKey           string
+	leaseHolderID      string
+	leaseTTL           time.Duration
+	leaseRenewInterval time.Duration
+	maxEvents          int
+	httpTimeout        time.Duration
 }
 
 func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEvidenceOptions, int) {
@@ -32,19 +38,27 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 	githubAPIURL := fs.String("github-api-url", githubbridge.DefaultAPIBaseURL, "GitHub REST API base URL")
 	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub Checks token")
 	cursorFile := fs.String("cursor-file", "", "durable local evidence cursor file")
+	leaseKey := fs.String("lease-key", "", "worker lease key matching worker:<component>:<duty>")
+	leaseHolderID := fs.String("lease-holder-id", "", "unique lease holder identity for this projector replica")
+	leaseTTL := fs.Duration("lease-ttl", 0, "worker lease TTL")
+	leaseRenewInterval := fs.Duration("lease-renew-interval", 0, "worker lease renewal interval")
 	maxEvents := fs.Int("max-events", 500, "bounded number of telemetry events to scan")
 	httpTimeout := fs.Duration("http-timeout", 10*time.Second, "bounded outbound HTTP timeout")
 	if code := parseFlags(fs, args); code >= 0 {
 		return publishEvidenceOptions{}, code
 	}
 	opts := publishEvidenceOptions{
-		controlURL:      *controlURL,
-		telemetryURL:    *telemetryURL,
-		githubAPIURL:    *githubAPIURL,
-		githubTokenFile: *githubTokenFile,
-		cursorFile:      *cursorFile,
-		maxEvents:       *maxEvents,
-		httpTimeout:     *httpTimeout,
+		controlURL:         *controlURL,
+		telemetryURL:       *telemetryURL,
+		githubAPIURL:       *githubAPIURL,
+		githubTokenFile:    *githubTokenFile,
+		cursorFile:         *cursorFile,
+		leaseKey:           *leaseKey,
+		leaseHolderID:      *leaseHolderID,
+		leaseTTL:           *leaseTTL,
+		leaseRenewInterval: *leaseRenewInterval,
+		maxEvents:          *maxEvents,
+		httpTimeout:        *httpTimeout,
 	}
 	for _, item := range []struct {
 		name  string
@@ -54,6 +68,8 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 		{"telemetry-url", opts.telemetryURL},
 		{"github-token-file", opts.githubTokenFile},
 		{"cursor-file", opts.cursorFile},
+		{"lease-key", opts.leaseKey},
+		{"lease-holder-id", opts.leaseHolderID},
 	} {
 		if strings.TrimSpace(item.value) == "" {
 			warn(stderr, "chef-bridge publish-local-evidence: --%s is required\n", item.name)
@@ -62,6 +78,10 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 	}
 	if opts.maxEvents < 1 || opts.maxEvents > 10000 {
 		warn(stderr, "chef-bridge publish-local-evidence: --max-events must be in [1,10000]\n")
+		return publishEvidenceOptions{}, 1
+	}
+	if opts.leaseTTL <= 0 || opts.leaseRenewInterval <= 0 || opts.leaseRenewInterval*2 > opts.leaseTTL {
+		warn(stderr, "chef-bridge publish-local-evidence: --lease-ttl must be positive and at least twice --lease-renew-interval\n")
 		return publishEvidenceOptions{}, 1
 	}
 	if opts.httpTimeout <= 0 {
@@ -159,7 +179,24 @@ func cmdPublishLocalEvidence(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	publisher := &evidencepublish.Publisher{Control: control, Checks: checks, DetailsBaseURL: opts.telemetryURL}
-	result, err := evidencepublish.ProcessBatch(context.Background(), telemetry, publisher, cursor, opts.maxEvents, evidenceCursorSaver(opts.cursorFile))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	guard, err := evidencepublish.AcquireSingletonLease(ctx, control, evidencepublish.SingletonLeaseConfig{
+		Key:           opts.leaseKey,
+		HolderID:      opts.leaseHolderID,
+		TTL:           opts.leaseTTL,
+		RenewInterval: opts.leaseRenewInterval,
+	})
+	if err != nil {
+		warn(stderr, "chef-bridge publish-local-evidence: acquire singleton lease: %v\n", err)
+		return 1
+	}
+	var result evidencepublish.BatchResult
+	err = guard.Run(ctx, func(runCtx context.Context) error {
+		var batchErr error
+		result, batchErr = evidencepublish.ProcessBatch(runCtx, telemetry, publisher, cursor, opts.maxEvents, evidenceCursorSaver(opts.cursorFile))
+		return batchErr
+	})
 	report := publishEvidenceReport{
 		Scanned:       result.Scanned,
 		Published:     result.Published,

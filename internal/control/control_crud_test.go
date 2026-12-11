@@ -1042,3 +1042,79 @@ func TestDryRunDoesNotRecoverOrPublishJobMutationJournal(t *testing.T) {
 		t.Fatalf("job dry-run replayed writes: before=%d after=%d", writes, h.store.writes)
 	}
 }
+
+func TestWorkerLeaseReleaseProjectionConvergesAfterFenceSuperseded(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	key := "worker:smart-ci-evidence:projection"
+	first, _, err := h.svc.AcquireWorkerLease(ctx, key, "holder-a", 10_000)
+	if err != nil {
+		t.Fatalf("AcquireWorkerLease err=%v", err)
+	}
+	h.clock.Advance(11 * time.Second)
+	second, _, err := h.svc.AcquireWorkerLease(ctx, key, "holder-b", 10_000)
+	if err != nil || second.FenceToken != 2 {
+		t.Fatalf("post-expiry AcquireWorkerLease lease=%+v err=%v", second, err)
+	}
+	if err := h.svc.ReleaseWorkerLease(ctx, first.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}); err != nil {
+		t.Fatalf("stale worker lease release did not converge: %v", err)
+	}
+	h.store.mu.Lock()
+	cur := h.store.leases[key]
+	h.store.mu.Unlock()
+	if cur.state != "held" || cur.holder != "holder-b" || cur.fence != 2 {
+		t.Fatalf("stale release touched newer lease state=%+v", cur)
+	}
+}
+
+func TestWorkerLeaseAcquireRenewUsesAtomicFenceAndServerTTL(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	key := "worker:smart-ci-evidence:projection"
+
+	acquired, rev, err := h.svc.AcquireWorkerLease(ctx, key, "holder-a", 10_000)
+	if err != nil || rev != 1 || acquired.Key != key || acquired.HolderID != "holder-a" || acquired.FenceToken != 1 {
+		t.Fatalf("AcquireWorkerLease lease=%+v rev=%d err=%v", acquired, rev, err)
+	}
+	if !acquired.ExpiresAt.Equal(h.clock.Now().UTC().Add(10 * time.Second)) {
+		t.Fatalf("server ttl expiry=%v", acquired.ExpiresAt)
+	}
+	if _, _, err := h.svc.AcquireWorkerLease(ctx, key, "holder-a", 10_000); err == nil {
+		t.Fatal("same-holder reentry accepted")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("same-holder reentry err=%v, want 409", err)
+	}
+	if _, _, err := h.svc.AcquireWorkerLease(ctx, "deploy:dev:api", "holder-b", 10_000); err == nil {
+		t.Fatal("deploy key accepted by worker acquisition")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
+		t.Fatalf("deploy acquisition err=%v, want 422", err)
+	}
+
+	h.clock.Advance(5 * time.Second)
+	renewed, rev, err := h.svc.RenewWorkerLease(ctx, acquired.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, 10_000)
+	if err != nil || rev != 2 || renewed.FenceToken != 1 || !renewed.ExpiresAt.Equal(h.clock.Now().UTC().Add(10*time.Second)) {
+		t.Fatalf("RenewWorkerLease lease=%+v rev=%d err=%v", renewed, rev, err)
+	}
+	if _, _, err := h.svc.RenewWorkerLease(ctx, acquired.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, 10_000); err == nil {
+		t.Fatal("stale renewal accepted")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("stale renewal err=%v, want 412", err)
+	}
+	if err := h.svc.ReleaseWorkerLease(ctx, acquired.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err != nil {
+		t.Fatalf("ReleaseWorkerLease err=%v", err)
+	}
+	if _, _, err := h.svc.GetExclusiveLease(ctx, acquired.ID); err == nil {
+		t.Fatal("released worker lease entity remains as current state")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 {
+		t.Fatalf("released lease read err=%v, want 404", err)
+	}
+	if err := h.svc.ReleaseWorkerLease(ctx, acquired.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}); err == nil {
+		t.Fatal("second release accepted before client-side 404 convergence")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 {
+		t.Fatalf("second release err=%v, want 404", err)
+	}
+	reacquired, _, err := h.svc.AcquireWorkerLease(ctx, key, "holder-b", 10_000)
+	if err != nil || reacquired.FenceToken != 2 {
+		t.Fatalf("post-release AcquireWorkerLease lease=%+v err=%v", reacquired, err)
+	}
+}

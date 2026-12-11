@@ -2802,6 +2802,150 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/exclusive-leases/acquire:
+    post:
+      operationId: AcquireExclusiveLease
+      summary: Acquire Worker Lease
+      description: Atomically allocates the next fence token and acquires a worker singleton lease. This operation is intentionally non-idempotent because replaying lock acquisition after expiry is unsafe; clients retry timeouts as new acquisition attempts. Worker lease entities are current-state projections; Redis retains the monotonic fence history independently across release and reacquisition.
+      tags:
+        - control
+      requestBody:
+        description: Worker lease acquisition request.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExclusiveLeaseAcquisition'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusiveLease'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/exclusive-leases/{id}/renew:
+    post:
+      operationId: RenewExclusiveLease
+      summary: Renew Worker Lease
+      description: Renews one worker singleton lease using a server-side TTL. The persisted key, holder and fence remain immutable; the strong revision ETag prevents concurrent renewal writes from converging accidentally.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Unique identifier.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: Worker lease renewal request.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExclusiveLeaseRenewal'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            ETag:
+              description: Strong resource revision.
+              schema:
+                type: string
+                pattern: ^"rev-[0-9]+"$
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExclusiveLease'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /v1/control/exclusive-leases/{id}/release:
+    post:
+      operationId: ReleaseExclusiveLease
+      summary: Release Worker Lease
+      description: Releases one held worker singleton lease and removes its current-state entity projection through the journaled delete path. Redis fencing still authorizes the exact holder/fence tuple and retains the monotonic fence independently; stale holders cannot release a newer lease.
+      tags:
+        - control
+      parameters:
+        - name: id
+          in: path
+          description: Unique identifier.
+          required: true
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Successful response without content.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/exclusive-leases/{id}:
     get:
       operationId: GetExclusiveLease
@@ -6232,8 +6376,39 @@ components:
         - resource_id
         - status
       additionalProperties: false
+    ExclusiveLeaseRenewal:
+      description: Worker singleton lease renewal request using a server-side TTL.
+      type: object
+      properties:
+        ttl_ms:
+          type: integer
+          format: int64
+          minimum: 1
+      required:
+        - ttl_ms
+      additionalProperties: false
+    ExclusiveLeaseAcquisition:
+      description: Non-idempotent worker singleton lease acquisition request using a server-side TTL.
+      type: object
+      properties:
+        key:
+          type: string
+          minLength: 1
+          pattern: ^worker:[^:]+:[^:]+$
+        holder_id:
+          type: string
+          minLength: 1
+        ttl_ms:
+          type: integer
+          format: int64
+          minimum: 1
+      required:
+        - key
+        - holder_id
+        - ttl_ms
+      additionalProperties: false
     ExclusiveLease:
-      description: Exclusive deployment serialization lock for a deploy target key.
+      description: Exclusive serialization lock for a deployment target or singleton worker duty key.
       type: object
       properties:
         id:
@@ -6259,7 +6434,7 @@ components:
         key:
           type: string
           minLength: 1
-          pattern: ^deploy:[^:]+:[^:]+$
+          pattern: ^(deploy|worker):[^:]+:[^:]+$
         holder_id:
           type: string
           minLength: 1

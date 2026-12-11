@@ -408,6 +408,20 @@ func (s *stubExclusiveLeaseService) DeleteExclusiveLease(_ context.Context, id s
 	return s.err
 }
 
+func (s *stubExclusiveLeaseService) AcquireWorkerLease(_ context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error) {
+	return s.item, s.rev, s.err
+}
+func (s *stubExclusiveLeaseService) RenewWorkerLease(_ context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubExclusiveLeaseService) ReleaseWorkerLease(_ context.Context, id string, opts controlsvc.MutateOptions) error {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.err
+}
+
 func TestExclusiveLeaseTransportCRUDMapping(t *testing.T) {
 	stub := &stubExclusiveLeaseService{
 		page: controlsvc.ListPage[domain.ExclusiveLease]{Items: []domain.ExclusiveLease{{}}, NextCursor: "next"},

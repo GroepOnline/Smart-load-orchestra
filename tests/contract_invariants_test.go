@@ -138,6 +138,12 @@ func TestOpenAPIPlaneInvariants(t *testing.T) {
 
 			for path, ops := range specOperations(t, doc) {
 				if op, ok := ops["post"]; ok {
+					// Lock acquisition is deliberately non-idempotent: replaying an
+					// expired acquisition response as success would fabricate lock authority.
+					// Conditional renew/release use required strong ETags as their replay key.
+					if postUsesETagInsteadOfIdempotency(op) || path == "/v1/control/exclusive-leases/acquire" {
+						continue
+					}
 					assertIdempotencyKey(t, plane, path, op)
 				}
 				if op, ok := ops["put"]; ok {
@@ -157,8 +163,8 @@ func TestOpenAPIPostCoverage(t *testing.T) {
 			}
 		}
 	}
-	if posts != 34 {
-		t.Errorf("mutating POST count = %d, want 34 (the contract hardening covers every current POST)", posts)
+	if posts != 37 {
+		t.Errorf("mutating POST count = %d, want 37 (the contract hardening covers every current POST)", posts)
 	}
 }
 
@@ -174,6 +180,19 @@ func TestOpenAPIPutETagCoverage(t *testing.T) {
 	if puts != 17 {
 		t.Errorf("PUT count = %d, want 17 (every write returns a revision ETag)", puts)
 	}
+}
+
+func postUsesETagInsteadOfIdempotency(op map[string]any) bool {
+	params, _ := op["parameters"].([]any)
+	for _, raw := range params {
+		param, ok := raw.(map[string]any)
+		if ok && param["name"] == "If-Match" && param["in"] == "header" {
+			if required, _ := param["required"].(bool); required {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func assertIdempotencyKey(t *testing.T, plane, path string, op map[string]any) {

@@ -1143,8 +1143,8 @@ func (l *ExclusiveLease) Validate() error {
 	if err := l.validateKind(kind); err != nil {
 		return err
 	}
-	if !validDeployKey(l.Key) {
-		return invalid(kind, "key", "must match deploy:<env>:<service>")
+	if !validExclusiveLeaseKey(l.Key) {
+		return invalid(kind, "key", "must match deploy:<env>:<service> or worker:<component>:<duty>")
 	}
 	if err := checkNonEmpty(kind, "holder_id", l.HolderID); err != nil {
 		return err
@@ -1158,13 +1158,13 @@ func (l *ExclusiveLease) Validate() error {
 	return nil
 }
 
-func validDeployKey(key string) bool {
-	rest, ok := strings.CutPrefix(key, "deploy:")
-	if !ok {
+func validExclusiveLeaseKey(key string) bool {
+	prefix, rest, ok := strings.Cut(key, ":")
+	if !ok || (prefix != "deploy" && prefix != "worker") {
 		return false
 	}
-	env, service, found := strings.Cut(rest, ":")
-	return found && env != "" && service != "" && !strings.Contains(service, ":")
+	first, second, found := strings.Cut(rest, ":")
+	return found && first != "" && second != "" && !strings.Contains(second, ":")
 }
 
 func (w *WebhookDestination) Validate() error {

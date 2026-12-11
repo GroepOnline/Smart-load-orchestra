@@ -122,3 +122,36 @@ func TestExclusiveLeaseStoreLifecycle(t *testing.T) {
 		t.Fatalf("Release bad key err=%v", err)
 	}
 }
+
+func TestExclusiveLeaseStoreAcquireNextAtomicFenceLifecycle(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	key := "worker:smart-ci-evidence:projection"
+	exp1 := env.clock.Now().Add(10 * time.Second)
+
+	fence, err := env.leases.AcquireNext(ctx, key, "holder-a", exp1)
+	if err != nil || fence != 1 {
+		t.Fatalf("AcquireNext fence=%d err=%v", fence, err)
+	}
+	if _, err := env.leases.AcquireNext(ctx, key, "holder-a", exp1); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatalf("same-holder reentry err=%v, want ErrLeaseHeld", err)
+	}
+	if _, err := env.leases.AcquireNext(ctx, key, "holder-b", exp1); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatalf("contending AcquireNext err=%v, want ErrLeaseHeld", err)
+	}
+	if err := env.leases.Release(ctx, key, "holder-a", fence); err != nil {
+		t.Fatal(err)
+	}
+	fence, err = env.leases.AcquireNext(ctx, key, "holder-b", exp1)
+	if err != nil || fence != 2 {
+		t.Fatalf("post-release AcquireNext fence=%d err=%v", fence, err)
+	}
+	env.clock.Advance(11 * time.Second)
+	fence, err = env.leases.AcquireNext(ctx, key, "holder-c", env.clock.Now().Add(10*time.Second))
+	if err != nil || fence != 3 {
+		t.Fatalf("post-expiry AcquireNext fence=%d err=%v", fence, err)
+	}
+	if _, err := env.leases.AcquireNext(ctx, "", "holder-d", env.clock.Now().Add(time.Second)); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty key AcquireNext err=%v", err)
+	}
+}

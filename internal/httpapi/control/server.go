@@ -16,13 +16,15 @@ import (
 // boundary. Every list must be non-empty: omitting a scope family fails closed
 // instead of silently allowing every authenticated principal.
 type ScopePolicy struct {
-	Read    []string
-	Write   []string
-	Approve []string
+	Read        []string `json:"read"`
+	Write       []string `json:"write"`
+	Approve     []string `json:"approve"`
+	LeaseWrite  []string `json:"lease_write"`
+	WorkerLease []string `json:"worker_lease"`
 }
 
 func (p ScopePolicy) validate() error {
-	for name, scopes := range map[string][]string{"read": p.Read, "write": p.Write, "approve": p.Approve} {
+	for name, scopes := range map[string][]string{"read": p.Read, "write": p.Write, "approve": p.Approve, "lease_write": p.LeaseWrite, "worker_lease": p.WorkerLease} {
 		if len(scopes) == 0 {
 			return errors.New("httpapi control: scope policy " + name + " scopes are required")
 		}
@@ -160,7 +162,43 @@ func requiredScopes(policy ScopePolicy, r *http.Request) []string {
 	if isApprovalDecision(r.Method, r.URL.Path) {
 		return policy.Approve
 	}
+	if isWorkerLeaseMutation(r.Method, r.URL.Path) {
+		return policy.WorkerLease
+	}
+	if isExclusiveLeaseMutation(r.Method, r.URL.Path) && len(policy.LeaseWrite) != 0 {
+		return policy.LeaseWrite
+	}
 	return policy.Write
+}
+
+func isWorkerLeaseMutation(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	if path == "/v1/control/exclusive-leases/acquire" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/v1/control/exclusive-leases/")
+	if !ok {
+		return false
+	}
+	for _, suffix := range []string{"/renew", "/release"} {
+		if strings.HasSuffix(rest, suffix) {
+			id := strings.TrimSuffix(rest, suffix)
+			return id != "" && !strings.Contains(id, "/")
+		}
+	}
+	return false
+}
+
+func isExclusiveLeaseMutation(method, path string) bool {
+	if method == http.MethodPost && path == "/v1/control/exclusive-leases" {
+		return true
+	}
+	if method != http.MethodPut && method != http.MethodDelete {
+		return false
+	}
+	return strings.HasPrefix(path, "/v1/control/exclusive-leases/") && len(strings.TrimPrefix(path, "/v1/control/exclusive-leases/")) != 0
 }
 
 // isApprovalDecision reports whether the request is an approval decision that

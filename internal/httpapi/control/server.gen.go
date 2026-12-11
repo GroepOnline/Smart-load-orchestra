@@ -1434,7 +1434,7 @@ type DecisionTraceImpactReuseDecision string
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
 
-// ExclusiveLease Exclusive deployment serialization lock for a deploy target key.
+// ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
 	CreatedAt     time.Time                   `json:"created_at"`
 	ExpiresAt     time.Time                   `json:"expires_at"`
@@ -1449,6 +1449,18 @@ type ExclusiveLease struct {
 
 // ExclusiveLeaseSchemaVersion defines model for ExclusiveLease.SchemaVersion.
 type ExclusiveLeaseSchemaVersion string
+
+// ExclusiveLeaseAcquisition Non-idempotent worker singleton lease acquisition request using a server-side TTL.
+type ExclusiveLeaseAcquisition struct {
+	HolderId string `json:"holder_id"`
+	Key      string `json:"key"`
+	TtlMs    int64  `json:"ttl_ms"`
+}
+
+// ExclusiveLeaseRenewal Worker singleton lease renewal request using a server-side TTL.
+type ExclusiveLeaseRenewal struct {
+	TtlMs int64 `json:"ttl_ms"`
+}
 
 // ExecutionProfile Workload execution profile specifying isolation order, resources, and secrets.
 type ExecutionProfile struct {
@@ -2077,6 +2089,18 @@ type PutExclusiveLeaseParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// ReleaseExclusiveLeaseParams defines parameters for ReleaseExclusiveLease.
+type ReleaseExclusiveLeaseParams struct {
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// RenewExclusiveLeaseParams defines parameters for RenewExclusiveLease.
+type RenewExclusiveLeaseParams struct {
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
 // ListJobParams defines parameters for ListJob.
 type ListJobParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -2490,8 +2514,14 @@ type ImportConfigJSONRequestBody = ConfigBundle
 // CreateExclusiveLeaseJSONRequestBody defines body for CreateExclusiveLease for application/json ContentType.
 type CreateExclusiveLeaseJSONRequestBody = ExclusiveLease
 
+// AcquireExclusiveLeaseJSONRequestBody defines body for AcquireExclusiveLease for application/json ContentType.
+type AcquireExclusiveLeaseJSONRequestBody = ExclusiveLeaseAcquisition
+
 // PutExclusiveLeaseJSONRequestBody defines body for PutExclusiveLease for application/json ContentType.
 type PutExclusiveLeaseJSONRequestBody = ExclusiveLease
+
+// RenewExclusiveLeaseJSONRequestBody defines body for RenewExclusiveLease for application/json ContentType.
+type RenewExclusiveLeaseJSONRequestBody = ExclusiveLeaseRenewal
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobAdmission
@@ -2627,6 +2657,9 @@ type ServerInterface interface {
 	// CreateExclusiveLease Create Exclusive Lease
 	// (POST /v1/control/exclusive-leases)
 	CreateExclusiveLease(w http.ResponseWriter, r *http.Request, params CreateExclusiveLeaseParams)
+	// AcquireExclusiveLease Acquire Worker Lease
+	// (POST /v1/control/exclusive-leases/acquire)
+	AcquireExclusiveLease(w http.ResponseWriter, r *http.Request)
 	// DeleteExclusiveLease Delete Exclusive Lease
 	// (DELETE /v1/control/exclusive-leases/{id})
 	DeleteExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params DeleteExclusiveLeaseParams)
@@ -2636,6 +2669,12 @@ type ServerInterface interface {
 	// PutExclusiveLease Put Exclusive Lease
 	// (PUT /v1/control/exclusive-leases/{id})
 	PutExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params PutExclusiveLeaseParams)
+	// ReleaseExclusiveLease Release Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/release)
+	ReleaseExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params ReleaseExclusiveLeaseParams)
+	// RenewExclusiveLease Renew Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/renew)
+	RenewExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params RenewExclusiveLeaseParams)
 	// ListJob List Job
 	// (GET /v1/control/jobs)
 	ListJob(w http.ResponseWriter, r *http.Request, params ListJobParams)
@@ -3748,6 +3787,20 @@ func (siw *ServerInterfaceWrapper) CreateExclusiveLease(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// AcquireExclusiveLease operation middleware
+func (siw *ServerInterfaceWrapper) AcquireExclusiveLease(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcquireExclusiveLease(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteExclusiveLease operation middleware
 func (siw *ServerInterfaceWrapper) DeleteExclusiveLease(w http.ResponseWriter, r *http.Request) {
 
@@ -3886,6 +3939,114 @@ func (siw *ServerInterfaceWrapper) PutExclusiveLease(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutExclusiveLease(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseExclusiveLease operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseExclusiveLease(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReleaseExclusiveLeaseParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseExclusiveLease(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenewExclusiveLease operation middleware
+func (siw *ServerInterfaceWrapper) RenewExclusiveLease(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RenewExclusiveLeaseParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewExclusiveLease(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7153,6 +7314,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/quotas/{id}", wrapper.PutTenantQuota)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/exclusive-leases", wrapper.ListExclusiveLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases", wrapper.CreateExclusiveLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases/acquire", wrapper.AcquireExclusiveLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}/renew", wrapper.RenewExclusiveLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}/release", wrapper.ReleaseExclusiveLease)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}", wrapper.DeleteExclusiveLease)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}", wrapper.GetExclusiveLease)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}", wrapper.PutExclusiveLease)
@@ -9911,6 +10075,151 @@ func (response CreateExclusiveLeasedefaultApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type AcquireExclusiveLeaseRequestObject struct {
+	Body *AcquireExclusiveLeaseJSONRequestBody
+}
+
+type AcquireExclusiveLeaseResponseObject interface {
+	VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error
+}
+
+type AcquireExclusiveLease201ResponseHeaders struct {
+	ETag *string
+}
+
+type AcquireExclusiveLease201JSONResponse struct {
+	Body    ExclusiveLease
+	Headers AcquireExclusiveLease201ResponseHeaders
+}
+
+func (response AcquireExclusiveLease201JSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease400ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease401ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease403ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease409ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease422ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease503ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AcquireExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteExclusiveLeaseRequestObject struct {
 	Id     string `json:"id"`
 	Params DeleteExclusiveLeaseParams
@@ -10322,6 +10631,379 @@ type PutExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PutExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitPutExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLeaseRequestObject struct {
+	Id     string `json:"id"`
+	Params ReleaseExclusiveLeaseParams
+}
+
+type ReleaseExclusiveLeaseResponseObject interface {
+	VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error
+}
+
+type ReleaseExclusiveLease204Response struct {
+}
+
+func (response ReleaseExclusiveLease204Response) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ReleaseExclusiveLease400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease400ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease401ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease403ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease404ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease409ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease412ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease422ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease428ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease503ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReleaseExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLeaseRequestObject struct {
+	Id     string `json:"id"`
+	Params RenewExclusiveLeaseParams
+	Body   *RenewExclusiveLeaseJSONRequestBody
+}
+
+type RenewExclusiveLeaseResponseObject interface {
+	VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error
+}
+
+type RenewExclusiveLease200ResponseHeaders struct {
+	ETag *string
+}
+
+type RenewExclusiveLease200JSONResponse struct {
+	Body    ExclusiveLease
+	Headers RenewExclusiveLease200ResponseHeaders
+}
+
+func (response RenewExclusiveLease200JSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease400ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease401ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease403ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease404ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease409ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease412ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease422ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease428ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease503ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RenewExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -19541,6 +20223,9 @@ type StrictServerInterface interface {
 	// CreateExclusiveLease Create Exclusive Lease
 	// (POST /v1/control/exclusive-leases)
 	CreateExclusiveLease(ctx context.Context, request CreateExclusiveLeaseRequestObject) (CreateExclusiveLeaseResponseObject, error)
+	// AcquireExclusiveLease Acquire Worker Lease
+	// (POST /v1/control/exclusive-leases/acquire)
+	AcquireExclusiveLease(ctx context.Context, request AcquireExclusiveLeaseRequestObject) (AcquireExclusiveLeaseResponseObject, error)
 	// DeleteExclusiveLease Delete Exclusive Lease
 	// (DELETE /v1/control/exclusive-leases/{id})
 	DeleteExclusiveLease(ctx context.Context, request DeleteExclusiveLeaseRequestObject) (DeleteExclusiveLeaseResponseObject, error)
@@ -19550,6 +20235,12 @@ type StrictServerInterface interface {
 	// PutExclusiveLease Put Exclusive Lease
 	// (PUT /v1/control/exclusive-leases/{id})
 	PutExclusiveLease(ctx context.Context, request PutExclusiveLeaseRequestObject) (PutExclusiveLeaseResponseObject, error)
+	// ReleaseExclusiveLease Release Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/release)
+	ReleaseExclusiveLease(ctx context.Context, request ReleaseExclusiveLeaseRequestObject) (ReleaseExclusiveLeaseResponseObject, error)
+	// RenewExclusiveLease Renew Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/renew)
+	RenewExclusiveLease(ctx context.Context, request RenewExclusiveLeaseRequestObject) (RenewExclusiveLeaseResponseObject, error)
 	// ListJob List Job
 	// (GET /v1/control/jobs)
 	ListJob(ctx context.Context, request ListJobRequestObject) (ListJobResponseObject, error)
@@ -20369,6 +21060,37 @@ func (sh *strictHandler) CreateExclusiveLease(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// AcquireExclusiveLease operation middleware
+func (sh *strictHandler) AcquireExclusiveLease(w http.ResponseWriter, r *http.Request) {
+	var request AcquireExclusiveLeaseRequestObject
+
+	var body AcquireExclusiveLeaseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcquireExclusiveLease(ctx, request.(AcquireExclusiveLeaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcquireExclusiveLease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcquireExclusiveLeaseResponseObject); ok {
+		if err := validResponse.VisitAcquireExclusiveLeaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteExclusiveLease operation middleware
 func (sh *strictHandler) DeleteExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params DeleteExclusiveLeaseParams) {
 	var request DeleteExclusiveLeaseRequestObject
@@ -20449,6 +21171,67 @@ func (sh *strictHandler) PutExclusiveLease(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutExclusiveLeaseResponseObject); ok {
 		if err := validResponse.VisitPutExclusiveLeaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReleaseExclusiveLease operation middleware
+func (sh *strictHandler) ReleaseExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params ReleaseExclusiveLeaseParams) {
+	var request ReleaseExclusiveLeaseRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReleaseExclusiveLease(ctx, request.(ReleaseExclusiveLeaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReleaseExclusiveLease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReleaseExclusiveLeaseResponseObject); ok {
+		if err := validResponse.VisitReleaseExclusiveLeaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenewExclusiveLease operation middleware
+func (sh *strictHandler) RenewExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params RenewExclusiveLeaseParams) {
+	var request RenewExclusiveLeaseRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body RenewExclusiveLeaseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RenewExclusiveLease(ctx, request.(RenewExclusiveLeaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenewExclusiveLease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenewExclusiveLeaseResponseObject); ok {
+		if err := validResponse.VisitRenewExclusiveLeaseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

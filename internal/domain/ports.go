@@ -35,10 +35,11 @@ type AttemptLeasePort interface {
 	ReapExpired(ctx context.Context, poolID string, nowMs, limit int64) (attemptIDs []string, err error)
 }
 
-// ExclusiveLeasePort serializes deploy:<env>:<service> mutations behind
+// ExclusiveLeasePort serializes deployment or singleton-worker mutations behind
 // strictly increasing fence tokens.
 type ExclusiveLeasePort interface {
 	Acquire(ctx context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) (created bool, err error)
+	AcquireNext(ctx context.Context, key, holderID string, expiresAt time.Time) (fenceToken int64, err error)
 	Renew(ctx context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) error
 	Release(ctx context.Context, key, holderID string, fenceToken int64) error
 	ReapExpired(ctx context.Context, now time.Time, limit int64) (reaped int64, err error)

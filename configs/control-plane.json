@@ -23,7 +23,9 @@
   "scopes": {
     "read": ["control:read"],
     "write": ["control:write"],
-    "approve": ["control:approve"]
+    "approve": ["control:approve"],
+    "lease_write": ["control:lease:deploy"],
+    "worker_lease": ["control:lease:worker"]
   },
   "node": {
     "log_batch_max_messages": 1000,
