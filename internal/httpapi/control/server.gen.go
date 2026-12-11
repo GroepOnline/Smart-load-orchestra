@@ -1337,7 +1337,7 @@ type DecisionTrace struct {
 			} `json:"dependency_closure"`
 
 			// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
-			ExecutionTimeoutSec *int64    `json:"execution_timeout_sec,omitempty"`
+			ExecutionTimeoutSec *int      `json:"execution_timeout_sec,omitempty"`
 			FreshnessRef        *string   `json:"freshness_ref,omitempty"`
 			HeadSha             string    `json:"head_sha"`
 			LockfileDigest      string    `json:"lockfile_digest"`
@@ -1474,7 +1474,7 @@ type Job struct {
 		} `json:"dependency_closure"`
 
 		// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
-		ExecutionTimeoutSec *int64    `json:"execution_timeout_sec,omitempty"`
+		ExecutionTimeoutSec *int      `json:"execution_timeout_sec,omitempty"`
 		FreshnessRef        *string   `json:"freshness_ref,omitempty"`
 		HeadSha             string    `json:"head_sha"`
 		LockfileDigest      string    `json:"lockfile_digest"`
@@ -1571,7 +1571,7 @@ type JobAdmission struct {
 		} `json:"dependency_closure"`
 
 		// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
-		ExecutionTimeoutSec *int64    `json:"execution_timeout_sec,omitempty"`
+		ExecutionTimeoutSec *int      `json:"execution_timeout_sec,omitempty"`
 		FreshnessRef        *string   `json:"freshness_ref,omitempty"`
 		HeadSha             string    `json:"head_sha"`
 		LockfileDigest      string    `json:"lockfile_digest"`
