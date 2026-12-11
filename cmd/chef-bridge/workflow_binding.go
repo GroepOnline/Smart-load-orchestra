@@ -597,7 +597,7 @@ func portableWorkflowCheckoutWith(with *yaml.Node) bool {
 	if with == nil {
 		return false
 	}
-	if with.Kind != yaml.MappingNode {
+	if with.Kind != yaml.MappingNode || len(with.Content) != 2 {
 		return false
 	}
 	for i := 0; i+1 < len(with.Content); i += 2 {
