@@ -554,7 +554,7 @@ func TestRunNextDiscoversOfferThroughNodeChannel(t *testing.T) {
 		"--token-file", tokenFile,
 		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
 		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "100",
-		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "250", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
 		"/bin/sh", "-c", "printf 'discovered\\n'",
 	)
 	if code != 0 {
