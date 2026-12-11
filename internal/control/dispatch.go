@@ -29,7 +29,9 @@ type dispatchPlan struct {
 // work, because external-ci/http-burst/cd can have effects outside an ephemeral
 // shadow sandbox.
 func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {
-	if dispatchMode == domain.DispatchShadow && job.HandoffMode != domain.HandoffJITEphemeral {
+	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
+		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
+	if !allowed {
 		return nil
 	}
 	plan, err := s.prepareDispatch(ctx, job, impactDecision)
