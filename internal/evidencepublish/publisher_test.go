@@ -282,7 +282,7 @@ func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
 func TestProcessBatchUsesServerNextCursor(t *testing.T) {
 	completion := testCompletionEvent()
 	nonCompletion := testCompletionEvent()
-	nonCompletion.Envelope.ID = "evt_2"
+	nonCompletion.ID = "evt_2"
 	nonCompletion.Type = "job.admitted"
 	next := "evt_cursor_2"
 	source := &fakeSource{pages: []EventPage{

@@ -167,6 +167,16 @@ func processEvent(ctx context.Context, publisher *Publisher, event domain.Event,
 	return nil
 }
 
+func advanceEventCursor(page EventPage, fetchCursor string) (string, bool, error) {
+	if page.NextCursor == nil || *page.NextCursor == "" {
+		return "", false, nil
+	}
+	if *page.NextCursor == fetchCursor {
+		return "", false, errors.New("telemetry event cursor did not advance")
+	}
+	return *page.NextCursor, true, nil
+}
+
 // ProcessBatch scans at most maxEvents canonical telemetry events, publishes
 // completable attempt.completed evidence, and invokes saveCursor after each
 // event whose final disposition is known. Permanent unpublishable evidence is
@@ -203,14 +213,15 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 				return result, fmt.Errorf("persist evidence cursor: %w", err)
 			}
 		}
-		if page.NextCursor == nil || *page.NextCursor == "" {
+		nextCursor, ok, err := advanceEventCursor(page, fetchCursor)
+		if err != nil {
+			result.TerminalError = true
+			return result, err
+		}
+		if !ok {
 			return result, nil
 		}
-		if *page.NextCursor == fetchCursor {
-			result.TerminalError = true
-			return result, errors.New("telemetry event cursor did not advance")
-		}
-		fetchCursor = *page.NextCursor
+		fetchCursor = nextCursor
 	}
 	return result, nil
 }
