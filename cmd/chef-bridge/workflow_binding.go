@@ -576,19 +576,21 @@ func portableWorkflowStepShape(step *yaml.Node) bool {
 }
 
 func portableWorkflowCheckoutStepShape(step *yaml.Node) bool {
+	validCredentialsInput := false
 	for i := 0; i+1 < len(step.Content); i += 2 {
 		key := step.Content[i].Value
 		switch key {
 		case "name", "uses":
 		case "with":
-			if !portableWorkflowCheckoutWith(step.Content[i+1]) {
+			validCredentialsInput = portableWorkflowCheckoutWith(step.Content[i+1])
+			if !validCredentialsInput {
 				return false
 			}
 		default:
 			return false
 		}
 	}
-	return true
+	return validCredentialsInput
 }
 
 func portableWorkflowCheckoutWith(with *yaml.Node) bool {

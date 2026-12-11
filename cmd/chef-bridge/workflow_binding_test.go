@@ -32,8 +32,9 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"bash source command":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "echo ${BASH_SOURCE[0]}"},
 		"duplicate run step":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"missing checkout":                  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"run before checkout":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo pre\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"duplicate checkout":                {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"run before checkout":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo pre\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"duplicate checkout":                {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"checkout credentials default":      {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"valid plus unsupported duplicate":  {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
 		"workflow env expression":           {content: []byte("env:\n  X: ${{ github.sha }}\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"workflow env not mapping":          {content: []byte("env: []\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
@@ -44,7 +45,7 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"runner runtime env override":       {content: []byte("jobs:\n  test:\n    env:\n      RUNNER_OS: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"runtime path override":             {content: []byte("jobs:\n  test:\n    env:\n      PATH: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"runtime cache override":            {content: []byte("jobs:\n  test:\n    env:\n      GOCACHE: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"checkout env unsupported":          {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        env:\n          X: y\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"checkout env unsupported":          {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n        env:\n          X: y\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"job defaults unsupported":          {content: []byte("jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"malformed yaml":                    {content: []byte("jobs:\n  test: [\n"), jobID: "test", command: "go test ./..."},
 		"second yaml document":              {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n---\njobs: {}\n"), jobID: "test", command: "go test ./..."},
@@ -115,6 +116,8 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: |
           export SMART_STEP_LEAK=1
           printf 'one\n' >> order.txt
@@ -173,6 +176,8 @@ jobs:
       SMART_PORTABLE_JOB_ONLY: job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: |-
           test "$CI" = true; printf '%s|%s|%s|%s\n' "$SMART_PORTABLE_GLOBAL" "$SMART_PORTABLE_OVERRIDE" "$SMART_PORTABLE_JOB_ONLY" "$SMART_PORTABLE_LITERAL" >> env-order.txt
       - run: |-
@@ -210,6 +215,8 @@ func TestPortableWorkflowExecutionCommandDefaultShellFallsBackToSh(t *testing.T)
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: printf 'fallback\n' > fallback.txt
 `)
 	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "printf 'fallback\\n' > fallback.txt")
@@ -250,6 +257,8 @@ func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: false | true
       - run: printf 'default-ok\n' > pipefail.txt
 `)
@@ -272,6 +281,8 @@ func TestPortableWorkflowExecutionCommandPreservesPipefailDistinction(t *testing
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: false | true
         shell: bash
       - run: printf 'explicit-unreachable\n' > pipefail.txt
@@ -297,6 +308,8 @@ func TestPortableWorkflowExecutionCommandAppliesWorkingDirectoryAndBashShell(t *
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: printf '%s\n' "$PWD" > cwd-evidence.txt
         working-directory: pkg
         shell: bash
@@ -343,6 +356,8 @@ func TestPortableWorkflowExecutionCommandStopsBeforeLaterSteps(t *testing.T) {
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: exit 3
       - run: printf later > should-not-exist
 `)
@@ -406,6 +421,8 @@ func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: go test ./...
 `)
 	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
@@ -420,6 +437,8 @@ func TestPortableWorkflowExecutionBindingDerivesExactTimeout(t *testing.T) {
   test:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: go test ./...
 `)
 	binding, err = derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
@@ -437,6 +456,8 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
     timeout-minutes: 153722867
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: go test ./...
 `)
 	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
@@ -452,6 +473,8 @@ func TestPortableWorkflowExecutionBindingTimeoutTimerBoundary(t *testing.T) {
     timeout-minutes: 153722868
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: go test ./...
 `)
 	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
