@@ -854,6 +854,27 @@ func (e WebhookDestinationSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for CreateJobParamsExpectedDispatchMode.
+const (
+	ExpectedDispatchModeCanary CreateJobParamsExpectedDispatchMode = "canary"
+	ExpectedDispatchModeLive   CreateJobParamsExpectedDispatchMode = "live"
+	ExpectedDispatchModeShadow CreateJobParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the CreateJobParamsExpectedDispatchMode enum.
+func (e CreateJobParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case ExpectedDispatchModeCanary:
+		return true
+	case ExpectedDispatchModeLive:
+		return true
+	case ExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PutSchemaParamsIfNoneMatch.
 const (
 	Asterisk PutSchemaParamsIfNoneMatch = "*"
@@ -1587,9 +1608,15 @@ type CreateJobParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *CreateJobParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// CreateJobParamsExpectedDispatchMode defines parameters for CreateJob.
+type CreateJobParamsExpectedDispatchMode string
 
 // DeleteJobParams defines parameters for DeleteJob.
 type DeleteJobParams struct {
@@ -3439,6 +3466,19 @@ func (siw *ServerInterfaceWrapper) CreateJob(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_dispatch_mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_dispatch_mode", r.URL.Query(), &params.ExpectedDispatchMode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_dispatch_mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_dispatch_mode", Err: err})
 		}
 		return
 	}

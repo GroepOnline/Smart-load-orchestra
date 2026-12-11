@@ -4516,6 +4516,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !WebhookDestinationSchemaVersionN10.Valid() {
 		t.Errorf("WebhookDestinationSchemaVersionN10 should be valid")
 	}
+	if CreateJobParamsExpectedDispatchMode("m0-invalid").Valid() {
+		t.Errorf("invalid CreateJobParamsExpectedDispatchMode should be rejected")
+	}
+	if !ExpectedDispatchModeCanary.Valid() {
+		t.Errorf("ExpectedDispatchModeCanary should be valid")
+	}
+	if !ExpectedDispatchModeLive.Valid() {
+		t.Errorf("ExpectedDispatchModeLive should be valid")
+	}
+	if !ExpectedDispatchModeShadow.Valid() {
+		t.Errorf("ExpectedDispatchModeShadow should be valid")
+	}
 	if PutSchemaParamsIfNoneMatch("m0-invalid").Valid() {
 		t.Errorf("invalid PutSchemaParamsIfNoneMatch should be rejected")
 	}
