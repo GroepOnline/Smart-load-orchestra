@@ -42,7 +42,7 @@ Dit is het schema-delta voor `1GR-1198`. Het is een additive, backwards-compatib
 - de reused of superseded job ids;
 - de reden (`no_queued_match`, `reused_queued_match`, `superseded_queued_matches`, `unknown_changes`, `stale_scan`, `dedupe_policy_none`).
 
-Elke impact-aware admission schrijft een eigen impact-DecisionTrace, ook in `shadow`/`canary`, zodat CI-03 shadowbewijs niet afhangt van live placement. Die admissiontrace heeft bewust geen placement-candidates. Bij `drop_if_queued` verwijst `trace.job_id` naar de bestaande queued job die wordt hergebruikt; bij een nieuwe full/superseding run naar de nieuwe job. In `live` krijgt de normale dispatch-DecisionTrace daarnaast dezelfde impactverklaring bij de placement-candidates.
+Elke impact-aware admission schrijft een eigen impact-DecisionTrace, ook in `shadow`/`canary`, zodat CI-03 shadowbewijs niet afhangt van live autoriteit. Die admissiontrace heeft bewust geen placement-candidates. Bij `drop_if_queued` verwijst `trace.job_id` naar de bestaande queued job die wordt hergebruikt; bij een nieuwe full/superseding run naar de nieuwe job. Wanneer die nieuwe job wordt geplaatst — in elke dispatchmode, dus ook in `shadow` en `canary` — krijgt de normale dispatch-DecisionTrace daarnaast dezelfde impactverklaring bij de placement-candidates.
 
 ## Grenzen
 

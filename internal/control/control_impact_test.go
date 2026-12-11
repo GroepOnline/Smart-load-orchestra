@@ -60,7 +60,24 @@ func listImpactTraces(t *testing.T, h *testControlHarness) []domain.DecisionTrac
 	if err != nil {
 		t.Fatal(err)
 	}
-	return page.Items
+	out := make([]domain.DecisionTrace, 0, len(page.Items))
+	for _, trace := range page.Items {
+		if trace.Impact != nil {
+			out = append(out, trace)
+		}
+	}
+	return out
+}
+
+func splitImpactTraces(traces []domain.DecisionTrace) (admission, placement []domain.DecisionTrace) {
+	for _, trace := range traces {
+		if len(trace.Candidates) == 0 && trace.ToSystemID == nil {
+			admission = append(admission, trace)
+		} else {
+			placement = append(placement, trace)
+		}
+	}
+	return admission, placement
 }
 
 func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
@@ -78,8 +95,12 @@ func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
 
 	duplicate := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-second", copyJobImpact(impact))
 	initialTraces := listImpactTraces(t, h)
-	if len(initialTraces) != 1 || initialTraces[0].Impact == nil || initialTraces[0].Impact.Reason != "no_queued_match" {
-		t.Fatalf("initial admission traces=%+v want one full-impact explanation", initialTraces)
+	initialAdmission, initialPlacement := splitImpactTraces(initialTraces)
+	if len(initialAdmission) != 1 || initialAdmission[0].Impact == nil || initialAdmission[0].Impact.Reason != "no_queued_match" {
+		t.Fatalf("initial admission traces=%+v want one full-impact explanation", initialAdmission)
+	}
+	if len(initialPlacement) != 1 {
+		t.Fatalf("initial placement traces=%+v want one shadow placement explanation", initialPlacement)
 	}
 	dryRun, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-dry", TenantID: "t-impact", DryRun: true}, duplicate)
 	if err != nil || dryRun.ID != created.ID {
@@ -94,10 +115,17 @@ func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
 		t.Fatalf("dedupe=%+v want existing %s err=%v", deduped, created.ID, err)
 	}
 	traces := listImpactTraces(t, h)
+	admissionTraces, placementTraces := splitImpactTraces(traces)
+	if len(placementTraces) != len(initialPlacement) {
+		t.Fatalf("dedupe wrote placement traces: before=%d after=%d", len(initialPlacement), len(placementTraces))
+	}
+	if len(admissionTraces) != len(initialAdmission)+1 {
+		t.Fatalf("dedupe admission traces=%d want exactly one additional admission trace", len(admissionTraces))
+	}
 	var trace *domain.DecisionTrace
-	for i := range traces {
-		if traces[i].Impact != nil && traces[i].Impact.ReuseDecision == domain.ImpactReuseDropQueued {
-			trace = &traces[i]
+	for i := range admissionTraces {
+		if admissionTraces[i].Impact != nil && admissionTraces[i].Impact.ReuseDecision == domain.ImpactReuseDropQueued {
+			trace = &admissionTraces[i]
 		}
 	}
 	if trace == nil {
@@ -117,9 +145,6 @@ func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
 	}
 	if len(trace.Impact.Inputs.DependencyClosure) != 1 || trace.Impact.Inputs.DependencyClosure[0].Name != "node" {
 		t.Fatalf("dependency closure not explained: %+v", trace.Impact.Inputs.DependencyClosure)
-	}
-	if len(trace.Candidates) != 0 || trace.ToSystemID != nil {
-		t.Fatalf("dedupe trace unexpectedly placed work: %+v", trace)
 	}
 }
 
@@ -242,17 +267,28 @@ func TestShadowSupersedeWritesImpactAdmissionTrace(t *testing.T) {
 		t.Fatalf("superseded first=%+v err=%v", old, err)
 	}
 	traces := listImpactTraces(t, h)
+	admissionTraces, placementTraces := splitImpactTraces(traces)
 	var trace *domain.DecisionTrace
-	for i := range traces {
-		item := traces[i]
+	for i := range admissionTraces {
+		item := admissionTraces[i]
 		if item.JobID == createdSecond.ID && item.Impact != nil && item.Impact.ReuseDecision == domain.ImpactReuseSupersede {
-			trace = &traces[i]
+			trace = &admissionTraces[i]
 		}
 	}
 	if trace == nil {
 		t.Fatal("shadow supersede has no impact admission trace")
 	}
-	if len(trace.Candidates) != 0 || len(trace.Impact.SupersededJobIDs) != 1 || trace.Impact.SupersededJobIDs[0] != createdFirst.ID {
+	var placement *domain.DecisionTrace
+	for i := range placementTraces {
+		item := placementTraces[i]
+		if item.JobID == createdSecond.ID && item.Impact != nil && item.Impact.ReuseDecision == domain.ImpactReuseSupersede {
+			placement = &placementTraces[i]
+		}
+	}
+	if placement == nil || placement.ToSystemID == nil || len(placement.Candidates) == 0 {
+		t.Fatalf("shadow supersede misses separate placement trace: admission=%+v placement=%+v", trace, placement)
+	}
+	if len(trace.Impact.SupersededJobIDs) != 1 || trace.Impact.SupersededJobIDs[0] != createdFirst.ID {
 		t.Fatalf("unexpected shadow supersede trace %+v", trace)
 	}
 }

@@ -1085,12 +1085,14 @@ type JobState string
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
-	AcceptTtlMs         int                        `json:"accept_ttl_ms"`
-	BurstCooldownSec    int                        `json:"burst_cooldown_sec"`
-	BurstHoldSec        int                        `json:"burst_hold_sec"`
-	ControlEndpoints    []string                   `json:"control_endpoints"`
-	CreatedAt           time.Time                  `json:"created_at"`
-	DedupePolicy        PlatformPolicyDedupePolicy `json:"dedupe_policy"`
+	AcceptTtlMs      int                        `json:"accept_ttl_ms"`
+	BurstCooldownSec int                        `json:"burst_cooldown_sec"`
+	BurstHoldSec     int                        `json:"burst_hold_sec"`
+	ControlEndpoints []string                   `json:"control_endpoints"`
+	CreatedAt        time.Time                  `json:"created_at"`
+	DedupePolicy     PlatformPolicyDedupePolicy `json:"dedupe_policy"`
+
+	// DispatchMode Rollout/evidence mode for admitted work. Shadow creates real ephemeral attempts only for jit_ephemeral verification work, never for external-ci, http-burst, or cd handoff modes. Canary and live create real attempts for selected admitted work.
 	DispatchMode        PlatformPolicyDispatchMode `json:"dispatch_mode"`
 	FailoverBudgetMs    int                        `json:"failover_budget_ms"`
 	HeartbeatIntervalMs int                        `json:"heartbeat_interval_ms"`
@@ -1121,7 +1123,7 @@ type PlatformPolicy struct {
 // PlatformPolicyDedupePolicy defines model for PlatformPolicy.DedupePolicy.
 type PlatformPolicyDedupePolicy string
 
-// PlatformPolicyDispatchMode defines model for PlatformPolicy.DispatchMode.
+// PlatformPolicyDispatchMode Rollout/evidence mode for admitted work. Shadow creates real ephemeral attempts only for jit_ephemeral verification work, never for external-ci, http-burst, or cd handoff modes. Canary and live create real attempts for selected admitted work.
 type PlatformPolicyDispatchMode string
 
 // PlatformPolicySchemaVersion defines model for PlatformPolicy.SchemaVersion.

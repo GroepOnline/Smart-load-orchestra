@@ -30,7 +30,7 @@ Als canonieke terminal-evidence al bestaat en exact overeenkomt, is retry een no
 
 De control plane handhaaft dezelfde grens voor echte `cd` jobs: zonder `impact`, zonder `current_head_sha` of bij `head_sha != current_head_sha` wordt admission fail-closed geweigerd. `current_head_sha` is freshness-evidence en verandert de O2 impactidentity niet.
 
-De bridge accepteert `head_sha` en `current_head_sha` via payload of flags. In `canary`- en `live`-modus is dispatch alleen toegestaan als beide aanwezig en gelijk zijn. Afwijking geeft `stale_commit`; ontbrekende metadata geeft `head_metadata_missing`; in beide gevallen is er geen dispatch. `shadow` vereist deze metadata niet omdat shadow geen deployment-side-effect heeft.
+De bridge accepteert `head_sha` en `current_head_sha` via payload of flags. In `canary`- en `live`-modus is dispatch alleen toegestaan als beide aanwezig en gelijk zijn. Afwijking geeft `stale_commit`; ontbrekende metadata geeft `head_metadata_missing`; in beide gevallen is er geen dispatch. `shadow` vereist deze metadata niet omdat shadow geen authoritative deployment-side-effect heeft; de ephemeral shadow-executie zelf gebruikt wel echte capaciteit zodat O4 die kan meten.
 
 Canaryselectie is naast repository en runnerlabels ook workflow/job-scoped. De genormaliseerde webhookinput gebruikt `workflow`/`job` of GitHub `workflow_job.workflow_name`/`workflow_job.name`; workflow- en jobnamen matchen exact omdat de webhook geen canonical workflow path of YAML job key bevat. Als een selector die scope vereist maar de input die identity niet bevat, is de uitslag `job_identity_missing` en is er geen dispatch. Daarmee kan een gedeeld runnerlabel zoals `chefgroep-ci-oci` niet per ongeluk een sibling job op dezelfde lane selecteren.
 

@@ -1,6 +1,8 @@
 # CI-03 shadow parity comparator contract
 
-Status: technische voorbereiding. GitHub blijft authoritative voor elke gate. Dit contract voert geen workload uit, verandert geen branch protection en is geen cutoverbewijs.
+Status: technische voorbereiding. GitHub blijft authoritative voor elke gate. Dit contract voert zelf geen workload uit, verandert geen branch protection en is geen cutoverbewijs.
+
+Control-plane dispatchsemantiek: `shadow` en `canary` zijn evidence/rolloutmodes, geen execution-suppression voor ephemeral verificationwork. Een geaccepteerde `jit_ephemeral` job maakt in die modes daarom wél een echte Attempt, placement-DecisionTrace, capaciteitsreservering en, als de job een `budget_id` heeft, een budgetreservering. Zonder die runtime-effecten kan O4 nooit duration, outcome, artifact/log completeness of cost/budget signals meten. In `shadow` blijven `external-ci`, `http-burst` en `cd` juist zonder placement omdat die effecten buiten een ephemeral sandbox kunnen hebben. Die executie is ephemeral en niet-authoritative voor de GitHub-gate. Dit verandert niets aan de fixturestatus hieronder: er is nog steeds geen echte cohortrun of parityclaim.
 
 ## Doel
 

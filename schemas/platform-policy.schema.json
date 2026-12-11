@@ -132,6 +132,7 @@
       }
     },
     "dispatch_mode": {
+      "description": "Rollout/evidence mode for admitted work. Shadow creates real ephemeral attempts only for jit_ephemeral verification work, never for external-ci, http-burst, or cd handoff modes. Canary and live create real attempts for selected admitted work.",
       "type": "string",
       "enum": [
         "shadow",

@@ -305,6 +305,107 @@ func TestJobIdempotencySagaDedupeDispatchAndWebhook(t *testing.T) {
 	}
 }
 
+func TestShadowAndCanaryDispatchOfferAttempts(t *testing.T) {
+	for _, mode := range []domain.DispatchMode{domain.DispatchShadow, domain.DispatchCanary} {
+		t.Run(string(mode), func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, mode, domain.DedupeNone)
+			pool, sys, prf, src, _ := seedBasicInfra(t, h)
+
+			job := domain.Job{
+				TenantID: "t-shadow", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+				Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+				EstimatedUnits: 1, IdempotencyKey: "logical-" + string(mode),
+			}
+			created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-" + string(mode), TenantID: "t-shadow"}, job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, dispatchAttemptID(created.ID))
+			if err != nil {
+				t.Fatalf("%s dispatch did not create an attempt: %v", mode, err)
+			}
+			if attempt.SystemID != sys.ID || attempt.State != domain.AttemptOffered {
+				t.Fatalf("attempt=%+v want offered on %s", attempt, sys.ID)
+			}
+			trace, _, err := getEntity[domain.DecisionTrace](ctx, h.svc, domain.KindDecisionTrace, dispatchTraceID(created.ID))
+			if err != nil {
+				t.Fatalf("%s dispatch did not persist placement trace: %v", mode, err)
+			}
+			if trace.ToSystemID == nil || *trace.ToSystemID != sys.ID || len(trace.Candidates) == 0 {
+				t.Fatalf("trace=%+v want placement on %s", trace, sys.ID)
+			}
+			if reserved := h.store.poolReserved[pool.ID+":"+sys.ID]; reserved != 1 {
+				t.Fatalf("poolReserved=%d want one reserved slot for %s", reserved, sys.ID)
+			}
+			offer, ok := h.store.poolOffers[pool.ID+":"+attempt.ID]
+			if !ok || offer.jobID != created.ID || offer.systemID != sys.ID || offer.fenceToken < 1 || offer.leaseExpiresAtMs == 0 {
+				t.Fatalf("pool offer=%+v ok=%v want reserved offered attempt %s on %s", offer, ok, attempt.ID, sys.ID)
+			}
+			if events := h.store.outboxEvents("attempt.offered"); len(events) != 1 {
+				t.Fatalf("attempt.offered events=%+v want exactly one dispatch event", events)
+			}
+		})
+	}
+}
+
+func TestUnknownDispatchModeDoesNotOffer(t *testing.T) {
+	for name, mode := range map[string]domain.DispatchMode{"empty": "", "unknown": "future-mode"} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+			pool, sys, prf, src, _ := seedBasicInfra(t, h)
+			job := domain.Job{
+				ID: deterministicEntityID(domain.KindJob, "unknown-mode", name), TenantID: "t-test", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+				Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+			}
+			if err := h.svc.dispatchAcceptedJob(ctx, job, mode, nil); err != nil {
+				t.Fatalf("unexpected dispatch error: %v", err)
+			}
+			if reserved := h.store.poolReserved[pool.ID+":"+sys.ID]; reserved != 0 || len(h.store.poolOffers) != 0 || len(h.store.outboxEvents("attempt.offered")) != 0 {
+				t.Fatalf("unexpected dispatch: reserved=%d offers=%d", reserved, len(h.store.poolOffers))
+			}
+		})
+	}
+}
+
+func TestShadowDoesNotDispatchPotentiallyMutatingHandoffModes(t *testing.T) {
+	for _, handoff := range []domain.HandoffMode{domain.HandoffExternalCI, domain.HandoffHTTPBurst, domain.HandoffCD} {
+		t.Run(string(handoff), func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+			pool, sys, prf, src, _ := seedBasicInfra(t, h)
+			sys.HandoffModes = []domain.HandoffMode{domain.HandoffJITEphemeral, domain.HandoffExternalCI, domain.HandoffHTTPBurst, domain.HandoffCD}
+			if _, _, err := h.svc.PutSystem(ctx, sys.ID, MutateOptions{Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, sys); err != nil {
+				t.Fatal(err)
+			}
+
+			job := domain.Job{
+				TenantID: "t-shadow", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+				Priority: 1, TrustTier: "trusted", HandoffMode: handoff,
+				EstimatedUnits: 1, IdempotencyKey: "logical-shadow-" + string(handoff),
+			}
+			if handoff == domain.HandoffCD {
+				impact := controlTestImpact(h.clock.Now().UTC())
+				impact.CurrentHeadSHA = impact.HeadSHA
+				job.Impact = impact
+			}
+			created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-shadow-" + string(handoff), TenantID: "t-shadow"}, job)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, dispatchAttemptID(created.ID)); err == nil {
+				t.Fatalf("shadow %s unexpectedly created attempt %s", handoff, dispatchAttemptID(created.ID))
+			} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 {
+				t.Fatalf("attempt lookup err=%v, want 404", err)
+			}
+		})
+	}
+}
+
 func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 	h := newTestControlHarness(t, func(c *Config, _ *Dependencies) {
 		c.ApprovalPolicy = ApprovalPolicy{
@@ -394,14 +495,10 @@ func TestApprovalPolicyAndConfigExportImport(t *testing.T) {
 		t.Fatalf("CreateExclusiveLease deploy:prod err=%v, want ApprovalRequiredError", err)
 	}
 
-	// 4. Guarded ReplayDLQ -> 202 then approve -> 202 accepted
-	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-dlq"}, domain.Job{
-		TenantID: "t1", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "dlq-1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// 4. Guarded ReplayDLQ -> 202 then approve -> 202 accepted. The approval path
+	// only needs an existing job; persist it directly so deleting the system above
+	// cannot conflate dispatch placement with approval authorization.
+	job := persistJobFixture(t, h, pool.ID, src.ID, prf.ID, "dlq-1")
 	_, err = h.svc.ReplayDLQ(ctx, MutateOptions{IdempotencyKey: "dlq-op-1"}, job.ID)
 	if !errors.As(err, &ar) {
 		t.Fatalf("ReplayDLQ err=%v, want ApprovalRequiredError", err)
