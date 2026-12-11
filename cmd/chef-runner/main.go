@@ -300,12 +300,12 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 		// documents are small; the offline byte budget is the operator-controlled
 		// upper bound already carried by the runtime policy.
 		MaxResponseBytes: in.policy.OfflineLogBufferBytes,
-		RequestTimeout:   timeout, // lifecycle operations must finish inside the Class-C running lease window
+		RequestTimeout:   timeout, // running requests are also bounded by watchdog cancellation
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("node client: %w", err)
 	}
-	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
+	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("self fence: %w", err)
 	}

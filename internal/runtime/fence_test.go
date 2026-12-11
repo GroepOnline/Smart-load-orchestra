@@ -435,3 +435,40 @@ func TestSelfFenceArmReturnsEpochChannel(t *testing.T) {
 	default:
 	}
 }
+
+func TestSelfFenceRejectsRenewalPastHeldDeadline(t *testing.T) {
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Disarm()
+	expiry := time.Now().Add(time.Hour)
+	epoch := w.Arm(expiry.UnixMilli())
+	// Simulate reaching the authoritative monotonic deadline while the timer
+	// callback is still pending. Renewal itself must detect the expiry.
+	w.mu.Lock()
+	w.deadline = time.Now().Add(-time.Millisecond)
+	w.mu.Unlock()
+	if w.renew(expiry.Add(time.Hour).UnixMilli()) {
+		t.Fatal("late renewal replaced the held deadline")
+	}
+	waitClosed(t, epoch, "held fence epoch")
+	if w.renew(expiry.Add(time.Hour).UnixMilli()) || w.Fenced() != epoch {
+		t.Fatal("renewal revived an already fenced epoch")
+	}
+}
+
+func TestSelfFenceFinishAfterHeldDeadlineStillFences(t *testing.T) {
+	w, err := NewSelfFence(tinyPolicy(), realClock{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Disarm()
+	epoch := w.Arm(time.Now().Add(time.Hour).UnixMilli())
+	// Wait returned, but the held deadline elapsed before its timer ran.
+	w.mu.Lock()
+	w.deadline = time.Now().Add(-time.Millisecond)
+	w.mu.Unlock()
+	w.finish()
+	waitClosed(t, epoch, "held fence epoch at command completion")
+}

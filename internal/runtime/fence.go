@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"math"
 	"sync"
@@ -35,26 +36,23 @@ type SelfFence struct {
 	armed       bool
 	leaseExp    time.Time
 	fenceAt     time.Time
+	deadline    time.Time // monotonic, independent of the injected wall clock
 	fenced      chan struct{}
 	fenceClosed bool
+	cancel      context.CancelFunc
 }
 
 // NewSelfFence validates policy and returns a watchdog. clock must not be nil.
 //
-// When an armed deadline passes the watchdog first closes the channel
-// returned by Fenced, then invokes onFence exactly once for that arm in a
-// goroutine of its own with no lock held. A slow or blocking onFence therefore
-// never delays the fence signal, Arm, Disarm, Deadlines or a later fence;
-// callbacks of successive arms may run concurrently.
+// When an armed deadline passes the watchdog closes the channel returned by
+// Fenced. The optional onFence observer runs asynchronously, so it cannot
+// delay cancellation or a later fence.
 func NewSelfFence(policy RuntimePolicy, clock domain.Clock, onFence func(FenceEvent)) (*SelfFence, error) {
 	if err := policy.Validate(); err != nil {
 		return nil, err
 	}
 	if clock == nil {
 		return nil, errors.New("runtime: clock is required")
-	}
-	if onFence == nil {
-		return nil, errors.New("runtime: nil fence callback")
 	}
 	return &SelfFence{policy: policy, clock: clock, onFence: onFence, fenced: make(chan struct{})}, nil
 }
@@ -69,39 +67,85 @@ func (w *SelfFence) Fenced() <-chan struct{} {
 	return w.fenced
 }
 
-// Arm (re)registers a lease expiry given as server epoch milliseconds and
-// returns the fence channel of the epoch it starts. Safe to call on every
-// claim and every successful renew; each call replaces the pending fence.
-//
-// Callers must select on the returned channel: re-arming after a fence starts
-// a new epoch, so a channel read before the arm may already be closed and
-// would report an immediate fence.
+// Arm registers a claim's lease expiry given as server epoch milliseconds.
+// It returns the fence channel to observe for that claim. A renewal must
+// use renew, so an expired claim cannot be mistaken for a new one.
 func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) <-chan struct{} {
-	now := w.clock.Now()
+	return w.armAttempt(leaseExpiresAtUnixMs, nil)
+}
+
+func (w *SelfFence) armAttempt(leaseExpiresAtUnixMs int64, cancel context.CancelFunc) <-chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fenceClosed {
+		w.fenced = make(chan struct{})
+		w.fenceClosed = false
+	}
+	w.cancel = cancel
+	w.setDeadlineLocked(leaseExpiresAtUnixMs, time.Now(), w.clock.Now())
+	return w.fenced
+}
+
+func (w *SelfFence) renew(leaseExpiresAtUnixMs int64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.armed {
+		return false
+	}
+	monotonicNow, wallNow := time.Now(), w.clock.Now()
+	if w.expireIfDueLocked() {
+		return false
+	}
+	w.setDeadlineLocked(leaseExpiresAtUnixMs, monotonicNow, wallNow)
+	return !w.fenceClosed
+}
+
+// finish serializes cmd.Wait's result with expiry and renewal. The watchdog
+// must not fence a finished process while the control-plane loop is blocked.
+func (w *SelfFence) finish() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.armed || w.expireIfDueLocked() {
+		return
+	}
+	w.disarmLocked()
+}
+
+func (w *SelfFence) expireIfDueLocked() bool {
+	// Consult the held deadline even if its timer hasn't acquired the lock.
+	if time.Now().Before(w.deadline) {
+		return false
+	}
+	w.fenceLocked()
+	return true
+}
+
+func (w *SelfFence) setDeadlineLocked(leaseExpiresAtUnixMs int64, monotonicNow, now time.Time) {
 	ttl := msDuration(saturatingSub(leaseExpiresAtUnixMs, now.UnixMilli()))
+	if ttl > 0 {
+		ttl -= now.Sub(time.UnixMilli(now.UnixMilli()))
+	}
 	margin := msDuration(w.policy.SelfFenceMarginMs)
 	var fenceIn time.Duration
 	if ttl > margin {
 		fenceIn = ttl - margin
 	}
-
-	w.mu.Lock()
-	if w.fenceClosed {
-		w.fenced = make(chan struct{})
-		w.fenceClosed = false
-	}
 	w.leaseExp = now.Add(ttl)
 	w.fenceAt = now.Add(fenceIn)
+	w.deadline = monotonicNow.Add(fenceIn)
 	w.armed = true
 	w.gen++
-	gen := w.gen
 	if w.timer != nil {
 		w.timer.Stop()
+		w.timer = nil
 	}
-	w.timer = time.AfterFunc(fenceIn, func() { w.fire(gen) })
-	epoch := w.fenced
-	w.mu.Unlock()
-	return epoch
+	remaining := time.Until(w.deadline)
+	if remaining <= 0 {
+		w.fenceLocked()
+		return
+	}
+	gen := w.gen
+	w.timer = time.AfterFunc(remaining, func() { w.fire(gen) })
 }
 
 // Disarm cancels any pending fence, e.g. when the attempt completed, failed
@@ -109,7 +153,12 @@ func (w *SelfFence) Arm(leaseExpiresAtUnixMs int64) <-chan struct{} {
 func (w *SelfFence) Disarm() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.disarmLocked()
+}
+
+func (w *SelfFence) disarmLocked() {
 	w.armed = false
+	w.cancel = nil
 	w.gen++
 	if w.timer != nil {
 		w.timer.Stop()
@@ -126,21 +175,29 @@ func (w *SelfFence) Deadlines() (leaseExpiresAt, selfFenceAt time.Time, armed bo
 
 func (w *SelfFence) fire(gen uint64) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if !w.armed || gen != w.gen {
-		w.mu.Unlock()
 		return
 	}
+	w.fenceLocked()
+}
+
+func (w *SelfFence) fenceLocked() {
 	w.armed = false
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	// Publish the fence before cancellation wakes the process wait path.
 	close(w.fenced)
 	w.fenceClosed = true
-	event := FenceEvent{
-		LeaseExpiresAt: w.leaseExp,
-		SelfFenceAt:    w.fenceAt,
-		FiredAt:        w.clock.Now(),
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel = nil
 	}
-	callback := w.onFence
-	w.mu.Unlock()
-	callback(event)
+	if w.onFence != nil {
+		go w.onFence(FenceEvent{LeaseExpiresAt: w.leaseExp, SelfFenceAt: w.fenceAt, FiredAt: w.clock.Now()})
+	}
 }
 
 // saturatingSub returns a-b clamped to the int64 range. An absurd
