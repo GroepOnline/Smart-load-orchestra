@@ -51,6 +51,9 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
 		return zero, 0, fmt.Errorf("control: decode existing job %q: %w", id, err)
 	}
+	if err := validateJobConcurrencyImmutable(prev, j); err != nil {
+		return zero, 0, err
+	}
 	j.ID = id
 	j.SchemaVersion = domain.SchemaV1
 	j.Revision = curRev + 1
@@ -212,6 +215,34 @@ func (s *Service) validateJobAdmission(ctx context.Context, raw json.RawMessage,
 		return err
 	}
 	return validateCDFreshness(job)
+}
+
+func validateJobConcurrencyImmutable(prev, next domain.Job) error {
+	prevConcurrency := jobConcurrencyEvidence(prev.Impact)
+	nextConcurrency := jobConcurrencyEvidence(next.Impact)
+	if prevConcurrency == nil && nextConcurrency == nil {
+		return nil
+	}
+	if !sameJobConcurrencyIdentity(prev.Impact, prevConcurrency, next.Impact, nextConcurrency) {
+		return unprocessable(ErrCodeUnprocessable, "workflow concurrency identity is immutable", nil)
+	}
+	return nil
+}
+
+func jobConcurrencyEvidence(impact *domain.JobImpact) *domain.ImpactWorkflowConcurrency {
+	if impact == nil || impact.SourceEvent == nil {
+		return nil
+	}
+	return impact.SourceEvent.Concurrency
+}
+
+func sameJobConcurrencyIdentity(prevImpact *domain.JobImpact, prevConcurrency *domain.ImpactWorkflowConcurrency, nextImpact *domain.JobImpact, nextConcurrency *domain.ImpactWorkflowConcurrency) bool {
+	if prevConcurrency == nil || nextConcurrency == nil || prevImpact == nil || nextImpact == nil {
+		return false
+	}
+	return prevImpact.Repo == nextImpact.Repo &&
+		prevConcurrency.Group == nextConcurrency.Group &&
+		prevConcurrency.CancelInProgress == nextConcurrency.CancelInProgress
 }
 
 func validateCDFreshness(job domain.Job) error {

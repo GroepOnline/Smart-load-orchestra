@@ -625,13 +625,17 @@ type AttemptJob struct {
 			ClassificationMode          AttemptJobImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                              `json:"classification_observed_at"`
 			ClassificationSchemaVersion AttemptJobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
-			EventType                   AttemptJobImpactSourceEventEventType                   `json:"event_type"`
-			ExecutionSemantics          AttemptJobImpactSourceEventExecutionSemantics          `json:"execution_semantics"`
-			FindingCodes                []string                                               `json:"finding_codes"`
-			PullNumber                  *int                                                   `json:"pull_number,omitempty"`
-			Ref                         string                                                 `json:"ref"`
-			SelectorState               AttemptJobImpactSourceEventSelectorState               `json:"selector_state"`
-			Selectors                   []struct {
+			Concurrency                 *struct {
+				CancelInProgress bool   `json:"cancel_in_progress"`
+				Group            string `json:"group"`
+			} `json:"concurrency,omitempty"`
+			EventType          AttemptJobImpactSourceEventEventType          `json:"event_type"`
+			ExecutionSemantics AttemptJobImpactSourceEventExecutionSemantics `json:"execution_semantics"`
+			FindingCodes       []string                                      `json:"finding_codes"`
+			PullNumber         *int                                          `json:"pull_number,omitempty"`
+			Ref                string                                        `json:"ref"`
+			SelectorState      AttemptJobImpactSourceEventSelectorState      `json:"selector_state"`
+			Selectors          []struct {
 				Group  *string  `json:"group"`
 				Labels []string `json:"labels"`
 			} `json:"selectors"`

@@ -104,6 +104,7 @@ func TestTranslateErrorMappings(t *testing.T) {
 		{redisstore.ErrIdempotencyInflight, 409, ErrCodeIdempotencyConflict},
 		{redisstore.ErrIdempotencyMismatch, 422, ErrCodeIdempotencyMismatch},
 		{redisstore.ErrLeaseHeld, 409, ErrCodeStateConflict},
+		{redisstore.ErrConcurrencyConflict, 409, ErrCodeStateConflict},
 		{redisstore.ErrNoLease, 409, ErrCodeStateConflict},
 		{redisstore.ErrFenceMismatch, 409, ErrCodeFenceMismatch},
 		{domain.ErrFenceMismatch, 409, ErrCodeFenceMismatch},

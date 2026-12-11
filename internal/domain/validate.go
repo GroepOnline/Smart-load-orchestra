@@ -700,7 +700,32 @@ func validateImpactSourceEventShape(kind EntityKind, field string, source *Impac
 	if err := validateImpactWorkflowSelectors(kind, field+".selectors", source.Selectors); err != nil {
 		return err
 	}
+	if err := validateImpactWorkflowConcurrency(kind, field+".concurrency", source.Concurrency); err != nil {
+		return err
+	}
 	return validateImpactCapabilitiesShape(kind, field+".capabilities", source.Capabilities)
+}
+
+func validateImpactWorkflowConcurrency(kind EntityKind, field string, concurrency *ImpactWorkflowConcurrency) error {
+	if concurrency == nil {
+		return nil
+	}
+	if !validWorkflowConcurrencyGroup(concurrency.Group) {
+		return invalid(kind, field+".group", "must be exact printable ASCII bounded concurrency group text")
+	}
+	return nil
+}
+
+func validWorkflowConcurrencyGroup(value string) bool {
+	if value == "" || len(value) > 256 || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func validateImpactWorkflowSelectors(kind EntityKind, field string, selectors []ImpactWorkflowSelector) error {

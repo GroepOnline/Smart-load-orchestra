@@ -27,6 +27,9 @@ const (
 func directWorkflowBlobForTests() []byte {
 	return []byte(`name: CI
 on: [push, pull_request]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: chefgroep-ci-oci
@@ -568,6 +571,9 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	}
 	if len(manifest.Selectors) != 1 || manifest.Selectors[0].Group != nil || len(manifest.Selectors[0].Labels) != 1 || manifest.Selectors[0].Labels[0] != "chefgroep-ci-oci" {
 		t.Fatalf("source manifest selectors=%+v", manifest.Selectors)
+	}
+	if manifest.Concurrency == nil || manifest.Concurrency.Group != "CI-7" || !manifest.Concurrency.CancelInProgress {
+		t.Fatalf("source manifest concurrency=%+v", manifest.Concurrency)
 	}
 	if manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 || manifest.Capabilities.Environment || manifest.Capabilities.ActionsArtifactDependency || manifest.Capabilities.ProvenanceAttestation {
 		t.Fatalf("source manifest capabilities=%+v", manifest.Capabilities)

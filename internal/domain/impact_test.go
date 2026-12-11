@@ -160,6 +160,10 @@ func testImpactSourceEvent() *ImpactSourceEvent {
 		SelectorState:            "STATIC",
 		Selectors:                []ImpactWorkflowSelector{testImpactWorkflowSelector()},
 		TargetUntrustedEphemeral: true,
+		Concurrency: &ImpactWorkflowConcurrency{
+			Group:            "Deployment verifier CI-19",
+			CancelInProgress: true,
+		},
 		Capabilities: &ImpactWorkflowCapabilities{
 			WritePermissions: []string{},
 			SecretReferences: []string{},
@@ -211,6 +215,24 @@ func TestImpactSourceEventValidationAndIdentity(t *testing.T) {
 	if selectorChanged.ImpactIdentitySHA256() == baseIdentity {
 		t.Fatal("runner selector evidence did not change canonical workload identity")
 	}
+	concurrencyImpact := *impact
+	concurrencySource := *impact.SourceEvent
+	concurrencySource.Concurrency = &ImpactWorkflowConcurrency{Group: "other-group", CancelInProgress: true}
+	concurrencyImpact.SourceEvent = &concurrencySource
+	concurrencyChanged := base
+	concurrencyChanged.Impact = &concurrencyImpact
+	if concurrencyChanged.ImpactIdentitySHA256() == baseIdentity {
+		t.Fatal("workflow concurrency evidence did not change canonical workload identity")
+	}
+	upperConcurrencyImpact := *impact
+	upperConcurrencySource := *impact.SourceEvent
+	upperConcurrencySource.Concurrency = &ImpactWorkflowConcurrency{Group: "DEPLOYMENT VERIFIER CI-19", CancelInProgress: true}
+	upperConcurrencyImpact.SourceEvent = &upperConcurrencySource
+	upperConcurrencyChanged := base
+	upperConcurrencyChanged.Impact = &upperConcurrencyImpact
+	if upperConcurrencyChanged.ImpactIdentitySHA256() != baseIdentity {
+		t.Fatal("concurrency group casing changed canonical workload identity")
+	}
 	orderedImpact := *impact
 	orderedSource := *impact.SourceEvent
 	orderedGroup := "chefgroep-ci-ephemeral"
@@ -250,6 +272,18 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 		"empty selector labels":         func(s *ImpactSourceEvent) { s.Selectors[0].Labels = nil },
 		"duplicate selector labels": func(s *ImpactSourceEvent) {
 			s.Selectors[0].Labels = append(s.Selectors[0].Labels, s.Selectors[0].Labels[0])
+		},
+		"empty concurrency group": func(s *ImpactSourceEvent) {
+			s.Concurrency.Group = ""
+		},
+		"leading-space concurrency group": func(s *ImpactSourceEvent) {
+			s.Concurrency.Group = " Deployment verifier CI-19"
+		},
+		"unicode concurrency group": func(s *ImpactSourceEvent) {
+			s.Concurrency.Group = "Deployment verifier CI-λ"
+		},
+		"overlong concurrency group": func(s *ImpactSourceEvent) {
+			s.Concurrency.Group = strings.Repeat("a", 257)
 		},
 		"capability finding":        func(s *ImpactSourceEvent) { s.FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"} },
 		"missing findings array":    func(s *ImpactSourceEvent) { s.FindingCodes = nil },

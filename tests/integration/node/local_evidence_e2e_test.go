@@ -187,7 +187,7 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	if scenario.toolchainNode {
 		toolchain = "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: 22\n"
 	}
-	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + toolchain + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
+	return []byte("name: local-evidence\n" + trigger + "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + toolchain + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1629,6 +1629,39 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != in.createdJobID {
 		t.Fatalf("stale provenance created extra control-plane jobs: %#v", jobPage.Items)
 	}
+	conflictInput := map[string]any{
+		"tenant_id":       admittedJob.TenantID,
+		"pool_id":         admittedJob.PoolID,
+		"source_id":       admittedJob.SourceID,
+		"profile_id":      admittedJob.ProfileID,
+		"priority":        admittedJob.Priority,
+		"trust_tier":      admittedJob.TrustTier,
+		"handoff_mode":    admittedJob.HandoffMode,
+		"estimated_units": admittedJob.EstimatedUnits,
+		"idempotency_key": "concurrency-conflict-probe",
+		"impact":          admittedJob.Impact,
+	}
+	conflictRaw, err := json.Marshal(conflictInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflictHeaders := http.Header{}
+	conflictHeaders.Set("Idempotency-Key", "concurrency-conflict-"+in.createdJobID)
+	status, conflictBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/jobs", in.controlWriter, string(conflictRaw), conflictHeaders)
+	if status != http.StatusConflict || !bytes.Contains(conflictBody, []byte("ERR_STATE_CONFLICT")) {
+		t.Fatalf("occupied workflow concurrency admission status=%d body=%s, want 409 ERR_STATE_CONFLICT", status, conflictBody)
+	}
+	status, listBody, _ = harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs", in.controlReader, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("list jobs after concurrency conflict status=%d body=%s", status, listBody)
+	}
+	jobPage.Items = nil
+	if err := json.Unmarshal(listBody, &jobPage); err != nil {
+		t.Fatalf("decode job list after concurrency conflict: %v\n%s", err, listBody)
+	}
+	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != in.createdJobID {
+		t.Fatalf("workflow concurrency conflict persisted extra jobs: %#v", jobPage.Items)
+	}
 	status, deniedReadBody, _ := harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs/"+in.createdJobID, in.controlWriter, "", nil)
 	if status != http.StatusForbidden {
 		t.Fatalf("write-only admission credential read status=%d body=%s", status, deniedReadBody)
@@ -1672,6 +1705,15 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	}
 	if impact.SourceEvent.Capabilities == nil || impact.SourceEvent.Capabilities.WritePermissions == nil || impact.SourceEvent.Capabilities.SecretReferences == nil {
 		t.Fatalf("canonical capability evidence incomplete: %+v", impact.SourceEvent.Capabilities)
+	}
+	wantGroup := "local-evidence-" + in.scenario.sourceEventRef
+	wantCancel := false
+	if in.scenario.eventType == "pull_request" {
+		wantGroup = fmt.Sprintf("local-evidence-%d", in.scenario.pullNumber)
+		wantCancel = true
+	}
+	if impact.SourceEvent.Concurrency == nil || impact.SourceEvent.Concurrency.Group != wantGroup || impact.SourceEvent.Concurrency.CancelInProgress != wantCancel {
+		t.Fatalf("canonical concurrency evidence=%+v want group=%q cancel=%v", impact.SourceEvent.Concurrency, wantGroup, wantCancel)
 	}
 
 	proveLocalEvidenceAuthenticatedMaterialization(t, in.remoteBase, in.gitCAFile, in.gitToken, *impact, in.caRequired, in.probeFile, in.probeContent)
@@ -1852,6 +1894,29 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	in.checks.mu.Unlock()
 	if createdCount != 1 || patchedCount != 1 {
 		t.Fatalf("dedupe convergence created=%d patched=%d, want 1/1", createdCount, patchedCount)
+	}
+
+	releaseInput := map[string]any{
+		"tenant_id":       admittedJob.TenantID,
+		"pool_id":         admittedJob.PoolID,
+		"source_id":       admittedJob.SourceID,
+		"profile_id":      admittedJob.ProfileID,
+		"priority":        admittedJob.Priority,
+		"trust_tier":      admittedJob.TrustTier,
+		"handoff_mode":    admittedJob.HandoffMode,
+		"estimated_units": admittedJob.EstimatedUnits,
+		"idempotency_key": "concurrency-release-probe",
+		"impact":          admittedJob.Impact,
+	}
+	releaseRaw, err := json.Marshal(releaseInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseHeaders := http.Header{}
+	releaseHeaders.Set("Idempotency-Key", "concurrency-release-"+in.createdJobID)
+	status, releaseBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/jobs", in.controlWriter, string(releaseRaw), releaseHeaders)
+	if status != http.StatusCreated {
+		t.Fatalf("workflow concurrency admission after terminal release status=%d body=%s, want 201", status, releaseBody)
 	}
 }
 

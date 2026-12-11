@@ -1454,13 +1454,17 @@ type DecisionTrace struct {
 				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
 				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
 				ClassificationSchemaVersion DecisionTraceImpactInputsSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
-				EventType                   DecisionTraceImpactInputsSourceEventEventType                   `json:"event_type"`
-				ExecutionSemantics          DecisionTraceImpactInputsSourceEventExecutionSemantics          `json:"execution_semantics"`
-				FindingCodes                []string                                                        `json:"finding_codes"`
-				PullNumber                  *int                                                            `json:"pull_number,omitempty"`
-				Ref                         string                                                          `json:"ref"`
-				SelectorState               DecisionTraceImpactInputsSourceEventSelectorState               `json:"selector_state"`
-				Selectors                   []struct {
+				Concurrency                 *struct {
+					CancelInProgress bool   `json:"cancel_in_progress"`
+					Group            string `json:"group"`
+				} `json:"concurrency,omitempty"`
+				EventType          DecisionTraceImpactInputsSourceEventEventType          `json:"event_type"`
+				ExecutionSemantics DecisionTraceImpactInputsSourceEventExecutionSemantics `json:"execution_semantics"`
+				FindingCodes       []string                                               `json:"finding_codes"`
+				PullNumber         *int                                                   `json:"pull_number,omitempty"`
+				Ref                string                                                 `json:"ref"`
+				SelectorState      DecisionTraceImpactInputsSourceEventSelectorState      `json:"selector_state"`
+				Selectors          []struct {
 					Group  *string  `json:"group"`
 					Labels []string `json:"labels"`
 				} `json:"selectors"`
@@ -1615,13 +1619,17 @@ type Job struct {
 			ClassificationMode          JobImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                       `json:"classification_observed_at"`
 			ClassificationSchemaVersion JobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
-			EventType                   JobImpactSourceEventEventType                   `json:"event_type"`
-			ExecutionSemantics          JobImpactSourceEventExecutionSemantics          `json:"execution_semantics"`
-			FindingCodes                []string                                        `json:"finding_codes"`
-			PullNumber                  *int                                            `json:"pull_number,omitempty"`
-			Ref                         string                                          `json:"ref"`
-			SelectorState               JobImpactSourceEventSelectorState               `json:"selector_state"`
-			Selectors                   []struct {
+			Concurrency                 *struct {
+				CancelInProgress bool   `json:"cancel_in_progress"`
+				Group            string `json:"group"`
+			} `json:"concurrency,omitempty"`
+			EventType          JobImpactSourceEventEventType          `json:"event_type"`
+			ExecutionSemantics JobImpactSourceEventExecutionSemantics `json:"execution_semantics"`
+			FindingCodes       []string                               `json:"finding_codes"`
+			PullNumber         *int                                   `json:"pull_number,omitempty"`
+			Ref                string                                 `json:"ref"`
+			SelectorState      JobImpactSourceEventSelectorState      `json:"selector_state"`
+			Selectors          []struct {
 				Group  *string  `json:"group"`
 				Labels []string `json:"labels"`
 			} `json:"selectors"`
@@ -1724,13 +1732,17 @@ type JobAdmission struct {
 			ClassificationMode          JobAdmissionImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                                `json:"classification_observed_at"`
 			ClassificationSchemaVersion JobAdmissionImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
-			EventType                   JobAdmissionImpactSourceEventEventType                   `json:"event_type"`
-			ExecutionSemantics          JobAdmissionImpactSourceEventExecutionSemantics          `json:"execution_semantics"`
-			FindingCodes                []string                                                 `json:"finding_codes"`
-			PullNumber                  *int                                                     `json:"pull_number,omitempty"`
-			Ref                         string                                                   `json:"ref"`
-			SelectorState               JobAdmissionImpactSourceEventSelectorState               `json:"selector_state"`
-			Selectors                   []struct {
+			Concurrency                 *struct {
+				CancelInProgress bool   `json:"cancel_in_progress"`
+				Group            string `json:"group"`
+			} `json:"concurrency,omitempty"`
+			EventType          JobAdmissionImpactSourceEventEventType          `json:"event_type"`
+			ExecutionSemantics JobAdmissionImpactSourceEventExecutionSemantics `json:"execution_semantics"`
+			FindingCodes       []string                                        `json:"finding_codes"`
+			PullNumber         *int                                            `json:"pull_number,omitempty"`
+			Ref                string                                          `json:"ref"`
+			SelectorState      JobAdmissionImpactSourceEventSelectorState      `json:"selector_state"`
+			Selectors          []struct {
 				Group  *string  `json:"group"`
 				Labels []string `json:"labels"`
 			} `json:"selectors"`

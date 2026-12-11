@@ -441,3 +441,36 @@ func TestCDAdmissionCannotBypassFreshnessThroughPut(t *testing.T) {
 		t.Fatalf("stale cd put err=%v, want stale commit rejection", err)
 	}
 }
+
+func TestJobConcurrencyImmutable(t *testing.T) {
+	withConcurrency := func(repo, group string, cancel bool) *domain.JobImpact {
+		return &domain.JobImpact{
+			Repo: repo,
+			SourceEvent: &domain.ImpactSourceEvent{Concurrency: &domain.ImpactWorkflowConcurrency{
+				Group: group, CancelInProgress: cancel,
+			}},
+		}
+	}
+	jobWith := func(impact *domain.JobImpact) domain.Job { return domain.Job{Impact: impact} }
+	base := jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true))
+	if err := validateJobConcurrencyImmutable(base, jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true))); err != nil {
+		t.Fatalf("unchanged concurrency: %v", err)
+	}
+	for name, next := range map[string]domain.Job{
+		"group casing": jobWith(withConcurrency("GroepOnline/cloudflare", "deployment verifier ci-19", true)),
+		"cancel":       jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", false)),
+		"repo":         jobWith(withConcurrency("groepOnline/cloudflare", "Deployment verifier CI-19", true)),
+		"removed":      {},
+		"added from empty": {
+			Impact: withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true),
+		},
+	} {
+		prev := base
+		if name == "added from empty" {
+			prev = domain.Job{}
+		}
+		if err := validateJobConcurrencyImmutable(prev, next); err == nil || !strings.Contains(err.Error(), "immutable") {
+			t.Fatalf("%s err=%v, want immutable rejection", name, err)
+		}
+	}
+}

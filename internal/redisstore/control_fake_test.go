@@ -303,18 +303,27 @@ func controlTenantField(tenant string) (string, bool) {
 	return string(raw), true
 }
 
+func validControlJobConcurrencyKey(base, key string, enabled bool) bool {
+	if !enabled {
+		return key == base+":conc:none"
+	}
+	return key != base+":conc:none" && strings.HasPrefix(key, base+":conc:")
+}
+
 func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(args) < 8 {
+	if len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
 	maxQueued, maxActive, superseded := atoi(args[5]), atoi(args[6]), atoi(args[7])
+	concurrencyEnabled := args[8] == "1"
 	base, ok := controlJobBase(keys)
-	if len(keys) < 5 {
+	if len(keys) < 6 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
-		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 {
+		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 ||
+		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	tenantKey, ok := controlTenantField(tenant)
@@ -336,6 +345,11 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	if class == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
 		return nil, errReply("ERR_QUOTA_EXCEEDED")
 	}
+	if concurrencyEnabled {
+		if holder, exists := f.hash(keys[5])["holder"]; exists && holder != id {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+	}
 	generation := atoi(f.hash(keys[4])["value"]) + 1
 	f.hash(keys[4])["value"] = strconv.FormatInt(generation, 10)
 	h := f.hash(keys[0])
@@ -348,18 +362,23 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	f.zset(keys[1])[id] = 0
 	f.hash(keys[2])[tenantKey+":"+class] = strconv.FormatInt(atoi(f.hash(keys[2])[tenantKey+":"+class])+1, 10)
 	f.hash(keys[3])[tenantKey+":"+id] = class
+	if concurrencyEnabled {
+		f.hash(keys[5])["holder"] = id
+	}
 	return int64(1), nil
 }
 
 func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(args) < 7 {
+	if len(keys) < 5 || len(args) < 8 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
 	tenant, oldClass, newClass := args[4], args[5], args[6]
+	concurrencyEnabled := args[7] == "1"
 	base, ok := controlJobBase(keys)
 	validClass := func(v string) bool { return v == "queued" || v == "active" || v == "none" }
-	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) {
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) ||
+		(args[7] != "" && args[7] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	tenantKey, ok := controlTenantField(tenant)
@@ -392,6 +411,11 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	}
 	if newClass == "none" {
 		delete(f.hash(keys[3]), memberKey)
+		if concurrencyEnabled {
+			if holder, exists := f.db[keys[4]]; exists && holder["holder"] == id {
+				delete(f.db, keys[4])
+			}
+		}
 	} else {
 		f.hash(keys[3])[memberKey] = newClass
 	}
@@ -399,13 +423,15 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 }
 
 func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(args) < 4 {
+	if len(keys) < 5 || len(args) < 5 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
+	concurrencyEnabled := args[4] == "1"
 	base, ok := controlJobBase(keys)
 	if !ok || id == "" || keys[0] != base+":ent:"+id || ifMatch < 1 ||
-		(oldClass != "queued" && oldClass != "active" && oldClass != "none") {
+		(oldClass != "queued" && oldClass != "active" && oldClass != "none") ||
+		(args[4] != "" && args[4] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
@@ -417,6 +443,11 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
+	if concurrencyEnabled {
+		if holder, exists := f.db[keys[4]]; exists && holder["holder"] == id {
+			delete(f.db, keys[4])
+		}
+	}
 	if oldClass != "none" {
 		tenantKey, ok := controlTenantField(tenant)
 		if !ok {
@@ -431,46 +462,47 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	return int64(1), nil
 }
 
-func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 8 || len(args) < 11 {
+func mirrorControlJobJournalMutation(f *fakeServer, keys, args []string, mutationArg, journalArg, ttlArg, lifecycleArg, nowArg int, inner func() (any, *replyError)) (any, *replyError) {
+	if len(keys) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
-	if !ok || !validEntityJournalAt(base, args[7], args[8], atoi(args[9]), keys, 4) {
+	if !ok || !validEntityJournalAt(base, args[mutationArg], args[journalArg], atoi(args[ttlArg]), keys, 4) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	if !fakeLifecycleMatches(f, keys[0], args[10]) {
+	if !fakeLifecycleMatches(f, keys[0], args[lifecycleArg]) {
 		return nil, errReply("ERR_REVISION_MISMATCH")
 	}
-	res, rerr := mirrorControlJobSave(f, keys[:4], args[:7])
+	res, rerr := inner()
 	if rerr != nil {
 		return nil, rerr
 	}
-	if !writeEntityJournalAt(f, base, args[7], args[8], atoi(args[0]), atoi(args[9]), keys, 4) {
+	if !writeEntityJournalAt(f, base, args[mutationArg], args[journalArg], atoi(args[nowArg]), atoi(args[ttlArg]), keys, 4) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return res, nil
 }
 
+func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(args) < 12 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return mirrorControlJobJournalMutation(f, keys, args, 7, 8, 9, 10, 0, func() (any, *replyError) {
+		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8]}
+		innerArgs := append(append([]string{}, args[:7]...), args[11])
+		return mirrorControlJobSave(f, innerKeys, innerArgs)
+	})
+}
+
 func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 8 || len(args) < 9 {
+	if len(args) < 10 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	base, ok := controlJobBase(keys)
-	if !ok || !validEntityJournalAt(base, args[5], args[6], atoi(args[7]), keys, 4) {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	if !fakeLifecycleMatches(f, keys[0], args[8]) {
-		return nil, errReply("ERR_REVISION_MISMATCH")
-	}
-	res, rerr := mirrorControlJobRemove(f, keys[:4], args[:4])
-	if rerr != nil {
-		return nil, rerr
-	}
-	if !writeEntityJournalAt(f, base, args[5], args[6], atoi(args[4]), atoi(args[7]), keys, 4) {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	return res, nil
+	return mirrorControlJobJournalMutation(f, keys, args, 5, 6, 7, 8, 4, func() (any, *replyError) {
+		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8]}
+		innerArgs := append(append([]string{}, args[:4]...), args[9])
+		return mirrorControlJobRemove(f, innerKeys, innerArgs)
+	})
 }
 
 func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *replyError) {

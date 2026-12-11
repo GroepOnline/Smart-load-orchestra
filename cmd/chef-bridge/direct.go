@@ -397,11 +397,11 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		// input unknown is deliberately conservative: it prevents silent reuse
 		// while still recording exact head/tree workload identity.
 		UnknownChanges: true,
-		SourceEvent:    directImpactSourceEvent(event, trigger, classification, job, workflow),
+		SourceEvent:    directImpactSourceEvent(event, trigger, classification, job, workflow, executionBinding.Concurrency),
 	}
 }
 
-func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow) *domain.ImpactSourceEvent {
+func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, concurrency *domain.ImpactWorkflowConcurrency) *domain.ImpactSourceEvent {
 	observedAt, _ := time.Parse(time.RFC3339Nano, classification.ObservedAt)
 	triggerEvents := append([]string(nil), workflow.TriggerEvents...)
 	findingCodes := append([]string{}, job.FindingCodes...)
@@ -418,11 +418,19 @@ func directImpactSourceEvent(event directTriggerEvent, trigger *directTrigger, c
 		Selectors:                   directImpactSelectors(job.Selectors),
 		TargetUntrustedEphemeral:    job.TargetUntrustedEphemeral,
 		Capabilities:                directImpactCapabilities(job.Capabilities),
+		Concurrency:                 directImpactConcurrency(concurrency),
 		FindingCodes:                findingCodes,
 		ClassificationMode:          classification.Mode,
 		ClassificationSchemaVersion: int64(classification.SchemaVersion),
 		ClassificationObservedAt:    observedAt.UTC(),
 	}
+}
+
+func directImpactConcurrency(concurrency *domain.ImpactWorkflowConcurrency) *domain.ImpactWorkflowConcurrency {
+	if concurrency == nil {
+		return nil
+	}
+	return &domain.ImpactWorkflowConcurrency{Group: concurrency.Group, CancelInProgress: concurrency.CancelInProgress}
 }
 
 func directImpactSelectors(selectors []workflowClassificationSelector) []domain.ImpactWorkflowSelector {

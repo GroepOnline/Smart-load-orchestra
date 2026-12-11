@@ -42,6 +42,7 @@ type impactSourceEventIdentity struct {
 	Selectors                   []ImpactWorkflowSelector            `json:"selectors"`
 	TargetUntrustedEphemeral    bool                                `json:"target_untrusted_ephemeral"`
 	Capabilities                *impactWorkflowCapabilitiesIdentity `json:"capabilities"`
+	Concurrency                 *ImpactWorkflowConcurrency          `json:"concurrency,omitempty"`
 	FindingCodes                []string                            `json:"finding_codes"`
 	ClassificationMode          string                              `json:"classification_mode"`
 	ClassificationSchemaVersion int64                               `json:"classification_schema_version"`
@@ -114,6 +115,16 @@ func canonicalImpactSelectors(selectors []ImpactWorkflowSelector) []ImpactWorkfl
 	return out
 }
 
+func canonicalImpactWorkflowConcurrency(concurrency *ImpactWorkflowConcurrency) *ImpactWorkflowConcurrency {
+	if concurrency == nil {
+		return nil
+	}
+	return &ImpactWorkflowConcurrency{
+		Group:            strings.ToLower(concurrency.Group),
+		CancelInProgress: concurrency.CancelInProgress,
+	}
+}
+
 func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIdentity {
 	if source == nil {
 		return nil
@@ -135,6 +146,7 @@ func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIde
 		Selectors:                   canonicalImpactSelectors(source.Selectors),
 		TargetUntrustedEphemeral:    source.TargetUntrustedEphemeral,
 		Capabilities:                canonicalImpactWorkflowCapabilities(source.Capabilities),
+		Concurrency:                 canonicalImpactWorkflowConcurrency(source.Concurrency),
 		FindingCodes:                findings,
 		ClassificationMode:          source.ClassificationMode,
 		ClassificationSchemaVersion: source.ClassificationSchemaVersion,

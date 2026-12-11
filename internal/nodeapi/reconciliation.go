@@ -126,6 +126,7 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 		}
 		return nil
 	}
+	oldAdmissionClass := nodeJobAdmissionClass(job.State)
 	job.State = expected
 	job.UpdatedAt = s.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
@@ -135,10 +136,29 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 	if err != nil {
 		return err
 	}
-	if _, err := s.deps.Entities.Save(ctx, domain.KindJob, updated, revision); err != nil {
+	saver, ok := s.deps.Entities.(jobAdmissionSaver)
+	if !ok {
+		return fmt.Errorf("nodeapi: entity store does not support atomic job admission reconciliation")
+	}
+	if _, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(expected)); err != nil {
 		return fmt.Errorf("nodeapi: save canonical job %q: %w", job.ID, err)
 	}
 	return nil
+}
+
+type jobAdmissionSaver interface {
+	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
+}
+
+func nodeJobAdmissionClass(state domain.JobState) string {
+	switch state {
+	case domain.JobQueued:
+		return "queued"
+	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+		return "active"
+	default:
+		return "none"
+	}
 }
 
 func (s *Service) shardFor(key string) int64 {

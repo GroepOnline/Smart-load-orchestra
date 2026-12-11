@@ -644,9 +644,77 @@ func TestValidateDirectWorkflowCommandBindingRealCloudflarePR19Positive(t *testi
 	if len(binding.ToolchainRequirements) != 1 || binding.ToolchainRequirements[0].Toolchain != "node" || binding.ToolchainRequirements[0].VersionSpec != "22" {
 		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
 	}
+	if binding.Concurrency == nil || binding.Concurrency.Group != "Deployment verifier CI-19" || !binding.Concurrency.CancelInProgress {
+		t.Fatalf("concurrency=%+v", binding.Concurrency)
+	}
 
 	draft = true
 	if _, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow); err == nil {
 		t.Fatal("draft pull_request admitted through the Cloudflare draft guard")
+	}
+}
+
+func TestEvaluatePortableWorkflowConcurrencyExactSourceEvents(t *testing.T) {
+	content, err := os.ReadFile("testdata/cloudflare-pr19-deployment-verifier-ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := parseWorkflowYAMLDocument(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull, err := evaluatePortableWorkflowConcurrency(root, ".github/workflows/deployment-verifier-ci.yml", directTriggerEvent{Event: "pull_request", PullNumber: 19, Ref: "feature"})
+	if err != nil {
+		t.Fatalf("pull_request concurrency rejected: %v", err)
+	}
+	if pull.Group != "Deployment verifier CI-19" || !pull.CancelInProgress {
+		t.Fatalf("pull_request concurrency=%+v", pull)
+	}
+	push, err := evaluatePortableWorkflowConcurrency(root, ".github/workflows/deployment-verifier-ci.yml", directTriggerEvent{Event: "push", Ref: "refs/heads/main"})
+	if err != nil {
+		t.Fatalf("push concurrency rejected: %v", err)
+	}
+	if push.Group != "Deployment verifier CI-refs/heads/main" || push.CancelInProgress {
+		t.Fatalf("push concurrency=%+v", push)
+	}
+}
+
+func TestEvaluatePortableWorkflowConcurrencyFailClosed(t *testing.T) {
+	base := `concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+`
+	for name, mutate := range map[string]func(string) string{
+		"unsupported value context": func(in string) string {
+			return strings.Replace(in, "github.ref", "github.sha", 1)
+		},
+		"vars context": func(in string) string {
+			return strings.Replace(in, "github.ref", "vars.CI_GROUP", 1)
+		},
+		"inputs context": func(in string) string {
+			return strings.Replace(in, "github.ref", "inputs.group", 1)
+		},
+		"unsupported cancel expression": func(in string) string {
+			return strings.Replace(in, "cancel-in-progress: true", "cancel-in-progress: ${{ inputs.cancel }}", 1)
+		},
+		"queue option": func(in string) string {
+			return strings.Replace(in, "cancel-in-progress: true", "cancel-in-progress: true\n  queue: max", 1)
+		},
+		"unterminated expression": func(in string) string {
+			return strings.Replace(in, "github.ref }}", "github.ref", 1)
+		},
+		"unicode group": func(in string) string {
+			return strings.Replace(in, "ci-", "ci-λ", 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, err := parseWorkflowYAMLDocument([]byte(mutate(base)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := evaluatePortableWorkflowConcurrency(root, ".github/workflows/ci.yml", directTriggerEvent{Event: "push", Ref: "refs/heads/main"}); err == nil {
+				t.Fatal("unsupported concurrency shape accepted")
+			}
+		})
 	}
 }

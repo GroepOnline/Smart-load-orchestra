@@ -5,19 +5,23 @@
 -- KEYS[2] = {tenant:ctl-job}:idx
 -- KEYS[3] = {tenant:ctl-job}:adm
 -- KEYS[4] = {tenant:ctl-job}:adm_members
+-- KEYS[5] = {tenant:ctl-job}:conc:<sha256> (or :conc:none when unused)
 -- ARGV[1] = id
 -- ARGV[2] = if_match
 -- ARGV[3] = tenant_id
 -- ARGV[4] = old admission class: queued|active|none
+-- ARGV[5] = concurrency guard enabled: 1 or empty
 -- Returns 1 or redis.error_reply.
 
 local id = ARGV[1]
 local if_match = tonumber(ARGV[2])
 local tenant = ARGV[3]
 local old_class = ARGV[4]
+local concurrency_enabled = ARGV[5]
 if not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
   if_match > 9007199254740991 or not tenant or tenant == '' or
-  (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') then
+  (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') or
+  (concurrency_enabled ~= '' and concurrency_enabled ~= '1') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -30,7 +34,9 @@ end
 
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
-  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' then
+  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
+  (concurrency_enabled == '' and KEYS[5] ~= base .. ':conc:none') or
+  (concurrency_enabled == '1' and (KEYS[5] == base .. ':conc:none' or string.sub(KEYS[5], 1, #(base .. ':conc:')) ~= base .. ':conc:')) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -43,6 +49,9 @@ end
 
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], id)
+if concurrency_enabled == '1' and redis.call('HGET', KEYS[5], 'holder') == id then
+  redis.call('DEL', KEYS[5])
+end
 if old_class ~= 'none' then
   local tenant_key = cjson.encode(tenant)
   local member_key = tenant_key .. ':' .. id

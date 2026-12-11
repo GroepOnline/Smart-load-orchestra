@@ -249,6 +249,15 @@ type ImpactWorkflowSelector struct {
 	Labels []string `json:"labels"`
 }
 
+// ImpactWorkflowConcurrency is the evaluated workflow concurrency evidence for
+// one concrete source event. Group is the exact printable-ASCII concurrency key
+// text; matching semantics are case-insensitive, but admission evidence keeps
+// the original evaluated casing.
+type ImpactWorkflowConcurrency struct {
+	Group            string `json:"group"`
+	CancelInProgress bool   `json:"cancel_in_progress"`
+}
+
 // ImpactSourceEvent is the exact direct-source workflow manifest for a local
 // private/internal admission. Repo, head SHA and tree SHA remain on JobImpact;
 // this nested object carries the source-event and workflow classification
@@ -266,6 +275,7 @@ type ImpactSourceEvent struct {
 	Selectors                   []ImpactWorkflowSelector    `json:"selectors"`
 	TargetUntrustedEphemeral    bool                        `json:"target_untrusted_ephemeral"`
 	Capabilities                *ImpactWorkflowCapabilities `json:"capabilities"`
+	Concurrency                 *ImpactWorkflowConcurrency  `json:"concurrency,omitempty"`
 	FindingCodes                []string                    `json:"finding_codes"`
 	ClassificationMode          string                      `json:"classification_mode"`
 	ClassificationSchemaVersion int64                       `json:"classification_schema_version"`

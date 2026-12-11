@@ -5,6 +5,7 @@
 -- KEYS[2] = {tenant:ctl-job}:idx
 -- KEYS[3] = {tenant:ctl-job}:adm
 -- KEYS[4] = {tenant:ctl-job}:adm_members
+-- KEYS[5] = {tenant:ctl-job}:conc:<sha256> (or :conc:none when unused)
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match
@@ -12,6 +13,7 @@
 -- ARGV[5] = tenant_id
 -- ARGV[6] = old admission class: queued|active|none
 -- ARGV[7] = new admission class: queued|active|none
+-- ARGV[8] = concurrency guard enabled: 1 or empty
 -- Returns next_rev or redis.error_reply.
 
 local now_ms = tonumber(ARGV[1])
@@ -21,13 +23,15 @@ local payload = ARGV[4]
 local tenant = ARGV[5]
 local old_class = ARGV[6]
 local new_class = ARGV[7]
+local concurrency_enabled = ARGV[8]
 local function valid_class(v)
   return v == 'queued' or v == 'active' or v == 'none'
 end
 if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
   not id or id == '' or not payload or payload == '' or not tenant or tenant == '' or
   not if_match or if_match < 1 or if_match % 1 ~= 0 or if_match > 9007199254740991 or
-  not valid_class(old_class) or not valid_class(new_class) then
+  not valid_class(old_class) or not valid_class(new_class) or
+  (concurrency_enabled ~= '' and concurrency_enabled ~= '1') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -40,7 +44,9 @@ end
 
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
-  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' then
+  KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
+  (concurrency_enabled == '' and KEYS[5] ~= base .. ':conc:none') or
+  (concurrency_enabled == '1' and (KEYS[5] == base .. ':conc:none' or string.sub(KEYS[5], 1, #(base .. ':conc:')) ~= base .. ':conc:')) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -71,6 +77,9 @@ if new_class ~= 'none' and old_class ~= new_class then
 end
 if new_class == 'none' then
   redis.call('HDEL', KEYS[4], member_key)
+  if concurrency_enabled == '1' and redis.call('HGET', KEYS[5], 'holder') == id then
+    redis.call('DEL', KEYS[5])
+  end
 else
   redis.call('HSET', KEYS[4], member_key, new_class)
 end

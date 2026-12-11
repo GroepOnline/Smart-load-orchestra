@@ -374,6 +374,25 @@
               "format": "date-time",
               "pattern": "Z$"
             },
+            "concurrency": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "pattern": "^[!-~]([ -~]{0,254}[!-~])?$"
+                },
+                "cancel_in_progress": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "group",
+                "cancel_in_progress"
+              ],
+              "additionalProperties": false
+            },
             "capabilities": {
               "type": "object",
               "properties": {

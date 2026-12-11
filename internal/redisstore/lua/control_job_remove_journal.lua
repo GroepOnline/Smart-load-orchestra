@@ -9,6 +9,7 @@
 -- KEYS[6] = {tenant:ctl-job}:outbox:pending
 -- KEYS[7] = {tenant:ctl-job}:outbox:expires
 -- KEYS[8] = {tenant:ctl-job}:outbox:meta
+-- KEYS[9] = {tenant:ctl-job}:conc:<sha256> (or :conc:none when unused)
 -- ARGV[1] = id
 -- ARGV[2] = if_match
 -- ARGV[3] = tenant_id
@@ -18,6 +19,7 @@
 -- ARGV[7] = journal payload
 -- ARGV[8] = journal ttl ms
 -- ARGV[9] = expected incarnation generation (empty = legacy unchecked)
+-- ARGV[10] = concurrency guard enabled: 1 or empty
 -- Returns 1 or redis.error_reply.
 
 local id = ARGV[1]
@@ -29,11 +31,13 @@ local mutation_id = ARGV[6]
 local journal = ARGV[7]
 local ttl_ms = tonumber(ARGV[8])
 local expected_generation = ARGV[9]
+local concurrency_enabled = ARGV[10]
 if not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
   if_match > 9007199254740991 or not tenant or tenant == '' or
   (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') or
   not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 or
-  not mutation_id or mutation_id == '' or not journal or journal == '' or not ttl_ms or ttl_ms < 1 then
+  not mutation_id or mutation_id == '' or not journal or journal == '' or not ttl_ms or ttl_ms < 1 or
+  (concurrency_enabled ~= '' and concurrency_enabled ~= '1') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -48,7 +52,9 @@ local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
   KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
   KEYS[5] ~= base .. ':outbox:items' or KEYS[6] ~= base .. ':outbox:pending' or
-  KEYS[7] ~= base .. ':outbox:expires' or KEYS[8] ~= base .. ':outbox:meta' then
+  KEYS[7] ~= base .. ':outbox:expires' or KEYS[8] ~= base .. ':outbox:meta' or
+  (concurrency_enabled == '' and KEYS[9] ~= base .. ':conc:none') or
+  (concurrency_enabled == '1' and (KEYS[9] == base .. ':conc:none' or string.sub(KEYS[9], 1, #(base .. ':conc:')) ~= base .. ':conc:')) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -68,6 +74,9 @@ end
 
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], id)
+if concurrency_enabled == '1' and redis.call('HGET', KEYS[9], 'holder') == id then
+  redis.call('DEL', KEYS[9])
+end
 if old_class ~= 'none' then
   local tenant_key = cjson.encode(tenant)
   local member_key = tenant_key .. ':' .. id
