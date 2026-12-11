@@ -26,6 +26,10 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"job missing":                        {content: valid, jobID: "missing", command: "go test ./..."},
 		"multiline command":                  {content: valid, jobID: "test", command: "go test ./...\n"},
 		"github expression command":          {content: valid, jobID: "test", command: "go test ${{ inputs.pkg }}"},
+		"github runtime env command":         {content: valid, jobID: "test", command: "test \"$GITHUB_SHA\" != \"\""},
+		"runner runtime env command":         {content: valid, jobID: "test", command: "echo ${RUNNER_OS}"},
+		"script path command":                {content: valid, jobID: "test", command: "echo $0"},
+		"bash source command":                {content: valid, jobID: "test", command: "echo ${BASH_SOURCE[0]}"},
 		"duplicate run step":                 {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"unsupported env step":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
 		"valid plus unsupported duplicate":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
@@ -38,6 +42,10 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"step working directory unsupported": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: pkg\n"), jobID: "test", command: "go test ./..."},
 		"step if unsupported":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        if: github.event_name == 'push'\n"), jobID: "test", command: "go test ./..."},
 		"expression in later run step":       {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${{ github.sha }}\n"), jobID: "test", command: "go test ./..."},
+		"github runtime env in later step":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo \"$GITHUB_SHA\"\n"), jobID: "test", command: "go test ./..."},
+		"runner runtime env in later step":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${RUNNER_OS}\n"), jobID: "test", command: "go test ./..."},
+		"script path in later step":          {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo $0\n"), jobID: "test", command: "go test ./..."},
+		"bash source in later step":          {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "go test ./..."},
 		"checkout tag unsupported":           {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"checkout option unsupported":        {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          fetch-depth: 0\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"other uses unsupported":             {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/setup-python@1234567890123456789012345678901234567890\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
@@ -50,6 +58,33 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 				t.Fatal("invalid workflow command binding accepted")
 			}
 		})
+	}
+}
+
+func TestPortableWorkflowRuntimeReferenceScan(t *testing.T) {
+	rejected := []string{
+		`echo $GITHUB_SHA`,
+		`echo ${RUNNER_OS:-linux}`,
+		`echo "x$0"`,
+		`echo "${BASH_SOURCE[0]}"`,
+		`echo "don't $GITHUB_SHA"`,
+		`printf '$GITHUB_SHA\n'`,
+		`printf "\$GITHUB_SHA\n"`,
+		`printf 'literal $0\n'`,
+	}
+	for _, script := range rejected {
+		if !portableWorkflowRuntimeReference(script) {
+			t.Fatalf("runtime reference %q was not detected", script)
+		}
+	}
+	accepted := []string{
+		`echo portable`,
+		`printf 'literal percent%%\n'`,
+	}
+	for _, script := range accepted {
+		if portableWorkflowRuntimeReference(script) {
+			t.Fatalf("literal/non-runtime script %q was rejected", script)
+		}
 	}
 }
 

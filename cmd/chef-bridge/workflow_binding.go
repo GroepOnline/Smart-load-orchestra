@@ -165,7 +165,7 @@ func portableWorkflowRunStep(index int, step, run *yaml.Node) (string, bool, err
 	if !portableWorkflowStepShape(step) {
 		return "", false, fmt.Errorf("workflow run step %d has unsupported modifiers", index)
 	}
-	if run.Kind != yaml.ScalarNode || run.Tag != "!!str" || run.Value == "" || strings.ContainsRune(run.Value, '\x00') || strings.Contains(run.Value, "${{") {
+	if run.Kind != yaml.ScalarNode || run.Tag != "!!str" || run.Value == "" || strings.ContainsRune(run.Value, '\x00') || strings.Contains(run.Value, "${{") || portableWorkflowRuntimeReference(run.Value) {
 		return "", false, fmt.Errorf("workflow run step %d is not an exact portable shell script", index)
 	}
 	return run.Value, false, nil
@@ -213,8 +213,23 @@ func portableShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
+// portableWorkflowRuntimeReference detects textual shell references to GitHub
+// Actions or runner runtime state that Smart does not faithfully reproduce.
+// The scan intentionally does not try to prove quoting safety: eval, nested
+// shells and command substitution can re-interpret quoted shell text. Any
+// occurrence of these runtime expansion forms therefore fails closed instead
+// of silently executing with empty or different values.
+func portableWorkflowRuntimeReference(script string) bool {
+	for _, pattern := range []string{"$0", "${0", "$BASH_SOURCE", "${BASH_SOURCE", "$GITHUB_", "${GITHUB_", "$RUNNER_", "${RUNNER_"} {
+		if strings.Contains(script, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
 func exactPortableCommandString(command string) bool {
-	return command != "" && strings.TrimSpace(command) == command && !strings.ContainsAny(command, "\r\n\x00") && !strings.Contains(command, "${{")
+	return command != "" && strings.TrimSpace(command) == command && !strings.ContainsAny(command, "\r\n\x00") && !strings.Contains(command, "${{") && !portableWorkflowRuntimeReference(command)
 }
 
 func gitBlobSHA1(content []byte) string {
