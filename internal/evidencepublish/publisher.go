@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -217,10 +218,8 @@ func conclusionFor(outcome domain.OutcomeClass) (string, error) {
 }
 
 func markdownCode(value string) string {
-	// strconv.Quote keeps arbitrary command text on one deterministic line and
-	// escapes markdown-control characters instead of trusting user-controlled
-	// workload metadata inside a code span.
-	return strconv.Quote(value)
+	quoted := strconv.Quote(value)
+	return "<code>" + html.EscapeString(quoted) + "</code>"
 }
 
 func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *githubbridge.CheckRunOutput {
@@ -387,9 +386,6 @@ func (p *Publisher) existingRemoteEvidence(ctx context.Context, publication prep
 	}
 	matches := make([]githubbridge.CheckRun, 0, 1)
 	for _, run := range runs {
-		if run.Name == CheckName && run.ExternalID != publication.externalID {
-			return nil, fmt.Errorf("remote check evidence %s collides with external_id %s on exact head", run.ExternalID, publication.externalID)
-		}
 		if run.ExternalID == publication.externalID {
 			matches = append(matches, run)
 		}

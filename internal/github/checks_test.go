@@ -340,6 +340,20 @@ func TestChecksClientAPIError(t *testing.T) {
 	}
 }
 
+func TestChecksClientAPIErrorRedactsBearerToken(t *testing.T) {
+	rec := &callRecorder{}
+	c, _ := newTestClient(t, rec.handler(http.StatusUnprocessableEntity, `{"message":"echo secret-token"}`), "secret-token")
+
+	err := c.UpdateCheckRun(context.Background(), "o", "r", 9, UpdateCheckRunInput{Conclusion: CheckRunConclusionFailure})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %v; want *APIError", err)
+	}
+	if strings.Contains(apiErr.Body, "secret-token") || !strings.Contains(apiErr.Body, "[redacted]") {
+		t.Fatalf("api error body = %q", apiErr.Body)
+	}
+}
+
 func TestChecksClientTransportError(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	url := server.URL

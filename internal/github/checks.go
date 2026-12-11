@@ -208,7 +208,10 @@ func (c *ChecksClient) ListCheckRunsForRef(ctx context.Context, owner, repo, ref
 			return nil, errors.New("checks API returned invalid or unbounded check-run page shape")
 		}
 		runs = append(runs, out.CheckRuns...)
-		if len(runs) >= out.TotalCount {
+		if len(runs) > out.TotalCount {
+			return nil, errors.New("checks API pagination exceeded its declared total_count")
+		}
+		if len(runs) == out.TotalCount {
 			return runs, nil
 		}
 		if len(out.CheckRuns) == 0 {
@@ -392,7 +395,11 @@ func (c *ChecksClient) do(ctx context.Context, method, apiPath string, in, out a
 		if len(snippet) > c.maxErrorSnippetByte {
 			snippet = snippet[:c.maxErrorSnippetByte]
 		}
-		return &APIError{Method: method, Path: apiPath, StatusCode: resp.StatusCode, Body: string(snippet)}
+		body := string(snippet)
+		if c.token != "" {
+			body = strings.ReplaceAll(body, c.token, "[redacted]")
+		}
+		return &APIError{Method: method, Path: apiPath, StatusCode: resp.StatusCode, Body: body}
 	}
 	if out == nil {
 		return nil

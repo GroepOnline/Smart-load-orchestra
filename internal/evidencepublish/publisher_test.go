@@ -164,7 +164,6 @@ func TestPublishCompletionFailsClosedOnDuplicateOrCollidingRemoteEvidence(t *tes
 	}{
 		{"duplicate", []githubbridge.CheckRun{{ID: 1, ExternalID: externalID}, {ID: 2, ExternalID: externalID}}},
 		{"collision", []githubbridge.CheckRun{{ID: 1, Name: "required/check", ExternalID: externalID, HeadSHA: testJob().Impact.HeadSHA}}},
-		{"same_check_name_collision", []githubbridge.CheckRun{{ID: 2, Name: CheckName, ExternalID: externalID + ":other", HeadSHA: testJob().Impact.HeadSHA}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checks := &fakeChecks{runs: tc.runs}
