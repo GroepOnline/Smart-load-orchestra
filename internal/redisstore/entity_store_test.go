@@ -720,6 +720,38 @@ func TestEntityStoreJobAdmissionDirectLifecycle(t *testing.T) {
 	}
 }
 
+func TestJobConcurrencyScriptKeyValidation(t *testing.T) {
+	if _, _, err := jobConcurrencyScriptKey(json.RawMessage(`{`)); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid JSON err=%v, want ErrBadInput", err)
+	}
+	key, enabled, err := jobConcurrencyScriptKey(json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FB0"}`))
+	if err != nil || enabled || key == "" {
+		t.Fatalf("missing concurrency key=%q enabled=%v err=%v", key, enabled, err)
+	}
+	payload := func(repo, group string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, repo, group))
+	}
+	for name, raw := range map[string]json.RawMessage{
+		"empty repo":       payload("", "group"),
+		"repo whitespace":  payload(" GroepOnline/cloudflare", "group"),
+		"empty group":      payload("GroepOnline/cloudflare", ""),
+		"group whitespace": payload("GroepOnline/cloudflare", "group "),
+		"group non ascii":  payload("GroepOnline/cloudflare", "groep€"),
+	} {
+		if _, _, err := jobConcurrencyScriptKey(raw); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("%s err=%v, want ErrBadInput", name, err)
+		}
+	}
+	first, firstEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", "Deployment verifier CI-19"))
+	if err != nil || !firstEnabled {
+		t.Fatalf("valid key enabled=%v err=%v", firstEnabled, err)
+	}
+	second, secondEnabled, err := jobConcurrencyScriptKey(payload("groepOnline/cloudflare", "deployment verifier ci-19"))
+	if err != nil || !secondEnabled || first != second {
+		t.Fatalf("case-insensitive keys first=%q second=%q enabled=%v/%v err=%v", first, second, firstEnabled, secondEnabled, err)
+	}
+}
+
 func TestEntityStoreJobAdmissionConcurrencyGuard(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
