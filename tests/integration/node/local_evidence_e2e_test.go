@@ -35,7 +35,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
-const localEvidenceCommand = "export SMART_STEP_LEAK=1; test \"$(cat checked.txt)\" = exact-content"
+const localEvidenceCommand = "export SMART_STEP_LEAK=1; test \"$CI\" = true; test \"$SMART_PORTABLE_GLOBAL\" = workflow; test \"$SMART_PORTABLE_JOB\" = job; test \"$(cat checked.txt)\" = exact-content"
 
 type localEvidenceScenario struct {
 	eventType          string
@@ -175,7 +175,7 @@ func localEvidenceWorkflowYAML(scenario localEvidenceScenario) []byte {
 
 func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigger string) []byte {
 	secondStep := strings.ReplaceAll(scenario.secondStepScript(), "\n", "\n          ")
-	return []byte("name: local-evidence\n" + trigger + "\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n")
+	return []byte("name: local-evidence\n" + trigger + "\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1161,7 +1161,7 @@ func TestLocalDirectSourceWorkflowCommandBindingFailClosed(t *testing.T) {
 	}{
 		{name: "selector command missing", content: localEvidenceWorkflowBindingVariant(scenario, "echo different-command", "")},
 		{name: "duplicate portable command", content: localEvidenceWorkflowBindingVariant(scenario, scenario.executionCommand(), "      - run: >-\n          "+scenario.executionCommand()+"\n")},
-		{name: "unsupported step modifiers", content: localEvidenceWorkflowBindingVariant(scenario, scenario.executionCommand(), "        env:\n          X: y\n")},
+		{name: "unsupported step modifiers", content: localEvidenceWorkflowBindingVariant(scenario, scenario.executionCommand(), "        shell: bash\n")},
 	}
 	previousSHA := initialSHA
 	for i, tc := range cases {
@@ -1606,7 +1606,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	impact := admittedJob.Impact
 	commandParts := in.commandParts
 	if len(commandParts) == 0 {
-		commandParts = []string{in.scenario.executionCommand(), "SMART_STEP_LEAK+x"}
+		commandParts = []string{in.scenario.executionCommand(), "SMART_STEP_LEAK+x", "SMART_PORTABLE_GLOBAL=workflow", "SMART_PORTABLE_JOB=job"}
 	}
 	missingCommandParts := make([]string, 0)
 	for _, part := range commandParts {

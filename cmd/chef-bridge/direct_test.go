@@ -527,7 +527,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if impact.FreshnessRef != "refs/heads/feature" {
 		t.Fatalf("impact freshness ref=%+v", impact)
 	}
-	if impact.Command != portableWorkflowShellSequence([]string{"go test ./..."}) || impact.Platform != "linux/amd64" || impact.LockfileDigest != testLockDigest {
+	if impact.Command != portableWorkflowShellSequence([]portableWorkflowRunScript{{script: "go test ./..."}}) || impact.Platform != "linux/amd64" || impact.LockfileDigest != testLockDigest {
 		t.Fatalf("impact workload=%+v", impact)
 	}
 	if !impact.UnknownChanges || impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
@@ -1099,7 +1099,7 @@ func TestWebhookIngressDirectAcceptsCleanHostedMigrationCandidate(t *testing.T) 
 func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
 	valid := directWorkflowBlobForTests()
 	duplicate := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n")
-	unsupported := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: y\n")
+	unsupported := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: bash\n")
 	missing := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./pkg/...\n")
 	for name, tc := range map[string]struct {
 		content []byte

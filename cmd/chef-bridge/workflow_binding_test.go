@@ -31,10 +31,17 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"script path command":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo $0\n"), jobID: "test", command: "echo $0"},
 		"bash source command":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: echo ${BASH_SOURCE[0]}\n"), jobID: "test", command: "echo ${BASH_SOURCE[0]}"},
 		"duplicate run step":                 {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"unsupported env step":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
 		"valid plus unsupported duplicate":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
-		"workflow env unsupported":           {content: []byte("env:\n  X: y\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"job env unsupported":                {content: []byte("jobs:\n  test:\n    env:\n      X: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"workflow env expression":            {content: []byte("env:\n  X: ${{ github.sha }}\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"workflow env not mapping":           {content: []byte("env: []\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"job env non-string":                 {content: []byte("jobs:\n  test:\n    env:\n      X: true\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"step env non-string":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: 1\n"), jobID: "test", command: "go test ./..."},
+		"invalid env name":                   {content: []byte("jobs:\n  test:\n    env:\n      BAD-NAME: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"github runtime env override":        {content: []byte("jobs:\n  test:\n    env:\n      GITHUB_OUTPUT: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"runner runtime env override":        {content: []byte("jobs:\n  test:\n    env:\n      RUNNER_OS: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"runtime path override":              {content: []byte("jobs:\n  test:\n    env:\n      PATH: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"runtime cache override":             {content: []byte("jobs:\n  test:\n    env:\n      GOCACHE: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"checkout env unsupported":           {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        env:\n          X: y\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"job defaults unsupported":           {content: []byte("jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"malformed yaml":                     {content: []byte("jobs:\n  test: [\n"), jobID: "test", command: "go test ./..."},
 		"second yaml document":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n---\njobs: {}\n"), jobID: "test", command: "go test ./..."},
@@ -135,6 +142,49 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
 	}
 	if string(order) != "one\ntwo\n" {
 		t.Fatalf("step order/isolation evidence=%q", order)
+	}
+}
+
+func TestPortableWorkflowExecutionCommandAppliesExactEnvironmentPrecedence(t *testing.T) {
+	content := []byte(`env:
+  SMART_PORTABLE_GLOBAL: workflow
+  SMART_PORTABLE_OVERRIDE: workflow
+  SMART_PORTABLE_LITERAL: literal-$SMART_PORTABLE_GLOBAL
+jobs:
+  test:
+    env:
+      SMART_PORTABLE_OVERRIDE: job
+      SMART_PORTABLE_JOB_ONLY: job
+    steps:
+      - run: |-
+          test "$CI" = true; printf '%s|%s|%s|%s\n' "$SMART_PORTABLE_GLOBAL" "$SMART_PORTABLE_OVERRIDE" "$SMART_PORTABLE_JOB_ONLY" "$SMART_PORTABLE_LITERAL" >> env-order.txt
+      - run: |-
+          printf '%s|%s\n' "$SMART_PORTABLE_OVERRIDE" "$SMART_PORTABLE_STEP_ONLY" >> env-order.txt
+        env:
+          SMART_PORTABLE_OVERRIDE: step
+          SMART_PORTABLE_STEP_ONLY: step
+      - run: |-
+          test -z "${SMART_PORTABLE_STEP_ONLY+x}"
+          printf '%s\n' "$SMART_PORTABLE_OVERRIDE" >> env-order.txt
+`)
+	selector := `test "$CI" = true; printf '%s|%s|%s|%s\n' "$SMART_PORTABLE_GLOBAL" "$SMART_PORTABLE_OVERRIDE" "$SMART_PORTABLE_JOB_ONLY" "$SMART_PORTABLE_LITERAL" >> env-order.txt`
+	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", selector)
+	if err != nil {
+		t.Fatalf("portable environment workflow rejected: %v", err)
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated environment command failed: %v\n%s\ncommand=%q", err, out, command)
+	}
+	evidence, err := os.ReadFile(filepath.Join(dir, "env-order.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(evidence) != "workflow|job|job|literal-$SMART_PORTABLE_GLOBAL\nstep|step\njob\n" {
+		t.Fatalf("environment precedence/isolation evidence=%q", evidence)
 	}
 }
 
