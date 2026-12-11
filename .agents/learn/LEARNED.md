@@ -5,6 +5,7 @@ wrong thing → correct thing. Evidence mandatory.
 
 ## Active
 
+- [2026-12-11] (high) When making event provenance required fail-closed, update webhook, queue, discovery, unit fixtures and end-to-end signed payload builders in the same shard; otherwise integration admission fails before the new semantic path is exercised — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-11] (high) An allowlist loop over YAML mapping entries accidentally accepts an empty mapping when zero entries are valid; when exactly one input is required assert the exact entry count before validating contents and add an empty-map regression fixture — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-11] (high) When copying required slice evidence into canonical audit records, do not append onto a nil slice: an empty-but-required array becomes JSON null and fails downstream schema validation; copy onto a non-nil empty slice and test the empty-array case explicitly — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-11-28] (high) een running-check die op pgrep/ps leunt faalt open waar procps ontbreekt (de DSH-container heeft geen van beide): lees /proc met python3 en laat een mislukte probe de export weigeren in plaats van doorgaan — source: PR#53 review 2026-11-28

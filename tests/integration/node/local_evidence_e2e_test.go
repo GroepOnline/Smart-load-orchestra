@@ -761,6 +761,7 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 			"repository": localEvidenceRepositoryPayload(repo),
 			"pull_request": map[string]any{
 				"number": scenario.pullNumber,
+				"draft":  false,
 				"head": map[string]any{
 					"sha":  headSHA,
 					"ref":  scenario.branch,
