@@ -158,6 +158,11 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	} else if ok {
 		return recovered, nil
 	}
+	return s.completeCreateJobAdmission(ctx, opts, job, raw, now, eventID, dispatchMode, dedupePolicy)
+}
+
+func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, dispatchMode domain.DispatchMode, dedupePolicy domain.DedupePolicy) (idemOutcome[domain.Job], error) {
+	var out idemOutcome[domain.Job]
 	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != dispatchMode {
 		return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", dispatchMode, *opts.ExpectedDispatchMode), nil))
 	}
@@ -185,7 +190,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
 		return out, err
 	}
-	if err := s.finalizeAcceptedJob(ctx, eventID, assignedID, job, dispatchMode, impactDecision); err != nil {
+	if err := s.finalizeAcceptedJob(ctx, eventID, job.ID, job, dispatchMode, impactDecision); err != nil {
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
