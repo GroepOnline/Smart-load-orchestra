@@ -535,6 +535,39 @@ func (r *AttemptRunner) waitForProcessAndCopies(processDone <-chan error, cmd *e
 	return commandWaitResult{err: joinCommandErrors(waitErr, drainErr), processFinishedAt: processFinishedAt}
 }
 
+func newExecutionTimeoutTimer(prepared PreparedCommand) (<-chan time.Time, *time.Timer, time.Time, bool) {
+	timeoutDeadline := prepared.TimeoutDeadline
+	timeoutDuration := prepared.Timeout
+	if !timeoutDeadline.IsZero() {
+		timeoutDuration = time.Until(timeoutDeadline)
+		if timeoutDuration <= 0 {
+			return nil, nil, time.Time{}, true
+		}
+	}
+	if timeoutDuration <= 0 {
+		return nil, nil, time.Time{}, false
+	}
+	if timeoutDeadline.IsZero() {
+		timerStarted := time.Now()
+		timer := time.NewTimer(timeoutDuration)
+		return timer.C, timer, timerStarted.Add(timeoutDuration), false
+	}
+	timer := time.NewTimer(timeoutDuration)
+	return timer.C, timer, timeoutDeadline, false
+}
+
+func stopExecutionTimeoutTimer(timer *time.Timer) {
+	if timer == nil {
+		return
+	}
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+}
+
 func commandExitCode(waitErr error, cancelled, timedOut bool) int {
 	code := exitCodeFor(waitErr)
 	if cancelled {
@@ -657,34 +690,11 @@ func (r *AttemptRunner) Run(ctx context.Context, attemptID string) (exitCode int
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var timeout <-chan time.Time
-	var timeoutTimer *time.Timer
-	timeoutDeadline := prepared.TimeoutDeadline
-	timeoutDuration := prepared.Timeout
-	if !timeoutDeadline.IsZero() {
-		timeoutDuration = time.Until(timeoutDeadline)
-		if timeoutDuration <= 0 {
-			return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, errImpactExecutionTimeout)
-		}
+	timeout, timeoutTimer, timeoutDeadline, timeoutExpired := newExecutionTimeoutTimer(prepared)
+	if timeoutExpired {
+		return r.completeStartFailure(ctx, attemptID, att.FenceToken, fenceEpoch, errImpactExecutionTimeout)
 	}
-	if timeoutDuration > 0 {
-		if timeoutDeadline.IsZero() {
-			timerStarted := time.Now()
-			timeoutTimer = time.NewTimer(timeoutDuration)
-			timeoutDeadline = timerStarted.Add(timeoutDuration)
-		} else {
-			timeoutTimer = time.NewTimer(timeoutDuration)
-		}
-		timeout = timeoutTimer.C
-		defer func() {
-			if !timeoutTimer.Stop() {
-				select {
-				case <-timeoutTimer.C:
-				default:
-				}
-			}
-		}()
-	}
+	defer stopExecutionTimeoutTimer(timeoutTimer)
 	if fenceFired(fenceEpoch) {
 		return 125, nil
 	}

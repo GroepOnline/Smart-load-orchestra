@@ -267,7 +267,7 @@ func TestJobImpactPrepareCarriesExactExecutionTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer prepared.Cleanup()
+	defer func() { _ = prepared.Cleanup() }()
 	if prepared.Timeout <= 0 || prepared.Timeout > time.Second {
 		t.Fatalf("prepared timeout=%s, want remaining positive duration within one second", prepared.Timeout)
 	}
