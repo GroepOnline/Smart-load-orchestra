@@ -190,6 +190,33 @@ func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
 	}
 }
 
+func TestJobAdmissionRejectsUnknownAndServerOwnedFields(t *testing.T) {
+	valid := []byte(`{
+		"tenant_id":"tenant","pool_id":"polp_01KE5Q86002G7PT7N53C4F5A0S","source_id":"src_01KE5Q8600YP1F1M7WM20HANKA","profile_id":"prf_01KE5Q8600YP1F1M7WM20HANKA",
+		"priority":10,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"logical"
+	}`)
+	for _, tt := range []struct {
+		name  string
+		field string
+	}{
+		{"server owned id", `,"id":"job_01KE5Q8600YP1F1M7WM20HANKA"`},
+		{"server owned revision", `,"revision":1`},
+		{"unknown field", `,"unexpected":true`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := []byte(strings.Replace(string(valid), `"idempotency_key":"logical"`, `"idempotency_key":"logical"`+tt.field, 1))
+			var generated JobAdmission
+			if err := json.Unmarshal(raw, &generated); err == nil {
+				t.Fatalf("unknown/server-owned field %s was silently accepted", tt.field)
+			}
+		})
+	}
+	var generated JobAdmission
+	if err := json.Unmarshal(valid, &generated); err != nil {
+		t.Fatalf("valid admission rejected: %v", err)
+	}
+}
+
 func TestDecisionTraceImpactRoundTripThroughGeneratedContract(t *testing.T) {
 	reused := "job_01H8X6R5H6NGQP4WY3D0KZ4S05"
 	trace := domain.DecisionTrace{Impact: &domain.TraceImpact{
