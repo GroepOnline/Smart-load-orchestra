@@ -294,6 +294,17 @@ func (s *System) Validate() error {
 	if err := s.validateKind(kind); err != nil {
 		return err
 	}
+	if err := s.validateShape(); err != nil {
+		return err
+	}
+	if err := s.validateGovernance(); err != nil {
+		return err
+	}
+	return s.validateOverrides()
+}
+
+func (s *System) validateShape() error {
+	const kind = KindSystem
 	if err := checkRef(kind, "adapter_type_id", s.AdapterTypeID, KindAdapterType); err != nil {
 		return err
 	}
@@ -318,9 +329,11 @@ func (s *System) Validate() error {
 	if err := checkEnums(kind, "handoff_modes", s.HandoffModes, HandoffMode.Valid); err != nil {
 		return err
 	}
-	if err := validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities); err != nil {
-		return err
-	}
+	return validateToolchainCapabilities(kind, "toolchain_capabilities", s.ToolchainCapabilities)
+}
+
+func (s *System) validateGovernance() error {
+	const kind = KindSystem
 	if err := checkNonEmpty(kind, "trust_policy", s.TrustPolicy); err != nil {
 		return err
 	}
@@ -339,7 +352,7 @@ func (s *System) Validate() error {
 	if !s.Status.Valid() {
 		return invalid(kind, "status", fmt.Sprintf("invalid value %q", s.Status))
 	}
-	return s.validateOverrides()
+	return nil
 }
 
 func (s *System) validateOverrides() error {

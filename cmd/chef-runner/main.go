@@ -338,20 +338,36 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 }
 
 func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
-	if !in.enabled {
-		if configured {
-			return fmt.Errorf("job derivation flags require --derive-job-command")
-		}
-		return nil
+	if err := validateDerivationMode(in); err != nil || !in.enabled {
+		return err
 	}
+	if err := validateDerivationRequiredFlags(in); err != nil {
+		return err
+	}
+	return validateDerivationTimeouts(in, policy)
+}
+
+func validateDerivationMode(in derivationCLIInput) error {
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
+	if !in.enabled && configured {
+		return fmt.Errorf("job derivation flags require --derive-job-command")
+	}
+	return nil
+}
+
+func validateDerivationRequiredFlags(in derivationCLIInput) error {
 	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 || in.toolchainProbeMS == 0 {
 		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow, --repo-materialize-timeout-ms and --toolchain-probe-timeout-ms are required with --derive-job-command")
 	}
-	if in.repoMaterializeMS < 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
+	return nil
+}
+
+func validateDerivationTimeouts(in derivationCLIInput, policy runtime.RuntimePolicy) error {
+	runningLease := time.Duration(policy.RunningLeaseTTLMs) * time.Millisecond
+	if in.repoMaterializeMS < 0 || time.Duration(in.repoMaterializeMS)*time.Millisecond >= runningLease {
 		return fmt.Errorf("--repo-materialize-timeout-ms must be positive and lower than running_lease_ttl_ms")
 	}
-	if in.toolchainProbeMS < 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond >= time.Duration(policy.RunningLeaseTTLMs)*time.Millisecond {
+	if in.toolchainProbeMS < 0 || time.Duration(in.toolchainProbeMS)*time.Millisecond >= runningLease {
 		return fmt.Errorf("--toolchain-probe-timeout-ms must be positive and lower than running_lease_ttl_ms")
 	}
 	return nil
