@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,6 +37,10 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		"step shell unsupported":             {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: bash\n"), jobID: "test", command: "go test ./..."},
 		"step working directory unsupported": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: pkg\n"), jobID: "test", command: "go test ./..."},
 		"step if unsupported":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        if: github.event_name == 'push'\n"), jobID: "test", command: "go test ./..."},
+		"expression in later run step":       {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: echo ${{ github.sha }}\n"), jobID: "test", command: "go test ./..."},
+		"checkout tag unsupported":           {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@v4\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"checkout option unsupported":        {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          fetch-depth: 0\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"other uses unsupported":             {content: []byte("jobs:\n  test:\n    steps:\n      - uses: actions/setup-python@1234567890123456789012345678901234567890\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
 		"duplicate yaml key":                 {content: []byte("jobs:\n  test:\n    steps: []\n    steps: []\n"), jobID: "test", command: "go test ./..."},
 		"alias unsupported":                  {content: []byte("x: &a yes\njobs:\n  test:\n    steps:\n      - *a\n"), jobID: "test", command: "go test ./..."},
 	}
@@ -43,6 +50,78 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 				t.Fatal("invalid workflow command binding accepted")
 			}
 		})
+	}
+}
+
+func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) {
+	multilineContent := []byte(`jobs:
+  test:
+    steps:
+      - run: |
+          export SMART_STEP_LEAK=1
+          printf 'one\n' >> order.txt
+`)
+	if _, err := derivePortableWorkflowExecutionCommand(multilineContent, gitBlobSHA1(multilineContent), "test", "export SMART_STEP_LEAK=1\nprintf 'one\\n' >> order.txt\n"); err == nil {
+		t.Fatal("multiline selector command accepted")
+	}
+	if _, err := derivePortableWorkflowExecutionCommand(multilineContent, gitBlobSHA1(multilineContent), "test", "export SMART_STEP_LEAK=1"); err == nil {
+		t.Fatal("selector prefix without exact full script accepted")
+	}
+
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: first
+        run: export SMART_STEP_LEAK=1; printf 'one\n' >> order.txt
+      - name: second
+        run: |
+          test -z "${SMART_STEP_LEAK+x}"
+          printf 'two\n' >> order.txt
+`)
+	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "export SMART_STEP_LEAK=1; printf 'one\\n' >> order.txt")
+	if err != nil {
+		t.Fatalf("portable multistep workflow rejected: %v", err)
+	}
+	if strings.Count(command, "bash -eo pipefail -c") != 2 || !strings.Contains(command, "SMART_STEP_LEAK") || !strings.Contains(command, "order.txt") {
+		t.Fatalf("generated command does not contain both exact scripts: %q", command)
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("generated command failed: %v\n%s\ncommand=%q", err, out, command)
+	}
+	order, err := os.ReadFile(filepath.Join(dir, "order.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(order) != "one\ntwo\n" {
+		t.Fatalf("step order/isolation evidence=%q", order)
+	}
+}
+
+func TestPortableWorkflowExecutionCommandStopsBeforeLaterSteps(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - run: exit 3
+      - run: printf later > should-not-exist
+`)
+	command, err := derivePortableWorkflowExecutionCommand(content, gitBlobSHA1(content), "test", "exit 3")
+	if err != nil {
+		t.Fatalf("failing portable workflow rejected: %v", err)
+	}
+	dir := t.TempDir()
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("failing first step unexpectedly succeeded: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "should-not-exist")); !os.IsNotExist(err) {
+		t.Fatalf("later step ran or stat failed unexpectedly: %v", err)
 	}
 }
 
@@ -73,6 +152,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Run anti-slop linter unit tests
         run: python3 -m unittest tests/test_check_ui_slop.py -v
       - name: Scan UI primitives

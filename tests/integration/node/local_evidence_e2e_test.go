@@ -34,7 +34,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 )
 
-const localEvidenceCommand = "test \"$(cat checked.txt)\" = exact-content && printf 'direct-source-e2e-''log\\n'"
+const localEvidenceCommand = "export SMART_STEP_LEAK=1; test \"$(cat checked.txt)\" = exact-content"
 
 type localEvidenceScenario struct {
 	eventType          string
@@ -157,7 +157,7 @@ func localEvidenceWorkflowYAML(scenario localEvidenceScenario) []byte {
 }
 
 func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigger string) []byte {
-	return []byte("name: local-evidence\n" + trigger + "\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - run: >-\n          " + scenario.executionCommand() + "\n")
+	return []byte("name: local-evidence\n" + trigger + "\njobs:\n  test:\n    runs-on: chefgroep-ci-oci\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          test -z \"${SMART_STEP_LEAK+x}\"\n          printf 'direct-source-e2e-''log\\n'\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1069,6 +1069,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		materializeMS:   10000,
 		probeFile:       "tests/test_check_ui_slop.py",
 		logMarker:       "OK",
+		commandParts:    []string{scenario.executionCommand(), "scripts/check-ui-slop.py --format github"},
 		gitTokenFile:    tokenFile,
 		githubURL:       github.URL,
 		checksToken:     checksToken,
@@ -1534,6 +1535,7 @@ type localEvidenceExecutionInput struct {
 	logMarker       string
 	gitTokenFile    string
 	probeContent    string
+	commandParts    []string
 	githubURL       string
 	checksToken     string
 	checks          *fakeGitHubAPI
@@ -1575,8 +1577,18 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatal("admitted job misses canonical impact")
 	}
 	impact := admittedJob.Impact
-	if impact.Repo != in.repo || impact.HeadSHA != in.headSHA || impact.TreeSHA != in.treeSHA || impact.FreshnessRef != "refs/heads/"+in.scenario.branch || impact.Command != in.scenario.executionCommand() || !impact.UnknownChanges {
-		t.Fatalf("canonical impact=%+v", impact)
+	commandParts := in.commandParts
+	if len(commandParts) == 0 {
+		commandParts = []string{in.scenario.executionCommand(), "SMART_STEP_LEAK+x"}
+	}
+	missingCommandParts := make([]string, 0)
+	for _, part := range commandParts {
+		if !strings.Contains(impact.Command, part) {
+			missingCommandParts = append(missingCommandParts, part)
+		}
+	}
+	if impact.Repo != in.repo || impact.HeadSHA != in.headSHA || impact.TreeSHA != in.treeSHA || impact.FreshnessRef != "refs/heads/"+in.scenario.branch || impact.Command == in.scenario.executionCommand() || len(missingCommandParts) != 0 || !impact.UnknownChanges {
+		t.Fatalf("canonical impact=%+v missing_command_parts=%q", impact, missingCommandParts)
 	}
 	if impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
 		t.Fatalf("canonical dependency closure lost empty-array shape: %#v", impact.DependencyClosure)

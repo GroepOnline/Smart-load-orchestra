@@ -35,7 +35,8 @@ func validateWorkflowFilterBindingForTests(content []byte, event directTriggerEv
 	workflow := &workflowClassificationWorkflow{BlobSHA: gitBlobSHA1(content)}
 	resolver.fileContent = content
 	resolver.fileSHA = workflow.BlobSHA
-	return validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow)
+	_, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow)
+	return err
 }
 
 func TestWorkflowFilterBindingPullRequestPaths(t *testing.T) {

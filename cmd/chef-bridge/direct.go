@@ -355,7 +355,7 @@ func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) strin
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow) *domain.JobImpact {
+func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *admissionMapping, classification *workflowClassificationReport, job *workflowClassificationJob, workflow *workflowClassificationWorkflow, executionCommand string) *domain.JobImpact {
 	closure := make([]domain.ImpactDependency, 0, len(trigger.DependencyClosure))
 	for _, dep := range trigger.DependencyClosure {
 		closure = append(closure, domain.ImpactDependency{Name: dep.Name, Digest: dep.Digest})
@@ -367,7 +367,7 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		HeadSHA:          event.HeadSHA,
 		FreshnessRef:     event.FreshnessRef,
 		TreeSHA:          event.TreeSHA,
-		Command:          trigger.Command,
+		Command:          executionCommand,
 		LockfileDigest:   trigger.LockfileDigest,
 		Platform:         trigger.Platform,
 		PolicyDigest:     directPolicyDigest(trigger, mapping),
@@ -635,7 +635,8 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		if err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow); err != nil {
+		executionCommand, err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow)
+		if err != nil {
 			reason, unverified := directWorkflowBindingFailure(err)
 			report.AdmissionReason = reason
 			if unverified {
@@ -655,7 +656,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 		key := directAdmissionIdempotencyKey(event, trigger)
 		report.IdempotencyKey = key
 		body := admissionJobBody(selector.Admission, key)
-		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow)
+		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, executionCommand)
 		if err := domain.ValidateJobImpact(body.Impact); err != nil {
 			report.AdmissionReason = "workflow_manifest_invalid"
 			warn(stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", component, trigger.JobID, err)

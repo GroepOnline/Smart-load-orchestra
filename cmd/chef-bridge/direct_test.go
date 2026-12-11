@@ -32,6 +32,8 @@ jobs:
     runs-on: chefgroep-ci-oci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - run: go test ./...
   lint:
     runs-on: chefgroep-ci-oci
@@ -388,8 +390,8 @@ func TestDirectJobImpactUsesDeterministicNoScanSentinel(t *testing.T) {
 	trigger := selector.DirectTrigger
 	classification := directWorkflowClassificationReportForTests("push")
 	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA, TreeSHA: testDirectTreeSHA, FreshnessRef: "refs/heads/main"}
-	first := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0])
-	second := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0])
+	first := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], trigger.Command)
+	second := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], trigger.Command)
 	if !first.ScannedAt.Equal(time.Unix(0, 0).UTC()) {
 		t.Fatalf("direct impact scanned_at=%s, want deterministic no-scan epoch", first.ScannedAt)
 	}
@@ -525,7 +527,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if impact.FreshnessRef != "refs/heads/feature" {
 		t.Fatalf("impact freshness ref=%+v", impact)
 	}
-	if impact.Command != "go test ./..." || impact.Platform != "linux/amd64" || impact.LockfileDigest != testLockDigest {
+	if impact.Command != portableWorkflowShellSequence([]string{"go test ./..."}) || impact.Platform != "linux/amd64" || impact.LockfileDigest != testLockDigest {
 		t.Fatalf("impact workload=%+v", impact)
 	}
 	if !impact.UnknownChanges || impact.DependencyClosure == nil || len(impact.DependencyClosure) != 0 {
