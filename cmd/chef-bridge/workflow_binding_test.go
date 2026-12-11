@@ -19,18 +19,23 @@ func TestValidatePortableWorkflowCommandFailClosed(t *testing.T) {
 		jobID   string
 		command string
 	}{
-		"command missing":                  {content: valid, jobID: "test", command: "go test ./pkg/..."},
-		"job missing":                      {content: valid, jobID: "missing", command: "go test ./..."},
-		"multiline command":                {content: valid, jobID: "test", command: "go test ./...\n"},
-		"github expression command":        {content: valid, jobID: "test", command: "go test ${{ inputs.pkg }}"},
-		"duplicate run step":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"unsupported env step":             {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
-		"valid plus unsupported duplicate": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
-		"workflow env unsupported":         {content: []byte("env:\n  X: y\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"job env unsupported":              {content: []byte("jobs:\n  test:\n    env:\n      X: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"job defaults unsupported":         {content: []byte("jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
-		"duplicate yaml key":               {content: []byte("jobs:\n  test:\n    steps: []\n    steps: []\n"), jobID: "test", command: "go test ./..."},
-		"alias unsupported":                {content: []byte("x: &a yes\njobs:\n  test:\n    steps:\n      - *a\n"), jobID: "test", command: "go test ./..."},
+		"command missing":                    {content: valid, jobID: "test", command: "go test ./pkg/..."},
+		"job missing":                        {content: valid, jobID: "missing", command: "go test ./..."},
+		"multiline command":                  {content: valid, jobID: "test", command: "go test ./...\n"},
+		"github expression command":          {content: valid, jobID: "test", command: "go test ${{ inputs.pkg }}"},
+		"duplicate run step":                 {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"unsupported env step":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
+		"valid plus unsupported duplicate":   {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n      - run: go test ./...\n        env:\n          X: y\n"), jobID: "test", command: "go test ./..."},
+		"workflow env unsupported":           {content: []byte("env:\n  X: y\njobs:\n  test:\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"job env unsupported":                {content: []byte("jobs:\n  test:\n    env:\n      X: y\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"job defaults unsupported":           {content: []byte("jobs:\n  test:\n    defaults:\n      run:\n        shell: bash\n    steps:\n      - run: go test ./...\n"), jobID: "test", command: "go test ./..."},
+		"malformed yaml":                     {content: []byte("jobs:\n  test: [\n"), jobID: "test", command: "go test ./..."},
+		"second yaml document":               {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n---\njobs: {}\n"), jobID: "test", command: "go test ./..."},
+		"step shell unsupported":             {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        shell: bash\n"), jobID: "test", command: "go test ./..."},
+		"step working directory unsupported": {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        working-directory: pkg\n"), jobID: "test", command: "go test ./..."},
+		"step if unsupported":                {content: []byte("jobs:\n  test:\n    steps:\n      - run: go test ./...\n        if: github.event_name == 'push'\n"), jobID: "test", command: "go test ./..."},
+		"duplicate yaml key":                 {content: []byte("jobs:\n  test:\n    steps: []\n    steps: []\n"), jobID: "test", command: "go test ./..."},
+		"alias unsupported":                  {content: []byte("x: &a yes\njobs:\n  test:\n    steps:\n      - *a\n"), jobID: "test", command: "go test ./..."},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
