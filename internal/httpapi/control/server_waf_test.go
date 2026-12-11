@@ -149,6 +149,18 @@ func TestWAFMiddlewareRateLimitAndBodyLimit(t *testing.T) {
 	}
 }
 
+func TestControlPolicyReadAllowsAdmissionWriterPreflightOnly(t *testing.T) {
+	policy := ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	policyReq := httptest.NewRequest(http.MethodGet, "/v1/control/policy", nil)
+	if !hasAnyScope([]string{"control:write"}, requiredScopes(policy, policyReq)) {
+		t.Fatal("admission writer cannot read platform policy for dispatch-mode preflight")
+	}
+	jobReq := httptest.NewRequest(http.MethodGet, "/v1/control/jobs/job_1", nil)
+	if hasAnyScope([]string{"control:write"}, requiredScopes(policy, jobReq)) {
+		t.Fatal("admission writer unexpectedly gained a general control-plane read")
+	}
+}
+
 func TestControlHTTPScopeAuthorization(t *testing.T) {
 	now := time.Now
 	handler, _ := testControlChain(t, testWAFConfig(now))
