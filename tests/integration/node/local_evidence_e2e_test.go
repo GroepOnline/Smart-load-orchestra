@@ -773,7 +773,7 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		candidate["source_type"] = "pull_request"
 		candidate["ref"] = scenario.branch
 		candidate["pull_number"] = scenario.pullNumber
-		candidate["draft"] = false
+		candidate["draft"] = os.Getenv("SMART_LIVE_GITHUB_DRAFT") == "true"
 		candidate["same_repository"] = true
 		candidate["head_repo"] = repo
 		candidate["base_repo"] = repo
@@ -966,6 +966,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		"SMART_LIVE_GITHUB_PULL_NUMBER",
 		"SMART_LIVE_GITHUB_BASE_REF",
 		"SMART_LIVE_GITHUB_BASE_SHA",
+		"SMART_LIVE_GITHUB_DRAFT",
 		"SMART_LIVE_GITHUB_HEAD_SHA",
 		"SMART_LIVE_GITHUB_TREE_SHA",
 		"SMART_LIVE_GITHUB_WORKFLOW_BLOB_SHA",
