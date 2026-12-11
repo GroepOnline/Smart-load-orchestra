@@ -19,6 +19,7 @@ scanner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scanner)
 
 
+
 def classify(workflow_name, job_id, job_name, evidence_text=""):
     return scanner.classify(
         "GroepOnline/chefgroep-status",
@@ -57,6 +58,96 @@ class WorkloadClassificationTest(unittest.TestCase):
         self.assertEqual(fit, "no-go-excluded")
         self.assertIn("mutation", gap)
 
+    def test_github_expression_label_is_not_a_control_plane_mutation(self):
+        fit, gap = classify("CI", "compatibility", "Compatibility (${{ matrix.label }}, Node ${{ matrix.node }})")
+        self.assertEqual(fit, "go-candidate")
+        self.assertIsNone(gap)
+
+    def test_static_label_job_remains_control_plane_mutation(self):
+        fit, gap = classify("Repository automation", "label", "label")
+        self.assertEqual(fit, "no-go-excluded")
+        self.assertIn("mutation", gap)
+
+    def test_host_capability_is_not_unconditional_go(self):
+        capabilities = scanner.host_capability_hits([], ["docker build ."])
+        fit, gap = scanner.classify(
+            "GroepOnline/spoor", "CI", "image-build-validation", "image-build-validation", "ubuntu-latest",
+            [], {}, False, [], ["docker build ."], "", [], capabilities,
+        )
+        self.assertEqual(fit, "conditional")
+        self.assertIn("host/provenance capabilities", gap)
+
+    def test_write_permission_is_not_unconditional_go(self):
+        fit, gap = scanner.classify(
+            "GroepOnline/chef-hub", "CI", "attest", "attest", "ubuntu-latest",
+            [], {}, False, [], [], "", ["id-token", "attestations"], [],
+        )
+        self.assertEqual(fit, "conditional")
+        self.assertIn("write permissions", gap)
+
+    def test_artifact_and_cache_are_conditional_even_without_other_blockers(self):
+        fit, gap = classify("CI", "test", "test")
+        self.assertEqual(fit, "go-candidate")
+        self.assertIsNone(gap)
+
+        fit, gap = scanner.classify(
+            "GroepOnline/example", "CI", "test", "test", "ubuntu-latest",
+            [], {}, False, [], [], "", artifact=True, cache=True,
+        )
+        self.assertEqual(fit, "conditional")
+        self.assertIn("artifact contract", gap)
+        self.assertIn("CacheStore isolation", gap)
+
+    def test_write_permission_scopes_and_inheritance_shape(self):
+        self.assertEqual(scanner.write_permission_scopes({"contents": "read", "id-token": "write"}), ["id-token"])
+        self.assertEqual(scanner.write_permission_scopes("read-all"), [])
+        self.assertEqual(scanner.write_permission_scopes("write-all"), ["write-all"])
+
+    def test_workflow_and_job_write_permissions_are_conservatively_combined(self):
+        job = {
+            "runs-on": "chefgroep-ci-oci",
+            "permissions": {"contents": "read"},
+            "steps": [{"run": "go test ./..."}],
+        }
+        row = scanner.build_workload_row(
+            "GroepOnline/example",
+            "origin/main",
+            "0" * 40,
+            "1" * 40,
+            ".github/workflows/ci.yml",
+            "ci",
+            "test",
+            job,
+            workflow_permissions={"attestations": "write"},
+        )
+        self.assertEqual(row["write_permissions"], ["attestations"])
+        self.assertEqual(row["fit"], "conditional")
+
+    def test_catalog_rows_make_artifact_and_cache_explicit_conditional_contracts(self):
+        job = {
+            "runs-on": "chefgroep-ci-oci",
+            "steps": [
+                {"uses": "actions/upload-artifact@v4"},
+                {"uses": "actions/cache@v4"},
+                {"run": "make test"},
+            ],
+        }
+        row = scanner.build_workload_row(
+            "GroepOnline/example",
+            "origin/main",
+            "0" * 40,
+            "1" * 40,
+            ".github/workflows/ci.yml",
+            "ci",
+            "test",
+            job,
+        )
+        self.assertEqual(row["fit"], "conditional")
+        self.assertIn("artifact contract", row["gap"])
+        self.assertIn("CacheStore isolation", row["gap"])
+        self.assertEqual(row["orchestrator_mapping"]["artifact_mode"], "artifact-contract-required")
+        self.assertEqual(row["orchestrator_mapping"]["cache_mode"], "namespaced-cachestore-required")
+
     def test_remote_urls_resolve_to_canonical_repository_identity(self):
         cases = {
             "https://github.com/GroepOnline/.github": "GroepOnline/.github",
@@ -68,6 +159,65 @@ class WorkloadClassificationTest(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertEqual(scanner.canonical_repo_from_remote(url), want)
         self.assertEqual(scanner.canonical_repo_from_remote("file:///tmp/not-github"), "")
+
+
+class ToolchainScanTest(unittest.TestCase):
+    def test_deployment_governance_targets_expand_scan_inputs(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        catalog_dir = tmp / "ChefFactory" / "catalog"
+        catalog_dir.mkdir(parents=True)
+        (catalog_dir / "repository-targets.yaml").write_text(
+            "targets:\n"
+            "- repository: GroepOnline/dsh-home\n"
+            "- repository: GroepOnline/ci-runners\n"
+        )
+        chef_repo = tmp / "ChefFactory"
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=chef_repo, check=True)
+        subprocess.run(["git", "config", "user.email", "ci@example.invalid"], cwd=chef_repo, check=True)
+        subprocess.run(["git", "config", "user.name", "CI"], cwd=chef_repo, check=True)
+        subprocess.run(["git", "add", "catalog/repository-targets.yaml"], cwd=chef_repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=chef_repo, check=True)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=chef_repo, check=True)
+        inputs, error, required = scanner.scan_inputs(tmp)
+        self.assertIsNone(error)
+        self.assertEqual(required, ["GroepOnline/ci-runners", "GroepOnline/dsh-home"])
+        self.assertEqual(inputs["GroepOnline/dsh-home"]["checkout"], "dsh-home")
+        self.assertEqual(inputs["GroepOnline/ci-runners"]["ref_input"], "origin/main")
+        self.assertIn("GroepOnline/spoor", scanner.REPOS)
+        self.assertIn("GroepOnline/pi-agent-orchestrator", scanner.REPOS)
+
+    def test_unreadable_deployment_governance_is_fail_closed_scan_error(self):
+        inputs, error, required = scanner.scan_inputs(Path(tempfile.mkdtemp()))
+        self.assertIn("GroepOnline/spoor", inputs)
+        self.assertEqual(required, [])
+        self.assertIsNotNone(error)
+        self.assertIn("deployment governance coverage unreadable", error["error"])
+
+    def test_bun_is_not_collapsed_into_node(self):
+        toolchain = scanner.base_toolchain(["oven-sh/setup-bun@v2"], ["bun install", "bun run check"])
+        self.assertEqual([entry["runtime"] for entry in toolchain], ["bun"])
+        self.assertEqual(scanner.language(["oven-sh/setup-bun@v2"], ["bun install"]), "bun")
+
+    def test_bun_package_scripts_can_add_node_runtime_and_vite_floor(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        package_dir = tmp / "web"
+        package_dir.mkdir()
+        (package_dir / "package.json").write_text(json.dumps({
+            "scripts": {"check": "node scripts/verify.mjs && vite build"},
+            "devDependencies": {"vite": "^6.0.0"},
+        }))
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        subprocess.run(["git", "config", "user.email", "ci@example.invalid"], cwd=tmp, check=True)
+        subprocess.run(["git", "config", "user.name", "CI"], cwd=tmp, check=True)
+        subprocess.run(["git", "add", "web/package.json"], cwd=tmp, check=True)
+        subprocess.run(["git", "commit", "-qm", "fixture"], cwd=tmp, check=True)
+        steps = [{"run": "bun install\nbun run check", "working-directory": "web"}]
+        toolchain = scanner.detect_toolchain(["oven-sh/setup-bun@v2"], ["bun install\nbun run check"], steps, tmp, "HEAD")
+        node = next(entry for entry in toolchain if entry["runtime"] == "node")
+        self.assertEqual(node["min_version"], "20")
+        self.assertEqual(scanner.toolchain_language(toolchain), "node+bun")
 
 
 class CatalogValidationTest(unittest.TestCase):
@@ -137,16 +287,90 @@ class CatalogValidationTest(unittest.TestCase):
         self.assertIn("source_tree_sha does not match", result.stderr)
 
     def test_counts_must_match_workload_tally(self):
-        self.catalog["counts"]["go-candidate"] = 0
+        self.catalog["counts"]["conditional"] = 0
         result = self.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match observed workload tally", result.stderr)
 
+    def make_workload_go_candidate(self):
+        row = self.catalog["workloads"][0]
+        row["fit"] = "go-candidate"
+        row["gap"] = None
+        row["artifact"] = False
+        row["cache"] = False
+        row["orchestrator_mapping"]["artifact_mode"] = "logs-only"
+        row["orchestrator_mapping"]["cache_mode"] = "no-cache"
+        self.catalog["counts"]["conditional"] = 0
+        self.catalog["counts"]["go-candidate"] = 1
+        return row
+
     def test_long_running_go_candidate_is_rejected(self):
+        self.make_workload_go_candidate()
         self.catalog["workloads"][0]["orchestrator_mapping"]["handoff_mode"] = "long-running"
         result = self.run_checker()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("long-running service workload must be excluded", result.stderr)
+
+    def test_language_must_match_ordered_toolchain_runtimes(self):
+        self.catalog["workloads"][0]["language"] = "go"
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("language does not match ordered toolchain runtimes", result.stderr)
+
+    def test_duplicate_toolchain_runtime_is_rejected(self):
+        runtime = dict(self.catalog["workloads"][0]["toolchain"][0])
+        runtime["evidence"] = list(runtime["evidence"])
+        self.catalog["workloads"][0]["toolchain"].append(runtime)
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate toolchain runtime", result.stderr)
+
+    def test_profile_must_encode_multi_runtime_language(self):
+        self.catalog["workloads"][0]["orchestrator_mapping"]["profile_id"] = "profile-ci-go-standard-x64"
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("profile_id does not encode", result.stderr)
+
+    def test_required_repository_coverage_is_rejected_when_missing(self):
+        del self.catalog["source_repositories"]["GroepOnline/spoor"]
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("required source repository coverage missing", result.stderr)
+
+    def test_coverage_regression_repository_must_be_declared_required(self):
+        self.catalog["required_source_repositories"] = [
+            repo for repo in self.catalog["required_source_repositories"] if repo != "GroepOnline/spoor"
+        ]
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("coverage regression repositories not declared required", result.stderr)
+
+    def test_go_candidate_with_write_permission_or_host_capability_is_rejected(self):
+        row = self.make_workload_go_candidate()
+        row["write_permissions"] = ["id-token"]
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("write-permission or host-capability workload cannot be unconditional go", result.stderr)
+
+    def test_go_candidate_with_artifact_or_cache_is_rejected(self):
+        row = self.make_workload_go_candidate()
+        row["cache"] = True
+        row["orchestrator_mapping"]["cache_mode"] = "namespaced-cachestore-required"
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("artifact or cache workload cannot be unconditional go", result.stderr)
+
+    def test_artifact_cache_mapping_must_match_evidence(self):
+        self.catalog["workloads"][0]["orchestrator_mapping"]["cache_mode"] = "no-cache"
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cache_mode does not match cache evidence", result.stderr)
+
+    def test_admission_semantics_boundary_is_required(self):
+        self.catalog["admission_semantics"]["event_semantics_duplicated"] = True
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("event_semantics_duplicated", result.stderr)
 
 
 if __name__ == "__main__":
