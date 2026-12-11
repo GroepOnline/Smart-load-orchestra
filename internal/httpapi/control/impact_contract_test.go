@@ -216,6 +216,9 @@ func TestJobAdmissionRejectsUnknownAndServerOwnedFields(t *testing.T) {
 	if err := json.Unmarshal(valid, &generated); err != nil {
 		t.Fatalf("valid admission rejected: %v", err)
 	}
+	if err := json.Unmarshal(append(valid, []byte(" {}")...), &generated); err == nil {
+		t.Fatal("trailing JSON content was silently accepted")
+	}
 }
 
 func TestCreateJobTransportPropagatesExpectedDispatchMode(t *testing.T) {
