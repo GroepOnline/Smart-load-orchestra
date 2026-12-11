@@ -35,7 +35,7 @@ chef-bridge validate-canary --policy <canary-policy.json>
 chef-bridge dispatch-admission --policy <canary-policy.json> --payload <workflow_job.json> --endpoint <control-plane-url>
 ```
 
-`dispatch-admission` is the real admission path, not a dry-run: it accepts only a `workflow_job` payload with action `queued` and stable `run_id`/`workflow_job.id`/`run_attempt` identity, then posts the selector's explicit canonical entity mapping to `POST /v1/control/jobs`. A bare `CHEF_CONTROL_ENDPOINT` such as `http://127.0.0.1:8080` is canonicalised to that path; an explicit endpoint path is preserved for proxies. `dispatch-dryrun` remains the non-mutating compatibility probe. A 2xx response is accepted as evidence only when it contains a canonical job id; a malformed success response exits nonzero as `admission_response_invalid` because the idempotent admission may already be committed and must be reconciled before it is treated as proven.
+`dispatch-admission` is the real admission path, not a dry-run: it accepts a normalized `workflow_job` admission payload with action `queued` and stable `run_id`/`workflow_job.id`/`run_attempt` identity, then posts the selector's explicit canonical entity mapping to `POST /v1/control/jobs`. A bare `CHEF_CONTROL_ENDPOINT` such as `http://127.0.0.1:8080` is canonicalised to that path; an explicit endpoint path is preserved for proxies. `dispatch-dryrun` remains the non-mutating compatibility probe. A 2xx response is accepted as evidence only when it contains a canonical job id; a malformed success response exits nonzero as `admission_response_invalid` because the idempotent admission may already be committed and must be reconciled before it is treated as proven.
 
 ## Bootstrap validation
 
