@@ -411,7 +411,7 @@ func validateRegistration(t TB, obj map[string]any) {
 
 func validateAttempt(t TB, obj map[string]any) {
 	t.Helper()
-	checkEntityBase(t, obj, "id", "schema_version", "revision", "created_at", "updated_at", "job_id", "system_id", "fence_token", "lease_expires_at_ms", "handoff_mode", "isolation_class", "estimated_units", "state", "measured_usage")
+	checkEntityBase(t, obj, "id", "schema_version", "revision", "created_at", "updated_at", "job_id", "system_id", "fence_token", "lease_expires_at_ms", "handoff_mode", "isolation_class", "estimated_units", "state", "measured_usage", "measured_duration_ms")
 	checkULID(t, obj, "id", "att")
 	checkULID(t, obj, "job_id", "job")
 	checkULID(t, obj, "system_id", "sys")

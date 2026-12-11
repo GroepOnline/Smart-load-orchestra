@@ -29,6 +29,8 @@ Elke regel bevat daarnaast:
 | `artifact_mode` | optioneel bewijs van het artifactcontract: `logs-only` voor artifactvrije jobs of `artifact-contract-required` voor jobs met artifactcontract; beide zijden moeten dezelfde mode hebben |
 | `log_complete` | verplichte boolean; afwezigheid is een inputfout |
 
+Voor nieuwe impact-afgeleide orchestratorexecutie is canonical `attempt.completed.measured_duration_ms` de bron voor `duration_ms`; het budgetveld `measured_usage` blijft afgeronde hele seconden en mag niet als millisecondinput worden gebruikt.
+
 Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met timestamps of andere vluchtige metadata. Die vluchtige content wordt eerst genormaliseerd of uitgesloten; `log_complete` bewijst alleen of het logbewijs compleet is.
 
 `event_type` is `pull_request`, `push` of `merge_group`. `injection` is `none`, `error`, `timeout`, `tamper`, `cachemiss`, `cancel` of `supersede`. Onbekende velden, dubbele sleutels en lege records zijn inputfouten.

@@ -361,6 +361,23 @@ func TestEntityValidation(t *testing.T) {
 			a.MeasuredUsage = ptr(int64(3))
 			return a
 		}, true},
+		{"attempt terminal duration", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.MeasuredDurationMS = ptr(int64(3123))
+			return a
+		}, true},
+		{"attempt duration before terminal", func() validator {
+			a := validAttempt()
+			a.MeasuredDurationMS = ptr(int64(3123))
+			return a
+		}, false},
+		{"attempt negative duration", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.MeasuredDurationMS = ptr(int64(-1))
+			return a
+		}, false},
 		{"attempt terminal outcome", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded

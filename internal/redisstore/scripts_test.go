@@ -748,3 +748,52 @@ func TestLeaseBatchAndExpiryBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestCompleteAttemptMeasuredDurationIsAtomicAndImmutable(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_duration", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_duration", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	duration := int64(1234)
+	budget := ""
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := env.attemptField(t, "p1", "a_duration", "measured_duration_ms"); got != "1234" {
+		t.Fatalf("measured_duration_ms=%q, want 1234", got)
+	}
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+		t.Fatalf("exact measured-duration replay must converge: %v", err)
+	}
+	conflicting := int64(1235)
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &conflicting, budget, Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("conflicting measured-duration replay err=%v, want ErrAttemptState", err)
+	}
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("duration-removing legacy replay err=%v, want ErrAttemptState", err)
+	}
+}
+
+func TestCompleteAttemptRejectsInvalidMeasuredDurationBeforeLua(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_bad_duration", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_bad_duration", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := ""
+	for _, duration := range []int64{-1, 1 << 53} {
+		if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_bad_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, &duration, budget, Pin{}); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("duration %d err=%v, want ErrBadInput", duration, err)
+		}
+	}
+	if got, _ := env.attemptField(t, "p1", "a_bad_duration", "state"); got != "claimed" {
+		t.Fatalf("invalid duration mutated attempt state to %q", got)
+	}
+}

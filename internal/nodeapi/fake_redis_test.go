@@ -825,13 +825,14 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 10 {
+	if len(keys) != 5 || len(args) != 11 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
 	outcomeClass := args[7]
 	legacyBudget := args[8]
 	executorDigest := args[9]
+	measuredDuration := args[10]
 	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
 		return nil, errReply("ERR_BAD_EXECUTOR_DIGEST")
 	}
@@ -839,8 +840,16 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if err != nil || measured < 0 || measured > 1<<53-1 {
 		return nil, errReply("ERR_BAD_MEASURED_USAGE")
 	}
+	measuredDurationRaw := ""
+	if measuredDuration != "" {
+		parsedDuration, durationErr := strconv.ParseInt(measuredDuration, 10, 64)
+		if durationErr != nil || parsedDuration < 0 || parsedDuration > 1<<53-1 {
+			return nil, errReply("ERR_BAD_MEASURED_DURATION")
+		}
+		measuredDurationRaw = strconv.FormatInt(parsedDuration, 10)
+	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if len(keys) != 5 || len(args) != 10 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
+	if len(keys) != 5 || len(args) != 11 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
 		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -876,7 +885,7 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
 		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")
 	}
-	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass && (executorDigest == "" || att["executor_digest"] == executorDigest) {
+	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass && att["measured_duration_ms"] == measuredDurationRaw && (executorDigest == "" || att["executor_digest"] == executorDigest) {
 		snapshotLegacyBudget()
 		att["budget_action"] = "settle"
 		f.zset(keys[4])[aid] = now
@@ -895,6 +904,9 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["measured_usage"] = strconv.FormatInt(measured, 10)
 	if executorDigest != "" {
 		att["executor_digest"] = executorDigest
+	}
+	if measuredDurationRaw != "" {
+		att["measured_duration_ms"] = measuredDurationRaw
 	}
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")

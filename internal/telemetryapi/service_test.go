@@ -249,7 +249,7 @@ func runtimeAttemptFields() map[string]string {
 	return map[string]string{
 		"state": "succeeded", "kind": "jit_ephemeral", "sys": "sys_1", "job": "job_1",
 		"isolation": "container", "estimated_units": "2", "revision": "3",
-		"created_ms": "1700000000000", "updated_ms": "1700000001000", "fence": "7", "measured_usage": "4",
+		"created_ms": "1700000000000", "updated_ms": "1700000001000", "fence": "7", "measured_usage": "4", "measured_duration_ms": "4123",
 	}
 }
 
@@ -271,7 +271,7 @@ func TestGetAttemptRuntimeState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if att.State != "succeeded" || att.MeasuredUsage == nil || *att.MeasuredUsage != 4 || att.LeaseExpiresAtMs != nil {
+	if att.State != "succeeded" || att.MeasuredUsage == nil || *att.MeasuredUsage != 4 || att.MeasuredDurationMs == nil || *att.MeasuredDurationMs != 4123 || att.LeaseExpiresAtMs != nil {
 		t.Fatalf("attempt %#v", att)
 	}
 	if _, err := svc.GetAttempt(context.Background(), "att_missing"); !errors.Is(err, ErrNotFound) {
@@ -329,24 +329,25 @@ func TestGetAttemptUpdatedAtIncludesLifecycle(t *testing.T) {
 
 func TestGetAttemptRuntimeValidation(t *testing.T) {
 	cases := map[string]func(map[string]string){
-		"missing runtime": func(fields map[string]string) {},
-		"missing fence":   func(fields map[string]string) { delete(fields, "fence") },
-		"zero fence":      func(fields map[string]string) { fields["fence"] = "0" },
-		"zero units":      func(fields map[string]string) { fields["estimated_units"] = "0" },
-		"invalid units":   func(fields map[string]string) { fields["estimated_units"] = "x" },
-		"missing created": func(fields map[string]string) { delete(fields, "created_ms") },
-		"missing updated": func(fields map[string]string) { delete(fields, "updated_ms") },
-		"zero created":    func(fields map[string]string) { fields["created_ms"] = "0" },
-		"invalid updated": func(fields map[string]string) { fields["updated_ms"] = "9223372036854775807" },
-		"job mismatch":    func(fields map[string]string) { fields["job"] = "job_other" },
-		"sys mismatch":    func(fields map[string]string) { fields["sys"] = "sys_other" },
-		"invalid state":   func(fields map[string]string) { fields["state"] = "bogus" },
-		"invalid mode":    func(fields map[string]string) { fields["kind"] = "bogus" },
-		"empty isolation": func(fields map[string]string) { fields["isolation"] = "" },
-		"invalid lease":   func(fields map[string]string) { fields["lease_exp"] = "0" },
-		"invalid usage":   func(fields map[string]string) { fields["measured_usage"] = "-1" },
-		"invalid renewal": func(fields map[string]string) { fields["renewed_ms"] = "x" },
-		"invalid claim":   func(fields map[string]string) { fields["claimed_ms"] = "0" },
+		"missing runtime":  func(fields map[string]string) {},
+		"missing fence":    func(fields map[string]string) { delete(fields, "fence") },
+		"zero fence":       func(fields map[string]string) { fields["fence"] = "0" },
+		"zero units":       func(fields map[string]string) { fields["estimated_units"] = "0" },
+		"invalid units":    func(fields map[string]string) { fields["estimated_units"] = "x" },
+		"missing created":  func(fields map[string]string) { delete(fields, "created_ms") },
+		"missing updated":  func(fields map[string]string) { delete(fields, "updated_ms") },
+		"zero created":     func(fields map[string]string) { fields["created_ms"] = "0" },
+		"invalid updated":  func(fields map[string]string) { fields["updated_ms"] = "9223372036854775807" },
+		"job mismatch":     func(fields map[string]string) { fields["job"] = "job_other" },
+		"sys mismatch":     func(fields map[string]string) { fields["sys"] = "sys_other" },
+		"invalid state":    func(fields map[string]string) { fields["state"] = "bogus" },
+		"invalid mode":     func(fields map[string]string) { fields["kind"] = "bogus" },
+		"empty isolation":  func(fields map[string]string) { fields["isolation"] = "" },
+		"invalid lease":    func(fields map[string]string) { fields["lease_exp"] = "0" },
+		"invalid usage":    func(fields map[string]string) { fields["measured_usage"] = "-1" },
+		"invalid duration": func(fields map[string]string) { fields["measured_duration_ms"] = "-1" },
+		"invalid renewal":  func(fields map[string]string) { fields["renewed_ms"] = "x" },
+		"invalid claim":    func(fields map[string]string) { fields["claimed_ms"] = "0" },
 		"invalid completion": func(fields map[string]string) {
 			fields["completed_ms"] = "9223372036854775807"
 		},

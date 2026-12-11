@@ -793,6 +793,11 @@ components:
         measured_usage:
           type: integer
           minimum: 0
+        measured_duration_ms:
+          description: Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
+          type: integer
+          format: int64
+          minimum: 0
         executor_digest:
           description: SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion.
           type: string
@@ -1282,7 +1287,7 @@ components:
         - payload
       additionalProperties: false
     Completion:
-      description: Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
+      description: Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
       type: object
       properties:
         exit_code:
@@ -1291,6 +1296,12 @@ components:
           type: string
         measured_usage:
           type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        measured_duration_ms:
+          description: Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Present only when the runner has exact impact-derived timing evidence; absent for legacy execution and before completion.
+          type: integer
+          format: int64
           minimum: 0
           maximum: 9007199254740991
         executor_digest:

@@ -1893,6 +1893,14 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if !measuredOK || measuredUsage < 1 || measuredUsage > 30 {
 		t.Fatalf("completion measured_usage=%v, want bounded positive wall-clock seconds", completion.Data["measured_usage"])
 	}
+	measuredDurationMS, durationOK := completion.Data["measured_duration_ms"].(float64)
+	if !durationOK || measuredDurationMS < 1 || measuredDurationMS > 30000 {
+		t.Fatalf("completion measured_duration_ms=%v, want bounded positive wall-clock milliseconds", completion.Data["measured_duration_ms"])
+	}
+	if measuredDurationMS > measuredUsage*1000 || measuredDurationMS <= (measuredUsage-1)*1000 {
+		t.Fatalf("completion measured_duration_ms=%v inconsistent with ceiling measured_usage seconds=%v", measuredDurationMS, measuredUsage)
+	}
+	t.Logf("measured usage=%v seconds measured duration=%v milliseconds", measuredUsage, measuredDurationMS)
 
 	deniedStatus, deniedBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/exclusive-leases/acquire", in.controlReader, `{"key":"worker:smart-ci-evidence:projection","holder_id":"read-only-denied","ttl_ms":1000}`, nil)
 	if deniedStatus != http.StatusForbidden {

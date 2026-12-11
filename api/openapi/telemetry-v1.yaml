@@ -582,6 +582,11 @@ components:
           type: integer
           format: int64
           minimum: 0
+        measured_duration_ms:
+          description: Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
+          type: integer
+          format: int64
+          minimum: 0
         executor_digest:
           description: SHA-256 digest of the exact executor binary reported at completion. Absent for legacy attempts or attempts completed before this evidence field existed.
           type: string

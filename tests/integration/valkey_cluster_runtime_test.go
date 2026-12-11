@@ -207,6 +207,9 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	if attemptHash["state"] != string(domain.AttemptSucceeded) || attemptHash["renewed_ms"] == "" || attemptHash["measured_usage"] != "1" {
 		t.Fatalf("attempt state=%q renewed_ms=%q measured_usage=%q hash=%v", attemptHash["state"], attemptHash["renewed_ms"], attemptHash["measured_usage"], attemptHash)
 	}
+	if _, present := attemptHash["measured_duration_ms"]; present {
+		t.Fatalf("legacy cluster attempt unexpectedly carries measured_duration_ms: %v", attemptHash)
+	}
 	budgetKey := mk(redisstore.BudgetKey(budgetID))
 	reservationsKey := mk(redisstore.BudgetReservationsKey(budgetID))
 	settledKey := mk(redisstore.BudgetSettledKey(budgetID))

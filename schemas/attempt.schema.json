@@ -69,6 +69,12 @@
       "type": "integer",
       "minimum": 0
     },
+    "measured_duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.",
+      "format": "int64"
+    },
     "executor_digest": {
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$",

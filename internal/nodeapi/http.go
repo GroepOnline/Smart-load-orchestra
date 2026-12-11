@@ -310,6 +310,15 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		}
 		measuredUsage = &v
 	}
+	var measuredDurationMS *int64
+	if body.MeasuredDurationMs != nil {
+		v := *body.MeasuredDurationMs
+		if v < 0 || v > 1<<53-1 {
+			writeProblem(w, ErrUnprocessable)
+			return
+		}
+		measuredDurationMS = &v
+	}
 	outcomeClass := ""
 	if body.OutcomeClass != nil {
 		outcomeClass = string(*body.OutcomeClass)
@@ -318,7 +327,7 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 	if body.ExecutorDigest != nil {
 		executorDigest = *body.ExecutorDigest
 	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, params.IdempotencyKey, raw)
+	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return

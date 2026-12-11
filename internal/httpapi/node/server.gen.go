@@ -566,7 +566,10 @@ type Attempt struct {
 	IsolationClass   string             `json:"isolation_class"`
 	JobId            string             `json:"job_id"`
 	LeaseExpiresAtMs int                `json:"lease_expires_at_ms"`
-	MeasuredUsage    *int               `json:"measured_usage,omitempty"`
+
+	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
+	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int   `json:"measured_usage,omitempty"`
 
 	// OutcomeClass Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion.
 	OutcomeClass  *AttemptOutcomeClass `json:"outcome_class,omitempty"`
@@ -692,14 +695,17 @@ type AttemptJobImpactToolchainRequirementsToolchain string
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string
 
-// Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
+// Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
 	CompletionId string `json:"completion_id"`
 
 	// ExecutorDigest SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
 	ExecutorDigest *string `json:"executor_digest,omitempty"`
 	ExitCode       int     `json:"exit_code"`
-	MeasuredUsage  *int    `json:"measured_usage,omitempty"`
+
+	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Present only when the runner has exact impact-derived timing evidence; absent for legacy execution and before completion.
+	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int   `json:"measured_usage,omitempty"`
 
 	// OutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
 	OutcomeClass *CompletionOutcomeClass `json:"outcome_class,omitempty"`

@@ -1034,23 +1034,46 @@ func (a *Attempt) Validate() error {
 	if err := checkPos(kind, "estimated_units", a.EstimatedUnits); err != nil {
 		return err
 	}
-	if a.MeasuredUsage != nil {
-		if err := checkNonNeg(kind, "measured_usage", *a.MeasuredUsage); err != nil {
-			return err
-		}
-	}
-	if a.ExecutorDigest != nil {
-		if !validSHA256Digest(*a.ExecutorDigest) {
-			return invalid(kind, "executor_digest", "must use sha256:<64 lowercase hex>")
-		}
-		if !terminalAttemptState(a.State) {
-			return invalid(kind, "executor_digest", "must be absent before a terminal outcome")
-		}
+	if err := validateAttemptTerminalEvidence(kind, a); err != nil {
+		return err
 	}
 	if !a.State.Valid() {
 		return invalid(kind, "state", fmt.Sprintf("invalid value %q", a.State))
 	}
 	return validateAttemptOutcome(kind, a)
+}
+
+func validateOptionalMeasuredEvidence(kind EntityKind, field string, value *int64, terminalRequired bool, terminal bool) error {
+	if value == nil {
+		return nil
+	}
+	if err := checkNonNeg(kind, field, *value); err != nil {
+		return err
+	}
+	if terminalRequired && !terminal {
+		return invalid(kind, field, "must be absent before a terminal outcome")
+	}
+	return nil
+}
+
+func validateAttemptTerminalEvidence(kind EntityKind, a *Attempt) error {
+	terminal := terminalAttemptState(a.State)
+	if err := validateOptionalMeasuredEvidence(kind, "measured_usage", a.MeasuredUsage, false, terminal); err != nil {
+		return err
+	}
+	if err := validateOptionalMeasuredEvidence(kind, "measured_duration_ms", a.MeasuredDurationMS, true, terminal); err != nil {
+		return err
+	}
+	if a.ExecutorDigest == nil {
+		return nil
+	}
+	if !validSHA256Digest(*a.ExecutorDigest) {
+		return invalid(kind, "executor_digest", "must use sha256:<64 lowercase hex>")
+	}
+	if !terminal {
+		return invalid(kind, "executor_digest", "must be absent before a terminal outcome")
+	}
+	return nil
 }
 
 func validateAttemptOutcome(kind EntityKind, a *Attempt) error {

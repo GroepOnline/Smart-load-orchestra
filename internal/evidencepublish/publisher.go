@@ -80,13 +80,14 @@ func unpublishable(reason string, err error) error {
 }
 
 type completionEvidence struct {
-	AttemptID      string
-	JobID          string
-	SystemID       string
-	State          domain.AttemptState
-	OutcomeClass   domain.OutcomeClass
-	MeasuredUsage  int64
-	ExecutorDigest string
+	AttemptID          string
+	JobID              string
+	SystemID           string
+	State              domain.AttemptState
+	OutcomeClass       domain.OutcomeClass
+	MeasuredUsage      int64
+	MeasuredDurationMS int64
+	ExecutorDigest     string
 }
 
 func requiredString(data map[string]any, key string) (string, error) {
@@ -169,6 +170,10 @@ func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
 	if err != nil {
 		return completionEvidence{}, err
 	}
+	measuredDuration, err := requiredInt(event.Data, "measured_duration_ms")
+	if err != nil {
+		return completionEvidence{}, err
+	}
 	if err := validateCompletionEntityIDs(values); err != nil {
 		return completionEvidence{}, err
 	}
@@ -180,17 +185,21 @@ func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
 	if measured < 0 || measured > 1<<53-1 {
 		return completionEvidence{}, errors.New("completion event measured usage is outside the exact evidence range")
 	}
+	if measuredDuration < 0 || measuredDuration > 1<<53-1 {
+		return completionEvidence{}, errors.New("completion event measured duration is outside the exact evidence range")
+	}
 	if !domain.ValidSHA256Digest(values["executor_digest"]) {
 		return completionEvidence{}, errors.New("completion event executor digest is malformed")
 	}
 	return completionEvidence{
-		AttemptID:      values["attempt_id"],
-		JobID:          values["job_id"],
-		SystemID:       values["system_id"],
-		State:          state,
-		OutcomeClass:   outcome,
-		MeasuredUsage:  measured,
-		ExecutorDigest: values["executor_digest"],
+		AttemptID:          values["attempt_id"],
+		JobID:              values["job_id"],
+		SystemID:           values["system_id"],
+		State:              state,
+		OutcomeClass:       outcome,
+		MeasuredUsage:      measured,
+		MeasuredDurationMS: measuredDuration,
+		ExecutorDigest:     values["executor_digest"],
 	}, nil
 }
 
@@ -247,6 +256,7 @@ func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *gith
 		"- platform: " + markdownCode(impact.Platform),
 		"- outcome_class: " + markdownCode(string(ev.OutcomeClass)),
 		"- measured_usage: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredUsage)),
+		"- measured_duration_ms: " + markdownCode(fmt.Sprintf("%d", ev.MeasuredDurationMS)),
 	}
 	if impact.ExecutionTimeoutSec != nil {
 		lines = append(lines, "- execution_timeout_sec: "+markdownCode(fmt.Sprintf("%d", *impact.ExecutionTimeoutSec)))

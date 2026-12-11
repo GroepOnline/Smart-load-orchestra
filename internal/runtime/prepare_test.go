@@ -187,6 +187,9 @@ func TestAttemptRunnerExecutesDerivedImpactCommandInExactTree(t *testing.T) {
 	if completed == nil || completed.MeasuredUsage == nil || *completed.MeasuredUsage < 1 || *completed.MeasuredUsage > 10 || *completed.MeasuredUsage == 900 {
 		t.Fatalf("impact completion measured usage=%v, want positive wall-clock seconds distinct from estimate fallback", completed)
 	}
+	if completed.MeasuredDurationMS == nil || *completed.MeasuredDurationMS < 1 || *completed.MeasuredDurationMS > 10000 {
+		t.Fatalf("impact completion measured duration=%v ms, want bounded positive wall-clock milliseconds", completed.MeasuredDurationMS)
+	}
 	entries, readErr := os.ReadDir(workspaceRoot)
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -391,6 +394,9 @@ func TestAttemptRunnerMeasuresImpactPreparationFailure(t *testing.T) {
 	node.mu.Unlock()
 	if completed == nil || completed.MeasuredUsage == nil || *completed.MeasuredUsage < 0 || *completed.MeasuredUsage > 5 || *completed.MeasuredUsage == 900 {
 		t.Fatalf("preparation failure measured usage=%v, want bounded impact preparation seconds distinct from estimate fallback", completed)
+	}
+	if completed.MeasuredDurationMS == nil || *completed.MeasuredDurationMS < 0 || *completed.MeasuredDurationMS > 5000 {
+		t.Fatalf("preparation failure measured duration=%v ms, want bounded impact preparation milliseconds", completed.MeasuredDurationMS)
 	}
 	if completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassInfraError) {
 		t.Fatalf("preparation failure outcome=%v, want infra_error", completed.OutcomeClass)

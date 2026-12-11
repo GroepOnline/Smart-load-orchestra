@@ -133,7 +133,7 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil {
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil || node.completed.MeasuredDurationMS != nil {
 		t.Fatalf("completion %+v", node.completed)
 	}
 	wantDigest, err := digestExecutor("/bin/sh")
@@ -756,9 +756,12 @@ func TestAttemptRunnerExecutionTimeoutCompletesTimedOut(t *testing.T) {
 	if node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage < 1 || *node.completed.MeasuredUsage > 3 {
 		t.Fatalf("timeout measured usage=%v, want bounded positive wall-clock seconds", node.completed.MeasuredUsage)
 	}
+	if node.completed.MeasuredDurationMS == nil || *node.completed.MeasuredDurationMS < 100 || *node.completed.MeasuredDurationMS > 3000 {
+		t.Fatalf("timeout measured duration=%v ms, want bounded positive wall-clock milliseconds", node.completed.MeasuredDurationMS)
+	}
 }
 
-func TestCeilDurationSecondsExactRounding(t *testing.T) {
+func TestCeilDurationUnitsExactRounding(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		elapsed time.Duration
@@ -771,8 +774,27 @@ func TestCeilDurationSecondsExactRounding(t *testing.T) {
 		{elapsed: time.Second, want: 1},
 		{elapsed: time.Second + time.Nanosecond, want: 2},
 	} {
-		if got := ceilDurationSeconds(tt.elapsed); got != tt.want {
-			t.Errorf("ceilDurationSeconds(%s)=%d, want %d", tt.elapsed, got, tt.want)
+		if got := ceilDurationUnits(tt.elapsed, time.Second); got != tt.want {
+			t.Errorf("ceilDurationUnits(%s, time.Second)=%d, want %d", tt.elapsed, got, tt.want)
+		}
+	}
+}
+
+func TestCeilDurationMillisecondsExactRounding(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		elapsed time.Duration
+		want    int64
+	}{
+		{elapsed: -time.Nanosecond, want: 0},
+		{elapsed: 0, want: 0},
+		{elapsed: time.Nanosecond, want: 1},
+		{elapsed: 999 * time.Microsecond, want: 1},
+		{elapsed: time.Millisecond, want: 1},
+		{elapsed: time.Millisecond + time.Nanosecond, want: 2},
+	} {
+		if got := ceilDurationUnits(tt.elapsed, time.Millisecond); got != tt.want {
+			t.Errorf("ceilDurationUnits(%s, time.Millisecond)=%d, want %d", tt.elapsed, got, tt.want)
 		}
 	}
 }

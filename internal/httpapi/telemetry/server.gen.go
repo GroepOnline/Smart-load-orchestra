@@ -617,19 +617,22 @@ type RuntimeAttempt struct {
 	EstimatedUnits int64     `json:"estimated_units"`
 
 	// ExecutorDigest SHA-256 digest of the exact executor binary reported at completion. Absent for legacy attempts or attempts completed before this evidence field existed.
-	ExecutorDigest   *string                     `json:"executor_digest,omitempty"`
-	FenceToken       int64                       `json:"fence_token"`
-	HandoffMode      RuntimeAttemptHandoffMode   `json:"handoff_mode"`
-	Id               string                      `json:"id"`
-	IsolationClass   string                      `json:"isolation_class"`
-	JobId            string                      `json:"job_id"`
-	LeaseExpiresAtMs *int64                      `json:"lease_expires_at_ms,omitempty"`
-	MeasuredUsage    *int64                      `json:"measured_usage,omitempty"`
-	Revision         int64                       `json:"revision"`
-	SchemaVersion    RuntimeAttemptSchemaVersion `json:"schema_version"`
-	State            RuntimeAttemptState         `json:"state"`
-	SystemId         string                      `json:"system_id"`
-	UpdatedAt        time.Time                   `json:"updated_at"`
+	ExecutorDigest   *string                   `json:"executor_digest,omitempty"`
+	FenceToken       int64                     `json:"fence_token"`
+	HandoffMode      RuntimeAttemptHandoffMode `json:"handoff_mode"`
+	Id               string                    `json:"id"`
+	IsolationClass   string                    `json:"isolation_class"`
+	JobId            string                    `json:"job_id"`
+	LeaseExpiresAtMs *int64                    `json:"lease_expires_at_ms,omitempty"`
+
+	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
+	MeasuredDurationMs *int64                      `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int64                      `json:"measured_usage,omitempty"`
+	Revision           int64                       `json:"revision"`
+	SchemaVersion      RuntimeAttemptSchemaVersion `json:"schema_version"`
+	State              RuntimeAttemptState         `json:"state"`
+	SystemId           string                      `json:"system_id"`
+	UpdatedAt          time.Time                   `json:"updated_at"`
 }
 
 // RuntimeAttemptHandoffMode defines model for RuntimeAttempt.HandoffMode.

@@ -319,17 +319,26 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
 // and atomically records measured usage plus the same-slot settlement intent.
 func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, pin)
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, nil, pin)
 }
 
 // CompleteAttemptWithLegacyBudget records the resolved Job budget only if the
 // attempt has no dispatch snapshot. An empty budget ID means no budget.
 func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, &budgetID, pin)
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, &budgetID, pin)
 }
 
-func validateCompletionEvidence(measuredUsage int64, outcome Outcome, outcomeClass domain.OutcomeClass, executorDigest string, legacyBudgetID *string) error {
+// CompleteAttemptWithLegacyBudgetAndDuration additionally records exact
+// wall-clock duration evidence when the caller has impact-derived timing.
+func (s *Store) CompleteAttemptWithLegacyBudgetAndDuration(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, &budgetID, pin)
+}
+
+func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, outcome Outcome, outcomeClass domain.OutcomeClass, executorDigest string, legacyBudgetID *string) error {
 	if measuredUsage < 0 || measuredUsage > 1<<53-1 || !outcomeClass.Valid() {
+		return ErrBadInput
+	}
+	if measuredDurationMS != nil && (*measuredDurationMS < 0 || *measuredDurationMS > 1<<53-1) {
 		return ErrBadInput
 	}
 	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
@@ -344,8 +353,8 @@ func validateCompletionEvidence(measuredUsage int64, outcome Outcome, outcomeCla
 	return nil
 }
 
-func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, legacyBudgetID *string, pin Pin) error {
-	if err := validateCompletionEvidence(measuredUsage, outcome, outcomeClass, executorDigest, legacyBudgetID); err != nil {
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, legacyBudgetID *string, pin Pin) error {
+	if err := validateCompletionEvidence(measuredUsage, measuredDurationMS, outcome, outcomeClass, executorDigest, legacyBudgetID); err != nil {
 		return err
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
@@ -360,9 +369,13 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if legacyBudgetID != nil {
 		legacyBudget = *legacyBudgetID
 	}
+	measuredDuration := ""
+	if measuredDurationMS != nil {
+		measuredDuration = strconv.FormatInt(*measuredDurationMS, 10)
+	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
 		[]string{ctr, att, leases, sys, actions},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration},
 		pin)
 	return translate(err)
 }

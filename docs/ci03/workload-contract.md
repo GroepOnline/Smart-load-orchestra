@@ -40,7 +40,7 @@ De catalog gebruikt logische profielen; ze zijn nog niet geprovisioneerd als boo
 | Pool | `pool-ci-ephemeral-x64` of `pool-ci-ephemeral-arm64` |
 | ExecutionProfile | `profile-ci-<language>-<size>-<arch>` |
 | Handoff/isolation | `jit_ephemeral` voor alle eerste candidates; `external-ci` en `http-burst` zijn geen eerste cutoverpad |
-| Budget | `rate-ci-seconds`; `estimated_units` is timeout in seconden, of 1800 seconden als de workflow geen jobtimeout zet; impact-afgeleide `measured_usage` is de gemeten wall-clock executieduur in hele seconden |
+| Budget | `rate-ci-seconds`; `estimated_units` is timeout in seconden, of 1800 seconden als de workflow geen jobtimeout zet; impact-afgeleide `measured_usage` is de gemeten wall-clock executieduur in hele seconden en `measured_duration_ms` dezelfde timing in hele milliseconden |
 
 Deze mapping is bewust conservatief. Een workflow zonder expliciete timeout krijgt geen onbegrensde lease: de catalog gebruikt 30 minuten als plafond voor shadowinschatting, terwijl de uiteindelijke `ExecutionProfile.timeout_sec` per workloadkleur wordt vastgesteld.
 

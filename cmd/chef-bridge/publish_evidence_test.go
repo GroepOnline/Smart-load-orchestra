@@ -59,13 +59,14 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 		Envelope: domain.Envelope{ID: "evt_1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		Type:     "attempt.completed",
 		Data: map[string]any{
-			"attempt_id":      "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			"job_id":          "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			"system_id":       "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			"state":           "succeeded",
-			"outcome_class":   "passed",
-			"measured_usage":  int64(7),
-			"executor_digest": digest,
+			"attempt_id":           "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"job_id":               "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"system_id":            "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"state":                "succeeded",
+			"outcome_class":        "passed",
+			"measured_usage":       int64(7),
+			"measured_duration_ms": int64(7123),
+			"executor_digest":      digest,
 		},
 	}
 	job := domain.Job{

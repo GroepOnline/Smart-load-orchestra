@@ -64,13 +64,14 @@ func testCompletionEvent() domain.Event {
 		Envelope: domain.Envelope{ID: "evt_1", CreatedAt: now, UpdatedAt: now, Revision: 1, SchemaVersion: domain.SchemaV1},
 		Type:     "attempt.completed",
 		Data: map[string]any{
-			"attempt_id":      "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			"job_id":          "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			"system_id":       "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV",
-			"state":           string(domain.AttemptSucceeded),
-			"outcome_class":   string(domain.OutcomeClassPassed),
-			"measured_usage":  int64(42),
-			"executor_digest": testDigest,
+			"attempt_id":           "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"job_id":               "job_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"system_id":            "sys_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"state":                string(domain.AttemptSucceeded),
+			"outcome_class":        string(domain.OutcomeClassPassed),
+			"measured_usage":       int64(42),
+			"measured_duration_ms": int64(4123),
+			"executor_digest":      testDigest,
 		},
 	}
 }
@@ -137,8 +138,8 @@ func TestPublishCompletionCreatesExactNamespacedCheckRun(t *testing.T) {
 	if in.Conclusion != "success" || in.Status != "completed" {
 		t.Fatalf("status/conclusion = %q/%q", in.Status, in.Conclusion)
 	}
-	if in.Output == nil || !strings.Contains(in.Output.Text, testDigest) || strings.Contains(in.Output.Text, "raw log payload") {
-		t.Fatalf("output does not contain exact digest metadata or contains forbidden raw logs: %#v", in.Output)
+	if in.Output == nil || !strings.Contains(in.Output.Text, testDigest) || !strings.Contains(in.Output.Text, "measured_duration_ms:") || !strings.Contains(in.Output.Text, "4123") || strings.Contains(in.Output.Text, "raw log payload") {
+		t.Fatalf("output does not contain exact digest/duration metadata or contains forbidden raw logs: %#v", in.Output)
 	}
 	if strings.Contains(in.Name, "required") {
 		t.Fatalf("check name must not use a required-check namespace: %q", in.Name)
@@ -428,6 +429,9 @@ func TestDecodeCompletionEvidenceRejectsInconsistentAndMalformedEvidence(t *test
 		{"outcome_state_mismatch", func(data map[string]any) { data["outcome_class"] = string(domain.OutcomeClassFailed) }},
 		{"fractional_usage", func(data map[string]any) { data["measured_usage"] = 1.5 }},
 		{"negative_usage", func(data map[string]any) { data["measured_usage"] = int64(-1) }},
+		{"missing_duration", func(data map[string]any) { delete(data, "measured_duration_ms") }},
+		{"fractional_duration", func(data map[string]any) { data["measured_duration_ms"] = 1.5 }},
+		{"negative_duration", func(data map[string]any) { data["measured_duration_ms"] = int64(-1) }},
 		{"malformed_digest", func(data map[string]any) { data["executor_digest"] = "sha256:nothex" }},
 		{"malformed_attempt_id", func(data map[string]any) { data["attempt_id"] = "att_1" }},
 	} {

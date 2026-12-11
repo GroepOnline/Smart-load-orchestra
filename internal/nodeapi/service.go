@@ -171,25 +171,26 @@ type AttemptJob struct {
 }
 
 type Attempt struct {
-	budgetAction     string
-	budgetID         *string              // Nil denotes a legacy attempt without reservation ownership.
-	ID               string               `json:"id"`
-	JobID            string               `json:"job_id"`
-	SystemID         string               `json:"system_id"`
-	PoolID           string               `json:"-"`
-	FenceToken       int64                `json:"fence_token"`
-	LeaseExpiresAtMs int64                `json:"lease_expires_at_ms"`
-	HandoffMode      domain.HandoffMode   `json:"handoff_mode"`
-	IsolationClass   string               `json:"isolation_class"`
-	EstimatedUnits   int64                `json:"estimated_units"`
-	MeasuredUsage    *int64               `json:"measured_usage,omitempty"`
-	ExecutorDigest   *string              `json:"executor_digest,omitempty"`
-	State            domain.AttemptState  `json:"state"`
-	OutcomeClass     *domain.OutcomeClass `json:"outcome_class,omitempty"`
-	Revision         int64                `json:"revision"`
-	CreatedAt        time.Time            `json:"created_at"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-	SchemaVersion    string               `json:"schema_version"`
+	budgetAction       string
+	budgetID           *string              // Nil denotes a legacy attempt without reservation ownership.
+	ID                 string               `json:"id"`
+	JobID              string               `json:"job_id"`
+	SystemID           string               `json:"system_id"`
+	PoolID             string               `json:"-"`
+	FenceToken         int64                `json:"fence_token"`
+	LeaseExpiresAtMs   int64                `json:"lease_expires_at_ms"`
+	HandoffMode        domain.HandoffMode   `json:"handoff_mode"`
+	IsolationClass     string               `json:"isolation_class"`
+	EstimatedUnits     int64                `json:"estimated_units"`
+	MeasuredUsage      *int64               `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64               `json:"measured_duration_ms,omitempty"`
+	ExecutorDigest     *string              `json:"executor_digest,omitempty"`
+	State              domain.AttemptState  `json:"state"`
+	OutcomeClass       *domain.OutcomeClass `json:"outcome_class,omitempty"`
+	Revision           int64                `json:"revision"`
+	CreatedAt          time.Time            `json:"created_at"`
+	UpdatedAt          time.Time            `json:"updated_at"`
+	SchemaVersion      string               `json:"schema_version"`
 }
 
 func hashRequest(raw []byte) string {
@@ -286,6 +287,10 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	if v := fields["measured_usage"]; v != "" {
 		n := parseInt(v)
 		out.MeasuredUsage = &n
+	}
+	if v := fields["measured_duration_ms"]; v != "" {
+		n := parseInt(v)
+		out.MeasuredDurationMS = &n
 	}
 	if v := fields["executor_digest"]; v != "" {
 		if !domain.ValidSHA256Digest(v) {
@@ -923,6 +928,16 @@ func completionMeasuredUsage(before Attempt, measuredUsage *int64) (int64, error
 	return *measuredUsage, nil
 }
 
+func completionMeasuredDurationMS(measuredDurationMS *int64) (*int64, error) {
+	if measuredDurationMS == nil {
+		return nil, nil
+	}
+	if *measuredDurationMS < 0 || *measuredDurationMS > 1<<53-1 {
+		return nil, fmt.Errorf("%w: measured_duration_ms must be between 0 and 9007199254740991", ErrUnprocessable)
+	}
+	return measuredDurationMS, nil
+}
+
 func (s *Service) legacyCompletionBudget(ctx context.Context, before Attempt, sysID string, fence int64) (string, error) {
 	if before.budgetID != nil || before.FenceToken != fence || before.SystemID != sysID {
 		return "", nil
@@ -942,10 +957,10 @@ func (s *Service) logDeferredSettlement(ctx context.Context, att Attempt, err er
 }
 
 func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
-	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, idemKey, rawBody)
+	return s.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, fence, exitCode, "", "", measuredUsage, nil, idemKey, rawBody)
 }
 
-func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
+func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	scope := "complete/" + attemptID
 	rec, err := s.beginIdem(ctx, scope, idemKey, rawBody)
 	if err != nil {
@@ -978,6 +993,11 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
+	measuredDuration, err := completionMeasuredDurationMS(measuredDurationMS)
+	if err != nil {
+		s.abortIdem(ctx, scope, idemKey, rawBody)
+		return Attempt{}, 0, nil, err
+	}
 	// Legacy ownership lives in a different slot. Resolve it before the
 	// fenced completion records both the snapshot and the settlement intent.
 	legacyBudgetID, err := s.legacyCompletionBudget(ctx, before, sysID, fence)
@@ -985,7 +1005,7 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
-	if err := s.deps.Store.CompleteAttemptWithLegacyBudget(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, legacyBudgetID, s.cfg.WritePin); err != nil {
+	if err := s.deps.Store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, sys.PoolID, sysID, attemptID, fence, redisstore.Outcome(outcomeClass.TerminalAttemptState()), outcomeClass, strconv.FormatInt(exitCode, 10), executorDigest, measured, measuredDuration, legacyBudgetID, s.cfg.WritePin); err != nil {
 		return Attempt{}, 0, nil, s.translateLeaseFailure(ctx, scope, idemKey, rawBody, err)
 	}
 	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)

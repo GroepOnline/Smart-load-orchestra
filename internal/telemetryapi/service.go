@@ -446,23 +446,35 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid state or mode")
 	}
+	if err := applyRuntimeAttemptOptionalEvidence(fields, &out); err != nil {
+		return telemetryhttp.RuntimeAttempt{}, err
+	}
+	return out, nil
+}
+
+func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetryhttp.RuntimeAttempt) error {
 	lease, err := optionalRuntimeInt(fields, "lease_exp", 1)
 	if err != nil {
-		return telemetryhttp.RuntimeAttempt{}, err
+		return err
 	}
 	out.LeaseExpiresAtMs = lease
 	measured, err := optionalRuntimeInt(fields, "measured_usage", 0)
 	if err != nil {
-		return telemetryhttp.RuntimeAttempt{}, err
+		return err
 	}
 	out.MeasuredUsage = measured
+	measuredDuration, err := optionalRuntimeInt(fields, "measured_duration_ms", 0)
+	if err != nil {
+		return err
+	}
+	out.MeasuredDurationMs = measuredDuration
 	if digest := fields["executor_digest"]; digest != "" {
 		if !domain.ValidSHA256Digest(digest) {
-			return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid executor_digest")
+			return fmt.Errorf("telemetryapi: runtime attempt invalid executor_digest")
 		}
 		out.ExecutorDigest = &digest
 	}
-	return out, nil
+	return nil
 }
 
 func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (page[telemetryhttp.LogRecord], error) {

@@ -406,23 +406,31 @@ func ptrZeroInt64() *int64 {
 	return &zero
 }
 
-func ceilDurationSeconds(elapsed time.Duration) int64 {
+func ceilDurationUnits(elapsed, unit time.Duration) int64 {
 	if elapsed <= 0 {
 		return 0
 	}
-	seconds := int64(elapsed / time.Second)
-	if elapsed%time.Second != 0 {
-		seconds++
+	units := int64(elapsed / unit)
+	if elapsed%unit != 0 {
+		units++
 	}
-	return seconds
+	return units
 }
 
 func measuredWallClockUsage(startedAt, finishedAt time.Time) *int64 {
 	if startedAt.IsZero() || finishedAt.IsZero() {
 		return nil
 	}
-	usage := ceilDurationSeconds(finishedAt.Sub(startedAt))
+	usage := ceilDurationUnits(finishedAt.Sub(startedAt), time.Second)
 	return &usage
+}
+
+func measuredWallClockDurationMS(startedAt, finishedAt time.Time) *int64 {
+	if startedAt.IsZero() || finishedAt.IsZero() {
+		return nil
+	}
+	duration := ceilDurationUnits(finishedAt.Sub(startedAt), time.Millisecond)
+	return &duration
 }
 
 func ptrOutcomeClass(class domain.OutcomeClass) *string {
@@ -445,6 +453,7 @@ func (r *AttemptRunner) flushAndComplete(ctx context.Context, attemptID string, 
 	// job preparation through direct workload process exit. Legacy argv execution
 	// has no trustworthy unit evidence and keeps the node API's estimate fallback.
 	completion.MeasuredUsage = measuredWallClockUsage(usageStartedAt, result.processFinishedAt)
+	completion.MeasuredDurationMS = measuredWallClockDurationMS(usageStartedAt, result.processFinishedAt)
 	if result.timedOut {
 		completion.OutcomeClass = ptrOutcomeClass(domain.OutcomeClassTimedOut)
 	}
@@ -508,10 +517,13 @@ func (r *AttemptRunner) completeStartFailure(ctx context.Context, attemptID stri
 		outcome = domain.OutcomeClassTimedOut
 	}
 	measuredUsage := ptrZeroInt64()
-	if measured := measuredWallClockUsage(usageStartedAt, time.Now()); measured != nil {
+	var measuredDurationMS *int64
+	finishedAt := time.Now()
+	if measured := measuredWallClockUsage(usageStartedAt, finishedAt); measured != nil {
 		measuredUsage = measured
+		measuredDurationMS = measuredWallClockDurationMS(usageStartedAt, finishedAt)
 	}
-	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
+	if _, errComplete := r.node.CompleteAttempt(ctx, attemptID, fenceToken, Completion{ExitCode: int64(exitCode), CompletionID: attemptID + ":start", MeasuredUsage: measuredUsage, MeasuredDurationMS: measuredDurationMS, OutcomeClass: ptrOutcomeClass(outcome)}); errComplete != nil {
 		err = errors.Join(err, fmt.Errorf("runtime: complete attempt: %w", errComplete))
 	}
 	return exitCode, err
