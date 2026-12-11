@@ -292,6 +292,9 @@ type MutateOptions struct {
 	// Scopes are the verified principal scopes used for privileged decisions.
 	Scopes []string
 	DryRun bool
+	// ExpectedDispatchMode is optional client-supplied rollout consistency
+	// evidence checked against the same active-policy snapshot used by admission.
+	ExpectedDispatchMode *domain.DispatchMode
 }
 
 // ListPage is a cursor-paginated response slice.

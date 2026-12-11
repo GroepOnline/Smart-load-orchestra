@@ -350,6 +350,27 @@ func TestShadowAndCanaryDispatchOfferAttempts(t *testing.T) {
 	}
 }
 
+func TestUnknownDispatchModeDoesNotOffer(t *testing.T) {
+	for name, mode := range map[string]domain.DispatchMode{"empty": "", "unknown": "future-mode"} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+			pool, sys, prf, src, _ := seedBasicInfra(t, h)
+			job := domain.Job{
+				ID: deterministicEntityID(domain.KindJob, "unknown-mode", name), TenantID: "t-test", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+				Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+			}
+			if err := h.svc.dispatchAcceptedJob(ctx, job, mode, nil); err != nil {
+				t.Fatalf("unexpected dispatch error: %v", err)
+			}
+			if reserved := h.store.poolReserved[pool.ID+":"+sys.ID]; reserved != 0 || len(h.store.poolOffers) != 0 || len(h.store.outboxEvents("attempt.offered")) != 0 {
+				t.Fatalf("unexpected dispatch: reserved=%d offers=%d", reserved, len(h.store.poolOffers))
+			}
+		})
+	}
+}
+
 func TestShadowDoesNotDispatchPotentiallyMutatingHandoffModes(t *testing.T) {
 	for _, handoff := range []domain.HandoffMode{domain.HandoffExternalCI, domain.HandoffHTTPBurst, domain.HandoffCD} {
 		t.Run(string(handoff), func(t *testing.T) {
@@ -382,6 +403,61 @@ func TestShadowDoesNotDispatchPotentiallyMutatingHandoffModes(t *testing.T) {
 				t.Fatalf("attempt lookup err=%v, want 404", err)
 			}
 		})
+	}
+}
+
+func TestExpectedDispatchModeMismatchFailsBeforeAdmission(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	expected := domain.DispatchLive
+
+	job := domain.Job{
+		TenantID: "t-mode", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: "logical-mode-mismatch",
+	}
+	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-mismatch", TenantID: "t-mode", ExpectedDispatchMode: &expected}, job)
+	if err == nil {
+		t.Fatal("mismatched expected dispatch mode was admitted")
+	}
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("err=%v, want 409 dispatch-mode conflict", err)
+	}
+	if len(h.store.entities[domain.KindJob]) != 0 {
+		t.Fatalf("mismatched admission persisted jobs: %+v", h.store.entities[domain.KindJob])
+	}
+
+	expected = domain.DispatchShadow
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-mode-mismatch", TenantID: "t-mode", ExpectedDispatchMode: &expected}, job)
+	if err != nil {
+		t.Fatalf("matching expected dispatch mode rejected after failed admission: %v", err)
+	}
+	if created.ID == "" {
+		t.Fatalf("created job=%+v", created)
+	}
+}
+
+func TestUnknownDispatchModeFailsClosedWithoutAttempt(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchMode("future-mode"), domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	job := domain.Job{
+		TenantID: "t-future", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: "logical-future-mode",
+	}
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-future-mode", TenantID: "t-future"}, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, dispatchAttemptID(created.ID)); err == nil {
+		t.Fatalf("unknown dispatch mode unexpectedly created attempt %s", dispatchAttemptID(created.ID))
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 {
+		t.Fatalf("attempt lookup err=%v, want 404", err)
 	}
 }
 
