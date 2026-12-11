@@ -71,7 +71,24 @@ func TestWorkerLeaseControlPlaneConcurrentAcquireEndToEnd(t *testing.T) {
 		t.Fatalf("conflicts=%d contenders=%d", conflicts, contenders)
 	}
 
-	releaseHeaders := http.Header{"If-Match": []string{`"rev-1"`}}
+	renewHeaders := http.Header{"If-Match": []string{`"rev-1"`}}
+	status, body, renewHeadersOut := request(t, http.MethodPost, base+"/v1/control/exclusive-leases/"+first.Id+"/renew", worker, `{"ttl_ms":60000}`, renewHeaders)
+	if status != http.StatusOK {
+		t.Fatalf("renew status=%d body=%s", status, body)
+	}
+	var renewed controlhttp.ExclusiveLease
+	if err := json.Unmarshal(body, &renewed); err != nil {
+		t.Fatalf("decode renewed lease: %v", err)
+	}
+	if renewed.Id != first.Id || renewed.FenceToken != 1 || renewed.HolderId != "winner" || renewHeadersOut.Get("ETag") != `"rev-2"` {
+		t.Fatalf("renewed lease=%+v etag=%q", renewed, renewHeadersOut.Get("ETag"))
+	}
+	status, body, _ = request(t, http.MethodPost, base+"/v1/control/exclusive-leases/"+first.Id+"/renew", worker, `{"ttl_ms":60000}`, renewHeaders)
+	if status != http.StatusPreconditionFailed {
+		t.Fatalf("stale renew status=%d body=%s, want 412", status, body)
+	}
+
+	releaseHeaders := http.Header{"If-Match": []string{`"rev-2"`}}
 	status, body, _ = request(t, http.MethodPost, base+"/v1/control/exclusive-leases/"+first.Id+"/release", worker, "", releaseHeaders)
 	if status != http.StatusNoContent || len(body) != 0 {
 		t.Fatalf("release status=%d body=%s", status, body)
