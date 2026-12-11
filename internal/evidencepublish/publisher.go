@@ -118,27 +118,49 @@ func requiredInt(data map[string]any, key string) (int64, error) {
 	}
 }
 
+func requiredStrings(data map[string]any, keys ...string) (map[string]string, error) {
+	values := make(map[string]string, len(keys))
+	for _, key := range keys {
+		value, err := requiredString(data, key)
+		if err != nil {
+			return nil, err
+		}
+		values[key] = value
+	}
+	return values, nil
+}
+
+func validateCompletionEntityIDs(values map[string]string) error {
+	for _, item := range []struct {
+		kind  domain.EntityKind
+		value string
+	}{
+		{domain.KindAttempt, values["attempt_id"]},
+		{domain.KindJob, values["job_id"]},
+		{domain.KindSystem, values["system_id"]},
+	} {
+		if err := domain.ValidateEntityID(item.kind, item.value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCompletionOutcome(state domain.AttemptState, outcome domain.OutcomeClass) error {
+	if !state.Valid() || !outcome.Valid() {
+		return errors.New("completion event terminal state or outcome class is invalid")
+	}
+	if outcome.TerminalAttemptState() != state {
+		return fmt.Errorf("completion event outcome %q conflicts with state %q", outcome, state)
+	}
+	return nil
+}
+
 func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
 	if event.Type != "attempt.completed" {
 		return completionEvidence{}, errors.New("event is not attempt.completed")
 	}
-	attemptID, err := requiredString(event.Data, "attempt_id")
-	if err != nil {
-		return completionEvidence{}, err
-	}
-	jobID, err := requiredString(event.Data, "job_id")
-	if err != nil {
-		return completionEvidence{}, err
-	}
-	systemID, err := requiredString(event.Data, "system_id")
-	if err != nil {
-		return completionEvidence{}, err
-	}
-	stateRaw, err := requiredString(event.Data, "state")
-	if err != nil {
-		return completionEvidence{}, err
-	}
-	outcomeRaw, err := requiredString(event.Data, "outcome_class")
+	values, err := requiredStrings(event.Data, "attempt_id", "job_id", "system_id", "state", "outcome_class", "executor_digest")
 	if err != nil {
 		return completionEvidence{}, err
 	}
@@ -146,41 +168,28 @@ func decodeCompletionEvidence(event domain.Event) (completionEvidence, error) {
 	if err != nil {
 		return completionEvidence{}, err
 	}
-	digest, err := requiredString(event.Data, "executor_digest")
-	if err != nil {
+	if err := validateCompletionEntityIDs(values); err != nil {
 		return completionEvidence{}, err
 	}
-	if err := domain.ValidateEntityID(domain.KindAttempt, attemptID); err != nil {
+	state := domain.AttemptState(values["state"])
+	outcome := domain.OutcomeClass(values["outcome_class"])
+	if err := validateCompletionOutcome(state, outcome); err != nil {
 		return completionEvidence{}, err
-	}
-	if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
-		return completionEvidence{}, err
-	}
-	if err := domain.ValidateEntityID(domain.KindSystem, systemID); err != nil {
-		return completionEvidence{}, err
-	}
-	state := domain.AttemptState(stateRaw)
-	outcome := domain.OutcomeClass(outcomeRaw)
-	if !state.Valid() || !outcome.Valid() {
-		return completionEvidence{}, errors.New("completion event terminal state or outcome class is invalid")
-	}
-	if outcome.TerminalAttemptState() != state {
-		return completionEvidence{}, fmt.Errorf("completion event outcome %q conflicts with state %q", outcome, state)
 	}
 	if measured < 0 || measured > 1<<53-1 {
 		return completionEvidence{}, errors.New("completion event measured usage is outside the exact evidence range")
 	}
-	if !domain.ValidSHA256Digest(digest) {
+	if !domain.ValidSHA256Digest(values["executor_digest"]) {
 		return completionEvidence{}, errors.New("completion event executor digest is malformed")
 	}
 	return completionEvidence{
-		AttemptID:      attemptID,
-		JobID:          jobID,
-		SystemID:       systemID,
+		AttemptID:      values["attempt_id"],
+		JobID:          values["job_id"],
+		SystemID:       values["system_id"],
 		State:          state,
 		OutcomeClass:   outcome,
 		MeasuredUsage:  measured,
-		ExecutorDigest: digest,
+		ExecutorDigest: values["executor_digest"],
 	}, nil
 }
 
@@ -245,17 +254,34 @@ func checkOutput(ev completionEvidence, job domain.Job, conclusion string) *gith
 	}
 }
 
-func validateJobEvidence(ev completionEvidence, job domain.Job) error {
+func validateJobEvidenceIdentity(ev completionEvidence, job domain.Job) error {
 	if job.ID != ev.JobID {
 		return errors.New("control job id does not match completion event")
 	}
 	if err := domain.ValidateEntityID(domain.KindJob, job.ID); err != nil {
 		return err
 	}
-	if job.Impact == nil {
+	for _, item := range []struct {
+		kind  domain.EntityKind
+		value string
+	}{
+		{domain.KindPool, job.PoolID},
+		{domain.KindExecutionProfile, job.ProfileID},
+	} {
+		if item.value == "" {
+			return errors.New("local evidence requires exact pool and profile identity")
+		}
+		if err := domain.ValidateEntityID(item.kind, item.value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateJobImpactEvidence(impact *domain.JobImpact) error {
+	if impact == nil {
 		return errors.New("local evidence requires canonical job impact")
 	}
-	impact := job.Impact
 	if impact.SourceEvent == nil {
 		return errors.New("local evidence requires canonical direct source-event impact")
 	}
@@ -268,19 +294,15 @@ func validateJobEvidence(ev completionEvidence, job domain.Job) error {
 	if !gitSHA.MatchString(impact.HeadSHA) || !gitSHA.MatchString(impact.TreeSHA) {
 		return errors.New("local evidence requires exact lowercase git head/tree SHA evidence")
 	}
-	if job.PoolID == "" || job.ProfileID == "" {
-		return errors.New("local evidence requires exact pool and profile identity")
-	}
-	if err := domain.ValidateEntityID(domain.KindPool, job.PoolID); err != nil {
+	_, _, err := splitRepository(impact.Repo)
+	return err
+}
+
+func validateJobEvidence(ev completionEvidence, job domain.Job) error {
+	if err := validateJobEvidenceIdentity(ev, job); err != nil {
 		return err
 	}
-	if err := domain.ValidateEntityID(domain.KindExecutionProfile, job.ProfileID); err != nil {
-		return err
-	}
-	if _, _, err := splitRepository(impact.Repo); err != nil {
-		return err
-	}
-	return nil
+	return validateJobImpactEvidence(job.Impact)
 }
 
 func (p *Publisher) validate() error {
@@ -365,6 +387,9 @@ func (p *Publisher) existingRemoteEvidence(ctx context.Context, publication prep
 	}
 	matches := make([]githubbridge.CheckRun, 0, 1)
 	for _, run := range runs {
+		if run.Name == CheckName && run.ExternalID != publication.externalID {
+			return nil, fmt.Errorf("remote check evidence %s collides with external_id %s on exact head", run.ExternalID, publication.externalID)
+		}
 		if run.ExternalID == publication.externalID {
 			matches = append(matches, run)
 		}

@@ -164,6 +164,7 @@ func TestPublishCompletionFailsClosedOnDuplicateOrCollidingRemoteEvidence(t *tes
 	}{
 		{"duplicate", []githubbridge.CheckRun{{ID: 1, ExternalID: externalID}, {ID: 2, ExternalID: externalID}}},
 		{"collision", []githubbridge.CheckRun{{ID: 1, Name: "required/check", ExternalID: externalID, HeadSHA: testJob().Impact.HeadSHA}}},
+		{"same_check_name_collision", []githubbridge.CheckRun{{ID: 2, Name: CheckName, ExternalID: externalID + ":other", HeadSHA: testJob().Impact.HeadSHA}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checks := &fakeChecks{runs: tc.runs}
@@ -275,6 +276,36 @@ func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
 	}
 	if len(checks.calls) != 0 {
 		t.Fatalf("mutation calls = %#v, want none", checks.calls)
+	}
+}
+
+func TestProcessBatchUsesServerNextCursor(t *testing.T) {
+	completion := testCompletionEvent()
+	nonCompletion := testCompletionEvent()
+	nonCompletion.Envelope.ID = "evt_2"
+	nonCompletion.Type = "job.admitted"
+	next := "evt_cursor_2"
+	source := &fakeSource{pages: []EventPage{
+		{Items: []domain.Event{completion}, NextCursor: &next},
+		{Items: []domain.Event{nonCompletion}},
+	}}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
+	saved := []string{}
+	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, func(cursor string) error {
+		saved = append(saved, cursor)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ProcessBatch: %v", err)
+	}
+	if result.Scanned != 2 || result.Published != 1 || result.Skipped != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	if len(source.seen) != 2 || source.seen[0] != "" || source.seen[1] != next {
+		t.Fatalf("source cursors = %#v", source.seen)
+	}
+	if len(saved) != 2 || saved[0] != completion.ID || saved[1] != nonCompletion.ID {
+		t.Fatalf("saved cursors = %#v", saved)
 	}
 }
 

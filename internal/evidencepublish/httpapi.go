@@ -180,8 +180,9 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 		return BatchResult{}, errors.New("evidence batch max events must be in [1,10000]")
 	}
 	result := BatchResult{LastCursor: cursor, SkipReasons: map[string]int{}}
+	fetchCursor := cursor
 	for result.Scanned < maxEvents {
-		page, err := source.ListEvents(ctx, result.LastCursor)
+		page, err := source.ListEvents(ctx, fetchCursor)
 		if err != nil {
 			return result, fmt.Errorf("list telemetry events: %w", err)
 		}
@@ -205,6 +206,11 @@ func ProcessBatch(ctx context.Context, source EventSource, publisher *Publisher,
 		if page.NextCursor == nil || *page.NextCursor == "" {
 			return result, nil
 		}
+		if *page.NextCursor == fetchCursor {
+			result.TerminalError = true
+			return result, errors.New("telemetry event cursor did not advance")
+		}
+		fetchCursor = *page.NextCursor
 	}
 	return result, nil
 }
