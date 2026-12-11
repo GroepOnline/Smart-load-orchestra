@@ -4291,26 +4291,26 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if JobState("m0-invalid").Valid() {
 		t.Errorf("invalid JobState should be rejected")
 	}
-	if !Cancelled.Valid() {
-		t.Errorf("Cancelled should be valid")
+	if !JobStateCancelled.Valid() {
+		t.Errorf("JobStateCancelled should be valid")
 	}
-	if !Dispatching.Valid() {
-		t.Errorf("Dispatching should be valid")
+	if !JobStateDispatching.Valid() {
+		t.Errorf("JobStateDispatching should be valid")
 	}
-	if !Failed.Valid() {
-		t.Errorf("Failed should be valid")
+	if !JobStateFailed.Valid() {
+		t.Errorf("JobStateFailed should be valid")
 	}
-	if !Queued.Valid() {
-		t.Errorf("Queued should be valid")
+	if !JobStateQueued.Valid() {
+		t.Errorf("JobStateQueued should be valid")
 	}
-	if !Reconciling.Valid() {
-		t.Errorf("Reconciling should be valid")
+	if !JobStateReconciling.Valid() {
+		t.Errorf("JobStateReconciling should be valid")
 	}
-	if !Running.Valid() {
-		t.Errorf("Running should be valid")
+	if !JobStateRunning.Valid() {
+		t.Errorf("JobStateRunning should be valid")
 	}
-	if !Succeeded.Valid() {
-		t.Errorf("Succeeded should be valid")
+	if !JobStateSucceeded.Valid() {
+		t.Errorf("JobStateSucceeded should be valid")
 	}
 	if JobAdmissionHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionHandoffMode should be rejected")
@@ -4395,6 +4395,12 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if JobAdmissionState("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionState should be rejected")
+	}
+	if !JobAdmissionStateQueued.Valid() {
+		t.Errorf("JobAdmissionStateQueued should be valid")
 	}
 	if PlatformPolicyDedupePolicy("m0-invalid").Valid() {
 		t.Errorf("invalid PlatformPolicyDedupePolicy should be rejected")
