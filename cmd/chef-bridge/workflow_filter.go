@@ -9,6 +9,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const unsupportedWorkflowPatternChars = "*?[]{}!+@#()"
+
 var (
 	errWorkflowFilterBindingUnverified = errors.New("direct workflow event filter binding could not be verified")
 	errWorkflowEventFilterInvalid      = errors.New("direct workflow event filter binding is invalid")
@@ -188,7 +190,7 @@ func workflowTriggerStringList(node *yaml.Node, key string) ([]string, error) {
 
 func validateExactBranchPatterns(patterns []string, key string) error {
 	for _, pattern := range patterns {
-		if strings.ContainsAny(pattern, "*?[") || strings.Contains(pattern, "\\") {
+		if strings.ContainsAny(pattern, unsupportedWorkflowPatternChars) || strings.Contains(pattern, "\\") {
 			return fmt.Errorf("workflow trigger %s pattern %q uses unsupported glob syntax", key, pattern)
 		}
 	}
@@ -213,12 +215,12 @@ func compileWorkflowPathPattern(raw string) (workflowPathPattern, error) {
 	}
 	if strings.HasSuffix(raw, "/**") {
 		prefix := strings.TrimSuffix(raw, "/**")
-		if prefix == "" || !validWorkflowChangedFilePath(prefix) || strings.ContainsAny(prefix, "*?[") {
+		if prefix == "" || !validWorkflowChangedFilePath(prefix) || strings.ContainsAny(prefix, unsupportedWorkflowPatternChars) {
 			return workflowPathPattern{}, errors.New("recursive prefix must be one exact repository path")
 		}
 		return workflowPathPattern{prefix: prefix}, nil
 	}
-	if !validWorkflowChangedFilePath(raw) || strings.ContainsAny(raw, "*?[") {
+	if !validWorkflowChangedFilePath(raw) || strings.ContainsAny(raw, unsupportedWorkflowPatternChars) {
 		return workflowPathPattern{}, errors.New("only exact paths and literal recursive /** prefixes are supported")
 	}
 	return workflowPathPattern{exact: raw}, nil

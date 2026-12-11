@@ -214,6 +214,10 @@ func TestWorkflowFilterBindingRejectsUnsupportedShapes(t *testing.T) {
   pull_request:
     branches: ["release/*"]
 `,
+		"negative branch": `on:
+  pull_request:
+    branches: ["!main"]
+`,
 		"glob path": `on:
   pull_request:
     paths: ["**.go"]
@@ -221,6 +225,10 @@ func TestWorkflowFilterBindingRejectsUnsupportedShapes(t *testing.T) {
 		"negative path": `on:
   pull_request:
     paths: ["!README.md"]
+`,
+		"brace path": `on:
+  pull_request:
+    paths: ["src/{a,b}.go"]
 `,
 		"combined paths": `on:
   pull_request:
