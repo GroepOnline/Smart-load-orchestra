@@ -139,7 +139,7 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	job.CreatedAt = now
 	job.UpdatedAt = now
 	if err := prepareJobCreateState(&job); err != nil {
-		return out, err
+		return out, beforeSideEffects(err)
 	}
 	raw, err := json.Marshal(job)
 	if err != nil {

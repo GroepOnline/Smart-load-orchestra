@@ -5179,7 +5179,7 @@ components:
         - state
       additionalProperties: false
     JobAdmission:
-      description: Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and initial lifecycle state.
+      description: Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and lifecycle transitions; a client-supplied state is accepted only when it is the redundant initial queued state.
       type: object
       properties:
         tenant_id:
@@ -5237,6 +5237,11 @@ components:
               minLength: 1
               pattern: ^bud_[0-7][0-9A-HJKMNP-TV-Z]{25}$
             - type: 'null'
+        state:
+          description: Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
+          type: string
+          enum:
+            - queued
         impact:
           type: object
           properties:

@@ -265,7 +265,12 @@ func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, 
 		Decision:       decision,
 	}
 	report.Dispatched = true
-	resp, err := postControlJSON(context.Background(), "dispatch-dryrun", opts.target, payload, job.DeliveryID, opts.timeout, stderr)
+	idempotencyKey := job.DeliveryID
+	if idempotencyKey == "" {
+		idempotencyKey = admissionIdempotencyKey(job)
+		report.IdempotencyKey = idempotencyKey
+	}
+	resp, err := postControlJSON(context.Background(), "dispatch-dryrun", opts.target, payload, idempotencyKey, opts.timeout, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
