@@ -128,7 +128,7 @@ func registerToolchainsServer(t *testing.T, status int, got *registerToolchainsR
 			*got = registerToolchainsRequest{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, ifMatch: r.Header.Get("If-Match"), body: string(body)}
 			w.Header().Set("ETag", `"rev-2"`)
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, string(body))
+			_, _ = w.Write(body)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"title":"not found"}`)

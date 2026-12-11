@@ -100,7 +100,16 @@ func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeou
 	return capabilities, nil
 }
 
-func registerToolchainsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
+type registerToolchainsInvocation struct {
+	endpoint     string
+	systemID     string
+	toolchains   []string
+	probeTimeout time.Duration
+	dryRun       bool
+}
+
+func parseRegisterToolchainsInvocation(args []string, stderr io.Writer) (registerToolchainsInvocation, error) {
+	var invocation registerToolchainsInvocation
 	fs := pflag.NewFlagSet("register-toolchains", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
@@ -109,50 +118,53 @@ func registerToolchainsCmd(ctx context.Context, args []string, _ io.Reader, stdo
 	dryRun := fs.Bool("dry-run", false, "validate the System update without persisting it")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			return nil
+			return invocation, errHelpShown
 		}
-		return err
+		return invocation, err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("register-toolchains requires exactly one system id")
+		return invocation, fmt.Errorf("register-toolchains requires exactly one system id")
 	}
 	systemID, err := resourceID(fs.Arg(0), "system id")
 	if err != nil {
-		return err
+		return invocation, err
 	}
 	selection, err := parseToolchainSelection(*toolchains)
 	if err != nil {
-		return err
+		return invocation, err
 	}
-	capabilities, err := probeToolchainCapabilities(ctx, selection, *probeTimeout)
+	invocation.endpoint = *endpoint
+	invocation.systemID = systemID
+	invocation.toolchains = selection
+	invocation.probeTimeout = *probeTimeout
+	invocation.dryRun = *dryRun
+	return invocation, nil
+}
+
+func getSystemForToolchainRegistration(ctx context.Context, endpoint, path string) (domain.System, string, error) {
+	var system domain.System
+	res, err := apiDo(ctx, http.MethodGet, endpoint+path, nil, nil, false)
 	if err != nil {
-		return err
-	}
-	ep, err := resolveEndpoint(*endpoint)
-	if err != nil {
-		return err
-	}
-	path := "/v1/control/systems/" + systemID
-	res, err := apiDo(ctx, http.MethodGet, ep+path, nil, nil, false)
-	if err != nil {
-		return err
+		return system, "", err
 	}
 	body, err := readBody(res)
 	if err != nil {
-		return err
+		return system, "", err
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
-		return responseError(http.MethodGet, path, res, body)
+		return system, "", responseError(http.MethodGet, path, res, body)
 	}
 	etag, err := normalizeIfMatch(res.Header.Get("ETag"))
 	if err != nil {
-		return fmt.Errorf("system GET returned invalid ETag: %w", err)
+		return system, "", fmt.Errorf("system GET returned invalid ETag: %w", err)
 	}
-	var system domain.System
 	if err := json.Unmarshal(body, &system); err != nil {
-		return fmt.Errorf("system GET response is not a valid System document: %w", err)
+		return system, "", fmt.Errorf("system GET response is not a valid System document: %w", err)
 	}
-	system.ToolchainCapabilities = capabilities
+	return system, etag, nil
+}
+
+func putToolchainRegistration(ctx context.Context, endpointFlag, path string, system domain.System, etag string, dryRun bool, stdout io.Writer) error {
 	updated, err := json.Marshal(system)
 	if err != nil {
 		return err
@@ -160,12 +172,12 @@ func registerToolchainsCmd(ctx context.Context, args []string, _ io.Reader, stdo
 	if err := system.Validate(); err != nil {
 		return fmt.Errorf("updated system fails closed validation: %w", err)
 	}
-	rawurl, err := applyURL(*endpoint, path, *dryRun)
+	rawurl, err := applyURL(endpointFlag, path, dryRun)
 	if err != nil {
 		return err
 	}
 	hdr := http.Header{"If-Match": {etag}}
-	putRes, err := apiDo(ctx, http.MethodPut, rawurl, updated, hdr, *dryRun)
+	putRes, err := apiDo(ctx, http.MethodPut, rawurl, updated, hdr, dryRun)
 	if err != nil {
 		return err
 	}
@@ -177,4 +189,29 @@ func registerToolchainsCmd(ctx context.Context, args []string, _ io.Reader, stdo
 		return responseError(http.MethodPut, path, putRes, putBody)
 	}
 	return writeBody(stdout, putBody)
+}
+
+func registerToolchainsCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer) error {
+	invocation, err := parseRegisterToolchainsInvocation(args, stderr)
+	if errors.Is(err, errHelpShown) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ep, err := resolveEndpoint(invocation.endpoint)
+	if err != nil {
+		return err
+	}
+	capabilities, err := probeToolchainCapabilities(ctx, invocation.toolchains, invocation.probeTimeout)
+	if err != nil {
+		return err
+	}
+	path := "/v1/control/systems/" + invocation.systemID
+	system, etag, err := getSystemForToolchainRegistration(ctx, ep, path)
+	if err != nil {
+		return err
+	}
+	system.ToolchainCapabilities = capabilities
+	return putToolchainRegistration(ctx, invocation.endpoint, path, system, etag, invocation.dryRun, stdout)
 }
