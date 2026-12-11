@@ -542,7 +542,8 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
 	})
-	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
 	remoteBase, repo, headSHA, treeSHA, workflowBlobSHA := createLocalEvidenceGitRemote(t, scenario)
 	owner, repoName, ok := strings.Cut(repo, "/")
 	if !ok {
@@ -558,7 +559,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
 	secretPath := writeLocalEvidenceSecret(t, "webhook-secret", webhookSecret)
 	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
-	webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, operator)
+	webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 
 	staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
 	staleStatus, staleBody := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-stale-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, staleHeadSHA, treeSHA))
@@ -625,7 +626,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 		t.Fatalf("resolver calls=%v want stale ref readback, valid ref readback, then commit readback", resolverCalls)
 	}
 
-	status, jobBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+createdJobID, operator, "", nil)
+	status, jobBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+createdJobID, controlReader, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("read admitted job status=%d body=%s", status, jobBody)
 	}
@@ -633,7 +634,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	if err := json.Unmarshal(jobBody, &admittedJob); err != nil {
 		t.Fatalf("decode admitted job: %v\n%s", err, jobBody)
 	}
-	status, listBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs", operator, "", nil)
+	status, listBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs", controlReader, "", nil)
 	if status != http.StatusOK {
 		t.Fatalf("list admitted jobs status=%d body=%s", status, listBody)
 	}
@@ -645,6 +646,14 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	}
 	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != createdJobID {
 		t.Fatalf("stale provenance created extra control-plane jobs: %#v", jobPage.Items)
+	}
+	status, deniedReadBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+createdJobID, controlWriter, "", nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("write-only admission credential read status=%d body=%s", status, deniedReadBody)
+	}
+	status, deniedWriteBody, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", controlReader, "{}", nil)
+	if status != http.StatusForbidden {
+		t.Fatalf("read-only evidence credential write status=%d body=%s", status, deniedWriteBody)
 	}
 	if admittedJob.Impact == nil {
 		t.Fatal("admitted job misses canonical impact")
@@ -666,7 +675,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 		t.Fatalf("canonical capability evidence incomplete: %+v", impact.SourceEvent.Capabilities)
 	}
 
-	attemptID := offeredAttemptIDForJob(t, base, operator, createdJobID)
+	attemptID := offeredAttemptIDForJob(t, base, controlReader, createdJobID)
 	tokenFile := filepath.Join(t.TempDir(), "node-token")
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
@@ -696,8 +705,8 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 	if len(entries) != 0 {
 		t.Fatalf("derived execution leaked workspace entries=%v", entries)
 	}
-	_ = waitForAttemptLog(t, base, operator, attemptID, "direct-source-e2e-log")
-	completion := waitForLocalCompletionEvent(t, base, operator, attemptID)
+	_ = waitForAttemptLog(t, base, controlReader, attemptID, "direct-source-e2e-log")
+	completion := waitForLocalCompletionEvent(t, base, controlReader, attemptID)
 
 	githubTokenFile := writeLocalEvidenceSecret(t, "github-token", checksToken)
 	cursorFile := filepath.Join(t.TempDir(), "evidence-cursor")
@@ -713,7 +722,7 @@ func runLocalEvidenceScenario(t *testing.T, scenario localEvidenceScenario) {
 			"--max-events", "500",
 		}
 		cmd := exec.CommandContext(t.Context(), bridgeBin, args...)
-		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+operator)
+		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlReader)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
