@@ -350,6 +350,27 @@ func TestShadowAndCanaryDispatchOfferAttempts(t *testing.T) {
 	}
 }
 
+func TestUnknownDispatchModeDoesNotOffer(t *testing.T) {
+	for name, mode := range map[string]domain.DispatchMode{"empty": "", "unknown": "future-mode"} {
+		t.Run(name, func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+			pool, sys, prf, src, _ := seedBasicInfra(t, h)
+			job := domain.Job{
+				ID: deterministicEntityID(domain.KindJob, "unknown-mode", name), TenantID: "t-test", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
+				Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
+			}
+			if err := h.svc.dispatchAcceptedJob(ctx, job, mode, nil); err != nil {
+				t.Fatalf("unexpected dispatch error: %v", err)
+			}
+			if reserved := h.store.poolReserved[pool.ID+":"+sys.ID]; reserved != 0 || len(h.store.poolOffers) != 0 || len(h.store.outboxEvents("attempt.offered")) != 0 {
+				t.Fatalf("unexpected dispatch: reserved=%d offers=%d", reserved, len(h.store.poolOffers))
+			}
+		})
+	}
+}
+
 func TestShadowDoesNotDispatchPotentiallyMutatingHandoffModes(t *testing.T) {
 	for _, handoff := range []domain.HandoffMode{domain.HandoffExternalCI, domain.HandoffHTTPBurst, domain.HandoffCD} {
 		t.Run(string(handoff), func(t *testing.T) {

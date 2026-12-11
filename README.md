@@ -23,7 +23,7 @@ roots in `.env.example` are process-start configuration (Class B).
 
 ## Prerequisites
 
-- Go 1.27.x (`go.mod` pins `go 1.27.4`)
+- Go 1.27.x (see `go.mod` for the version pin)
 - GCC / CGO toolchain — `go test -race` and `golangci-lint` run with
   `CGO_ENABLED=1` (and `go tool revive` inherits default CGO); only release
   builds use `CGO_ENABLED=0`
