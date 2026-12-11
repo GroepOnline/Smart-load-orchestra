@@ -84,7 +84,7 @@ func (d *impactDedupeDecision) traceImpact(job domain.Job) *domain.TraceImpact {
 		return nil
 	}
 	inputs := *job.Impact
-	inputs.DependencyClosure = append([]domain.ImpactDependency(nil), job.Impact.DependencyClosure...)
+	inputs.DependencyClosure = append([]domain.ImpactDependency{}, job.Impact.DependencyClosure...)
 	var reused *string
 	if d.reusedJobID != nil {
 		id := *d.reusedJobID

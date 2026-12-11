@@ -5,6 +5,7 @@ wrong thing → correct thing. Evidence mandatory.
 
 ## Active
 
+- [2026-12-11] (high) When copying required slice evidence into canonical audit records, do not append onto a nil slice: an empty-but-required array becomes JSON null and fails downstream schema validation; copy onto a non-nil empty slice and test the empty-array case explicitly — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-11-28] (high) een running-check die op pgrep/ps leunt faalt open waar procps ontbreekt (de DSH-container heeft geen van beide): lees /proc met python3 en laat een mislukte probe de export weigeren in plaats van doorgaan — source: PR#53 review 2026-11-28
 - [2026-11-28] (high) datadog-official copy()-findings op Go-loops die []T naar []any converteren zijn false positives: copy(dst,src) vereist identieke elementtypes; expliciete loop is correct — dismiss met bewijs — source: devin-session:2026-11-28-slo-pr-tranche
 - [2026-11-28] (high) sentry/datadog review-findings kunnen al gefixt zijn in latere commits op dezelfde PR-head: eerst tegen exacte head verifiëren, dan pas implementeren (3 van 5 findings op #48/#50 waren al verholpen) — source: devin-session:2026-11-28-slo-pr-tranche

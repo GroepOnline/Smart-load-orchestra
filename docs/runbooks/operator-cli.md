@@ -95,6 +95,15 @@ The projector consumes canonical `attempt.completed` telemetry events with a dur
 
 Run the projector as a separate control-plane service identity, never inside the workload execution environment. The GitHub credential must be a least-privilege Checks-writing installation/token scoped to the intended repositories; it is read only by the projector process and is never part of runner `--exec-env-allow`, workload env, check output or logs. Review output remains COMMENT-only and independent review requirements are unchanged.
 
+## Local direct-source evidence rehearsal
+
+```sh
+go test -race -tags=integration ./tests/integration/node \
+  -run '^TestLocalDirectSourceEvidenceEndToEnd$' -count=1 -v
+```
+
+This integration rehearsal uses real `chef-server`, `chef-runner` and `chef-bridge` processes with a real ephemeral Valkey. It admits a canonical direct-source impact job, materializes and executes the exact git head/tree through runner derivation, waits for canonical terminal evidence with an executor digest, and projects it into a bounded fake GitHub Checks API as additive `local/smart-ci` evidence. The second publisher pass proves deterministic external-id convergence without creating duplicate remote evidence. It is artifact/cache-free local end-to-end evidence only: the git remote is a local fixture and the Checks API is fake, so it is not a deployed private GitHub chain, not production activation and not artifact/parity completion.
+
 
 ## Runner job-impact derivation
 

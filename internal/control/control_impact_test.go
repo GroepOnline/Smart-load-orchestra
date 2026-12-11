@@ -69,6 +69,27 @@ func listImpactTraces(t *testing.T, h *testControlHarness) []domain.DecisionTrac
 	return out
 }
 
+func TestImpactAdmissionTracePreservesEmptyDependencyClosure(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	impact.DependencyClosure = []domain.ImpactDependency{}
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-empty-closure", impact)
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-empty-closure", TenantID: "t-impact"}, job); err != nil {
+		t.Fatalf("empty dependency closure admission: %v", err)
+	}
+	traces := listImpactTraces(t, h)
+	if len(traces) != 1 || traces[0].Impact == nil {
+		t.Fatalf("admission traces=%+v want one impact explanation", traces)
+	}
+	if traces[0].Impact.Inputs.DependencyClosure == nil {
+		t.Fatalf("trace inputs lost empty dependency closure array: %+v", traces[0].Impact.Inputs.DependencyClosure)
+	}
+}
+
 func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
