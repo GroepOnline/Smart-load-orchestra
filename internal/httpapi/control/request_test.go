@@ -26,13 +26,19 @@ func TestCreateJobRejectsTrailingJSONBeforeAdmission(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/control/jobs", strings.NewReader(tt.body))
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Idempotency-Key", "http-admission")
 			resp, err := server.Client().Do(req)
-			if err != nil { t.Fatal(err) }
+			if err != nil {
+				t.Fatal(err)
+			}
 			_ = resp.Body.Close()
-			if resp.StatusCode != tt.want { t.Fatalf("status=%d want %d", resp.StatusCode, tt.want) }
+			if resp.StatusCode != tt.want {
+				t.Fatalf("status=%d want %d", resp.StatusCode, tt.want)
+			}
 		})
 	}
 }
