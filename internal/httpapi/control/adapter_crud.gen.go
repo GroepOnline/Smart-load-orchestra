@@ -594,7 +594,12 @@ func (a *JobTransport) CreateJob(ctx context.Context, request CreateJobRequestOb
 	if err != nil {
 		return nil, err
 	}
-	created, rev, err := a.svc.CreateJob(ctx, mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID), domainBody)
+	mutationOpts := mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)
+	if request.Params.ExpectedDispatchMode != nil {
+		expected := domain.DispatchMode(string(*request.Params.ExpectedDispatchMode))
+		mutationOpts.ExpectedDispatchMode = &expected
+	}
+	created, rev, err := a.svc.CreateJob(ctx, mutationOpts, domainBody)
 	if err != nil {
 		return nil, err
 	}

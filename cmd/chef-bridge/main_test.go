@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -540,9 +541,11 @@ func TestRouteCheckPayload(t *testing.T) {
 
 // dispatchRecorder captures requests for assertions.
 type dispatchRecorder struct {
-	requests []recordedRequest
-	status   int
-	body     string
+	requests       []recordedRequest
+	policyRequests int
+	status         int
+	body           string
+	controlMode    string
 }
 
 type recordedRequest struct {
@@ -556,6 +559,16 @@ type recordedRequest struct {
 func newDispatchServer(t *testing.T, rec *dispatchRecorder) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/v1/control/policy") {
+			rec.policyRequests++
+			mode := rec.controlMode
+			if mode == "" {
+				mode = "shadow"
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"dispatch_mode":"` + mode + `"}`))
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("read request body: %v", err)
@@ -808,7 +821,7 @@ func TestDispatchAdmissionSelectedShadowPostsCanonicalJob(t *testing.T) {
 	if req.Method != http.MethodPost || req.Path != "/v1/control/jobs" {
 		t.Fatalf("request %s %s", req.Method, req.Path)
 	}
-	if strings.Contains(req.Query, "dry_run") || !strings.Contains(req.Query, "existing=1") {
+	if strings.Contains(req.Query, "dry_run") || !strings.Contains(req.Query, "existing=1") || !strings.Contains(req.Query, "expected_dispatch_mode=shadow") {
 		t.Fatalf("query=%q", req.Query)
 	}
 	wantKey := "github-workflow-job:org/repo:123:456:2"
@@ -875,6 +888,10 @@ func TestDispatchAdmissionInvalidSuccessResponseFailsClosed(t *testing.T) {
 func TestDispatchAdmissionServerRejectionIsFailClosed(t *testing.T) {
 	var sawPOST atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/v1/control/policy") {
+			_, _ = w.Write([]byte(`{"dispatch_mode":"shadow"}`))
+			return
+		}
 		sawPOST.Store(true)
 		http.Error(w, `{"code":"ERR_UNPROCESSABLE"}`, http.StatusUnprocessableEntity)
 	}))
@@ -899,13 +916,28 @@ func TestDispatchAdmissionServerRejectionIsFailClosed(t *testing.T) {
 }
 
 func TestDispatchAdmissionTransportFailureDoesNotClaimPost(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	endpoint := server.URL
-	server.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/v1/control/policy") {
+			_, _ = w.Write([]byte(`{"dispatch_mode":"shadow"}`))
+			return
+		}
+		hijacker, ok := w.(http.Hijacker)
+		if !ok {
+			t.Errorf("test response writer cannot hijack connection")
+			return
+		}
+		conn, _, err := hijacker.Hijack()
+		if err != nil {
+			t.Errorf("hijack admission POST connection: %v", err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer server.Close()
 
 	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
 	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
-	code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", endpoint, "--payload", payload}, nil)
+	code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL, "--payload", payload}, nil)
 	if code == 0 {
 		t.Fatalf("code=0 stdout=%q", out)
 	}
@@ -1041,6 +1073,98 @@ func TestDispatchAdmissionMappingAndShadowSafety(t *testing.T) {
 				t.Fatalf("reason=%q want %q report=%+v", report.AdmissionReason, tt.reason, report)
 			}
 		})
+	}
+}
+
+func TestDispatchAdmissionControlPolicyMismatchBlocksPost(t *testing.T) {
+	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`, controlMode: "live"}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
+
+	code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL, "--payload", payload}, nil)
+	if code == 0 {
+		t.Fatalf("code=0 stdout=%q", out)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatalf("mismatched control policy received %d admission POSTs", len(rec.requests))
+	}
+	if rec.policyRequests != 1 {
+		t.Fatalf("policy requests=%d, want exact preflight read", rec.policyRequests)
+	}
+	var report admissionReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Posted || report.AdmissionReason != "control_policy_dispatch_mismatch" || report.ControlDispatchMode != "live" {
+		t.Fatalf("report=%+v", report)
+	}
+}
+
+func TestDispatchAdmissionCustomProxyWithoutCanonicalPathFailsClosed(t *testing.T) {
+	policy := admissionPolicyPath(t, "shadow", "jit_ephemeral")
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+	server := newDispatchServer(t, rec)
+	defer server.Close()
+	payload := writeFile(t, "payload.json", workflowJobAdmissionPayload("queued", "", ""))
+
+	code, out, _ := invoke(t, []string{"dispatch-admission", "--policy", policy, "--endpoint", server.URL + "/proxy/jobs", "--payload", payload}, nil)
+	if code == 0 {
+		t.Fatalf("code=0 stdout=%q", out)
+	}
+	if len(rec.requests) != 0 || rec.policyRequests != 0 {
+		t.Fatalf("unverifiable proxy received traffic: posts=%+v policyReads=%d", rec.requests, rec.policyRequests)
+	}
+	var report admissionReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.AdmissionReason != "control_policy_endpoint_unverified" {
+		t.Fatalf("report=%+v", report)
+	}
+}
+
+func TestAdmissionEndpointRejectsConflictingExpectedDispatchMode(t *testing.T) {
+	if _, err := admissionEndpointWithExpectedDispatchMode("http://control.example/v1/control/jobs?expected_dispatch_mode=live", modeShadow); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Fatalf("err=%v, want conflicting expected_dispatch_mode rejection", err)
+	}
+	got, err := admissionEndpointWithExpectedDispatchMode("http://control.example/v1/control/jobs?existing=1", modeShadow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "expected_dispatch_mode=shadow") || !strings.Contains(got, "existing=1") {
+		t.Fatalf("endpoint=%q", got)
+	}
+}
+
+func TestPostControlJSONDoesNotFollowRedirectWithToken(t *testing.T) {
+	token := "redirect-secret-token"
+	t.Setenv(envAuthToken, token)
+	var redirectedHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectedHits.Add(1)
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("redirect target received Authorization header")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+
+	resp, err := postControlJSON(context.Background(), "test-redirect", server.URL, map[string]string{"probe": "true"}, "idem-redirect", time.Second, io.Discard)
+	if err != nil {
+		t.Fatalf("redirect response should surface as response, not transport error: %v", err)
+	}
+	if resp.status != http.StatusTemporaryRedirect {
+		t.Fatalf("status=%d, want unfollowed 307", resp.status)
+	}
+	if redirectedHits.Load() != 0 {
+		t.Fatalf("redirect target received %d requests", redirectedHits.Load())
 	}
 }
 

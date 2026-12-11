@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -214,6 +215,25 @@ func TestJobAdmissionRejectsUnknownAndServerOwnedFields(t *testing.T) {
 	var generated JobAdmission
 	if err := json.Unmarshal(valid, &generated); err != nil {
 		t.Fatalf("valid admission rejected: %v", err)
+	}
+}
+
+func TestCreateJobTransportPropagatesExpectedDispatchMode(t *testing.T) {
+	stub := &stubJobService{item: domain.Job{ID: "job_01KE5Q8600YP1F1M7WM20HANKA"}, rev: 1}
+	adapter := NewJobTransport(stub, 20)
+	mode := ExpectedDispatchModeShadow
+	dry := true
+	body := JobAdmission{TenantId: "tenant-test"}
+
+	_, err := adapter.CreateJob(context.Background(), CreateJobRequestObject{
+		Params: CreateJobParams{IdempotencyKey: "idem-mode", DryRun: &dry, ExpectedDispatchMode: &mode},
+		Body:   &body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.lastOpts.ExpectedDispatchMode == nil || *stub.lastOpts.ExpectedDispatchMode != domain.DispatchShadow {
+		t.Fatalf("expected dispatch mode propagation=%+v", stub.lastOpts.ExpectedDispatchMode)
 	}
 }
 

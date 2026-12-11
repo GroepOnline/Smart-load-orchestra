@@ -204,6 +204,48 @@ type controlResponse struct {
 	truncated bool
 }
 
+// getControlJSON reads one bounded JSON document from a control-plane endpoint
+// with the same bridge identity and auth boundary as admission POSTs. Redirects
+// are never followed, so a 3xx cannot carry the bearer token to another origin.
+func getControlJSON(ctx context.Context, command, target string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
+		return controlResponse{}, err
+	}
+	token := os.Getenv(envAuthToken)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client, err := httpclient.New("bridge", version)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: %v\n", command, err)
+		return controlResponse{}, err
+	}
+	client.Timeout = timeout
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redact(err.Error(), token))
+		return controlResponse{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes+1))
+	if err != nil {
+		warn(stderr, "chef-bridge %s: read control response: %v\n", command, redact(err.Error(), token))
+		return controlResponse{}, err
+	}
+	out := controlResponse{status: resp.StatusCode}
+	if len(raw) > maxResponseBodyBytes {
+		out.truncated = true
+		raw = raw[:maxResponseBodyBytes]
+	}
+	out.body = redact(string(raw), token)
+	return out, nil
+}
+
 // postControlJSON posts one JSON payload to a control-plane endpoint with the
 // shared bridge HTTP identity, auth header and bounded/redacted response
 // handling. Errors written to stderr are redacted before they leave the process.
@@ -230,6 +272,9 @@ func postControlJSON(ctx context.Context, command, target string, payload any, i
 		return controlResponse{}, err
 	}
 	client.Timeout = timeout
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		warn(stderr, "chef-bridge %s: control request failed: %v\n", command, redact(err.Error(), token))
