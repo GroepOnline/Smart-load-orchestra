@@ -67,8 +67,8 @@ type admissionMapping struct {
 	BudgetID       string `json:"budget_id,omitempty"`
 }
 
-// directTrigger is the explicit Class-C binding from a signed push or
-// pull_request source event to one exact workflow/job workload. It is used
+// directTrigger is the explicit Class-C binding from a signed push,
+// pull_request or merge_group source event to one exact workflow/job workload. It is used
 // only for artifact/cache-free local evidence runs; the scope value makes
 // that boundary machine-checkable instead of implicit in prose.
 type directTrigger struct {
@@ -214,7 +214,7 @@ func validateDirectTrigger(selectorIndex int, s *canarySelector, d *directTrigge
 	// cohort to every job in the repository, so fail closed at policy load time.
 	// Direct source admission itself still uses workflow_path/job_id below.
 	if len(d.Events) == 0 {
-		return fmt.Errorf("selectors[%d].direct_trigger.events must contain push and/or pull_request", selectorIndex)
+		return fmt.Errorf("selectors[%d].direct_trigger.events must contain push, pull_request and/or merge_group", selectorIndex)
 	}
 	if len(s.Workflows) == 0 || len(s.Jobs) == 0 {
 		return fmt.Errorf("selectors[%d] with direct_trigger must also constrain workflows and jobs for workflow_job compatibility", selectorIndex)
@@ -237,8 +237,8 @@ func validateDirectTrigger(selectorIndex int, s *canarySelector, d *directTrigge
 func validateDirectTriggerEvents(selectorIndex int, events []string) error {
 	seenEvents := map[string]bool{}
 	for _, event := range events {
-		if event != "push" && event != "pull_request" {
-			return fmt.Errorf("selectors[%d].direct_trigger.events entry %q is not push or pull_request", selectorIndex, event)
+		if event != "push" && event != "pull_request" && event != "merge_group" {
+			return fmt.Errorf("selectors[%d].direct_trigger.events entry %q is not push, pull_request or merge_group", selectorIndex, event)
 		}
 		if seenEvents[event] {
 			return fmt.Errorf("selectors[%d].direct_trigger.events entry %q is duplicated", selectorIndex, event)

@@ -68,6 +68,16 @@ type directTriggerProbe struct {
 			Repo *webhookRepository `json:"repo"`
 		} `json:"base"`
 	} `json:"pull_request"`
+	MergeGroup *struct {
+		HeadSHA    string `json:"head_sha"`
+		HeadRef    string `json:"head_ref"`
+		BaseSHA    string `json:"base_sha"`
+		BaseRef    string `json:"base_ref"`
+		HeadCommit struct {
+			ID     string `json:"id"`
+			TreeID string `json:"tree_id"`
+		} `json:"head_commit"`
+	} `json:"merge_group"`
 }
 
 type commitTreeResolver interface {
@@ -78,9 +88,10 @@ type commitTreeResolver interface {
 }
 
 var (
-	errTreeResolverMissing = errors.New("direct source admission requires a configured GitHub source resolver")
-	errStaleSourceHead     = errors.New("direct source event head is not the current ref head")
-	errMergeRefMissing     = errors.New("direct pull_request merge ref is missing or unreadable")
+	errTreeResolverMissing  = errors.New("direct source admission requires a configured GitHub source resolver")
+	errStaleSourceHead      = errors.New("direct source event head is not the current ref head")
+	errMergeRefMissing      = errors.New("direct pull_request merge ref is missing or unreadable")
+	errMergeGroupRefMissing = errors.New("direct merge_group queue ref is missing or unreadable")
 )
 
 func (event directTriggerEvent) executionHeadSHA() string {
@@ -149,11 +160,12 @@ func (event *directTriggerEvent) setRepositoryMetadata(repo *webhookRepository) 
 }
 
 // decodeDirectTriggerEvent extracts exact source provenance from one already
-// HMAC-verified push or pull_request payload. It deliberately does not infer a
-// tree for pull_request: that requires the authenticated resolver path.
+// HMAC-verified push, pull_request or merge_group payload. It deliberately does
+// not infer a tree for pull_request or merge-queue composition semantics:
+// those require the authenticated resolver path.
 func decodeDirectTriggerEvent(eventType string, data []byte, deliveryID string) (directTriggerEvent, error) {
 	event := directTriggerEvent{Event: eventType, DeliveryID: strings.TrimSpace(deliveryID)}
-	if eventType != "push" && eventType != "pull_request" {
+	if eventType != "push" && eventType != "pull_request" && eventType != "merge_group" {
 		return event, fmt.Errorf("unsupported direct trigger event %q", eventType)
 	}
 	if event.DeliveryID == "" {
@@ -176,10 +188,13 @@ func decodeDirectTriggerEvent(eventType string, data []byte, deliveryID string) 
 	event.Action = probe.Action
 
 	var err error
-	if eventType == "push" {
+	switch eventType {
+	case "push":
 		err = decodePushDirectEvent(&event, &probe)
-	} else {
+	case "pull_request":
 		err = decodePullRequestDirectEvent(&event, &probe)
+	default:
+		err = decodeMergeGroupDirectEvent(&event, &probe)
 	}
 	return event, err
 }
@@ -208,6 +223,51 @@ func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe)
 		return errors.New("push head_commit.tree_id is required for exact tree provenance")
 	}
 	event.TreeSHA = probe.HeadCommit.TreeID
+	return nil
+}
+
+// decodeMergeGroupDirectEvent validates the exact checks_requested/destroyed
+// merge-queue provenance documented by GitHub. It deliberately does not infer
+// which pull request or merge method produced the group: admission evidence is
+// the immutable queue commit itself, while base_ref/head_ref consistency binds
+// the queue branch to its target branch shape.
+func decodeMergeGroupDirectEvent(event *directTriggerEvent, probe *directTriggerProbe) error {
+	if probe.Action != "checks_requested" && probe.Action != "destroyed" {
+		return errors.New("merge_group action must be exact checks_requested or destroyed provenance")
+	}
+	if probe.MergeGroup == nil {
+		return errors.New("merge_group object is required")
+	}
+	group := probe.MergeGroup
+	event.HeadSHA = group.HeadSHA
+	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
+		return errors.New("merge_group head_sha must be a non-zero lowercase 40-character hex SHA")
+	}
+	if !validNonZeroBridgeGitSHA(group.HeadCommit.ID) || group.HeadCommit.ID != event.HeadSHA {
+		return errors.New("merge_group head_commit.id must equal head_sha for exact head provenance")
+	}
+	if !validNonZeroBridgeGitSHA(group.HeadCommit.TreeID) {
+		return errors.New("merge_group head_commit.tree_id is required for exact tree provenance")
+	}
+	event.TreeSHA = group.HeadCommit.TreeID
+	event.BaseSHA = group.BaseSHA
+	if !validNonZeroBridgeGitSHA(event.BaseSHA) {
+		return errors.New("merge_group base_sha must be exact non-zero lowercase provenance")
+	}
+	if !exactNonEmptyContractString(group.BaseRef) || !strings.HasPrefix(group.BaseRef, "refs/heads/") || !domain.ValidFreshnessRef(group.BaseRef) {
+		return errors.New("merge_group base_ref must be an exact refs/heads target branch ref")
+	}
+	baseBranch := strings.TrimPrefix(group.BaseRef, "refs/heads/")
+	event.BaseRef = baseBranch
+	event.Ref = group.HeadRef
+	if !exactNonEmptyContractString(event.Ref) || !domain.ValidMergeGroupRef(event.Ref) {
+		return errors.New("merge_group head_ref must be an exact gh-readonly-queue ref")
+	}
+	expectedPrefix := "refs/heads/gh-readonly-queue/" + baseBranch + "/pr-"
+	if !strings.HasPrefix(event.Ref, expectedPrefix) {
+		return errors.New("merge_group head_ref must exactly encode the payload base branch")
+	}
+	event.FreshnessRef = event.Ref
 	return nil
 }
 
@@ -507,10 +567,14 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	if resolver == nil {
 		return errTreeResolverMissing
 	}
-	if event.Event == "pull_request" {
+	switch event.Event {
+	case "pull_request":
 		return resolvePullRequestMergeTree(ctx, event, resolver)
+	case "merge_group":
+		return resolveMergeGroupTree(ctx, event, resolver)
+	default:
+		return resolvePushDirectTree(ctx, event, resolver)
 	}
-	return resolvePushDirectTree(ctx, event, resolver)
 }
 
 func resolvePushDirectTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
@@ -579,6 +643,44 @@ func resolvePullRequestMergeTree(ctx context.Context, event *directTriggerEvent,
 	return nil
 }
 
+// resolveMergeGroupTree binds signed merge-queue provenance to the immutable
+// queue commit. The temporary queue ref must still point at the signed head at
+// admission time, the authenticated commit must have the payload base SHA as
+// its first parent because GitHub defines base_sha as the merge group's parent
+// commit, and the authenticated tree must equal the signed tree. Additional
+// queue composition parents are not interpreted as per-pull-request evidence.
+func resolveMergeGroupTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
+	owner, repo, err := splitGitHubRepo(event.Repo)
+	if err != nil {
+		return err
+	}
+	if !domain.ValidMergeGroupRef(event.FreshnessRef) || event.FreshnessRef != event.Ref {
+		return errors.New("merge_group resolution requires exact queue-ref freshness provenance")
+	}
+	current, err := resolver.GetRefHead(ctx, owner, repo, event.FreshnessRef)
+	if err != nil {
+		return fmt.Errorf("%w: resolve %s: %v", errMergeGroupRefMissing, event.FreshnessRef, err)
+	}
+	if current != event.HeadSHA {
+		return fmt.Errorf("%w: %s points to %s, not event head %s", errStaleSourceHead, event.FreshnessRef, current, event.HeadSHA)
+	}
+	parents, err := resolver.GetCommitParents(ctx, owner, repo, event.HeadSHA)
+	if err != nil {
+		return fmt.Errorf("resolve exact merge_group commit parents: %w", err)
+	}
+	if len(parents) == 0 || parents[0] != event.BaseSHA {
+		return fmt.Errorf("%w: merge_group commit %s first parent does not exactly bind payload parent %s", errStaleSourceHead, event.HeadSHA, event.BaseSHA)
+	}
+	tree, err := resolver.GetCommitTree(ctx, owner, repo, event.HeadSHA)
+	if err != nil {
+		return fmt.Errorf("resolve exact merge_group commit tree: %w", err)
+	}
+	if event.TreeSHA != tree {
+		return fmt.Errorf("merge_group source-carried tree %s does not match authenticated readback tree %s", event.TreeSHA, tree)
+	}
+	return nil
+}
+
 func directProvenanceFailureReason(err error) string {
 	switch {
 	case errors.Is(err, errTreeResolverMissing):
@@ -587,6 +689,8 @@ func directProvenanceFailureReason(err error) string {
 		return "stale_source_head"
 	case errors.Is(err, errMergeRefMissing):
 		return "merge_ref_missing"
+	case errors.Is(err, errMergeGroupRefMissing):
+		return "merge_group_ref_missing"
 	default:
 		return "source_provenance_missing"
 	}
@@ -617,33 +721,57 @@ func directRepositoryScopeDecision(event directTriggerEvent) (string, bool) {
 	return "", false
 }
 
+func supportedDirectLifecycleAction(event directTriggerEvent) bool {
+	if event.Action == discoveryObservedAction {
+		return true
+	}
+	switch event.Event {
+	case "pull_request":
+		return supportedDirectPullRequestAction(event.Action)
+	case "merge_group":
+		return event.Action == "checks_requested"
+	default:
+		return true
+	}
+}
+
+func preflightDirectScopeAndRoute(component string, event directTriggerEvent, routeInventory *directRouteInventory, stderr io.Writer) (*directRouteEntry, *directAdmissionPreflight) {
+	if reason, hard := directRepositoryScopeDecision(event); reason != "" {
+		warn(stderr, "chef-bridge %s: direct source repository scope blocked for %s: %s\n", component, event.Repo, reason)
+		out := &directAdmissionPreflight{reports: []directAdmissionReport{{AdmissionReason: reason}}}
+		if hard {
+			out.exitCode = 1
+		}
+		return nil, out
+	}
+	if routeInventory == nil {
+		warn(stderr, "chef-bridge %s: ci-runners route inventory is not configured\n", component)
+		return nil, &directAdmissionPreflight{
+			reports:  []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}},
+			exitCode: 1,
+		}
+	}
+	route, routeReason := routeInventory.directRouteForRepo(event.Repo)
+	if routeReason != "" {
+		warn(stderr, "chef-bridge %s: direct source route blocked for %s: %s\n", component, event.Repo, routeReason)
+		return nil, &directAdmissionPreflight{reports: []directAdmissionReport{{AdmissionReason: routeReason}}}
+	}
+	return route, nil
+}
+
 func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *httpclient.Client, stderr io.Writer) directAdmissionPreflight {
 	out := directAdmissionPreflight{event: event}
-	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) && event.Action != discoveryObservedAction {
+	if !supportedDirectLifecycleAction(event) {
 		return out
 	}
 	out.selectors = policy.matchDirectSelectors(event)
 	if len(out.selectors) == 0 {
 		return out
 	}
-	if reason, hard := directRepositoryScopeDecision(event); reason != "" {
-		warn(stderr, "chef-bridge %s: direct source repository scope blocked for %s: %s\n", component, event.Repo, reason)
-		out.reports = []directAdmissionReport{{AdmissionReason: reason}}
-		if hard {
-			out.exitCode = 1
-		}
-		return out
-	}
-	if routeInventory == nil {
-		warn(stderr, "chef-bridge %s: ci-runners route inventory is not configured\n", component)
-		out.reports = []directAdmissionReport{{AdmissionReason: "route_inventory_missing"}}
-		out.exitCode = 1
-		return out
-	}
-	route, routeReason := routeInventory.directRouteForRepo(event.Repo)
-	if routeReason != "" {
-		warn(stderr, "chef-bridge %s: direct source route blocked for %s: %s\n", component, event.Repo, routeReason)
-		out.reports = []directAdmissionReport{{AdmissionReason: routeReason}}
+	route, blocked := preflightDirectScopeAndRoute(component, event, routeInventory, stderr)
+	if blocked != nil {
+		out.reports = blocked.reports
+		out.exitCode = blocked.exitCode
 		return out
 	}
 	postTarget, controlFailure := prepareDirectControlAdmission(ctx, component, policy, event, out.selectors, target, client, stderr)

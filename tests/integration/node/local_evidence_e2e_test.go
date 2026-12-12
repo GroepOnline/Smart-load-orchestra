@@ -127,6 +127,21 @@ func localEvidencePullRequestScenario() localEvidenceScenario {
 	}
 }
 
+func localEvidenceMergeGroupScenario() localEvidenceScenario {
+	queueBranch := "gh-readonly-queue/main/pr-7-3333333"
+	queueRef := "refs/heads/" + queueBranch
+	return localEvidenceScenario{
+		eventType:           "merge_group",
+		branch:              queueBranch,
+		workflowFile:        "merge-group.yml",
+		executionSemantics:  "EXACT_SOURCE_EVENT",
+		sourceIdentity:      queueRef,
+		sourceEventRef:      queueRef,
+		baseRef:             "main",
+		executionTimeoutSec: 60,
+	}
+}
+
 func localEvidenceIdempotencyKey(repo string, scenario localEvidenceScenario, headSHA string) string {
 	return "github-direct:" + strings.ToLower(repo) + ":" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":" + scenario.jobID()
 }
@@ -223,6 +238,7 @@ type localEvidenceGitFixture struct {
 	workflowBlobSHA      string
 	caFile               string
 	baseSHA              string
+	candidateSHA         string
 	mergeSHA             string
 	mergeTreeSHA         string
 	mergeWorkflowBlobSHA string
@@ -285,7 +301,34 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 			t.Fatal(err)
 		}
 	}
-	if scenario.eventType == "pull_request" {
+	switch scenario.eventType {
+	case "merge_group":
+		if err := os.WriteFile(filepath.Join(src, "base.txt"), []byte("base\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runLocalEvidenceGit(t, src, "add", "base.txt")
+		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "merge queue base fixture")
+		runLocalEvidenceGit(t, src, "branch", "-M", scenario.pullBaseRef())
+		runLocalEvidenceGit(t, src, "checkout", "--quiet", "-b", "feature")
+		writeEvidenceFiles()
+		runLocalEvidenceGit(t, src, "add", "checked.txt", "pkg/checked.txt", scenario.workflowPath())
+		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "merge queue candidate fixture")
+		fixture.candidateSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
+
+		runLocalEvidenceGit(t, src, "checkout", "--quiet", scenario.pullBaseRef())
+		if err := os.WriteFile(filepath.Join(src, "base-only.txt"), []byte("base moved\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runLocalEvidenceGit(t, src, "add", "base-only.txt")
+		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "move merge queue base fixture")
+		fixture.baseSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
+		runLocalEvidenceGit(t, src, "merge", "--no-ff", "--no-commit", "feature")
+		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "exact merge group fixture")
+		fixture.headSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
+		fixture.treeSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD^{tree}")
+		fixture.workflowBlobSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD:"+scenario.workflowPath())
+		runLocalEvidenceGit(t, src, "update-ref", "refs/heads/"+scenario.branch, fixture.headSHA)
+	case "pull_request":
 		if err := os.WriteFile(filepath.Join(src, "base.txt"), []byte("base\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -320,7 +363,7 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 		fixture.mergeWorkflowBlobSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD:"+scenario.workflowPath())
 		runLocalEvidenceGit(t, src, "update-ref", "refs/pull/"+strconv.Itoa(scenario.pullNumber)+"/merge", fixture.mergeSHA)
 		fixture.mergeWorkflow = mergeWorkflow
-	} else {
+	default:
 		writeEvidenceFiles()
 		runLocalEvidenceGit(t, src, "add", "checked.txt", "pkg/checked.txt", scenario.workflowPath())
 		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "exact evidence fixture")
@@ -631,6 +674,19 @@ func (f *fakeGitHubAPI) setPullMerge(pullNumber int, mergeSHA, mergeTreeSHA, bas
 	f.commits[mergeSHA] = fakeGitHubCommit{treeSHA: mergeTreeSHA, parents: []string{baseSHA, headSHA}}
 }
 
+func (f *fakeGitHubAPI) setRefCommit(ref, commitSHA, treeSHA string, parents []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refs[ref] = commitSHA
+	f.commits[commitSHA] = fakeGitHubCommit{treeSHA: treeSHA, parents: append([]string(nil), parents...)}
+}
+
+func (f *fakeGitHubAPI) deleteRef(ref string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.refs, ref)
+}
+
 const (
 	fakePullBaseSHA      = "3333333333333333333333333333333333333333"
 	fakePullMergeSHA     = "4444444444444444444444444444444444444444"
@@ -911,7 +967,23 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 		baseSHA = baseSHAs[0]
 	}
 	var payload map[string]any
-	if scenario.eventType == "pull_request" {
+	switch scenario.eventType {
+	case "merge_group":
+		payload = map[string]any{
+			"action":     "checks_requested",
+			"repository": localEvidenceRepositoryPayload(repo),
+			"merge_group": map[string]any{
+				"head_sha": headSHA,
+				"head_ref": "refs/heads/" + scenario.branch,
+				"base_sha": baseSHA,
+				"base_ref": "refs/heads/" + scenario.pullBaseRef(),
+				"head_commit": map[string]any{
+					"id":      headSHA,
+					"tree_id": treeSHA,
+				},
+			},
+		}
+	case "pull_request":
 		payload = map[string]any{
 			"action":     "synchronize",
 			"number":     scenario.pullNumber,
@@ -931,7 +1003,7 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 				},
 			},
 		}
-	} else {
+	default:
 		payload = map[string]any{
 			"ref":        "refs/heads/" + scenario.branch,
 			"before":     strings.Repeat("0", 40),
@@ -1418,6 +1490,10 @@ func TestLocalDirectSourceIncompleteLogEvidenceEndToEnd(t *testing.T) {
 
 func TestLocalPullRequestDirectSourceEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, localEvidencePullRequestScenario())
+}
+
+func TestLocalMergeGroupDirectSourceEvidenceEndToEnd(t *testing.T) {
+	runLocalEvidenceScenario(t, localEvidenceMergeGroupScenario())
 }
 
 func TestLocalDirectSourceToolchainEvidenceEndToEnd(t *testing.T) {
@@ -1978,6 +2054,10 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		checks.setPullMerge(scenario.pullNumber, fixture.mergeSHA, fixture.mergeTreeSHA, fixture.baseSHA, fixture.headSHA)
 		checks.setFileAtCommit(fixture.mergeSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: fixture.mergeWorkflowBlobSHA, content: executionWorkflow})
 	}
+	if scenario.eventType == "merge_group" {
+		checks.setRefCommit("refs/heads/"+scenario.branch, fixture.headSHA, fixture.treeSHA, []string{fixture.baseSHA, fixture.candidateSHA})
+		checks.setFileAtCommit(fixture.headSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: fixture.workflowBlobSHA, content: executionWorkflow})
+	}
 	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
 	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
 	classifierPath := writeLocalEvidenceClassifier(t, scenario, executionWorkflowBlobSHA)
@@ -2005,6 +2085,44 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		}
 		if staleIngress.Result != "error" || staleIngress.AdmissionReason != "stale_source_head" || len(staleIngress.Results) != 1 || staleIngress.Results[0].AdmissionReason != "stale_source_head" || staleIngress.Results[0].ControlJobID != "" {
 			t.Fatalf("stale provenance was not fail-closed: response=%+v body=%s", staleIngress, staleBody)
+		}
+
+		if scenario.eventType == "merge_group" {
+			queueRef := "refs/heads/" + scenario.branch
+			for _, probe := range []struct {
+				name       string
+				mutate     func()
+				wantReason string
+			}{
+				{
+					name: "wrong-parent",
+					mutate: func() {
+						checks.setRefCommit(queueRef, fixture.headSHA, fixture.treeSHA, []string{fixture.candidateSHA, fixture.baseSHA})
+					},
+					wantReason: "stale_source_head",
+				},
+				{
+					name: "missing-queue-ref",
+					mutate: func() {
+						checks.setRefCommit(queueRef, fixture.headSHA, fixture.treeSHA, []string{fixture.baseSHA, fixture.candidateSHA})
+						checks.deleteRef(queueRef)
+					},
+					wantReason: "merge_group_ref_missing",
+				},
+			} {
+				probe.mutate()
+				probeStatus, probeBody := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-"+probe.name, localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA, fixture.baseSHA))
+				var probeIngress struct {
+					AdmissionReason string `json:"admission_reason"`
+				}
+				if err := json.Unmarshal(probeBody, &probeIngress); err != nil {
+					t.Fatalf("decode merge_group %s ingress response %q: %v", probe.name, probeBody, err)
+				}
+				if probeStatus != http.StatusBadGateway || probeIngress.AdmissionReason != probe.wantReason {
+					t.Fatalf("merge_group %s status=%d body=%s, want fail-closed %s", probe.name, probeStatus, probeBody, probe.wantReason)
+				}
+			}
+			checks.setRefCommit(queueRef, fixture.headSHA, fixture.treeSHA, []string{fixture.baseSHA, fixture.candidateSHA})
 		}
 
 		status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-valid-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA, fixture.baseSHA))
@@ -2062,7 +2180,18 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		staleResolverCalls = []string{wantRefCall, wantCommitCall}
 		validResolverCalls = []string{wantRefCall, wantCommitCall, wantCommitCall, wantContentsCall}
 	}
+	if scenario.eventType == "merge_group" {
+		validResolverCalls = []string{wantRefCall, wantCommitCall, wantCommitCall, wantContentsCall}
+	}
 	wantResolverCalls := append(append([]string(nil), staleResolverCalls...), validResolverCalls...)
+	if scenario.eventType == "merge_group" && ingressMode == localEvidenceWebhookIngress {
+		wantResolverCalls = []string{
+			wantRefCall,
+			wantRefCall, wantCommitCall,
+			wantRefCall,
+			wantRefCall, wantCommitCall, wantCommitCall, wantContentsCall,
+		}
+	}
 	if ingressMode == localEvidenceDiscoveryIngress {
 		wantResolverCalls = append(wantResolverCalls, validResolverCalls...)
 	}

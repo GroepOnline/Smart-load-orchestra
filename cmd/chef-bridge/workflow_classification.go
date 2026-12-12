@@ -531,7 +531,7 @@ func classifiedWorkflowEventDecision(workflow *workflowClassificationWorkflow, s
 	}
 	requiredSemantics := "UNKNOWN_EVENT_SEMANTICS"
 	switch sourceEvent {
-	case "push":
+	case "push", "merge_group":
 		requiredSemantics = "EXACT_SOURCE_EVENT"
 	case "pull_request":
 		requiredSemantics = "CANDIDATE_MERGE_EVENT"

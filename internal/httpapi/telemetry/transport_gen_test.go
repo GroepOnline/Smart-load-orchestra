@@ -519,6 +519,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if DecisionTraceImpactInputsSourceEventEventType("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventEventType should be rejected")
 	}
+	if !MergeGroup.Valid() {
+		t.Errorf("MergeGroup should be valid")
+	}
 	if !PullRequest.Valid() {
 		t.Errorf("PullRequest should be valid")
 	}

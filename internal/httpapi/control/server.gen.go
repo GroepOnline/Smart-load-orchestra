@@ -226,6 +226,7 @@ func (e DecisionTraceImpactInputsSourceEventClassificationSchemaVersion) Valid()
 
 // Defines values for DecisionTraceImpactInputsSourceEventEventType.
 const (
+	DecisionTraceImpactInputsSourceEventEventTypeMergeGroup  DecisionTraceImpactInputsSourceEventEventType = "merge_group"
 	DecisionTraceImpactInputsSourceEventEventTypePullRequest DecisionTraceImpactInputsSourceEventEventType = "pull_request"
 	DecisionTraceImpactInputsSourceEventEventTypePush        DecisionTraceImpactInputsSourceEventEventType = "push"
 )
@@ -233,6 +234,8 @@ const (
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventEventType enum.
 func (e DecisionTraceImpactInputsSourceEventEventType) Valid() bool {
 	switch e {
+	case DecisionTraceImpactInputsSourceEventEventTypeMergeGroup:
+		return true
 	case DecisionTraceImpactInputsSourceEventEventTypePullRequest:
 		return true
 	case DecisionTraceImpactInputsSourceEventEventTypePush:
@@ -448,6 +451,7 @@ func (e JobImpactSourceEventClassificationSchemaVersion) Valid() bool {
 
 // Defines values for JobImpactSourceEventEventType.
 const (
+	JobImpactSourceEventEventTypeMergeGroup  JobImpactSourceEventEventType = "merge_group"
 	JobImpactSourceEventEventTypePullRequest JobImpactSourceEventEventType = "pull_request"
 	JobImpactSourceEventEventTypePush        JobImpactSourceEventEventType = "push"
 )
@@ -455,6 +459,8 @@ const (
 // Valid indicates whether the value is a known member of the JobImpactSourceEventEventType enum.
 func (e JobImpactSourceEventEventType) Valid() bool {
 	switch e {
+	case JobImpactSourceEventEventTypeMergeGroup:
+		return true
 	case JobImpactSourceEventEventTypePullRequest:
 		return true
 	case JobImpactSourceEventEventTypePush:
@@ -652,6 +658,7 @@ func (e JobAdmissionImpactSourceEventClassificationSchemaVersion) Valid() bool {
 
 // Defines values for JobAdmissionImpactSourceEventEventType.
 const (
+	JobAdmissionImpactSourceEventEventTypeMergeGroup  JobAdmissionImpactSourceEventEventType = "merge_group"
 	JobAdmissionImpactSourceEventEventTypePullRequest JobAdmissionImpactSourceEventEventType = "pull_request"
 	JobAdmissionImpactSourceEventEventTypePush        JobAdmissionImpactSourceEventEventType = "push"
 )
@@ -659,6 +666,8 @@ const (
 // Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventEventType enum.
 func (e JobAdmissionImpactSourceEventEventType) Valid() bool {
 	switch e {
+	case JobAdmissionImpactSourceEventEventTypeMergeGroup:
+		return true
 	case JobAdmissionImpactSourceEventEventTypePullRequest:
 		return true
 	case JobAdmissionImpactSourceEventEventTypePush:

@@ -604,7 +604,7 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 		return invalid(kind, field+".repo", "must use owner/repo")
 	}
 	if impact.FreshnessRef != "" && !ValidExecutionFreshnessRef(impact.FreshnessRef) {
-		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads, refs/tags or refs/pull/<number>/merge git ref")
+		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads, refs/tags, refs/pull/<number>/merge or refs/heads/gh-readonly-queue git ref")
 	}
 	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
 		return err
@@ -745,27 +745,53 @@ func validateImpactWorkflowSelectors(kind EntityKind, field string, selectors []
 	return validateImpactStringSet(kind, field+"[0].labels", selector.Labels)
 }
 
-func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent) error {
-	requiredSemantics := ""
+func impactSourceEventRequiredSemantics(kind EntityKind, field string, source *ImpactSourceEvent) (string, error) {
 	switch source.EventType {
 	case "push":
-		if source.PullNumber != 0 {
-			return invalid(kind, field+".pull_number", "must be absent or zero for push")
-		}
-		if !ValidFreshnessRef(source.Ref) {
-			return invalid(kind, field+".ref", "must be a conservative exact refs/heads or refs/tags git ref for push")
-		}
-		requiredSemantics = "EXACT_SOURCE_EVENT"
+		return "EXACT_SOURCE_EVENT", validateImpactPushSourceEvent(kind, field, source)
 	case "pull_request":
-		if source.PullNumber < 1 {
-			return invalid(kind, field+".pull_number", "must be positive for pull_request")
-		}
-		if strings.HasPrefix(source.Ref, "refs/") || !ValidFreshnessRef("refs/heads/"+source.Ref) {
-			return invalid(kind, field+".ref", "must be exact branch-name provenance for pull_request")
-		}
-		requiredSemantics = "CANDIDATE_MERGE_EVENT"
+		return "CANDIDATE_MERGE_EVENT", validateImpactPullRequestSourceEvent(kind, field, source)
+	case "merge_group":
+		return "EXACT_SOURCE_EVENT", validateImpactMergeGroupSourceEvent(kind, field, source)
 	default:
-		return invalid(kind, field+".event_type", "must be push or pull_request")
+		return "", invalid(kind, field+".event_type", "must be push, pull_request or merge_group")
+	}
+}
+
+func validateImpactPushSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent) error {
+	if source.PullNumber != 0 {
+		return invalid(kind, field+".pull_number", "must be absent or zero for push")
+	}
+	if !ValidFreshnessRef(source.Ref) {
+		return invalid(kind, field+".ref", "must be a conservative exact refs/heads or refs/tags git ref for push")
+	}
+	return nil
+}
+
+func validateImpactPullRequestSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent) error {
+	if source.PullNumber < 1 {
+		return invalid(kind, field+".pull_number", "must be positive for pull_request")
+	}
+	if strings.HasPrefix(source.Ref, "refs/") || !ValidFreshnessRef("refs/heads/"+source.Ref) {
+		return invalid(kind, field+".ref", "must be exact branch-name provenance for pull_request")
+	}
+	return nil
+}
+
+func validateImpactMergeGroupSourceEvent(kind EntityKind, field string, source *ImpactSourceEvent) error {
+	if source.PullNumber != 0 {
+		return invalid(kind, field+".pull_number", "must be absent or zero for merge_group")
+	}
+	if !ValidMergeGroupRef(source.Ref) {
+		return invalid(kind, field+".ref", "must be an exact GitHub merge-queue ref for merge_group")
+	}
+	return nil
+}
+
+func validateImpactSourceEventSemantics(kind EntityKind, field string, source *ImpactSourceEvent) error {
+	requiredSemantics, err := impactSourceEventRequiredSemantics(kind, field, source)
+	if err != nil {
+		return err
 	}
 	if !impactSourceEventTriggerPresent(source.TriggerEvents, source.EventType) {
 		return invalid(kind, field+".trigger_events", "must contain the concrete source event")

@@ -49,6 +49,10 @@ func parityProjectJob(jobID, headSHA, eventType string, createdAt time.Time) dom
 		semantics = "CANDIDATE_MERGE_EVENT"
 		triggerEvents = []string{"pull_request"}
 	}
+	if eventType == "merge_group" {
+		ref = "refs/heads/gh-readonly-queue/main/pr-7-3333333"
+		triggerEvents = []string{"merge_group"}
+	}
 	return domain.Job{
 		Envelope:  domain.Envelope{ID: jobID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: createdAt, UpdatedAt: createdAt},
 		PoolID:    "polp_01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -213,17 +217,25 @@ func TestProjectParityEvidenceMeasurementWindowExcludesOutsideEvidence(t *testin
 }
 
 func TestProjectParityEvidenceProjectsExactPullRequestMergeRecord(t *testing.T) {
+	assertProjectedExactDirectParityRecord(t, "pull_request", "refs/pull/7/merge", strings.Repeat("5", 40))
+}
+
+func TestProjectParityEvidenceProjectsExactMergeGroupRecord(t *testing.T) {
+	assertProjectedExactDirectParityRecord(t, "merge_group", "refs/heads/gh-readonly-queue/main/pr-7-3333333", strings.Repeat("6", 40))
+}
+
+func assertProjectedExactDirectParityRecord(t *testing.T, eventType, ref, headSHA string) {
+	t.Helper()
 	now := time.Date(2026, 12, 12, 1, 2, 3, 0, time.UTC)
-	mergeSHA := strings.Repeat("5", 40)
 	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	attemptID := "att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	event := parityProjectEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", jobID, attemptID, domain.OutcomeClassPassed, 2123, now)
-	job := parityProjectJob(jobID, mergeSHA, "pull_request", now)
-	job.Impact.FreshnessRef = "refs/pull/7/merge"
+	job := parityProjectJob(jobID, headSHA, eventType, now)
+	job.Impact.FreshnessRef = ref
 	controlURL, telemetryURL := startParityProjectAPIs(t, []domain.Event{event}, map[string]domain.Job{jobID: job})
 	output := filepath.Join(t.TempDir(), "orchestrator.jsonl")
 
-	code, report, stderr := invokeParityProjection(t, controlURL, telemetryURL, writeParityProjectCohort(t, "pull_request"), output)
+	code, report, stderr := invokeParityProjection(t, controlURL, telemetryURL, writeParityProjectCohort(t, eventType), output)
 	if code != 0 || report.ProjectedRecords != 1 || report.SkippedCompletions != 0 {
 		t.Fatalf("code=%d stderr=%q report=%+v", code, stderr, report)
 	}
@@ -231,11 +243,32 @@ func TestProjectParityEvidenceProjectsExactPullRequestMergeRecord(t *testing.T) 
 	if err != nil || len(records) != 1 {
 		t.Fatalf("load output len=%d err=%v", len(records), err)
 	}
-	wantEventID := "direct-src-v1:pull_request:GroepOnline/chefgroep-status:refs/pull/7/merge:" + mergeSHA
+	wantEventID := "direct-src-v1:" + eventType + ":GroepOnline/chefgroep-status:" + ref + ":" + headSHA
 	for _, record := range records {
-		if record.EventID != wantEventID || record.Ref != "refs/pull/7/merge" || record.HeadSHA != mergeSHA || record.EventType != "pull_request" {
-			t.Fatalf("exact merge parity identity=%+v", record)
+		if record.EventID != wantEventID || record.Ref != ref || record.HeadSHA != headSHA || record.EventType != eventType {
+			t.Fatalf("exact %s parity identity=%+v", eventType, record)
 		}
+	}
+}
+
+func TestProjectParityEvidenceRefusesMergeGroupFreshnessApproximation(t *testing.T) {
+	now := time.Date(2026, 12, 12, 1, 2, 3, 0, time.UTC)
+	headSHA := strings.Repeat("6", 40)
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	attemptID := "att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	event := parityProjectEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", jobID, attemptID, domain.OutcomeClassPassed, 2123, now)
+	controlURL, telemetryURL := startParityProjectAPIs(t, []domain.Event{event}, map[string]domain.Job{jobID: parityProjectJob(jobID, headSHA, "merge_group", now)})
+	output := filepath.Join(t.TempDir(), "orchestrator.jsonl")
+
+	code, report, stderr := invokeParityProjection(t, controlURL, telemetryURL, writeParityProjectCohort(t, "merge_group"), output)
+	if code == 0 {
+		t.Fatalf("merge_group projection unexpectedly succeeded")
+	}
+	if report.SkippedCompletions != 1 || report.SkipReasons["merge_group_semantics_unproven"] != 1 || !strings.Contains(stderr, "no projectable cohort records") {
+		t.Fatalf("code=%d stderr=%q report=%+v", code, stderr, report)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("output exists after fail-closed projection: %v", err)
 	}
 }
 

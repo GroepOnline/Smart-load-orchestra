@@ -50,6 +50,7 @@ func (e DecisionTraceImpactInputsSourceEventClassificationSchemaVersion) Valid()
 
 // Defines values for DecisionTraceImpactInputsSourceEventEventType.
 const (
+	MergeGroup  DecisionTraceImpactInputsSourceEventEventType = "merge_group"
 	PullRequest DecisionTraceImpactInputsSourceEventEventType = "pull_request"
 	Push        DecisionTraceImpactInputsSourceEventEventType = "push"
 )
@@ -57,6 +58,8 @@ const (
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventEventType enum.
 func (e DecisionTraceImpactInputsSourceEventEventType) Valid() bool {
 	switch e {
+	case MergeGroup:
+		return true
 	case PullRequest:
 		return true
 	case Push:

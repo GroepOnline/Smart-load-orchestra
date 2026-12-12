@@ -318,3 +318,57 @@ func TestWorkflowTerminalSegmentStarPathFilterMatchesExactly(t *testing.T) {
 		t.Fatal("terminal segment star crossed a path segment boundary")
 	}
 }
+
+func TestWorkflowFilterBindingMergeGroupBranchesAndTypes(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+`)
+	event := directTriggerEvent{
+		Event:   "merge_group",
+		Repo:    "org/repo",
+		Ref:     testDirectMergeGroupRef,
+		BaseRef: "main",
+		HeadSHA: testDirectMergeSHA,
+	}
+	resolver := &fakeTreeResolver{}
+	if err := validateWorkflowFilterBindingForTests(content, event, resolver); err != nil {
+		t.Fatalf("exact merge_group branch/types binding rejected: %v", err)
+	}
+	event.BaseRef = "release"
+	if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+		t.Fatalf("target branch mismatch err=%v", err)
+	}
+}
+
+func TestWorkflowFilterBindingMergeGroupRejectsUnsupportedFilters(t *testing.T) {
+	event := directTriggerEvent{Event: "merge_group", Repo: "org/repo", Ref: testDirectMergeGroupRef, BaseRef: "main", HeadSHA: testDirectMergeSHA}
+	for name, onBlock := range map[string]string{
+		"paths": `on:
+  merge_group:
+    types: [checks_requested]
+    paths: ["internal/**"]
+`,
+		"paths ignore": `on:
+  merge_group:
+    types: [checks_requested]
+    paths-ignore: ["docs/**"]
+`,
+		"wrong type": `on:
+  merge_group:
+    types: [destroyed]
+`,
+		"extra type": `on:
+  merge_group:
+    types: [checks_requested, destroyed]
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := filteredWorkflowBlobForTests(onBlock)
+			if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+				t.Fatalf("err=%v is not invalid filter evidence", err)
+			}
+		})
+	}
+}

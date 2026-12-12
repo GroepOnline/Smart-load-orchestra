@@ -4279,6 +4279,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if DecisionTraceImpactInputsSourceEventEventType("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventEventType should be rejected")
 	}
+	if !DecisionTraceImpactInputsSourceEventEventTypeMergeGroup.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypeMergeGroup should be valid")
+	}
 	if !DecisionTraceImpactInputsSourceEventEventTypePullRequest.Valid() {
 		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypePullRequest should be valid")
 	}
@@ -4402,6 +4405,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if JobImpactSourceEventEventType("m0-invalid").Valid() {
 		t.Errorf("invalid JobImpactSourceEventEventType should be rejected")
 	}
+	if !JobImpactSourceEventEventTypeMergeGroup.Valid() {
+		t.Errorf("JobImpactSourceEventEventTypeMergeGroup should be valid")
+	}
 	if !JobImpactSourceEventEventTypePullRequest.Valid() {
 		t.Errorf("JobImpactSourceEventEventTypePullRequest should be valid")
 	}
@@ -4524,6 +4530,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if JobAdmissionImpactSourceEventEventType("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionImpactSourceEventEventType should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventEventTypeMergeGroup.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventEventTypeMergeGroup should be valid")
 	}
 	if !JobAdmissionImpactSourceEventEventTypePullRequest.Valid() {
 		t.Errorf("JobAdmissionImpactSourceEventEventTypePullRequest should be valid")

@@ -737,6 +737,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if AttemptJobImpactSourceEventEventType("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobImpactSourceEventEventType should be rejected")
 	}
+	if !MergeGroup.Valid() {
+		t.Errorf("MergeGroup should be valid")
+	}
 	if !PullRequest.Valid() {
 		t.Errorf("PullRequest should be valid")
 	}

@@ -324,6 +324,10 @@ func directParityIdentity(impact *domain.JobImpact) (string, string, string) {
 		if !domain.ValidPullMergeRef(sourceIdentity) || impact.FreshnessRef != sourceIdentity {
 			return "", "", "pull_request_merge_semantics_unproven"
 		}
+	} else if source.EventType == "merge_group" {
+		if !domain.ValidMergeGroupRef(sourceIdentity) || impact.FreshnessRef != sourceIdentity {
+			return "", "", "merge_group_semantics_unproven"
+		}
 	} else if source.EventType != "push" {
 		return "", "", "source_event_semantics_unproven"
 	}

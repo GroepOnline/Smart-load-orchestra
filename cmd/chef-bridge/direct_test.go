@@ -57,6 +57,7 @@ func directWorkflowBlobSHAForTests() string {
 
 type fakeTreeResolver struct {
 	tree            string
+	mergeTree       string
 	head            string
 	err             error
 	headErr         error
@@ -84,6 +85,9 @@ func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitS
 		return "", f.err
 	}
 	if commitSHA == testDirectMergeSHA {
+		if f.mergeTree != "" {
+			return f.mergeTree, nil
+		}
 		return testDirectMergeTreeSHA, nil
 	}
 	return f.tree, nil
@@ -324,6 +328,49 @@ func directPushPayload() string {
 
 func directPullRequestPayload(action string) string {
 	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"draft":false,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
+}
+
+const testDirectMergeGroupRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333"
+
+func directMergeGroupPayload(action string) string {
+	return fmt.Sprintf(`{"action":%q,"repository":%s,"merge_group":{"head_sha":%q,"head_ref":%q,"base_sha":%q,"base_ref":"refs/heads/main","head_commit":{"id":%q,"tree_id":%q}}}`, action, directRepositoryJSON(), testDirectMergeSHA, testDirectMergeGroupRef, testDirectBaseSHA, testDirectMergeSHA, testDirectMergeTreeSHA)
+}
+
+func directMergeGroupWorkflowBlobForTests() []byte {
+	return []byte(`name: CI
+on:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    if: github.event.pull_request.draft != true
+    runs-on: chefgroep-ci-oci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: go test ./...
+`)
+}
+
+func directMergeGroupPolicy(t *testing.T) *canaryPolicy {
+	t.Helper()
+	selectors := strings.Replace(directSelectorsJSON(), `"events":["push","pull_request"]`, `"events":["merge_group"]`, 1)
+	policy, err := loadCanaryPolicy(writeFile(t, "canary-direct-merge-group.json", policyWithVersion("1.3", "shadow", 100, selectors)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}
+
+func directMergeGroupClassifierForTests() *fakeWorkflowClassifier {
+	report := directWorkflowClassificationReportForTests("merge_group")
+	report.Workflows[0].BlobSHA = gitBlobSHA1(directMergeGroupWorkflowBlobForTests())
+	return &fakeWorkflowClassifier{report: report}
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
@@ -668,6 +715,195 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	}
 	if err := canonical.Validate(); err != nil {
 		t.Fatalf("direct admission impact is not canonically valid: %v", err)
+	}
+}
+
+func TestDecodeDirectTriggerEventMergeGroupIdentity(t *testing.T) {
+	event, err := decodeDirectTriggerEvent("merge_group", []byte(directMergeGroupPayload("checks_requested")), "delivery-merge-group")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "merge_group" || event.Action != "checks_requested" || event.HeadSHA != testDirectMergeSHA || event.TreeSHA != testDirectMergeTreeSHA || event.BaseSHA != testDirectBaseSHA || event.Ref != testDirectMergeGroupRef || event.FreshnessRef != testDirectMergeGroupRef || event.BaseRef != "main" || event.PullNumber != 0 {
+		t.Fatalf("event=%+v", event)
+	}
+	destroyed, err := decodeDirectTriggerEvent("merge_group", []byte(directMergeGroupPayload("destroyed")), "delivery-merge-group-destroyed")
+	if err != nil || destroyed.Action != "destroyed" {
+		t.Fatalf("destroyed event=%+v err=%v", destroyed, err)
+	}
+}
+
+func TestDecodeDirectTriggerEventMergeGroupFailClosed(t *testing.T) {
+	valid := directMergeGroupPayload("checks_requested")
+	cases := map[string]string{
+		"unknown action":       directMergeGroupPayload("queued"),
+		"missing group":        strings.Replace(valid, `"merge_group":{`, `"merge_group_old":{`, 1),
+		"bad head sha":         strings.Replace(valid, testDirectMergeSHA, strings.Repeat("0", 40), 1),
+		"head commit mismatch": strings.Replace(valid, `"head_commit":{"id":"`+testDirectMergeSHA+`"`, `"head_commit":{"id":"`+testDirectHeadSHA+`"`, 1),
+		"bad base sha":         strings.Replace(valid, testDirectBaseSHA, strings.Repeat("0", 40), 1),
+		"branch base ref":      strings.Replace(valid, `"base_ref":"refs/heads/main"`, `"base_ref":"main"`, 1),
+		"wrong encoded base":   strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/gh-readonly-queue/release/pr-7-3333333", 1),
+		"ordinary branch ref":  strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/main", 1),
+		"uppercase suffix":     strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/gh-readonly-queue/main/pr-7-ABCDEF1", 1),
+	}
+	for name, payload := range cases {
+		if _, err := decodeDirectTriggerEvent("merge_group", []byte(payload), "delivery-merge-group"); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestResolveMergeGroupTreeFailClosedBoundaries(t *testing.T) {
+	baseEvent := func() directTriggerEvent {
+		return directTriggerEvent{Repo: "org/repo", Event: "merge_group", Ref: testDirectMergeGroupRef, FreshnessRef: testDirectMergeGroupRef, BaseSHA: testDirectBaseSHA, HeadSHA: testDirectMergeSHA, TreeSHA: testDirectMergeTreeSHA}
+	}
+	tests := []struct {
+		name        string
+		resolver    *fakeTreeResolver
+		wantMissing bool
+		wantStale   bool
+		wantValid   bool
+	}{
+		{name: "valid", resolver: &fakeTreeResolver{head: testDirectMergeSHA}, wantValid: true},
+		{name: "missing queue ref", resolver: &fakeTreeResolver{headErr: errors.New("not found")}, wantMissing: true},
+		{name: "moved queue ref", resolver: &fakeTreeResolver{head: strings.Repeat("9", 40)}, wantStale: true},
+		{name: "wrong first parent", resolver: &fakeTreeResolver{head: testDirectMergeSHA, mergeParents: []string{testDirectHeadSHA, testDirectBaseSHA}}, wantStale: true},
+		{name: "root commit", resolver: &fakeTreeResolver{head: testDirectMergeSHA, mergeParents: []string{}}, wantStale: true},
+		{name: "additional queue parents are not interpreted", resolver: &fakeTreeResolver{head: testDirectMergeSHA, mergeParents: []string{testDirectBaseSHA, testDirectHeadSHA, strings.Repeat("8", 40)}}, wantValid: true},
+		{name: "tree mismatch", resolver: &fakeTreeResolver{head: testDirectMergeSHA, mergeTree: strings.Repeat("9", 40)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := baseEvent()
+			err := resolveMergeGroupTree(context.Background(), &event, tt.resolver)
+			if tt.wantValid {
+				if err != nil {
+					t.Fatalf("valid merge group rejected: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("invalid merge group evidence unexpectedly accepted")
+			}
+			if errors.Is(err, errMergeGroupRefMissing) != tt.wantMissing || errors.Is(err, errStaleSourceHead) != tt.wantStale {
+				t.Fatalf("err=%v missing=%v stale=%v", err, errors.Is(err, errMergeGroupRefMissing), errors.Is(err, errStaleSourceHead))
+			}
+		})
+	}
+}
+
+func TestWebhookIngressDirectMergeGroupPostsCanonicalImpactJob(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	workflow := directMergeGroupWorkflowBlobForTests()
+	resolver := &fakeTreeResolver{head: testDirectMergeSHA, fileContent: workflow, fileSHA: gitBlobSHA1(workflow)}
+	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
+		policy:             directMergeGroupPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directMergeGroupClassifierForTests(),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("checks_requested"), "merge_group", "delivery-merge-group-valid")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if response.Result != "admitted" || len(response.Results) != 1 || response.Results[0].AdmissionReason != "admission_posted" {
+		t.Fatalf("response=%+v body=%s", response, body)
+	}
+	if len(rec.requests) != 1 {
+		t.Fatalf("control posts=%d, want 1", len(rec.requests))
+	}
+	var posted controlJobBody
+	if err := json.Unmarshal(rec.requests[0].Body, &posted); err != nil {
+		t.Fatal(err)
+	}
+	if posted.Impact == nil || posted.Impact.HeadSHA != testDirectMergeSHA || posted.Impact.TreeSHA != testDirectMergeTreeSHA || posted.Impact.FreshnessRef != testDirectMergeGroupRef {
+		t.Fatalf("impact=%+v", posted.Impact)
+	}
+	manifest := posted.Impact.SourceEvent
+	if manifest == nil || manifest.EventType != "merge_group" || manifest.Ref != testDirectMergeGroupRef || manifest.PullNumber != 0 || manifest.ExecutionSemantics != "EXACT_SOURCE_EVENT" {
+		t.Fatalf("manifest=%+v", manifest)
+	}
+	wantGroup := "CI-" + testDirectMergeGroupRef
+	if manifest.Concurrency == nil || manifest.Concurrency.Group != wantGroup || manifest.Concurrency.CancelInProgress {
+		t.Fatalf("concurrency=%+v want group %q", manifest.Concurrency, wantGroup)
+	}
+	if err := domain.ValidateJobImpact(posted.Impact); err != nil {
+		t.Fatalf("merge_group impact is not canonically valid: %v", err)
+	}
+	if len(resolver.refCalls) != 1 || resolver.refCalls[0] != "org/repo:"+testDirectMergeGroupRef {
+		t.Fatalf("queue ref calls=%v", resolver.refCalls)
+	}
+}
+
+func TestWebhookIngressDirectMergeGroupProvenanceFailures(t *testing.T) {
+	for name, resolver := range map[string]*fakeTreeResolver{
+		"missing queue ref":  {headErr: errors.New("not found")},
+		"moved queue ref":    {head: strings.Repeat("9", 40)},
+		"wrong first parent": {head: testDirectMergeSHA, mergeParents: []string{testDirectHeadSHA, testDirectBaseSHA}},
+		"tree mismatch":      {head: testDirectMergeSHA, mergeTree: strings.Repeat("9", 40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &dispatchRecorder{status: http.StatusCreated, body: `{}`}
+			control := newDispatchServer(t, rec)
+			defer control.Close()
+			handler := &webhookIngressHandler{
+				client:             testControlClient(t, 5*time.Second),
+				policy:             directMergeGroupPolicy(t),
+				secret:             []byte(testWebhookSecret),
+				target:             control.URL + "/v1/control/jobs",
+				directTrigger:      true,
+				treeResolver:       resolver,
+				workflowClassifier: directMergeGroupClassifierForTests(),
+				routeInventory:     directRouteInventoryForTests(t),
+				controlTimeout:     time.Second,
+				stderr:             io.Discard,
+			}
+			req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("checks_requested"), "merge_group", "delivery-merge-group-invalid")
+			status, body := serveIngress(handler, req)
+			if status != http.StatusBadGateway {
+				t.Fatalf("status=%d body=%q", status, body)
+			}
+			if len(rec.requests) != 0 {
+				t.Fatal("invalid merge_group provenance reached control plane")
+			}
+		})
+	}
+}
+
+func TestWebhookIngressDirectMergeGroupDestroyedSkipsBeforeResolution(t *testing.T) {
+	resolver := &fakeTreeResolver{}
+	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
+		policy:             directMergeGroupPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             "http://127.0.0.1:1/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directMergeGroupClassifierForTests(),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("destroyed"), "merge_group", "delivery-merge-group-destroyed")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if response.Result != "skipped" || response.AdmissionReason != "lifecycle_not_triggered" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(resolver.refCalls) != 0 || len(resolver.calls) != 0 {
+		t.Fatalf("destroyed merge_group reached resolver: refs=%v commits=%v", resolver.refCalls, resolver.calls)
 	}
 }
 

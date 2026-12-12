@@ -5371,6 +5371,7 @@ components:
                   enum:
                     - push
                     - pull_request
+                    - merge_group
                 ref:
                   type: string
                   minLength: 1
@@ -5741,6 +5742,7 @@ components:
                   enum:
                     - push
                     - pull_request
+                    - merge_group
                 ref:
                   type: string
                   minLength: 1
@@ -6115,6 +6117,7 @@ components:
                       enum:
                         - push
                         - pull_request
+                        - merge_group
                     ref:
                       type: string
                       minLength: 1

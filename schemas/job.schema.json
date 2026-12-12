@@ -245,7 +245,8 @@
               "type": "string",
               "enum": [
                 "push",
-                "pull_request"
+                "pull_request",
+                "merge_group"
               ]
             },
             "ref": {

@@ -114,6 +114,9 @@ func parseWorkflowEventMappingFilter(on *yaml.Node, eventType string) (*workflow
 		return nil, fmt.Errorf("workflow trigger %q uses an unsupported event configuration shape", eventType)
 	}
 	filter := &workflowTriggerFilter{}
+	if err := validateWorkflowEventSpecificMapping(node, eventType); err != nil {
+		return nil, err
+	}
 	var err error
 	if filter.branches, err = workflowTriggerStringList(node, "branches"); err != nil {
 		return nil, err
@@ -130,15 +133,47 @@ func parseWorkflowEventMappingFilter(on *yaml.Node, eventType string) (*workflow
 	if err := validateExactBranchPatterns(filter.branchesIgnore, "branches-ignore"); err != nil {
 		return nil, err
 	}
-	if err := parseWorkflowPathsFilter(node, filter); err != nil {
-		return nil, err
+	if eventType != "merge_group" {
+		if err := parseWorkflowPathsFilter(node, filter); err != nil {
+			return nil, err
+		}
 	}
-	return filter, validateWorkflowTriggerConfigKeys(node)
+	return filter, validateWorkflowTriggerConfigKeys(node, eventType)
 }
 
-func validateWorkflowTriggerConfigKeys(node *yaml.Node) error {
+func validateWorkflowEventSpecificMapping(node *yaml.Node, eventType string) error {
+	if eventType != "merge_group" {
+		return nil
+	}
+	if err := validateMergeGroupTriggerTypes(node); err != nil {
+		return err
+	}
+	if yamlMappingValue(node, "paths") != nil || yamlMappingValue(node, "paths-ignore") != nil {
+		return errors.New("merge_group workflow trigger does not support paths filters")
+	}
+	return nil
+}
+
+func validateMergeGroupTriggerTypes(node *yaml.Node) error {
+	types, err := workflowTriggerStringList(node, "types")
+	if err != nil {
+		return err
+	}
+	if len(types) != 0 && (len(types) != 1 || types[0] != "checks_requested") {
+		return errors.New("merge_group workflow trigger types must be exactly [checks_requested]")
+	}
+	return nil
+}
+
+func validateWorkflowTriggerConfigKeys(node *yaml.Node, eventType string) error {
 	allowed := map[string]bool{
-		"branches": true, "branches-ignore": true, "paths": true, "paths-ignore": true,
+		"branches": true, "branches-ignore": true,
+	}
+	if eventType == "merge_group" {
+		allowed["types"] = true
+	} else {
+		allowed["paths"] = true
+		allowed["paths-ignore"] = true
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i].Value
@@ -270,6 +305,11 @@ func directEventBranch(event directTriggerEvent) (string, error) {
 	case "pull_request":
 		if event.BaseRef == "" {
 			return "", errors.New("pull_request base ref provenance is required for branch filter binding")
+		}
+		return event.BaseRef, nil
+	case "merge_group":
+		if event.BaseRef == "" {
+			return "", errors.New("merge_group base ref provenance is required for branch filter binding")
 		}
 		return event.BaseRef, nil
 	case "push":

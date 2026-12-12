@@ -147,7 +147,7 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	switch {
 	case eventType == githubbridge.EventWorkflowJob:
 		h.serveWorkflowJob(r.Context(), w, payload, deliveryID, stderr)
-	case h.directTrigger && (eventType == "push" || eventType == "pull_request"):
+	case h.directTrigger && (eventType == "push" || eventType == "pull_request" || eventType == "merge_group"):
 		h.serveDirectTrigger(w, r, eventType, payload, deliveryID, stderr)
 	default:
 		h.writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
@@ -238,7 +238,7 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 		h.writeIngressError(w, http.StatusBadRequest, "direct_payload_invalid")
 		return
 	}
-	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
+	if (event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action)) || (event.Event == "merge_group" && event.Action != "checks_requested") {
 		h.writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
 			Result:          "skipped",
 			AdmissionReason: "lifecycle_not_triggered",
@@ -357,7 +357,7 @@ func parseServeWebhookOptions(args []string, stderr io.Writer) (serveWebhookOpti
 	idleTimeout := fs.Duration("idle-timeout", 0, "keep-alive idle timeout (required)")
 	controlTimeout := fs.Duration("control-timeout", 0, "total upstream admission timeout, including direct commit-tree resolution (required)")
 	shutdownTimeout := fs.Duration("shutdown-timeout", 0, "graceful shutdown timeout (required)")
-	directTrigger := fs.Bool("direct-trigger", false, "enable signed push/pull_request admission for artifact/cache-free local evidence")
+	directTrigger := fs.Bool("direct-trigger", false, "enable signed push/pull_request/merge_group admission for artifact/cache-free local evidence")
 	githubAPIURL := fs.String("github-api-url", "", "GitHub REST API base URL used to resolve exact commit trees for direct triggers")
 	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub API token used for direct commit-tree resolution")
 	routeInventory := fs.String("route-inventory", "", "path to the ci-runners inventory/workflow-routing.json contract mirror (required with --direct-trigger)")

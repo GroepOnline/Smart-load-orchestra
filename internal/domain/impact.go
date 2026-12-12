@@ -232,11 +232,68 @@ func ValidPullMergeRef(ref string) bool {
 	return true
 }
 
+// ValidMergeGroupRef reports whether ref is exactly a conservative GitHub
+// merge-queue ref shape refs/heads/gh-readonly-queue/<base>/pr-<number>-<hex>.
+// The final suffix is validated as exact lowercase hexadecimal provenance, but
+// its meaning is deliberately not inferred: it is a queue-generated ref suffix,
+// not necessarily the merge-group head SHA.
+func ValidMergeGroupRef(ref string) bool {
+	if !validMergeGroupRefShape(ref) {
+		return false
+	}
+	parts := strings.Split(ref, "/")
+	return validMergeGroupPullComponent(parts[len(parts)-1])
+}
+
+func validMergeGroupRefShape(ref string) bool {
+	const prefix = "refs/heads/gh-readonly-queue/"
+	return validFreshnessRefChars(ref) &&
+		validFreshnessRefComponents(ref) &&
+		len(ref) != 0 && len(ref) <= 256 &&
+		strings.HasPrefix(ref, prefix) &&
+		!strings.HasSuffix(ref, "/") &&
+		!strings.HasSuffix(ref, ".") &&
+		!strings.HasSuffix(strings.ToLower(ref), ".lock")
+}
+
+func validMergeGroupPullComponent(component string) bool {
+	fields := strings.Split(strings.TrimPrefix(component, "pr-"), "-")
+	if !strings.HasPrefix(component, "pr-") || len(fields) != 2 {
+		return false
+	}
+	return validPositiveDecimalToken(fields[0], 19) && validLowerHexToken(fields[1], 7, 40)
+}
+
+func validPositiveDecimalToken(token string, maxLength int) bool {
+	if token == "" || len(token) > maxLength || token[0] == '0' {
+		return false
+	}
+	for _, r := range token {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validLowerHexToken(token string, minLength, maxLength int) bool {
+	if len(token) < minLength || len(token) > maxLength {
+		return false
+	}
+	for _, r := range token {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidExecutionFreshnessRef reports whether ref can be rechecked immediately
 // before execution. Ordinary source events use branch/tag refs; exact
-// pull_request merge semantics use the bounded GitHub merge pseudo-ref.
+// pull_request and merge_group semantics use their bounded GitHub pseudo or
+// queue refs after admission has authenticated their immutable commit ancestry.
 func ValidExecutionFreshnessRef(ref string) bool {
-	return ValidFreshnessRef(ref) || ValidPullMergeRef(ref)
+	return ValidFreshnessRef(ref) || ValidPullMergeRef(ref) || ValidMergeGroupRef(ref)
 }
 
 func validFreshnessRefShape(ref string) bool {

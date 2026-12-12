@@ -197,6 +197,12 @@ func validateDirectWorkflowJobIf(root *yaml.Node, jobID string, event directTrig
 	if event.Event == "push" {
 		return nil
 	}
+	if event.Event == "merge_group" {
+		// merge_group payloads have no pull_request object, so the draft guard's
+		// left side is null. null != true is true, therefore the guard admits the
+		// job deterministically without inferring candidate pull-request state.
+		return nil
+	}
 	if event.Event != "pull_request" {
 		return fmt.Errorf("workflow job %q if condition cannot be evaluated for source event %q", jobID, event.Event)
 	}

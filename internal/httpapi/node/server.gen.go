@@ -180,6 +180,7 @@ func (e AttemptJobImpactSourceEventClassificationSchemaVersion) Valid() bool {
 
 // Defines values for AttemptJobImpactSourceEventEventType.
 const (
+	MergeGroup  AttemptJobImpactSourceEventEventType = "merge_group"
 	PullRequest AttemptJobImpactSourceEventEventType = "pull_request"
 	Push        AttemptJobImpactSourceEventEventType = "push"
 )
@@ -187,6 +188,8 @@ const (
 // Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventEventType enum.
 func (e AttemptJobImpactSourceEventEventType) Valid() bool {
 	switch e {
+	case MergeGroup:
+		return true
 	case PullRequest:
 		return true
 	case Push:
