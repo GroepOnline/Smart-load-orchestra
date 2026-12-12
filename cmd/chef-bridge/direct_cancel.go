@@ -80,7 +80,9 @@ func directJobMatchesPullRequest(job domain.Job, event directTriggerEvent) bool 
 	}
 	source := job.Impact.SourceEvent
 	return source.EventType == "pull_request" &&
-		strings.EqualFold(job.Impact.Repo, event.Repo) &&
+		job.Impact.RepositoryID > 0 &&
+		event.RepositoryID > 0 &&
+		job.Impact.RepositoryID == event.RepositoryID &&
 		source.PullNumber == event.PullNumber
 }
 
@@ -195,10 +197,10 @@ func cancelControlJob(ctx context.Context, command, jobsEndpoint string, initial
 	}
 }
 
-func listDirectCancellationCandidates(ctx context.Context, command, jobsEndpoint string, event directTriggerEvent, client *httpclient.Client, stderr io.Writer) ([]domain.Job, int, error) {
+func listControlJobs(ctx context.Context, command, jobsEndpoint string, client *httpclient.Client, stderr io.Writer) ([]domain.Job, int, error) {
 	seenCursors := map[string]bool{}
 	cursor := ""
-	var matches []domain.Job
+	var jobs []domain.Job
 	scanned := 0
 	for {
 		pageEndpoint, err := controlJobsPageEndpoint(jobsEndpoint, cursor)
@@ -221,9 +223,7 @@ func listDirectCancellationCandidates(ctx context.Context, command, jobsEndpoint
 			if err := job.Validate(); err != nil {
 				return nil, 0, fmt.Errorf("control job list item %q is invalid: %w", job.ID, err)
 			}
-			if directJobMatchesPullRequest(job, event) && directJobCancellationActive(job.State) {
-				matches = append(matches, job)
-			}
+			jobs = append(jobs, job)
 		}
 		if page.NextCursor == "" {
 			break
@@ -233,6 +233,20 @@ func listDirectCancellationCandidates(ctx context.Context, command, jobsEndpoint
 		}
 		seenCursors[page.NextCursor] = true
 		cursor = page.NextCursor
+	}
+	return jobs, scanned, nil
+}
+
+func listDirectCancellationCandidates(ctx context.Context, command, jobsEndpoint string, event directTriggerEvent, client *httpclient.Client, stderr io.Writer) ([]domain.Job, int, error) {
+	jobs, scanned, err := listControlJobs(ctx, command, jobsEndpoint, client, stderr)
+	if err != nil {
+		return nil, 0, err
+	}
+	var matches []domain.Job
+	for _, job := range jobs {
+		if directJobMatchesPullRequest(job, event) && directJobCancellationActive(job.State) {
+			matches = append(matches, job)
+		}
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
 	return matches, scanned, nil

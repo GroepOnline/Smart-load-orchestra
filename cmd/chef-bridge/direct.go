@@ -545,8 +545,8 @@ func directAdmissionIdempotencyKey(event directTriggerEvent, trigger *directTrig
 		sourceIdentity = fmt.Sprintf("pull/%d", event.PullNumber)
 		executionSHA = event.MergeSHA
 	}
-	return fmt.Sprintf("github-direct:%s:%s:%s:%s:%s:%s",
-		strings.ToLower(event.Repo), event.Event, sourceIdentity, executionSHA, trigger.WorkflowPath, trigger.JobID)
+	return fmt.Sprintf("github-direct:%s:%d:%s:%s:%s:%s:%s",
+		strings.ToLower(event.Repo), event.RepositoryID, event.Event, sourceIdentity, executionSHA, trigger.WorkflowPath, trigger.JobID)
 }
 
 func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) string {
@@ -573,6 +573,7 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		WorkloadID:            trigger.WorkloadID,
 		WorkloadVersion:       trigger.WorkloadVersion,
 		Repo:                  event.Repo,
+		RepositoryID:          event.RepositoryID,
 		HeadSHA:               event.executionHeadSHA(),
 		FreshnessRef:          event.FreshnessRef,
 		TreeSHA:               event.executionTreeSHA(),

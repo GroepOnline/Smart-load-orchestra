@@ -89,12 +89,13 @@ type discoveryAdmissionItem struct {
 }
 
 type dispatchDiscoveryReport struct {
-	Kind                string                   `json:"kind"`
-	SchemaVersion       string                   `json:"schema_version"`
-	DiscoveryObservedAt string                   `json:"discovery_observed_at"`
-	CandidatesSeen      int                      `json:"candidates_seen"`
-	CandidatesEligible  int                      `json:"candidates_eligible"`
-	Items               []discoveryAdmissionItem `json:"items"`
+	Kind                string                         `json:"kind"`
+	SchemaVersion       string                         `json:"schema_version"`
+	DiscoveryObservedAt string                         `json:"discovery_observed_at"`
+	CandidatesSeen      int                            `json:"candidates_seen"`
+	CandidatesEligible  int                            `json:"candidates_eligible"`
+	Items               []discoveryAdmissionItem       `json:"items"`
+	Reconciliation      *discoveryReconciliationReport `json:"reconciliation,omitempty"`
 }
 
 func loadSourceDiscoveryReport(path string, stdin io.Reader) (*sourceDiscoveryReport, error) {
@@ -143,12 +144,17 @@ func validateSourceDiscoveryReport(report *sourceDiscoveryReport) error {
 		return err
 	}
 	seenRepositories := map[string]bool{}
+	seenRepositoryIDs := map[int64]string{}
 	for _, repo := range report.Repositories {
 		repoKey := strings.ToLower(repo.Repository)
 		if seenRepositories[repoKey] {
 			return fmt.Errorf("discovery repository %s is duplicated", repo.Repository)
 		}
 		seenRepositories[repoKey] = true
+		if previous, exists := seenRepositoryIDs[repo.RepositoryID]; exists {
+			return fmt.Errorf("discovery repository id %d is duplicated by %s and %s", repo.RepositoryID, previous, repo.Repository)
+		}
+		seenRepositoryIDs[repo.RepositoryID] = repo.Repository
 		if err := validateDiscoveryRepository(repo); err != nil {
 			return err
 		}
@@ -231,6 +237,30 @@ func validateDiscoveryRepository(repo sourceDiscoveryRepository) error {
 	if repo.RepositoryID <= 0 {
 		return fmt.Errorf("discovery repository %s missing exact positive repository id", repo.Repository)
 	}
+	if err := validateDiscoveryRepositoryStatus(repo); err != nil {
+		return err
+	}
+	if err := validateDiscoveryRepositoryMetadata(repo); err != nil {
+		return err
+	}
+	seenCandidateIdentities := map[string]bool{}
+	for _, candidate := range repo.Candidates {
+		identity := candidate.SourceType + "|" + candidate.Ref
+		if candidate.SourceType == "pull_request" {
+			identity = fmt.Sprintf("%s|pull/%d", candidate.SourceType, candidate.PullNumber)
+		}
+		if seenCandidateIdentities[identity] {
+			return fmt.Errorf("discovery repository %s has duplicate %s candidate identity", repo.Repository, identity)
+		}
+		seenCandidateIdentities[identity] = true
+		if err := validateDiscoveryCandidate(repo, candidate); err != nil {
+			return fmt.Errorf("discovery candidate %s %s: %w", repo.Repository, candidate.HeadSHA, err)
+		}
+	}
+	return nil
+}
+
+func validateDiscoveryRepositoryStatus(repo sourceDiscoveryRepository) error {
 	switch repo.Status {
 	case "OBSERVED", "SKIPPED_ARCHIVED", "OUT_OF_SCOPE_PUBLIC_OR_UNKNOWN_VISIBILITY":
 	case "UNKNOWN", "PARTIAL":
@@ -241,18 +271,8 @@ func validateDiscoveryRepository(repo sourceDiscoveryRepository) error {
 	if repo.Status != "OBSERVED" && len(repo.Candidates) != 0 {
 		return fmt.Errorf("discovery repository %s status %s must not carry candidates", repo.Repository, repo.Status)
 	}
-	if err := validateDiscoveryRepositoryMetadata(repo); err != nil {
-		return err
-	}
-	if repo.Status == "OBSERVED" {
-		if repo.Visibility != "private" && repo.Visibility != "internal" {
-			return fmt.Errorf("discovery repository %s observed visibility %q is outside the private/internal scope", repo.Repository, repo.Visibility)
-		}
-	}
-	for _, candidate := range repo.Candidates {
-		if err := validateDiscoveryCandidate(repo, candidate); err != nil {
-			return fmt.Errorf("discovery candidate %s %s: %w", repo.Repository, candidate.HeadSHA, err)
-		}
+	if repo.Status == "OBSERVED" && repo.Visibility != "private" && repo.Visibility != "internal" {
+		return fmt.Errorf("discovery repository %s observed visibility %q is outside the private/internal scope", repo.Repository, repo.Visibility)
 	}
 	return nil
 }
@@ -390,6 +410,7 @@ func directEventFromDiscovery(repository sourceDiscoveryRepository, candidate so
 	repo := repository.Repository
 	base := directTriggerEvent{
 		Repo:                 repo,
+		RepositoryID:         repository.RepositoryID,
 		RepositoryVisibility: repository.Visibility,
 		RepositoryPrivate:    repository.Private != nil && *repository.Private,
 		HeadSHA:              candidate.HeadSHA,

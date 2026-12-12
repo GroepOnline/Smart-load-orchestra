@@ -290,6 +290,7 @@ type JobImpact struct {
 	WorkloadID            string                       `json:"workload_id"`
 	WorkloadVersion       string                       `json:"workload_version"`
 	Repo                  string                       `json:"repo"`
+	RepositoryID          int64                        `json:"repository_id,omitempty"`
 	HeadSHA               string                       `json:"head_sha"`
 	CurrentHeadSHA        string                       `json:"current_head_sha,omitempty"`
 	FreshnessRef          string                       `json:"freshness_ref,omitempty"`

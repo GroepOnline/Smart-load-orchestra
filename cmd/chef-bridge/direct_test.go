@@ -587,6 +587,18 @@ func TestDirectAdmissionIdempotencySeparatesSourceIdentity(t *testing.T) {
 	}
 }
 
+func TestDirectAdmissionIdempotencyKeyIncludesExactRepositoryID(t *testing.T) {
+	selector := directPolicy(t).Selectors[0]
+	trigger := selector.DirectTrigger
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", RepositoryID: 1001, Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA}
+	first := directAdmissionIdempotencyKey(event, trigger)
+	event.RepositoryID = 2002
+	second := directAdmissionIdempotencyKey(event, trigger)
+	if first == second {
+		t.Fatalf("repository recreate identities share idempotency key %q", first)
+	}
+}
+
 func TestDirectJobImpactUsesDeterministicNoScanSentinel(t *testing.T) {
 	selector := directPolicy(t).Selectors[0]
 	trigger := selector.DirectTrigger
@@ -747,7 +759,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if len(rec.requests) != 2 {
 		t.Fatalf("control posts=%d, want 2 idempotent retries", len(rec.requests))
 	}
-	key := "github-direct:org/repo:pull_request:pull/7:" + testDirectMergeSHA + ":.github/workflows/ci.yml:test"
+	key := "github-direct:org/repo:1001:pull_request:pull/7:" + testDirectMergeSHA + ":.github/workflows/ci.yml:test"
 	if rec.policyRequests != 2 {
 		t.Fatalf("policy preflights=%d, want one per redelivery", rec.policyRequests)
 	}
@@ -767,7 +779,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 		t.Fatal("direct admission did not submit canonical impact evidence")
 	}
 	impact := body.Impact
-	if impact.Repo != "org/repo" || impact.HeadSHA != testDirectMergeSHA || impact.TreeSHA != testDirectMergeTreeSHA {
+	if impact.Repo != "org/repo" || impact.RepositoryID != 1001 || impact.HeadSHA != testDirectMergeSHA || impact.TreeSHA != testDirectMergeTreeSHA {
 		t.Fatalf("impact provenance=%+v", impact)
 	}
 	if impact.CurrentHeadSHA != "" {
@@ -1084,7 +1096,7 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	for _, request := range rec.requests {
 		keys[request.Header.Get("Idempotency-Key")] = true
 	}
-	if !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectMergeSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectMergeSHA+":.github/workflows/ci.yml:lint"] {
+	if !keys["github-direct:org/repo:1001:pull_request:pull/7:"+testDirectMergeSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:1001:pull_request:pull/7:"+testDirectMergeSHA+":.github/workflows/ci.yml:lint"] {
 		t.Fatalf("fanout idempotency keys=%v", keys)
 	}
 	if len(resolver.calls) != 1 {

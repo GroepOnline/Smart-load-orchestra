@@ -197,6 +197,44 @@ func TestLoadSourceDiscoveryReportRejectsIncompleteCoverage(t *testing.T) {
 	}
 }
 
+func TestValidateSourceDiscoveryReportRejectsDuplicatePullRequestIdentity(t *testing.T) {
+	report, err := loadSourceDiscoveryReport("-", strings.NewReader(discoveryReportJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate := report.Repositories[0].Candidates[1]
+	duplicate.HeadSHA = testDirectBeforeSHA
+	duplicate.Draft = reconciliationBool(true)
+	report.Repositories[0].Candidates = append(report.Repositories[0].Candidates, duplicate)
+	*report.SourceCandidates++
+	if err := validateSourceDiscoveryReport(report); err == nil {
+		t.Fatal("duplicate pull request identity accepted")
+	}
+}
+
+func TestValidateSourceDiscoveryReportRejectsDuplicateRepositoryID(t *testing.T) {
+	report, err := loadSourceDiscoveryReport("-", strings.NewReader(discoveryReportJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate := report.Repositories[0]
+	duplicate.Repository = "org/other"
+	duplicate.Candidates = append([]sourceDiscoveryCandidate(nil), report.Repositories[0].Candidates...)
+	for i := range duplicate.Candidates {
+		if duplicate.Candidates[i].SameRepository != nil && *duplicate.Candidates[i].SameRepository {
+			duplicate.Candidates[i].HeadRepo = "org/other"
+		}
+		duplicate.Candidates[i].BaseRepo = "org/other"
+	}
+	report.Repositories = append(report.Repositories, duplicate)
+	*report.RepositoriesTotal = 2
+	report.RepositoriesByStatus["OBSERVED"] = 2
+	*report.SourceCandidates *= 2
+	if err := validateSourceDiscoveryReport(report); err == nil {
+		t.Fatal("duplicate repository id accepted")
+	}
+}
+
 func TestLoadSourceDiscoveryReportRejectsInconsistentSummaryOrReportControls(t *testing.T) {
 	for name, mutate := range map[string]func(string) string{
 		"repository total mismatch": func(raw string) string {
@@ -318,6 +356,9 @@ func TestExecuteDiscoveryAdmissionsConsumesExactCandidatesAndBlocksForks(t *test
 		}
 		if body.Impact == nil {
 			t.Fatal("discovery admission omitted canonical impact")
+		}
+		if body.Impact.RepositoryID != 1001 {
+			t.Fatalf("discovery admission repository_id=%d, want exact discovery repository id", body.Impact.RepositoryID)
 		}
 		manifest := body.Impact.SourceEvent
 		if manifest == nil || manifest.Capabilities == nil || len(manifest.Capabilities.WritePermissions) != 0 || len(manifest.Capabilities.SecretReferences) != 0 {

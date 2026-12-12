@@ -363,8 +363,21 @@ func cmdPollDiscovery(args []string, stdout, stderr io.Writer) int {
 			return dispatchDiscoveryReport{}, 1, errors.New(redact(err.Error(), string(token)))
 		}
 		admissionCtx, admissionCancel := context.WithTimeout(ctx, opts.controlTimeout)
+		reconciliation, reconciliationErr := reconcileDiscoveryPullRequestJobs(admissionCtx, "poll-discovery", report, opts.target, client, stderr)
+		if reconciliationErr != nil {
+			admissionCancel()
+			out := dispatchDiscoveryReport{
+				Kind:                "chef.bridge.discovery_admission",
+				SchemaVersion:       "1.0",
+				DiscoveryObservedAt: report.ObservedAt,
+				Items:               []discoveryAdmissionItem{},
+				Reconciliation:      &reconciliation,
+			}
+			return out, 1, nil
+		}
 		out, admissionCode := executeDiscoveryAdmissions(admissionCtx, policy, report, resolver, classifier, inventory, opts.target, client, stderr)
 		admissionCancel()
+		out.Reconciliation = &reconciliation
 		return out, admissionCode, nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

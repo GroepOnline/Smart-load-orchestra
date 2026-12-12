@@ -294,6 +294,48 @@ func TestParsePollDiscoveryOptionsBoundaries(t *testing.T) {
 	}
 }
 
+func TestCmdPollDiscoveryReconcilesAbsentExactPullRequestJob(t *testing.T) {
+	reportJSON, err := json.Marshal(reconciliationDiscoveryReport())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(t.TempDir(), "discovery.json")
+	if err := os.WriteFile(reportPath, reportJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := writeDiscoveryCommandFixture(t, "#!/bin/sh\ncat "+reportPath+"\n")
+	active := reconciliationTestJob(t, "KA", "queued", 7)
+	server, control := newCancellationControlServer(t, active)
+	defer server.Close()
+	inventory := strings.Replace(validRouteInventoryFixture(), "GroepOnline/example", "org/repo", 1)
+	tokenFile := writeFile(t, "github-token", "github-read-token\n")
+	args := append(pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile), "--control-timeout", "2s", "--max-cycles", "1")
+	for i := range args {
+		if args[i] == "--endpoint" && i+1 < len(args) {
+			args[i+1] = server.URL
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	code := cmdPollDiscovery(args, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	var cycle discoveryPollCycleReport
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &cycle); err != nil {
+		t.Fatal(err)
+	}
+	if cycle.Result != discoveryPollResultCompleted || cycle.Admission == nil || cycle.Admission.Reconciliation == nil {
+		t.Fatalf("cycle=%+v", cycle)
+	}
+	reconciliation := cycle.Admission.Reconciliation
+	if reconciliation.Scanned != 1 || reconciliation.Matched != 1 || reconciliation.Cancelled != 1 || len(reconciliation.JobIDs) != 1 {
+		t.Fatalf("reconciliation=%+v", reconciliation)
+	}
+	if control.jobs[active.ID].State != "cancelled" {
+		t.Fatalf("job=%+v", control.jobs[active.ID])
+	}
+}
+
 func TestCmdPollDiscoveryEmitsMachineReadableAdmissionFailure(t *testing.T) {
 	reportPath := filepath.Join(t.TempDir(), "discovery.json")
 	if err := os.WriteFile(reportPath, []byte(discoveryReportJSON()), 0o600); err != nil {
@@ -316,8 +358,11 @@ func TestCmdPollDiscoveryEmitsMachineReadableAdmissionFailure(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Result != discoveryPollResultAdmissionError || report.ConsecutiveFailures != 1 || report.Admission == nil || len(report.Admission.Items) == 0 {
+	if report.Result != discoveryPollResultAdmissionError || report.ConsecutiveFailures != 1 || report.Admission == nil || len(report.Admission.Items) != 0 {
 		t.Fatalf("report=%+v stdout=%s", report, stdout.String())
+	}
+	if report.Admission.Reconciliation == nil || report.Admission.Reconciliation.Error == "" {
+		t.Fatalf("reconciliation=%+v stdout=%s", report.Admission.Reconciliation, stdout.String())
 	}
 }
 

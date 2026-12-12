@@ -23,6 +23,7 @@ func contractImpact() *domain.JobImpact {
 		WorkloadID:          "workload",
 		WorkloadVersion:     "1",
 		Repo:                "GroepOnline/chefgroep-status",
+		RepositoryID:        1001,
 		HeadSHA:             strings.Repeat("a", 40),
 		CurrentHeadSHA:      strings.Repeat("a", 40),
 		FreshnessRef:        "refs/heads/main",

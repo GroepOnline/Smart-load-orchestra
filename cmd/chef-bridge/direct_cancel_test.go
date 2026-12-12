@@ -21,6 +21,7 @@ func cancellationTestImpact() *domain.JobImpact {
 		WorkloadID:       "groep.online/test-verify",
 		WorkloadVersion:  "v1",
 		Repo:             "org/repo",
+		RepositoryID:     1001,
 		HeadSHA:          testDirectMergeSHA,
 		CurrentHeadSHA:   testDirectMergeSHA,
 		FreshnessRef:     "refs/pull/7/merge",
@@ -286,7 +287,7 @@ func TestWebhookIngressDirectReadyForReviewUsesExactWorkflowTypes(t *testing.T) 
 	if len(rec.requests) != 1 {
 		t.Fatalf("posts=%d", len(rec.requests))
 	}
-	key := "github-direct:org/repo:pull_request:pull/7:" + testDirectMergeSHA + ":.github/workflows/ci.yml:test"
+	key := "github-direct:org/repo:1001:pull_request:pull/7:" + testDirectMergeSHA + ":.github/workflows/ci.yml:test"
 	if got := rec.requests[0].Header.Get("Idempotency-Key"); got != key {
 		t.Fatalf("idempotency=%q want %q", got, key)
 	}
@@ -421,6 +422,42 @@ func TestWebhookIngressDirectCancellationFailureIsFailClosed(t *testing.T) {
 	}
 	if len(resolver.refCalls) != 0 {
 		t.Fatal("unverified cancellation reached source resolution")
+	}
+}
+
+func TestCancelDirectPullRequestJobsCancelsSameRepositoryIDAfterRename(t *testing.T) {
+	job := cancellationTestJob(t, "KA", domain.JobQueued, 7)
+	job.Impact.Repo = "org/renamed-repo"
+	server, control := newCancellationControlServer(t, job)
+	defer server.Close()
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("closed")), "5df65643-46da-2fae-0abe-ff28257e2150")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := cancelDirectPullRequestJobs(t.Context(), "test", server.URL+"/v1/control/jobs", event, testControlClient(t, time.Second), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Matched != 1 || report.Cancelled != 1 || len(control.puts) != 1 {
+		t.Fatalf("report=%+v puts=%+v", report, control.puts)
+	}
+}
+
+func TestCancelDirectPullRequestJobsDoesNotCancelContradictoryRepositoryID(t *testing.T) {
+	job := cancellationTestJob(t, "KA", domain.JobQueued, 7)
+	job.Impact.RepositoryID = 2002
+	server, control := newCancellationControlServer(t, job)
+	defer server.Close()
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("closed")), "5df65643-46da-2fae-0abe-ff28257e2150")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := cancelDirectPullRequestJobs(t.Context(), "test", server.URL+"/v1/control/jobs", event, testControlClient(t, time.Second), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Scanned != 1 || report.Matched != 0 || report.Cancelled != 0 || len(control.puts) != 0 {
+		t.Fatalf("report=%+v puts=%+v", report, control.puts)
 	}
 }
 

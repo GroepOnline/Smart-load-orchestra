@@ -58,6 +58,7 @@ func TestImpactIdentityChangesWithEveryIdentityInput(t *testing.T) {
 		"unknown changes":    func(j *Job) { j.Impact.UnknownChanges = true },
 		"workload":           func(j *Job) { j.Impact.WorkloadID = "other" },
 		"repo":               func(j *Job) { j.Impact.Repo = "GroepOnline/other" },
+		"repository_id":      func(j *Job) { j.Impact.RepositoryID = 1001 },
 		"source":             func(j *Job) { j.SourceID = "src_01H8X6R5H6NGQP4WY3D0KZ4S06" },
 	}
 	for name, mutate := range cases {
@@ -412,6 +413,18 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 				t.Fatalf("%s accepted", name)
 			}
 		})
+	}
+}
+
+func TestJobImpactValidationRejectsNegativeRepositoryID(t *testing.T) {
+	impact := testJobImpact()
+	impact.RepositoryID = -1
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("negative repository id accepted")
+	}
+	impact.RepositoryID = 1001
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("positive repository id rejected: %v", err)
 	}
 }
 

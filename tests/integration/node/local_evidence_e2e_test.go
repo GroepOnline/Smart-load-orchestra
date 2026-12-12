@@ -142,8 +142,10 @@ func localEvidenceMergeGroupScenario() localEvidenceScenario {
 	}
 }
 
+const localEvidenceRepositoryID int64 = 987654321
+
 func localEvidenceIdempotencyKey(repo string, scenario localEvidenceScenario, headSHA string) string {
-	return "github-direct:" + strings.ToLower(repo) + ":" + scenario.eventType + ":" + scenario.sourceIdentity + ":" + headSHA + ":" + scenario.workflowPath() + ":" + scenario.jobID()
+	return fmt.Sprintf("github-direct:%s:%d:%s:%s:%s:%s:%s", strings.ToLower(repo), localEvidenceRepositoryID, scenario.eventType, scenario.sourceIdentity, headSHA, scenario.workflowPath(), scenario.jobID())
 }
 
 func redactLocalEvidenceSecretMaterial(text string, secrets ...string) string {
@@ -963,7 +965,7 @@ func listLocalEvidenceJobCount(t *testing.T, base, controlReader string) int {
 func localEvidenceRepositoryPayload(repo string) map[string]any {
 	return map[string]any{
 		"full_name":  repo,
-		"id":         987654321,
+		"id":         localEvidenceRepositoryID,
 		"visibility": "private",
 		"private":    true,
 	}
@@ -1068,11 +1070,11 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		candidate["pull_number"] = scenario.pullNumber
 		candidate["draft"] = os.Getenv("SMART_LIVE_GITHUB_DRAFT") == "true"
 		candidate["same_repository"] = true
-		candidate["repository_id"] = 1001
+		candidate["repository_id"] = localEvidenceRepositoryID
 		candidate["head_repo"] = repo
-		candidate["head_repo_id"] = 1001
+		candidate["head_repo_id"] = localEvidenceRepositoryID
 		candidate["base_repo"] = repo
-		candidate["base_repo_id"] = 1001
+		candidate["base_repo_id"] = localEvidenceRepositoryID
 		candidate["base_repository_exact"] = true
 		candidate["base_ref"] = scenario.pullBaseRef()
 		baseSHA := os.Getenv("SMART_LIVE_GITHUB_BASE_SHA")
@@ -1103,7 +1105,7 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		},
 		"repositories": []any{map[string]any{
 			"repository":     repo,
-			"repository_id":  1001,
+			"repository_id":  localEvidenceRepositoryID,
 			"status":         "OBSERVED",
 			"visibility":     "private",
 			"private":        true,
@@ -1115,9 +1117,23 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 	})
 }
 
+type localEvidenceReconciliationReport struct {
+	Scanned   int `json:"scanned"`
+	Matched   int `json:"matched"`
+	Cancelled int `json:"cancelled"`
+	Items     []struct {
+		JobID        string `json:"job_id"`
+		RepositoryID int64  `json:"repository_id"`
+		PullNumber   int    `json:"pull_number"`
+		Reason       string `json:"reason"`
+		Result       string `json:"result"`
+	} `json:"items"`
+}
+
 type localEvidenceDiscoveryReport struct {
-	CandidatesSeen     int `json:"candidates_seen"`
-	CandidatesEligible int `json:"candidates_eligible"`
+	CandidatesSeen     int                                `json:"candidates_seen"`
+	CandidatesEligible int                                `json:"candidates_eligible"`
+	Reconciliation     *localEvidenceReconciliationReport `json:"reconciliation,omitempty"`
 	Items              []struct {
 		SourceType         string `json:"source_type"`
 		Ref                string `json:"ref"`
@@ -1976,7 +1992,7 @@ func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
-	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
 	repo := "GroepOnline/private-evidence"
 	owner, repoName, ok := strings.Cut(repo, "/")
@@ -2122,6 +2138,158 @@ func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 	}
 	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 2 {
 		t.Fatalf("changed-head polling loop created %d control-plane jobs, want holder plus pending replacement", count)
+	}
+}
+
+func TestLocalDiscoveryPollingReconcilesAbsentPullRequestEndToEnd(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	content := localEvidenceWorkflowYAML(scenario)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	workflowFile := fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content}
+	const resolverToken = "poll-reconcile-resolver-token"
+	const checksToken = "poll-reconcile-checks-token"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, workflowFile)
+	configureFakePullMerge(githubState, scenario, headSHA, workflowFile)
+	githubState.setPullFiles(scenario.pullNumber, []string{"checked.txt"})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA, fakePullBaseSHA)
+	discoveryCommand := filepath.Join(t.TempDir(), "discovery-command")
+	if err := os.WriteFile(discoveryCommand, []byte("#!/bin/sh\ncat "+discoveryPath+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runPoll := func() (string, string, error) {
+		cmd := exec.CommandContext(t.Context(), bridgeBin,
+			"poll-discovery",
+			"--policy", policyPath,
+			"--discovery-command", discoveryCommand,
+			"--github-api-url", github.URL,
+			"--github-token-file", resolverTokenFile,
+			"--route-inventory", routeInventoryPath,
+			"--classifier-command", classifierPath,
+			"--endpoint", base,
+			"--interval", "1ms",
+			"--discovery-timeout", "2s",
+			"--control-timeout", scenario.discoveryControlTimeout(),
+			"--max-cycles", "1",
+			"--max-consecutive-failures", "1",
+		)
+		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlWriter)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		if strings.Contains(stdout.String()+stderr.String(), resolverToken) {
+			t.Fatalf("poll-discovery output leaks resolver credential stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		return stdout.String(), stderr.String(), runErr
+	}
+	decodeCycle := func(stdout string) localEvidenceDiscoveryReport {
+		t.Helper()
+		lines := strings.Split(strings.TrimSpace(stdout), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("poll-discovery lines=%d stdout=%s", len(lines), stdout)
+		}
+		var cycle struct {
+			Result    string                       `json:"result"`
+			Admission localEvidenceDiscoveryReport `json:"admission"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &cycle); err != nil {
+			t.Fatalf("decode poll cycle %q: %v", lines[0], err)
+		}
+		if cycle.Result != "completed" {
+			t.Fatalf("poll cycle result=%q admission=%+v", cycle.Result, cycle.Admission)
+		}
+		return cycle.Admission
+	}
+
+	stdout, stderr, err := runPoll()
+	if err != nil {
+		t.Fatalf("initial poll-discovery failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	initial := decodeCycle(stdout)
+	if initial.CandidatesSeen != 1 || initial.CandidatesEligible != 1 || len(initial.Items) != 1 || len(initial.Items[0].Admissions) != 1 {
+		t.Fatalf("initial admission=%+v", initial)
+	}
+	jobID := initial.Items[0].Admissions[0].ControlJobID
+	if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
+		t.Fatalf("initial job id %q invalid: %v", jobID, err)
+	}
+	if initial.Reconciliation == nil || initial.Reconciliation.Matched != 0 || initial.Reconciliation.Cancelled != 0 {
+		t.Fatalf("initial reconciliation=%+v", initial.Reconciliation)
+	}
+
+	raw, err := os.ReadFile(discoveryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var emptyReport map[string]any
+	if err := json.Unmarshal(raw, &emptyReport); err != nil {
+		t.Fatal(err)
+	}
+	repositories, ok := emptyReport["repositories"].([]any)
+	if !ok || len(repositories) != 1 {
+		t.Fatalf("discovery repositories shape=%T %v", emptyReport["repositories"], emptyReport["repositories"])
+	}
+	repository, ok := repositories[0].(map[string]any)
+	if !ok {
+		t.Fatalf("discovery repository shape=%T", repositories[0])
+	}
+	repository["candidates"] = []any{}
+	emptyReport["source_candidates"] = 0
+	raw, err = json.Marshal(emptyReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(discoveryPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err = runPoll()
+	if err != nil {
+		t.Fatalf("absence poll-discovery failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	absence := decodeCycle(stdout)
+	if absence.CandidatesSeen != 0 || len(absence.Items) != 0 {
+		t.Fatalf("absence admission=%+v", absence)
+	}
+	reconciliation := absence.Reconciliation
+	if reconciliation == nil || reconciliation.Scanned != 1 || reconciliation.Matched != 1 || reconciliation.Cancelled != 1 || len(reconciliation.Items) != 1 {
+		t.Fatalf("absence reconciliation=%+v admission=%+v", reconciliation, absence)
+	}
+	item := reconciliation.Items[0]
+	if item.JobID != jobID || item.RepositoryID != localEvidenceRepositoryID || item.PullNumber != scenario.pullNumber || item.Reason != "absent_from_complete_discovery" || item.Result != "cancelled" {
+		t.Fatalf("reconciliation item=%+v want job %q", item, jobID)
+	}
+	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+jobID, controlReader, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("read reconciled job status=%d body=%s", status, body)
+	}
+	var job struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(body, &job); err != nil {
+		t.Fatalf("decode reconciled job: %v\n%s", err, body)
+	}
+	if job.State != string(domain.JobCancelled) {
+		t.Fatalf("reconciled job state=%q, want cancelled", job.State)
 	}
 }
 

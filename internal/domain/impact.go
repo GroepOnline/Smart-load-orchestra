@@ -55,6 +55,7 @@ type impactIdentityCanonical struct {
 	WorkloadID            string                       `json:"workload_id"`
 	WorkloadVersion       string                       `json:"workload_version"`
 	Repo                  string                       `json:"repo"`
+	RepositoryID          int64                        `json:"repository_id,omitempty"`
 	SourceID              string                       `json:"source_id"`
 	HeadSHA               string                       `json:"head_sha"`
 	TreeSHA               string                       `json:"tree_sha"`
@@ -183,6 +184,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		WorkloadID:            j.Impact.WorkloadID,
 		WorkloadVersion:       j.Impact.WorkloadVersion,
 		Repo:                  j.Impact.Repo,
+		RepositoryID:          j.Impact.RepositoryID,
 		SourceID:              j.SourceID,
 		HeadSHA:               j.Impact.HeadSHA,
 		TreeSHA:               j.Impact.TreeSHA,
