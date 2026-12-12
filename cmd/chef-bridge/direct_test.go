@@ -415,6 +415,14 @@ func TestDecodeDirectTriggerEventRejectsInconsistentOrMissingExactBooleans(t *te
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingMerged), "delivery-pr"); err == nil {
 		t.Fatal("pull_request without exact merged provenance accepted")
 	}
+	headVisibilityMismatch := strings.Replace(directPullRequestPayload("synchronize"), `"ref":"feature","repo":{"full_name":"org/repo","id":1001,"private":true,"visibility":"private"}`, `"ref":"feature","repo":{"full_name":"org/repo","id":1001,"private":true,"visibility":"public"}`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(headVisibilityMismatch), "delivery-pr"); err == nil {
+		t.Fatal("pull_request with inconsistent head repository visibility/privacy accepted")
+	}
+	basePrivateMismatch := strings.Replace(directPullRequestPayload("synchronize"), `"ref":"main","repo":{"full_name":"org/repo","id":1001,"private":true,"visibility":"private"}`, `"ref":"main","repo":{"full_name":"org/repo","id":1001,"private":false,"visibility":"private"}`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(basePrivateMismatch), "delivery-pr"); err == nil {
+		t.Fatal("pull_request with inconsistent base repository visibility/privacy accepted")
+	}
 }
 
 func TestDecodeDirectTriggerEventDeletedPushIsExactNonExecutableLifecycle(t *testing.T) {
