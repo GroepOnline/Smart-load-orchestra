@@ -612,6 +612,16 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
 		return err
 	}
+	if err := validateJobImpactOptionalBounds(kind, field, impact); err != nil {
+		return err
+	}
+	if err := checkUTC(impact.ScannedAt); err != nil {
+		return invalid(kind, field+".scanned_at", err.Error())
+	}
+	return nil
+}
+
+func validateJobImpactOptionalBounds(kind EntityKind, field string, impact *JobImpact) error {
 	if impact.ExecutionTimeoutSec != nil {
 		if *impact.ExecutionTimeoutSec <= 0 {
 			return invalid(kind, field+".execution_timeout_sec", "must be positive")
@@ -622,9 +632,6 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 	}
 	if impact.CheckoutFetchDepth != nil && *impact.CheckoutFetchDepth < 0 {
 		return invalid(kind, field+".checkout_fetch_depth", "must be zero or positive")
-	}
-	if err := checkUTC(impact.ScannedAt); err != nil {
-		return invalid(kind, field+".scanned_at", err.Error())
 	}
 	return nil
 }
