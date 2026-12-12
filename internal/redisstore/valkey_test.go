@@ -171,6 +171,13 @@ func TestRealValkey(t *testing.T) {
 	if got := client.HGet(ctx, cancelKey, "cancel_requested").Val(); got != "1" {
 		t.Fatalf("real cancellation marker=%q", got)
 	}
+	cancelActionsKey, err := PoolCancelActionsKey("rv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZScore(ctx, cancelActionsKey, "a-cancel").Err(); err != nil {
+		t.Fatalf("real cancellation propagation obligation missing: %v", err)
+	}
 	state, err = store.CancelOfferedAttempt(ctx, "rv", "a-cancel", "j-cancel", Pin{})
 	if err != nil || state != "cancelled" {
 		t.Fatalf("real cancellation state=%q err=%v, want cancelled", state, err)
@@ -183,6 +190,9 @@ func TestRealValkey(t *testing.T) {
 	}
 	if err := client.ZScore(ctx, actionsKey, "a-cancel").Err(); err != nil {
 		t.Fatalf("real cancellation did not queue reconciliation: %v", err)
+	}
+	if err := client.ZScore(ctx, cancelActionsKey, "a-cancel").Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("real fulfilled cancellation obligation err=%v, want redis.Nil", err)
 	}
 
 	if _, _, err := store.BudgetReserve(ctx, "rb", "r1", 30, time.Minute, Pin{}); err != nil {
