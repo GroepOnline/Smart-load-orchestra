@@ -5593,6 +5593,41 @@ components:
               type: integer
               minimum: 0
               description: Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+            secondary_checkouts:
+              type: array
+              items:
+                type: object
+                properties:
+                  repository:
+                    type: string
+                    minLength: 1
+                    pattern: ^[^/\s]+/[^/\s]+$
+                  repository_id:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                  head_sha:
+                    type: string
+                    pattern: ^[0-9a-f]{40}$
+                  tree_sha:
+                    type: string
+                    pattern: ^[0-9a-f]{40}$
+                  path:
+                    type: string
+                    minLength: 1
+                    maxLength: 256
+                  fetch_depth:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                required:
+                - repository
+                - repository_id
+                - head_sha
+                - tree_sha
+                - path
+                - fetch_depth
+                additionalProperties: false
             toolchain_requirements:
               type: array
               items:
@@ -5995,6 +6030,41 @@ components:
               type: integer
               minimum: 0
               description: Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+            secondary_checkouts:
+              type: array
+              items:
+                type: object
+                properties:
+                  repository:
+                    type: string
+                    minLength: 1
+                    pattern: ^[^/\s]+/[^/\s]+$
+                  repository_id:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                  head_sha:
+                    type: string
+                    pattern: ^[0-9a-f]{40}$
+                  tree_sha:
+                    type: string
+                    pattern: ^[0-9a-f]{40}$
+                  path:
+                    type: string
+                    minLength: 1
+                    maxLength: 256
+                  fetch_depth:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                required:
+                - repository
+                - repository_id
+                - head_sha
+                - tree_sha
+                - path
+                - fetch_depth
+                additionalProperties: false
             toolchain_requirements:
               type: array
               items:
@@ -6401,6 +6471,41 @@ components:
                   type: integer
                   minimum: 0
                   description: Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+                secondary_checkouts:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      repository:
+                        type: string
+                        minLength: 1
+                        pattern: ^[^/\s]+/[^/\s]+$
+                      repository_id:
+                        type: integer
+                        format: int64
+                        minimum: 1
+                      head_sha:
+                        type: string
+                        pattern: ^[0-9a-f]{40}$
+                      tree_sha:
+                        type: string
+                        pattern: ^[0-9a-f]{40}$
+                      path:
+                        type: string
+                        minLength: 1
+                        maxLength: 256
+                      fetch_depth:
+                        type: integer
+                        format: int64
+                        minimum: 0
+                    required:
+                    - repository
+                    - repository_id
+                    - head_sha
+                    - tree_sha
+                    - path
+                    - fetch_depth
+                    additionalProperties: false
                 toolchain_requirements:
                   type: array
                   items:

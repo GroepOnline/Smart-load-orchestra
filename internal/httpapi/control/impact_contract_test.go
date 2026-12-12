@@ -36,6 +36,9 @@ func contractImpact() *domain.JobImpact {
 		ScanFreshnessSec:    300,
 		ExecutionTimeoutSec: &executionTimeoutSec,
 		CheckoutFetchDepth:  &checkoutFetchDepth,
+		SecondaryCheckouts: []domain.ImpactSecondaryCheckout{
+			{Repository: "GroepOnline/design-system", RepositoryID: 1322419725, HeadSHA: "7a489b05d4d6de8e22e934dfa6368a86446dcf03", TreeSHA: strings.Repeat("e", 40), Path: ".design-system-validator", FetchDepth: 1},
+		},
 		ToolchainRequirements: []domain.ImpactToolchainRequirement{
 			{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"},
 			{Toolchain: domain.ToolchainRust, VersionSpec: "1.98.0", Action: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca", Components: []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}},

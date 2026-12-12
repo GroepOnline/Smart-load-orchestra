@@ -508,3 +508,73 @@ func TestImpactIdentityCanonicalizesRustComponentOrder(t *testing.T) {
 		t.Fatal("dropping a rust component did not change canonical workload identity")
 	}
 }
+
+func testSecondaryCheckout() ImpactSecondaryCheckout {
+	return ImpactSecondaryCheckout{
+		Repository:   "GroepOnline/design-system",
+		RepositoryID: 1322419725,
+		HeadSHA:      "7a489b05d4d6de8e22e934dfa6368a86446dcf03",
+		TreeSHA:      strings.Repeat("e", 40),
+		Path:         ".design-system-validator",
+		FetchDepth:   1,
+	}
+}
+
+func TestSecondaryCheckoutValidationAndIdentity(t *testing.T) {
+	impact := testJobImpact()
+	impact.SecondaryCheckouts = []ImpactSecondaryCheckout{testSecondaryCheckout()}
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("exact secondary checkout rejected: %v", err)
+	}
+	base := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: impact}
+	baseIdentity := base.ImpactIdentitySHA256()
+	for name, mutate := range map[string]func(*ImpactSecondaryCheckout){
+		"repository id": func(c *ImpactSecondaryCheckout) { c.RepositoryID++ },
+		"head":          func(c *ImpactSecondaryCheckout) { c.HeadSHA = strings.Repeat("f", 40) },
+		"tree":          func(c *ImpactSecondaryCheckout) { c.TreeSHA = strings.Repeat("f", 40) },
+		"path":          func(c *ImpactSecondaryCheckout) { c.Path = ".other-validator" },
+		"fetch depth":   func(c *ImpactSecondaryCheckout) { c.FetchDepth = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changedImpact := *impact
+			checkout := impact.SecondaryCheckouts[0]
+			mutate(&checkout)
+			changedImpact.SecondaryCheckouts = []ImpactSecondaryCheckout{checkout}
+			changed := base
+			changed.Impact = &changedImpact
+			if changed.ImpactIdentitySHA256() == baseIdentity {
+				t.Fatal("secondary checkout evidence did not change canonical workload identity")
+			}
+		})
+	}
+}
+
+func TestSecondaryCheckoutValidationFailClosed(t *testing.T) {
+	for name, mutate := range map[string]func(*ImpactSecondaryCheckout){
+		"bad repository":     func(c *ImpactSecondaryCheckout) { c.Repository = "design-system" },
+		"zero repository id": func(c *ImpactSecondaryCheckout) { c.RepositoryID = 0 },
+		"bad head":           func(c *ImpactSecondaryCheckout) { c.HeadSHA = strings.Repeat("A", 40) },
+		"bad tree":           func(c *ImpactSecondaryCheckout) { c.TreeSHA = strings.Repeat("z", 40) },
+		"absolute path":      func(c *ImpactSecondaryCheckout) { c.Path = "/tmp/validator" },
+		"parent traversal":   func(c *ImpactSecondaryCheckout) { c.Path = "../validator" },
+		"dot path":           func(c *ImpactSecondaryCheckout) { c.Path = "." },
+		"git path":           func(c *ImpactSecondaryCheckout) { c.Path = ".git/validator" },
+		"space path":         func(c *ImpactSecondaryCheckout) { c.Path = "design system" },
+		"negative depth":     func(c *ImpactSecondaryCheckout) { c.FetchDepth = -1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			impact := testJobImpact()
+			checkout := testSecondaryCheckout()
+			mutate(&checkout)
+			impact.SecondaryCheckouts = []ImpactSecondaryCheckout{checkout}
+			if err := ValidateJobImpact(impact); err == nil {
+				t.Fatal("invalid secondary checkout accepted")
+			}
+		})
+	}
+	impact := testJobImpact()
+	impact.SecondaryCheckouts = []ImpactSecondaryCheckout{testSecondaryCheckout(), testSecondaryCheckout()}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("duplicate secondary checkout path accepted")
+	}
+}

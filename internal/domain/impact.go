@@ -67,6 +67,7 @@ type impactIdentityCanonical struct {
 	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
 	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
 	CheckoutFetchDepth    *int64                       `json:"checkout_fetch_depth,omitempty"`
+	SecondaryCheckouts    []ImpactSecondaryCheckout    `json:"secondary_checkouts,omitempty"`
 	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
 	UnknownChanges        bool                         `json:"unknown_changes"`
@@ -179,6 +180,13 @@ func (j Job) ImpactIdentitySHA256() string {
 		}
 		return requirements[i].Toolchain < requirements[k].Toolchain
 	})
+	secondaryCheckouts := append([]ImpactSecondaryCheckout(nil), j.Impact.SecondaryCheckouts...)
+	sort.Slice(secondaryCheckouts, func(i, k int) bool {
+		if secondaryCheckouts[i].Path == secondaryCheckouts[k].Path {
+			return secondaryCheckouts[i].Repository < secondaryCheckouts[k].Repository
+		}
+		return secondaryCheckouts[i].Path < secondaryCheckouts[k].Path
+	})
 	var checkoutFetchDepth *int64
 	if j.Impact.CheckoutFetchDepth != nil && *j.Impact.CheckoutFetchDepth != 1 {
 		depth := *j.Impact.CheckoutFetchDepth
@@ -208,6 +216,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		ScanFreshnessSec:      j.Impact.ScanFreshnessSec,
 		ExecutionTimeoutSec:   j.Impact.ExecutionTimeoutSec,
 		CheckoutFetchDepth:    checkoutFetchDepth,
+		SecondaryCheckouts:    secondaryCheckouts,
 		ToolchainRequirements: requirements,
 		DependencyClosure:     closure,
 		UnknownChanges:        j.Impact.UnknownChanges,

@@ -83,6 +83,13 @@ func (f *discoveryCohortResolver) GetRefHead(_ context.Context, owner, repo, ref
 	return head, nil
 }
 
+func (f *discoveryCohortResolver) GetRepositoryIdentity(_ context.Context, owner, repo string) (int64, string, error) {
+	if owner == "GroepOnline" && repo == "design-system" {
+		return 1322419725, "public", nil
+	}
+	return 0, "", errors.New("missing repository identity fixture")
+}
+
 func (f *discoveryCohortResolver) GetFileContent(_ context.Context, owner, repo, filePath, commitSHA string) ([]byte, string, error) {
 	content, ok := f.files[discoveryCohortKey(owner, repo, filePath, commitSHA)]
 	if !ok {
@@ -443,5 +450,43 @@ func TestCmdAuditDiscoveryCohortRejectsInvalidFlags(t *testing.T) {
 				t.Fatalf("invalid command input accepted stdout=%s stderr=%s", stdout.String(), stderr.String())
 			}
 		})
+	}
+}
+
+func TestDiscoveryCohortCachingResolverDelegatesRepositoryIdentity(t *testing.T) {
+	resolver := discoveryCohortResolverFixture(discoveryCohortWorkflow("push", ""), discoveryCohortWorkflow("pull_request", ""))
+	wrapped := newDiscoveryCohortCachingResolver(resolver)
+	id, visibility, err := wrapped.GetRepositoryIdentity(context.Background(), "GroepOnline", "design-system")
+	if err != nil {
+		t.Fatalf("repository identity delegation failed: %v", err)
+	}
+	if id != 1322419725 || visibility != "public" {
+		t.Fatalf("repository identity=%d/%s", id, visibility)
+	}
+}
+
+func TestAuditDiscoveryCohortReportsMeasuredSecondaryCheckoutEvidence(t *testing.T) {
+	secondarySHA := strings.Repeat("b", 39) + "7"
+	secondaryTreeSHA := strings.Repeat("c", 40)
+	secondaryStep := "      - uses: actions/checkout@" + cohortAuditCheckoutSHA + "\n        with:\n          repository: GroepOnline/design-system\n          ref: " + secondarySHA + "\n          path: .design-system-validator\n          persist-credentials: false\n"
+	pushContent := []byte(strings.Replace(string(discoveryCohortWorkflow("push", "\n    branches: [main]")), "          persist-credentials: false\n      - uses: actions/setup-python", "          persist-credentials: false\n"+secondaryStep+"      - uses: actions/setup-python", 1))
+	pullContent := discoveryCohortWorkflow("pull_request", "")
+	resolver := discoveryCohortResolverFixture(pushContent, pullContent)
+	resolver.trees[discoveryCohortKey("GroepOnline", "design-system", secondarySHA)] = secondaryTreeSHA
+	report, err := parseSourceDiscoveryReportForAudit([]byte(discoveryCohortReportJSON(false)))
+	if err != nil {
+		t.Fatalf("discovery fixture rejected: %v", err)
+	}
+	audit, err := auditDiscoveryCohort(context.Background(), report, resolver, discoveryCohortClassifierFixture(pushContent, pullContent))
+	if err != nil {
+		t.Fatalf("discovery cohort audit failed: %v", err)
+	}
+	job := audit.Repositories[0].Candidates[0].Jobs[0]
+	if job.Status != "portable_candidate" || len(job.SecondaryCheckouts) != 1 {
+		t.Fatalf("secondary checkout candidate evidence mismatch: %+v", job)
+	}
+	checkout := job.SecondaryCheckouts[0]
+	if checkout.Repository != "GroepOnline/design-system" || checkout.RepositoryID != 1322419725 || checkout.HeadSHA != secondarySHA || checkout.TreeSHA != secondaryTreeSHA || checkout.Path != ".design-system-validator" || checkout.FetchDepth != 1 {
+		t.Fatalf("unexpected discovery secondary checkout evidence: %+v", checkout)
 	}
 }

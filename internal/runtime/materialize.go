@@ -195,7 +195,7 @@ func workspacePrefix(attemptID string) string {
 	return b.String() + "-"
 }
 
-func (m *ExactRepoMaterializer) gitEnv(workspace, remote string) ([]string, error) {
+func (m *ExactRepoMaterializer) gitEnv(workspace string, includeToken bool) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	tmp := filepath.Join(workspace, "tmp")
 	if err := os.MkdirAll(home, 0o700); err != nil {
@@ -221,12 +221,12 @@ func (m *ExactRepoMaterializer) gitEnv(workspace, remote string) ([]string, erro
 	)
 	type gitConfigEntry struct{ key, value string }
 	entries := make([]gitConfigEntry, 0, 2)
-	if m.gitToken != "" {
+	if includeToken && m.gitToken != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + m.gitToken))
-		entries = append(entries, gitConfigEntry{key: "http." + remote + ".extraheader", value: "AUTHORIZATION: basic " + basic})
+		entries = append(entries, gitConfigEntry{key: "http." + m.remoteBase + ".extraheader", value: "AUTHORIZATION: basic " + basic})
 	}
 	if m.gitCAFile != "" {
-		entries = append(entries, gitConfigEntry{key: "http." + remote + ".sslcainfo", value: m.gitCAFile})
+		entries = append(entries, gitConfigEntry{key: "http." + m.remoteBase + ".sslcainfo", value: m.gitCAFile})
 	}
 	if len(entries) != 0 {
 		env = append(env, "GIT_CONFIG_COUNT="+strconv.Itoa(len(entries)))
@@ -370,7 +370,7 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	env, err := m.gitEnv(workspace, remote)
+	env, err := m.gitEnv(workspace, true)
 	if err != nil {
 		return fail(fmt.Errorf("runtime: prepare git environment: %w", err))
 	}
@@ -386,22 +386,124 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	if err := m.runGit(ctx, env, "-C", repoDir, "checkout", "--quiet", "--detach", impact.HeadSHA); err != nil {
 		return fail(fmt.Errorf("runtime: checkout exact head: %w", err))
 	}
-	head, err := m.gitOutput(ctx, env, "-C", repoDir, "rev-parse", "HEAD")
-	if err != nil {
-		return fail(fmt.Errorf("runtime: resolve checked-out head: %w", err))
+	if err := m.verifyCheckedOutTree(ctx, env, repoDir, impact.HeadSHA, impact.TreeSHA, ""); err != nil {
+		return fail(err)
 	}
-	if head != impact.HeadSHA {
-		return fail(errors.New("runtime: checked-out head does not match impact head"))
-	}
-	tree, err := m.gitOutput(ctx, env, "-C", repoDir, "rev-parse", "HEAD^{tree}")
-	if err != nil {
-		return fail(fmt.Errorf("runtime: resolve checked-out tree: %w", err))
-	}
-	if tree != impact.TreeSHA {
-		return fail(errors.New("runtime: checked-out tree does not match impact tree"))
+	if err := m.materializeSecondaryCheckouts(ctx, workspace, repoDir, impact.SecondaryCheckouts); err != nil {
+		return fail(err)
 	}
 	if err := m.verifyFreshness(ctx, env, remote, impact); err != nil {
 		return fail(err)
 	}
 	return checkout, nil
+}
+
+func (m *ExactRepoMaterializer) materializeSecondaryCheckout(ctx context.Context, env []string, repoDir string, checkout domain.ImpactSecondaryCheckout) error {
+	if checkout.RepositoryID <= 0 || !validExactSHA(checkout.HeadSHA) || !validExactSHA(checkout.TreeSHA) || !domain.ValidSecondaryCheckoutPath(checkout.Path) || checkout.FetchDepth < 0 {
+		return errors.New("runtime: secondary checkout evidence is not exact validated impact input")
+	}
+	remote, err := m.remote(checkout.Repository)
+	if err != nil {
+		return fmt.Errorf("runtime: secondary checkout remote: %w", err)
+	}
+	target, err := prepareSecondaryCheckoutTarget(repoDir, checkout.Path)
+	if err != nil {
+		return err
+	}
+	if err := m.runGit(ctx, env, "init", "--quiet", target); err != nil {
+		return fmt.Errorf("runtime: initialize secondary checkout workspace: %w", err)
+	}
+	if err := m.runGit(ctx, env, "-C", target, "remote", "add", "origin", remote); err != nil {
+		return fmt.Errorf("runtime: configure secondary checkout remote: %w", err)
+	}
+	if err := m.fetchExactCommit(ctx, env, target, checkout.HeadSHA, checkout.FetchDepth); err != nil {
+		return fmt.Errorf("runtime: fetch secondary checkout exact head: %w", err)
+	}
+	if err := m.runGit(ctx, env, "-C", target, "checkout", "--quiet", "--detach", checkout.HeadSHA); err != nil {
+		return fmt.Errorf("runtime: checkout secondary exact head: %w", err)
+	}
+	return m.verifyCheckedOutTree(ctx, env, target, checkout.HeadSHA, checkout.TreeSHA, "secondary ")
+}
+
+func (m *ExactRepoMaterializer) materializeSecondaryCheckouts(ctx context.Context, workspace, repoDir string, checkouts []domain.ImpactSecondaryCheckout) error {
+	if len(checkouts) == 0 {
+		return nil
+	}
+	env, err := m.gitEnv(workspace, false)
+	if err != nil {
+		return fmt.Errorf("runtime: prepare secondary git environment: %w", err)
+	}
+	for _, checkout := range checkouts {
+		if err := m.materializeSecondaryCheckout(ctx, env, repoDir, checkout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *ExactRepoMaterializer) verifyCheckedOutTree(ctx context.Context, env []string, repoDir, wantHead, wantTree, label string) error {
+	object := "checked-out"
+	suffix := "impact head"
+	if label != "" {
+		object = "secondary checkout"
+		suffix = "impact evidence"
+	}
+	head, err := m.gitOutput(ctx, env, "-C", repoDir, "rev-parse", "HEAD")
+	if err != nil {
+		return fmt.Errorf("runtime: resolve %s head: %w", object, err)
+	}
+	if head != wantHead {
+		return fmt.Errorf("runtime: %s head does not match %s", object, suffix)
+	}
+	tree, err := m.gitOutput(ctx, env, "-C", repoDir, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		return fmt.Errorf("runtime: resolve %s tree: %w", object, err)
+	}
+	if tree != wantTree {
+		return fmt.Errorf("runtime: %s tree does not match %s", object, strings.Replace(suffix, "head", "tree", 1))
+	}
+	return nil
+}
+
+func prepareSecondaryCheckoutTarget(repoDir, checkoutPath string) (string, error) {
+	target := filepath.Join(repoDir, filepath.FromSlash(checkoutPath))
+	rel, err := filepath.Rel(repoDir, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errors.New("runtime: secondary checkout path escapes the primary workspace")
+	}
+	current := repoDir
+	segments := strings.Split(checkoutPath, "/")
+	for _, segment := range segments[:len(segments)-1] {
+		current = filepath.Join(current, segment)
+		info, err := os.Lstat(current)
+		switch {
+		case os.IsNotExist(err):
+			if err := os.Mkdir(current, 0o700); err != nil {
+				return "", fmt.Errorf("runtime: create secondary checkout parent: %w", err)
+			}
+		case err != nil:
+			return "", fmt.Errorf("runtime: inspect secondary checkout parent: %w", err)
+		case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
+			return "", errors.New("runtime: secondary checkout parent is not a real directory")
+		}
+	}
+	if _, err := os.Lstat(target); err == nil {
+		return "", errors.New("runtime: secondary checkout target already exists in the primary workspace")
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("runtime: inspect secondary checkout target: %w", err)
+	}
+	if err := os.Mkdir(target, 0o700); err != nil {
+		return "", fmt.Errorf("runtime: create secondary checkout target: %w", err)
+	}
+	return target, nil
+}
+
+func (m *ExactRepoMaterializer) fetchExactCommit(ctx context.Context, env []string, repoDir, headSHA string, depth int64) error {
+	if depth == 0 {
+		if err := m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "origin", headSHA); err != nil {
+			return err
+		}
+		return m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	}
+	return m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "--no-tags", "--depth="+strconv.FormatInt(depth, 10), "origin", headSHA)
 }

@@ -1214,3 +1214,115 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedRustToolchainShapes(t
 		})
 	}
 }
+
+func TestPortableWorkflowExecutionBindingDerivesSecondaryCheckout(t *testing.T) {
+	content := []byte(`jobs:
+  validate:
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Checkout pinned design-system validator
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: GroepOnline/design-system
+          ref: 7a489b05d4d6de8e22e934dfa6368a86446dcf03
+          path: .design-system-validator
+          persist-credentials: false
+      - run: python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json
+`)
+	resolver := func(owner, repo, headSHA string) (int64, string, string, error) {
+		if owner != "GroepOnline" || repo != "design-system" || headSHA != "7a489b05d4d6de8e22e934dfa6368a86446dcf03" {
+			t.Fatalf("unexpected secondary resolution %s/%s %s", owner, repo, headSHA)
+		}
+		return 1322419725, "public", strings.Repeat("e", 40), nil
+	}
+	binding, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "validate", "python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json", nil, resolver)
+	if err != nil {
+		t.Fatalf("exact secondary checkout binding rejected: %v", err)
+	}
+	if len(binding.SecondaryCheckouts) != 1 {
+		t.Fatalf("secondary checkouts=%+v", binding.SecondaryCheckouts)
+	}
+	checkout := binding.SecondaryCheckouts[0]
+	if checkout.Repository != "GroepOnline/design-system" || checkout.RepositoryID != 1322419725 || checkout.HeadSHA != "7a489b05d4d6de8e22e934dfa6368a86446dcf03" || checkout.TreeSHA != strings.Repeat("e", 40) || checkout.Path != ".design-system-validator" || checkout.FetchDepth != 1 {
+		t.Fatalf("secondary checkout=%+v", checkout)
+	}
+}
+
+func TestPortableWorkflowSecondaryCheckoutFailClosed(t *testing.T) {
+	valid := []byte(`jobs:
+  validate:
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: GroepOnline/design-system
+          ref: 7a489b05d4d6de8e22e934dfa6368a86446dcf03
+          path: .design-system-validator
+          persist-credentials: false
+      - run: python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json
+`)
+	command := "python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json"
+	resolver := func(owner, repo, headSHA string) (int64, string, string, error) {
+		return 1322419725, "public", strings.Repeat("e", 40), nil
+	}
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(valid, gitBlobSHA1(valid), "validate", command, nil, nil); err == nil {
+		t.Fatal("secondary checkout without immutable resolver accepted")
+	}
+	privateResolver := func(owner, repo, headSHA string) (int64, string, string, error) {
+		return 1322419725, "private", strings.Repeat("e", 40), nil
+	}
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(valid, gitBlobSHA1(valid), "validate", command, nil, privateResolver); err == nil {
+		t.Fatal("private credentialless secondary checkout accepted")
+	}
+	cases := map[string]string{
+		"mutable ref":  `ref: main`,
+		"missing ref":  ``,
+		"missing path": `ref: 7a489b05d4d6de8e22e934dfa6368a86446dcf03`,
+		"path traversal": `ref: 7a489b05d4d6de8e22e934dfa6368a86446dcf03
+          path: ../validator`,
+		"token input": `ref: 7a489b05d4d6de8e22e934dfa6368a86446dcf03
+          path: .design-system-validator
+          token: secret`,
+	}
+	for name, secondaryInputs := range cases {
+		t.Run(name, func(t *testing.T) {
+			content := []byte(`jobs:
+  validate:
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: GroepOnline/design-system
+          ` + secondaryInputs + `
+          persist-credentials: false
+      - run: python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json
+`)
+			if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "validate", command, nil, resolver); err == nil {
+				t.Fatal("invalid secondary checkout accepted")
+			}
+		})
+	}
+	content := []byte(`jobs:
+  validate:
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: GroepOnline/design-system
+          ref: 7a489b05d4d6de8e22e934dfa6368a86446dcf03
+          path: .design-system-validator
+          persist-credentials: false
+`)
+	if _, err := derivePortableWorkflowExecutionBindingWithSecondaryResolver(content, gitBlobSHA1(content), "validate", command, nil, resolver); err == nil {
+		t.Fatal("secondary checkout after first run step accepted")
+	}
+}

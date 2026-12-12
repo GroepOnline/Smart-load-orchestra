@@ -36,6 +36,7 @@ import (
 )
 
 const localEvidenceCommand = "export SMART_STEP_LEAK=1; test \"$CI\" = true; test \"$SMART_PORTABLE_GLOBAL\" = workflow; test \"$SMART_PORTABLE_JOB\" = job; test \"$(cat checked.txt)\" = exact-content"
+const localEvidenceSecondaryRepositoryID int64 = 1322419725
 
 type localEvidenceScenario struct {
 	eventType            string
@@ -56,6 +57,8 @@ type localEvidenceScenario struct {
 	toolchainRust        bool
 	toolchainGoMod       bool
 	checkoutFullHistory  bool
+	secondaryCheckout    bool
+	secondaryCheckoutSHA string
 	expectIncompleteLogs bool
 }
 
@@ -218,7 +221,11 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	if scenario.checkoutFullHistory {
 		checkoutDepth = "          fetch-depth: 0\n"
 	}
-	return []byte("name: local-evidence\n" + trigger + "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + checkoutDepth + toolchain + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
+	secondary := ""
+	if scenario.secondaryCheckout {
+		secondary = "      - name: Checkout pinned design-system validator\n        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          repository: GroepOnline/design-system\n          ref: " + scenario.secondaryCheckoutSHA + "\n          path: .design-system-validator\n          persist-credentials: false\n"
+	}
+	return []byte("name: local-evidence\n" + trigger + "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + checkoutDepth + toolchain + secondary + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -254,7 +261,10 @@ type localEvidenceGitFixture struct {
 	repo                 string
 	headSHA              string
 	treeSHA              string
+	workflow             []byte
 	workflowBlobSHA      string
+	secondarySHA         string
+	secondaryTreeSHA     string
 	caFile               string
 	baseSHA              string
 	candidateSHA         string
@@ -301,6 +311,30 @@ func addLocalEvidenceFixtureFiles(t *testing.T, src string, scenario localEviden
 	runLocalEvidenceGit(t, src, args...)
 }
 
+func createLocalEvidenceSecondaryGitRemote(t *testing.T, root string) (sha, tree string) {
+	t.Helper()
+	src := filepath.Join(root, "secondary-src")
+	target := filepath.Join(src, "scripts", "validate-consumer-contract.py")
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runLocalEvidenceGit(t, src, "init", "--quiet")
+	if err := os.WriteFile(target, []byte("validator\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runLocalEvidenceGit(t, src, "add", "scripts/validate-consumer-contract.py")
+	runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "validator fixture")
+	runLocalEvidenceGit(t, src, "branch", "-M", "main")
+	sha = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
+	tree = runLocalEvidenceGit(t, src, "rev-parse", "HEAD^{tree}")
+	remote := filepath.Join(root, "remotes", "GroepOnline", "design-system")
+	if err := os.MkdirAll(filepath.Dir(remote), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runLocalEvidenceGit(t, root, "clone", "--quiet", "--bare", src, remote)
+	return sha, tree
+}
+
 func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, gitToken string) localEvidenceGitFixture {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -313,6 +347,10 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 	}
 	runLocalEvidenceGit(t, src, "init", "--quiet")
 	fixture := localEvidenceGitFixture{repo: "GroepOnline/private-evidence"}
+	if scenario.secondaryCheckout {
+		fixture.secondarySHA, fixture.secondaryTreeSHA = createLocalEvidenceSecondaryGitRemote(t, root)
+		scenario.secondaryCheckoutSHA = fixture.secondarySHA
+	}
 	writeEvidenceFiles := func() {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(src, "checked.txt"), []byte("exact-content\n"), 0o600); err != nil {
@@ -325,6 +363,7 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 			t.Fatal(err)
 		}
 		workflow := localEvidenceWorkflowYAML(scenario)
+		fixture.workflow = append([]byte(nil), workflow...)
 		if err := os.WriteFile(filepath.Join(src, ".github", "workflows", scenario.workflowFile), workflow, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -434,8 +473,13 @@ func startLocalEvidenceAuthenticatedGitHTTP(t *testing.T, projectRoot, token str
 	backend := localEvidenceGitHTTPBackendPath(t)
 	wantBasic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		publicSecondary := r.URL.Path == "/GroepOnline/design-system" || strings.HasPrefix(r.URL.Path, "/GroepOnline/design-system/")
+		if publicSecondary && r.Header.Get("Authorization") != "" {
+			http.Error(w, "public secondary checkout must be credentialless", http.StatusForbidden)
+			return
+		}
 		scheme, encoded, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !ok || !strings.EqualFold(scheme, "basic") || encoded != wantBasic {
+		if !publicSecondary && (!ok || !strings.EqualFold(scheme, "basic") || encoded != wantBasic) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -660,17 +704,19 @@ type fakeGitHubCommit struct {
 }
 
 type fakeGitHubAPI struct {
-	mu             sync.Mutex
-	created        []map[string]any
-	createBodies   []map[string]any
-	patched        []map[string]any
-	resolverCalls  []string
-	defaultHeadSHA string
-	refs           map[string]string
-	commits        map[string]fakeGitHubCommit
-	filesByCommit  map[string]fakeGitHubFile
-	pullFiles      map[int][]string
-	compareFiles   map[string][]string
+	mu               sync.Mutex
+	created          []map[string]any
+	createBodies     []map[string]any
+	patched          []map[string]any
+	resolverCalls    []string
+	defaultHeadSHA   string
+	secondarySHA     string
+	secondaryTreeSHA string
+	refs             map[string]string
+	commits          map[string]fakeGitHubCommit
+	filesByCommit    map[string]fakeGitHubFile
+	pullFiles        map[int][]string
+	compareFiles     map[string][]string
 }
 
 func fakeGitHubCommitFileKey(commitSHA, path string) string {
@@ -714,6 +760,13 @@ func (f *fakeGitHubAPI) setRefCommit(ref, commitSHA, treeSHA string, parents []s
 	defer f.mu.Unlock()
 	f.refs[ref] = commitSHA
 	f.commits[commitSHA] = fakeGitHubCommit{treeSHA: treeSHA, parents: append([]string(nil), parents...)}
+}
+
+func (f *fakeGitHubAPI) setSecondaryRepository(commitSHA, treeSHA string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.secondarySHA = commitSHA
+	f.secondaryTreeSHA = treeSHA
 }
 
 func (f *fakeGitHubAPI) deleteRef(ref string) {
@@ -764,6 +817,7 @@ func startFakeGitHubAPI(t *testing.T, owner, repo, refName, headSHA, treeSHA, re
 		state.filesByCommit[fakeGitHubCommitFileKey(headSHA, file.path)] = file
 	}
 	repoPrefix := "/repos/" + owner + "/" + repo
+	secondaryPrefix := "/repos/GroepOnline/design-system"
 	checksPrefix := repoPrefix + "/check-runs"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		isChecksEndpoint := strings.Contains(r.URL.Path, "/check-runs")
@@ -778,10 +832,28 @@ func startFakeGitHubAPI(t *testing.T, owner, repo, refName, headSHA, treeSHA, re
 		state.mu.Lock()
 		defer state.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, repoPrefix+"/git/ref/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/commits/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/contents/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/pulls/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/compare/")) {
+		if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, repoPrefix+"/git/ref/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/commits/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/contents/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/pulls/") || strings.HasPrefix(r.URL.Path, repoPrefix+"/compare/") || r.URL.Path == secondaryPrefix || strings.HasPrefix(r.URL.Path, secondaryPrefix+"/commits/")) {
 			state.resolverCalls = append(state.resolverCalls, r.URL.Path)
 		}
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == secondaryPrefix:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":         localEvidenceSecondaryRepositoryID,
+				"name":       "design-system",
+				"full_name":  "GroepOnline/design-system",
+				"visibility": "public",
+				"private":    false,
+			})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, secondaryPrefix+"/commits/"):
+			sha := strings.TrimPrefix(r.URL.Path, secondaryPrefix+"/commits/")
+			if state.secondarySHA == "" || sha != state.secondarySHA {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sha":    sha,
+				"commit": map[string]any{"tree": map[string]any{"sha": state.secondaryTreeSHA}},
+			})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, repoPrefix+"/git/ref/"):
 			ref := "refs/" + strings.TrimPrefix(r.URL.Path, repoPrefix+"/git/ref/")
 			sha, ok := state.refs[ref]
@@ -1610,6 +1682,13 @@ func TestLocalPullRequestGoModToolchainExecutesEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	scenario.toolchainGoMod = true
 	scenario.command = localEvidenceCommand + "; test \"$(go version)\" = \"go version go1.23.0 linux/amd64\"; grep -q \"go 1.23.0\" go.mod"
+	runLocalEvidenceScenario(t, scenario)
+}
+
+func TestLocalPullRequestSecondaryCheckoutExecutesEndToEnd(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	scenario.secondaryCheckout = true
+	scenario.command = localEvidenceCommand + "; test \"$(cat .design-system-validator/scripts/validate-consumer-contract.py)\" = validator"
 	runLocalEvidenceScenario(t, scenario)
 }
 
@@ -2648,7 +2727,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	executionHeadSHA := fixture.executionHeadSHA(scenario)
 	executionTreeSHA := fixture.executionTreeSHA(scenario)
 	executionWorkflowBlobSHA := fixture.executionWorkflowBlobSHA(scenario)
-	candidateWorkflow := localEvidenceWorkflowYAML(scenario)
+	candidateWorkflow := append([]byte(nil), fixture.workflow...)
 	executionWorkflow := fixture.executionWorkflow(scenario, candidateWorkflow)
 	owner, repoName, ok := strings.Cut(repo, "/")
 	if !ok {
@@ -2664,6 +2743,9 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		apiFiles = append(apiFiles, fakeGitHubFile{path: "go.mod", sha: localEvidenceGitBlobSHA(goMod), content: goMod})
 	}
 	github, checks := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, apiFiles...)
+	if scenario.secondaryCheckout {
+		checks.setSecondaryRepository(fixture.secondarySHA, fixture.secondaryTreeSHA)
+	}
 	if scenario.eventType == "pull_request" {
 		checks.setPullMerge(scenario.pullNumber, fixture.mergeSHA, fixture.mergeTreeSHA, fixture.baseSHA, fixture.headSHA)
 		checks.setFileAtCommit(fixture.mergeSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: fixture.mergeWorkflowBlobSHA, content: executionWorkflow})
@@ -2807,6 +2889,9 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	}
 	if scenario.toolchainGoMod {
 		validResolverCalls = append(validResolverCalls, "/repos/"+repo+"/contents/go.mod")
+	}
+	if scenario.secondaryCheckout {
+		validResolverCalls = append(validResolverCalls, "/repos/GroepOnline/design-system", "/repos/GroepOnline/design-system/commits/"+fixture.secondarySHA)
 	}
 	wantResolverCalls := append(append([]string(nil), staleResolverCalls...), validResolverCalls...)
 	if scenario.eventType == "merge_group" && ingressMode == localEvidenceWebhookIngress {

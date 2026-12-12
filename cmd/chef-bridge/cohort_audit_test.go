@@ -496,3 +496,53 @@ func TestWriteWorkloadCatalogAuditReportRestrictsExistingOutputMode(t *testing.T
 		t.Fatalf("report output mode is %o", info.Mode().Perm())
 	}
 }
+
+func TestAuditPortableWorkflowJobReportsSecondaryCheckoutEvidence(t *testing.T) {
+	secondarySHA := strings.Repeat("a", 39) + "7"
+	secondaryTreeSHA := strings.Repeat("8", 40)
+	content := []byte(fmt.Sprintf(`name: Design-system validation
+on: pull_request
+jobs:
+  validate:
+    runs-on: chefgroep-ci-oci
+    steps:
+      - uses: actions/checkout@%s
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@%s
+        with:
+          repository: GroepOnline/design-system
+          ref: %s
+          path: .design-system-validator
+          persist-credentials: false
+      - uses: actions/setup-python@%s
+        with:
+          python-version: "3.12"
+      - run: python3 .design-system-validator/scripts/validate-consumer-contract.py .github/design-system.json
+`, cohortAuditCheckoutSHA, cohortAuditCheckoutSHA, secondarySHA, cohortAuditSetupPythonSHA))
+	audit, err := auditPortableWorkflowJobWithSecondaryResolver(content, "validate", nil, func(owner, repo, headSHA string) (int64, string, string, error) {
+		if owner != "GroepOnline" || repo != "design-system" || headSHA != secondarySHA {
+			t.Fatalf("unexpected secondary resolution %s/%s@%s", owner, repo, headSHA)
+		}
+		return 1322419725, "public", secondaryTreeSHA, nil
+	})
+	if err != nil {
+		t.Fatalf("secondary checkout audit rejected: %v", err)
+	}
+	if len(audit.secondaryCheckouts) != 1 {
+		t.Fatalf("secondary checkout evidence missing: %+v", audit)
+	}
+	checkout := audit.secondaryCheckouts[0]
+	if checkout.Repository != "GroepOnline/design-system" || checkout.RepositoryID != 1322419725 || checkout.HeadSHA != secondarySHA || checkout.TreeSHA != secondaryTreeSHA || checkout.Path != ".design-system-validator" || checkout.FetchDepth != 1 {
+		t.Fatalf("unexpected secondary checkout evidence: %+v", checkout)
+	}
+	rowJSON, err := json.Marshal(discoveryCohortAuditJob{Status: "portable_candidate", SecondaryCheckouts: audit.secondaryCheckouts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{`"repository":"GroepOnline/design-system"`, `"repository_id":1322419725`, `"path":".design-system-validator"`} {
+		if !strings.Contains(string(rowJSON), part) {
+			t.Fatalf("discovery audit row misses %s: %s", part, rowJSON)
+		}
+	}
+}

@@ -581,6 +581,9 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if err := validateToolchainRequirements(kind, field+".toolchain_requirements", impact.ToolchainRequirements); err != nil {
 		return err
 	}
+	if err := validateSecondaryCheckouts(kind, field+".secondary_checkouts", impact.SecondaryCheckouts); err != nil {
+		return err
+	}
 	return validateImpactDependencyClosure(kind, field+".dependency_closure", impact.DependencyClosure)
 }
 
@@ -941,6 +944,61 @@ func impactSourceEventTriggerPresent(events []string, sourceEvent string) bool {
 		}
 	}
 	return false
+}
+
+func validateSecondaryCheckouts(kind EntityKind, field string, checkouts []ImpactSecondaryCheckout) error {
+	seenPaths := map[string]bool{}
+	for index, checkout := range checkouts {
+		itemField := fmt.Sprintf("%s[%d]", field, index)
+		parts := strings.Split(checkout.Repository, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return invalid(kind, itemField+".repository", "must use owner/repo")
+		}
+		if checkout.RepositoryID <= 0 {
+			return invalid(kind, itemField+".repository_id", "must be positive")
+		}
+		if !validGitSHA(checkout.HeadSHA) {
+			return invalid(kind, itemField+".head_sha", "must be a lowercase 40-character hex SHA")
+		}
+		if !validGitSHA(checkout.TreeSHA) {
+			return invalid(kind, itemField+".tree_sha", "must be a lowercase 40-character hex SHA")
+		}
+		if !ValidSecondaryCheckoutPath(checkout.Path) {
+			return invalid(kind, itemField+".path", "must be an exact safe checkout-relative path")
+		}
+		if checkout.FetchDepth < 0 {
+			return invalid(kind, itemField+".fetch_depth", "must be zero or positive")
+		}
+		if seenPaths[checkout.Path] {
+			return invalid(kind, itemField+".path", "duplicates another secondary checkout path")
+		}
+		seenPaths[checkout.Path] = true
+	}
+	return nil
+}
+
+func ValidSecondaryCheckoutPath(path string) bool {
+	if path == "" || len(path) > 256 || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return false
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if !validSecondaryCheckoutSegment(segment) {
+			return false
+		}
+	}
+	return true
+}
+
+func validSecondaryCheckoutSegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." || strings.EqualFold(segment, ".git") {
+		return false
+	}
+	for _, char := range segment {
+		if (char < 'A' || char > 'Z') && (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '_' && char != '-' && char != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func validateImpactDependencyClosure(kind EntityKind, field string, closure []ImpactDependency) error {

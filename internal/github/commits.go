@@ -83,6 +83,42 @@ func (c *ChecksClient) GetCommitParents(ctx context.Context, owner, repo, commit
 	return parents, nil
 }
 
+// GetRepositoryIdentity resolves immutable positive repository identity and
+// visibility through the authenticated GitHub REST API. The full_name and
+// visibility/private invariant are validated because repository names can be
+// renamed or recreated while positive ids remain the immutable identity.
+func (c *ChecksClient) GetRepositoryIdentity(ctx context.Context, owner, repo string) (int64, string, error) {
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return 0, "", err
+	}
+	var out struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		FullName   string `json:"full_name"`
+		Visibility string `json:"visibility"`
+		Private    bool   `json:"private"`
+	}
+	if err := c.do(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return 0, "", err
+	}
+	if out.ID <= 0 {
+		return 0, "", fmt.Errorf("github repository resolver returned non-positive repository id for %s/%s", owner, repo)
+	}
+	if out.Name != repo || out.FullName != owner+"/"+repo {
+		return 0, "", fmt.Errorf("github repository resolver returned mismatched repository identity for %s/%s", owner, repo)
+	}
+	switch out.Visibility {
+	case "public", "private", "internal":
+	default:
+		return 0, "", fmt.Errorf("github repository resolver returned invalid visibility for %s/%s", owner, repo)
+	}
+	if (out.Visibility == "public") == out.Private {
+		return 0, "", fmt.Errorf("github repository resolver returned inconsistent visibility/private evidence for %s/%s", owner, repo)
+	}
+	return out.ID, out.Visibility, nil
+}
+
 // GetRefHead resolves the current exact commit SHA for one conservative
 // execution ref through the authenticated GitHub REST API. It is used as
 // admission-time freshness evidence only; execution repeats the check

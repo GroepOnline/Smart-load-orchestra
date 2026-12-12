@@ -379,3 +379,52 @@ func TestCompareCommitFilesFailClosedShapes(t *testing.T) {
 		t.Fatal("zero before accepted")
 	}
 }
+
+func TestGetRepositoryIdentityContract(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/GroepOnline/design-system" {
+			t.Fatalf("path=%q", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":1322419725,"name":"design-system","full_name":"GroepOnline/design-system","visibility":"public","private":false}`))
+	}))
+	defer server.Close()
+	client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, visibility, err := client.GetRepositoryIdentity(context.Background(), "GroepOnline", "design-system")
+	if err != nil || id != 1322419725 || visibility != "public" {
+		t.Fatalf("id=%d visibility=%q err=%v", id, visibility, err)
+	}
+}
+
+func TestGetRepositoryIdentityValidation(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body string
+	}{
+		{name: "zero id", body: `{"id":0,"full_name":"org/repo","visibility":"public","private":false}`},
+		{name: "name mismatch", body: `{"id":1,"full_name":"org/other","visibility":"public","private":false}`},
+		{name: "invalid visibility", body: `{"id":1,"full_name":"org/repo","visibility":"internal-ish","private":false}`},
+		{name: "public private inconsistent", body: `{"id":1,"full_name":"org/repo","visibility":"public","private":true}`},
+		{name: "private public inconsistent", body: `{"id":1,"full_name":"org/repo","visibility":"private","private":false}`},
+		{name: "internal public inconsistent", body: `{"id":1,"full_name":"org/repo","visibility":"internal","private":false}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+			client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, visibility, err := client.GetRepositoryIdentity(context.Background(), "org", "repo")
+			if err == nil || id != 0 || visibility != "" {
+				t.Fatalf("id=%d visibility=%q err=%v", id, visibility, err)
+			}
+		})
+	}
+}

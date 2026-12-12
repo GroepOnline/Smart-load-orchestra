@@ -108,6 +108,20 @@ type ImpactToolchainRequirement struct {
 	Components  []string `json:"components,omitempty"`
 }
 
+// ImpactSecondaryCheckout is one exact supplementary repository tree that a
+// portable workflow materializes at a checkout-relative path before the first
+// run step. RepositoryID binds the admission-time GitHub repository identity;
+// HeadSHA and TreeSHA bind the immutable content. Smart materializes the tree
+// itself and never executes actions/checkout.
+type ImpactSecondaryCheckout struct {
+	Repository   string `json:"repository"`
+	RepositoryID int64  `json:"repository_id"`
+	HeadSHA      string `json:"head_sha"`
+	TreeSHA      string `json:"tree_sha"`
+	Path         string `json:"path"`
+	FetchDepth   int64  `json:"fetch_depth"`
+}
+
 // ToolchainBinding is the exact System capability selected for one toolchain
 // requirement. ProbeOutput and ProbedAt are admission evidence; runtime
 // execution repeats the probe and compares the exact readback before start.
@@ -313,6 +327,7 @@ type JobImpact struct {
 	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
 	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
 	CheckoutFetchDepth    *int64                       `json:"checkout_fetch_depth,omitempty"`
+	SecondaryCheckouts    []ImpactSecondaryCheckout    `json:"secondary_checkouts,omitempty"`
 	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 	ScannedAt             time.Time                    `json:"scanned_at"`
 	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`

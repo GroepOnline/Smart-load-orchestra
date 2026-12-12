@@ -78,6 +78,7 @@ type discoveryCohortAuditJob struct {
 	ExecutionTimeoutSec   *int64                              `json:"execution_timeout_sec,omitempty"`
 	CheckoutFetchDepth    *int64                              `json:"checkout_fetch_depth,omitempty"`
 	ToolchainRequirements []domain.ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
+	SecondaryCheckouts    []domain.ImpactSecondaryCheckout    `json:"secondary_checkouts,omitempty"`
 }
 
 type discoveryCohortCachingResolver struct {
@@ -103,6 +104,14 @@ func newDiscoveryCohortCachingResolver(delegate commitTreeResolver) *discoveryCo
 
 func discoveryCohortResolverKey(parts ...string) string {
 	return strings.Join(parts, "|")
+}
+
+func (r *discoveryCohortCachingResolver) GetRepositoryIdentity(ctx context.Context, owner, repo string) (int64, string, error) {
+	identityResolver, ok := r.delegate.(repositoryIdentityResolver)
+	if !ok {
+		return 0, "", errRepositoryIdentityResolverMissing
+	}
+	return identityResolver.GetRepositoryIdentity(ctx, owner, repo)
 }
 
 func (r *discoveryCohortCachingResolver) GetCommitTree(ctx context.Context, owner, repo, commitSHA string) (string, error) {
@@ -427,7 +436,7 @@ func auditDiscoveryCohortJob(ctx context.Context, resolver commitTreeResolver, e
 	fileResolver := func(path string) ([]byte, string, error) {
 		return resolver.GetFileContent(ctx, owner, repo, path, event.executionHeadSHA())
 	}
-	audit, err := auditPortableWorkflowJobWithFileResolver(content, job.Job, fileResolver)
+	audit, err := auditPortableWorkflowJobWithSecondaryResolver(content, job.Job, fileResolver, portableWorkflowSecondaryResolverForGitHub(ctx, resolver))
 	if err != nil {
 		if errors.Is(err, errWorkflowCommandBindingUnverified) {
 			out.Status = "resolution_unverified"
@@ -445,6 +454,7 @@ func auditDiscoveryCohortJob(ctx context.Context, resolver commitTreeResolver, e
 	checkoutFetchDepth := audit.checkoutFetchDepth
 	out.CheckoutFetchDepth = &checkoutFetchDepth
 	out.ToolchainRequirements = audit.toolchainRequirements
+	out.SecondaryCheckouts = audit.secondaryCheckouts
 	if err != nil {
 		reason, unverified := directWorkflowBindingFailure(err)
 		out.Blocker = reason

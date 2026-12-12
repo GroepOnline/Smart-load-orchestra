@@ -530,10 +530,18 @@ type DecisionTrace struct {
 			Repo                string  `json:"repo"`
 
 			// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
-			RepositoryId     *int64    `json:"repository_id,omitempty"`
-			ScanFreshnessSec int       `json:"scan_freshness_sec"`
-			ScannedAt        time.Time `json:"scanned_at"`
-			SourceEvent      *struct {
+			RepositoryId       *int64    `json:"repository_id,omitempty"`
+			ScanFreshnessSec   int       `json:"scan_freshness_sec"`
+			ScannedAt          time.Time `json:"scanned_at"`
+			SecondaryCheckouts *[]struct {
+				FetchDepth   int64  `json:"fetch_depth"`
+				HeadSha      string `json:"head_sha"`
+				Path         string `json:"path"`
+				Repository   string `json:"repository"`
+				RepositoryId int64  `json:"repository_id"`
+				TreeSha      string `json:"tree_sha"`
+			} `json:"secondary_checkouts,omitempty"`
+			SourceEvent *struct {
 				Capabilities struct {
 					ActionsArtifactDependency   bool                                                                 `json:"actions_artifact_dependency"`
 					ActionsArtifactStepCount    int                                                                  `json:"actions_artifact_step_count"`

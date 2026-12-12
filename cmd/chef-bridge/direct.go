@@ -570,6 +570,7 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 	}
 	checkoutFetchDepth := executionBinding.CheckoutFetchDepth
 	toolchainRequirements := append([]domain.ImpactToolchainRequirement(nil), executionBinding.ToolchainRequirements...)
+	secondaryCheckouts := append([]domain.ImpactSecondaryCheckout(nil), executionBinding.SecondaryCheckouts...)
 	return &domain.JobImpact{
 		WorkloadID:            trigger.WorkloadID,
 		WorkloadVersion:       trigger.WorkloadVersion,
@@ -585,6 +586,7 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		ScanFreshnessSec:      trigger.ScanFreshnessSec,
 		ExecutionTimeoutSec:   executionTimeoutSec,
 		CheckoutFetchDepth:    &checkoutFetchDepth,
+		SecondaryCheckouts:    secondaryCheckouts,
 		ToolchainRequirements: toolchainRequirements,
 		// Unix epoch is the explicit no-scan sentinel: direct source admission
 		// does not perform impact scanning, so there is no scan observation time

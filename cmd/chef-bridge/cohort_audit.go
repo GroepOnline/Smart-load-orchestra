@@ -74,6 +74,7 @@ type workloadCatalogAuditRecord struct {
 	ExecutionTimeoutSec    *int64                              `json:"execution_timeout_sec,omitempty"`
 	CheckoutFetchDepth     *int64                              `json:"checkout_fetch_depth,omitempty"`
 	ToolchainRequirements  []domain.ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
+	SecondaryCheckouts     []domain.ImpactSecondaryCheckout    `json:"secondary_checkouts,omitempty"`
 }
 
 type portableWorkflowJobAudit struct {
@@ -83,6 +84,7 @@ type portableWorkflowJobAudit struct {
 	executionTimeoutSec    *int64
 	checkoutFetchDepth     int64
 	toolchainRequirements  []domain.ImpactToolchainRequirement
+	secondaryCheckouts     []domain.ImpactSecondaryCheckout
 }
 
 func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJobAudit, error) {
@@ -90,6 +92,10 @@ func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJob
 }
 
 func auditPortableWorkflowJobWithFileResolver(content []byte, jobID string, fileResolver portableWorkflowFileResolver) (portableWorkflowJobAudit, error) {
+	return auditPortableWorkflowJobWithSecondaryResolver(content, jobID, fileResolver, nil)
+}
+
+func auditPortableWorkflowJobWithSecondaryResolver(content []byte, jobID string, fileResolver portableWorkflowFileResolver, secondaryResolver portableWorkflowSecondaryResolver) (portableWorkflowJobAudit, error) {
 	if len(content) == 0 || len(content) > maxWorkflowBindingBlobBytes {
 		return portableWorkflowJobAudit{}, errors.New("workflow blob content is empty or exceeds the bounded workflow size")
 	}
@@ -97,7 +103,7 @@ func auditPortableWorkflowJobWithFileResolver(content []byte, jobID string, file
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
-	scripts, requirements, checkoutFetchDepth, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver)
+	scripts, requirements, checkoutFetchDepth, secondaryCheckouts, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver, secondaryResolver)
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
@@ -123,6 +129,7 @@ func auditPortableWorkflowJobWithFileResolver(content []byte, jobID string, file
 		executionTimeoutSec:    timeoutSec,
 		checkoutFetchDepth:     checkoutFetchDepth,
 		toolchainRequirements:  requirements,
+		secondaryCheckouts:     secondaryCheckouts,
 	}, nil
 }
 
@@ -213,7 +220,7 @@ func auditCatalogWorkload(ctx context.Context, resolver commitTreeResolver, work
 	fileResolver := func(path string) ([]byte, string, error) {
 		return resolver.GetFileContent(ctx, owner, repo, path, workload.SourceCommitSHA)
 	}
-	audit, err := auditPortableWorkflowJobWithFileResolver(content, workload.JobID, fileResolver)
+	audit, err := auditPortableWorkflowJobWithSecondaryResolver(content, workload.JobID, fileResolver, portableWorkflowSecondaryResolverForGitHub(ctx, resolver))
 	record.WorkflowBlobSHA = blobSHA
 	if err != nil {
 		if errors.Is(err, errWorkflowCommandBindingUnverified) {
@@ -232,6 +239,7 @@ func auditCatalogWorkload(ctx context.Context, resolver commitTreeResolver, work
 	checkoutFetchDepth := audit.checkoutFetchDepth
 	record.CheckoutFetchDepth = &checkoutFetchDepth
 	record.ToolchainRequirements = audit.toolchainRequirements
+	record.SecondaryCheckouts = audit.secondaryCheckouts
 }
 
 func encodeWorkloadCatalogAuditReport(report workloadCatalogAuditReport) ([]byte, error) {

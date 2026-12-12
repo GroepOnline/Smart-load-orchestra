@@ -1786,3 +1786,29 @@ func TestDirectJobImpactCarriesExactExecutionTimeout(t *testing.T) {
 		t.Fatalf("impact with exact timeout rejected: %v", err)
 	}
 }
+
+func TestDirectJobImpactCarriesExactSecondaryCheckouts(t *testing.T) {
+	selector := directPolicy(t).Selectors[0]
+	trigger := selector.DirectTrigger
+	classification := directWorkflowClassificationReportForTests("push")
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA, TreeSHA: testDirectTreeSHA, FreshnessRef: "refs/heads/main"}
+	binding := &portableWorkflowExecutionBinding{Command: trigger.Command, CheckoutFetchDepth: 1, SecondaryCheckouts: []domain.ImpactSecondaryCheckout{{
+		Repository:   "GroepOnline/design-system",
+		RepositoryID: 1322419725,
+		HeadSHA:      "7a489b05d4d6de8e22e934dfa6368a86446dcf03",
+		TreeSHA:      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		Path:         ".design-system-validator",
+		FetchDepth:   1,
+	}}}
+	impact := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], binding)
+	if len(impact.SecondaryCheckouts) != 1 || impact.SecondaryCheckouts[0].RepositoryID != 1322419725 {
+		t.Fatalf("impact secondary checkouts=%+v", impact.SecondaryCheckouts)
+	}
+	binding.SecondaryCheckouts[0].RepositoryID = 1
+	if impact.SecondaryCheckouts[0].RepositoryID != 1322419725 {
+		t.Fatal("impact aliases workflow secondary checkout evidence")
+	}
+	if err := domain.ValidateJobImpact(impact); err != nil {
+		t.Fatalf("impact with exact secondary checkout rejected: %v", err)
+	}
+}

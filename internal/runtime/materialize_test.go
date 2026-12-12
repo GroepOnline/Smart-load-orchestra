@@ -312,3 +312,108 @@ func TestExactRepoMaterializerFetchesFullHistoryWhenCheckoutDepthZero(t *testing
 		t.Fatalf("tag ref missing or invalid: %q", ref)
 	}
 }
+
+func createNamedExactGitRemote(t *testing.T, remoteBase, repo, filePath, content string) (sha, tree string) {
+	t.Helper()
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, src, "init", "--quiet")
+	target := filepath.Join(src, filePath)
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, src, "add", filePath)
+	runTestGit(t, src, "commit", "--quiet", "-m", "initial")
+	sha = runTestGit(t, src, "rev-parse", "HEAD")
+	tree = runTestGit(t, src, "rev-parse", "HEAD^{tree}")
+	remote := filepath.Join(strings.TrimPrefix(remoteBase, "file://"), repo)
+	if err := os.MkdirAll(filepath.Dir(remote), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, root, "clone", "--quiet", "--bare", src, remote)
+	return sha, tree
+}
+
+func TestExactRepoMaterializerChecksOutExactSecondaryCheckout(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	secondarySHA, secondaryTree := createNamedExactGitRemote(t, remoteBase, "org/design-system", "scripts/validate-consumer-contract.py", "validator\n")
+	m := newTestExactMaterializer(t, remoteBase)
+	impact := testExactImpact("org/repo", sha, tree)
+	impact.SecondaryCheckouts = []domain.ImpactSecondaryCheckout{{
+		Repository:   "org/design-system",
+		RepositoryID: 1322419725,
+		HeadSHA:      secondarySHA,
+		TreeSHA:      secondaryTree,
+		Path:         ".design-system-validator",
+		FetchDepth:   1,
+	}}
+
+	checkout, err := m.Materialize(context.Background(), "att_secondary", impact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = checkout.Cleanup() }()
+	content, err := os.ReadFile(filepath.Join(checkout.Dir, ".design-system-validator", "scripts", "validate-consumer-contract.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "validator\n" {
+		t.Fatalf("secondary content=%q", content)
+	}
+	head := runTestGit(t, filepath.Join(checkout.Dir, ".design-system-validator"), "rev-parse", "HEAD")
+	if head != secondarySHA {
+		t.Fatalf("secondary head=%s want %s", head, secondarySHA)
+	}
+}
+
+func TestExactRepoMaterializerRejectsSecondaryCollisionAndTreeMismatch(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	secondarySHA, secondaryTree := createNamedExactGitRemote(t, remoteBase, "org/design-system", "scripts/validate-consumer-contract.py", "validator\n")
+	m := newTestExactMaterializer(t, remoteBase)
+	impact := testExactImpact("org/repo", sha, tree)
+	impact.SecondaryCheckouts = []domain.ImpactSecondaryCheckout{{
+		Repository:   "org/design-system",
+		RepositoryID: 1322419725,
+		HeadSHA:      secondarySHA,
+		TreeSHA:      strings.Repeat("f", 40),
+		Path:         ".design-system-validator",
+		FetchDepth:   1,
+	}}
+	if _, err := m.Materialize(context.Background(), "att_secondary_tree", impact); err == nil || !strings.Contains(err.Error(), "secondary checkout") {
+		t.Fatalf("secondary tree mismatch err=%v", err)
+	}
+
+	remotePath := strings.TrimPrefix(remoteBase, "file://") + "/org/repo"
+	work := filepath.Join(t.TempDir(), "work")
+	runTestGit(t, t.TempDir(), "clone", "--quiet", remotePath, work)
+	collision := filepath.Join(work, ".design-system-validator")
+	if err := os.MkdirAll(collision, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(collision, "primary.txt"), []byte("primary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, work, "add", ".design-system-validator/primary.txt")
+	runTestGit(t, work, "commit", "--quiet", "-m", "add colliding primary path")
+	sha = runTestGit(t, work, "rev-parse", "HEAD")
+	tree = runTestGit(t, work, "rev-parse", "HEAD^{tree}")
+	runTestGit(t, work, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	impact = testExactImpact("org/repo", sha, tree)
+	impact.SecondaryCheckouts = []domain.ImpactSecondaryCheckout{{
+		Repository:   "org/design-system",
+		RepositoryID: 1322419725,
+		HeadSHA:      secondarySHA,
+		TreeSHA:      secondaryTree,
+		Path:         ".design-system-validator",
+		FetchDepth:   1,
+	}}
+	if _, err := m.Materialize(context.Background(), "att_secondary_collision", impact); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("secondary collision err=%v", err)
+	}
+}
