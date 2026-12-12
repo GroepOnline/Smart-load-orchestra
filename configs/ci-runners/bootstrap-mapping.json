@@ -146,7 +146,11 @@
     "planned_not_live": "shadow"
   },
   "route_dispatch": {
-    "commander-general-ci": "shadow"
+    "commander-general-ci": "shadow",
+    "commander-release-publish": "shadow",
+    "company-deploy": "shadow",
+    "cheffactory-full-publisher": "shadow",
+    "vault-docker-ci": "shadow"
   },
   "weights": {
     "fit": 0.35,

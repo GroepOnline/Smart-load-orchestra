@@ -78,8 +78,10 @@ func TestCIRunnersBootstrapMappingIsExplicitSeed(t *testing.T) {
 			t.Errorf("route_profiles missing %s", route)
 		}
 	}
-	if cfg.RouteDispatch["commander-general-ci"] != "shadow" {
-		t.Errorf("route_dispatch.commander-general-ci=%q, want shadow quarantine", cfg.RouteDispatch["commander-general-ci"])
+	for _, route := range []string{"commander-general-ci", "commander-release-publish", "company-deploy", "cheffactory-full-publisher", "vault-docker-ci"} {
+		if cfg.RouteDispatch[route] != "shadow" {
+			t.Errorf("route_dispatch.%s=%q, want shadow quarantine", route, cfg.RouteDispatch[route])
+		}
 	}
 }
 
