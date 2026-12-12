@@ -273,10 +273,14 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID s
 }
 
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
-	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, int64(len(superseded))); err != nil {
+	mutations, err := jobSupersedeMutations(superseded, s.nowUTC())
+	if err != nil {
+		return err
+	}
+	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)
 	}
-	if err := s.cancelSupersededJobs(ctx, superseded); err != nil {
+	if err := s.emitSupersededJobEvents(ctx, superseded); err != nil {
 		return err
 	}
 	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
@@ -417,30 +421,44 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 	}
 }
 
-func (s *Service) cancelSupersededJobs(ctx context.Context, jobs []domain.Job) error {
-	for _, sup := range jobs {
-		if err := s.cancelSupersededJob(ctx, sup); err != nil {
+func jobSupersedeMutations(jobs []domain.Job, now time.Time) ([]redisstore.JobSupersedeMutation, error) {
+	mutations := make([]redisstore.JobSupersedeMutation, 0, len(jobs))
+	for _, existing := range jobs {
+		mutation, err := jobSupersedeMutation(existing, now)
+		if err != nil {
+			return nil, err
+		}
+		mutations = append(mutations, mutation)
+	}
+	return mutations, nil
+}
+
+func jobSupersedeMutation(existing domain.Job, now time.Time) (redisstore.JobSupersedeMutation, error) {
+	if err := existing.Apply(domain.JobCancel); err != nil {
+		return redisstore.JobSupersedeMutation{}, translateError(err)
+	}
+	ifMatch := existing.Revision
+	existing.Revision = ifMatch + 1
+	existing.UpdatedAt = now
+	raw, err := json.Marshal(existing)
+	if err != nil {
+		return redisstore.JobSupersedeMutation{}, err
+	}
+	return redisstore.JobSupersedeMutation{
+		ID:       existing.ID,
+		IfMatch:  ifMatch,
+		TenantID: existing.TenantID,
+		Payload:  string(raw),
+	}, nil
+}
+
+func (s *Service) emitSupersededJobEvents(ctx context.Context, jobs []domain.Job) error {
+	for _, existing := range jobs {
+		if err := s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID}); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *Service) cancelSupersededJob(ctx context.Context, existing domain.Job) error {
-	if err := existing.Apply(domain.JobCancel); err != nil {
-		return translateError(err)
-	}
-	prevRev := existing.Revision
-	existing.Revision = prevRev + 1
-	existing.UpdatedAt = s.nowUTC()
-	raw, err := json.Marshal(existing)
-	if err != nil {
-		return err
-	}
-	if _, err := s.deps.Aux.SaveJobAdmission(ctx, raw, prevRev, existing.TenantID, jobAdmissionClass(domain.JobQueued), jobAdmissionClass(existing.State)); err != nil {
-		return translateError(err)
-	}
-	return s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID})
 }
 
 func jobAdmissionClass(state domain.JobState) string {

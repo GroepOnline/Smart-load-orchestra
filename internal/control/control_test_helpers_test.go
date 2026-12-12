@@ -520,7 +520,7 @@ func (m *memStore) moveJobAdmissionLocked(tenantID, oldClass, newClass string) {
 	}
 }
 
-func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var env struct {
@@ -538,8 +538,47 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 	if _, exists := m.entities[domain.KindJob][env.ID]; exists {
 		return redisstore.ErrAlreadyExists
 	}
+	type supersedeEntry struct {
+		mutation redisstore.JobSupersedeMutation
+		entry    memEntry
+	}
+	entries := make([]supersedeEntry, 0, len(superseded))
+	seen := make(map[string]struct{}, len(superseded))
+	for _, mutation := range superseded {
+		if mutation.ID == "" || mutation.ID == env.ID || mutation.TenantID != tenantID || mutation.IfMatch < 1 || mutation.Payload == "" {
+			return redisstore.ErrBadInput
+		}
+		if _, duplicate := seen[mutation.ID]; duplicate {
+			return redisstore.ErrBadInput
+		}
+		seen[mutation.ID] = struct{}{}
+		entry, exists := m.entities[domain.KindJob][mutation.ID]
+		if !exists {
+			return redisstore.ErrNotFound
+		}
+		if entry.rev != mutation.IfMatch {
+			return redisstore.ErrRevisionMismatch
+		}
+		var oldJob, newJob struct {
+			ID       string `json:"id"`
+			TenantID string `json:"tenant_id"`
+			State    string `json:"state"`
+			Revision int64  `json:"revision"`
+		}
+		if err := json.Unmarshal(entry.payload, &oldJob); err != nil {
+			return redisstore.ErrBadInput
+		}
+		if err := json.Unmarshal(json.RawMessage(mutation.Payload), &newJob); err != nil {
+			return redisstore.ErrBadInput
+		}
+		if oldJob.ID != mutation.ID || oldJob.TenantID != tenantID || oldJob.State != "queued" ||
+			newJob.ID != mutation.ID || newJob.TenantID != tenantID || newJob.State != "cancelled" || newJob.Revision != mutation.IfMatch+1 {
+			return redisstore.ErrRevisionMismatch
+		}
+		entries = append(entries, supersedeEntry{mutation: mutation, entry: entry})
+	}
 	counts := m.jobAdmissionCounts(tenantID)
-	effectiveQueued := counts["queued"] - superseded
+	effectiveQueued := counts["queued"] - int64(len(superseded))
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
@@ -548,6 +587,10 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 	}
 	if admissionClass == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
 		return redisstore.ErrTenantQuotaExceeded
+	}
+	for _, item := range entries {
+		m.entities[domain.KindJob][item.mutation.ID] = memEntry{rev: item.mutation.IfMatch + 1, payload: append(json.RawMessage(nil), item.mutation.Payload...), lifecycle: item.entry.lifecycle}
+		m.moveJobAdmissionLocked(tenantID, "queued", "none")
 	}
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(domain.KindJob, env.ID)}
 	counts[admissionClass]++
@@ -1449,7 +1492,7 @@ func persistJobFixtureForTenant(t *testing.T, h *testControlHarness, poolID, sou
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.store.CreateJobAdmission(context.Background(), raw, tenantID, jobAdmissionClass(state), 0, 0, 0); err != nil {
+	if err := h.store.CreateJobAdmission(context.Background(), raw, tenantID, jobAdmissionClass(state), 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	return job

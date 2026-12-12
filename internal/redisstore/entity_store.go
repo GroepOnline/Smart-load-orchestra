@@ -640,16 +640,53 @@ func concurrencyScriptFlag(enabled bool) string {
 	return ""
 }
 
-// CreateJobAdmission atomically admits a Job under tenant quota counters and creates its entity.
-func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+// JobSupersedeMutation is the exact queued-job cancellation payload that must
+// commit in the same single-slot transition as a replacement job admission.
+type JobSupersedeMutation struct {
+	ID       string `json:"id"`
+	IfMatch  int64  `json:"if_match"`
+	TenantID string `json:"tenant_id"`
+	Payload  string `json:"payload"`
+}
+
+func validateJobSupersedeMutations(tenantID, admittedID string, mutations []JobSupersedeMutation) error {
+	if tenantID == "" {
+		return ErrBadInput
+	}
+	seen := make(map[string]struct{}, len(mutations))
+	for _, mutation := range mutations {
+		if mutation.ID == "" || mutation.ID == admittedID || mutation.TenantID != tenantID || mutation.IfMatch < 1 || mutation.IfMatch > math.MaxInt64-1 || mutation.Payload == "" {
+			return ErrBadInput
+		}
+		if _, ok := seen[mutation.ID]; ok {
+			return ErrBadInput
+		}
+		seen[mutation.ID] = struct{}{}
+		payloadID, err := extractPayloadID(json.RawMessage(mutation.Payload))
+		if err != nil {
+			return err
+		}
+		if payloadID != mutation.ID {
+			return ErrBadInput
+		}
+	}
+	return nil
+}
+
+// CreateJobAdmission atomically admits a Job under tenant quota counters,
+// creates its entity and cancels every queued superseded job in one transition.
+func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []JobSupersedeMutation) error {
 	if tenantID == "" || admissionClass == "" {
 		return ErrBadInput
 	}
-	if maxQueued < 0 || maxActive < 0 || superseded < 0 {
+	if maxQueued < 0 || maxActive < 0 {
 		return ErrBadInput
 	}
 	id, err := extractPayloadID(payload)
 	if err != nil {
+		return err
+	}
+	if err := validateJobSupersedeMutations(tenantID, id, superseded); err != nil {
 		return err
 	}
 	entKey, err := EntitySlotKey(domain.KindJob, id)
@@ -668,9 +705,28 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err != nil {
 		return err
 	}
+	keys := []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey, concurrencyKey}
+	for _, mutation := range superseded {
+		mutationEntKey, err := EntitySlotKey(domain.KindJob, mutation.ID)
+		if err != nil {
+			return err
+		}
+		mutationConcurrencyKey, _, err := jobConcurrencyScriptKey(json.RawMessage(mutation.Payload))
+		if err != nil {
+			return err
+		}
+		keys = append(keys, mutationEntKey, mutationConcurrencyKey)
+	}
+	if superseded == nil {
+		superseded = []JobSupersedeMutation{}
+	}
+	supersededJSON, err := json.Marshal(superseded)
+	if err != nil {
+		return fmt.Errorf("%w: encode supersede mutations: %v", ErrBadInput, err)
+	}
 	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey, concurrencyKey},
-		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, superseded, concurrencyScriptFlag(concurrencyEnabled)},
+		keys,
+		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, string(supersededJSON), concurrencyScriptFlag(concurrencyEnabled)},
 		s.writePin)
 	return translateControl(err)
 }

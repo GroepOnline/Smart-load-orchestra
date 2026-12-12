@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -695,7 +696,7 @@ func TestEntityStoreJobAdmissionDirectLifecycle(t *testing.T) {
 	ctx := context.Background()
 	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FA2"
 	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"tenant_id":"t1","state":"queued"}`)
-	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
 	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"tenant_id":"t1","state":"active"}`)
@@ -766,10 +767,10 @@ func TestEntityStoreJobAdmissionConcurrencyGuard(t *testing.T) {
 	journalID := "job_01ARZ3NDEKTSV4RRFFQ69G5FB5"
 	journalReleasedID := "job_01ARZ3NDEKTSV4RRFFQ69G5FB6"
 
-	if err := env.entities.CreateJobAdmission(ctx, payload(firstID, "GroepOnline/cloudflare", "Deployment verifier CI-19", 1, "queued"), "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(firstID, "GroepOnline/cloudflare", "Deployment verifier CI-19", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(conflictID, "groepOnline/cloudflare", "deployment verifier ci-19", 1, "queued"), "t1", "queued", 10, 10, 0); !errors.Is(err, ErrConcurrencyConflict) {
+	if err := env.entities.CreateJobAdmission(ctx, payload(conflictID, "groepOnline/cloudflare", "deployment verifier ci-19", 1, "queued"), "t1", "queued", 10, 10, nil); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("same normalized group err=%v, want ErrConcurrencyConflict", err)
 	}
 
@@ -777,28 +778,28 @@ func TestEntityStoreJobAdmissionConcurrencyGuard(t *testing.T) {
 	if rev, err := env.entities.SaveJobAdmission(ctx, terminal, 1, "t1", "queued", "none"); err != nil || rev != 2 {
 		t.Fatalf("terminal SaveJobAdmission rev=%d err=%v", rev, err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(releasedID, "GroepOnline/cloudflare", "deployment verifier ci-19", 1, "queued"), "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(releasedID, "GroepOnline/cloudflare", "deployment verifier ci-19", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatalf("create after terminal release: %v", err)
 	}
 
-	if err := env.entities.CreateJobAdmission(ctx, payload(removeID, "GroepOnline/cloudflare", "remove-group", 1, "queued"), "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(removeID, "GroepOnline/cloudflare", "remove-group", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := env.entities.RemoveJobAdmission(ctx, removeID, 1, "t1", "queued"); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(removeReleasedID, "GroepOnline/cloudflare", "REMOVE-GROUP", 1, "queued"), "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(removeReleasedID, "GroepOnline/cloudflare", "REMOVE-GROUP", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatalf("create after delete release: %v", err)
 	}
 
-	if err := env.entities.CreateJobAdmission(ctx, payload(journalID, "GroepOnline/cloudflare", "journal-group", 1, "queued"), "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(journalID, "GroepOnline/cloudflare", "journal-group", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
 	journal := json.RawMessage(`{"mutation_id":"mut_job_concurrency_release"}`)
 	if rev, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload(journalID, "GroepOnline/cloudflare", "journal-group", 2, "failed"), 1, "t1", "queued", "none", "mut_job_concurrency_release", journal, time.Minute, ""); err != nil || rev != 2 {
 		t.Fatalf("journal terminal save rev=%d err=%v", rev, err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(journalReleasedID, "GroepOnline/cloudflare", "JOURNAL-GROUP", 1, "queued"), "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(journalReleasedID, "GroepOnline/cloudflare", "JOURNAL-GROUP", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatalf("create after journal release: %v", err)
 	}
 }
@@ -808,7 +809,7 @@ func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
 	ctx := context.Background()
 	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FA1"
 	payload := json.RawMessage(`{"id":"` + id + `","revision":1,"tenant_id":"t1","state":"queued"}`)
-	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, 0); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload, "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
 	updated := json.RawMessage(`{"id":"` + id + `","revision":2,"tenant_id":"t1","state":"active"}`)
@@ -828,5 +829,40 @@ func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {
 	got, err := env.entities.LoadEntityJournal(ctx, domain.KindJob, "mut_job_2")
 	if err != nil || string(got) != string(removeJournal) {
 		t.Fatalf("job remove journal=%s err=%v", got, err)
+	}
+}
+
+func TestEntityStoreJobAdmissionAtomicSupersede(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	payload := func(id, repo, group string, revision int, state string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
+	}
+	mutation := func(id, repo, group string) JobSupersedeMutation {
+		return JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled"))}
+	}
+	firstID := "job_01ARZ3NDEKTSV4RRFFQ69G5FC0"
+	replacementID := "job_01ARZ3NDEKTSV4RRFFQ69G5FC1"
+	if err := env.entities.CreateJobAdmission(ctx, payload(firstID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.CreateJobAdmission(ctx, payload(replacementID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, []JobSupersedeMutation{mutation(firstID, "GroepOnline/cloudflare", "atomic")}); err != nil {
+		t.Fatalf("atomic supersede: %v", err)
+	}
+	oldRaw, rev, err := env.entities.Load(ctx, domain.KindJob, firstID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev != 2 || !strings.Contains(string(oldRaw), `"state":"cancelled"`) {
+		t.Fatalf("superseded rev=%d payload=%s", rev, oldRaw)
+	}
+	staleMutation := mutation(replacementID, "GroepOnline/cloudflare", "atomic")
+	staleMutation.IfMatch = 99
+	rejectedID := "job_01ARZ3NDEKTSV4RRFFQ69G5FC2"
+	if err := env.entities.CreateJobAdmission(ctx, payload(rejectedID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, []JobSupersedeMutation{staleMutation}); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("stale supersede err=%v, want ErrRevisionMismatch", err)
+	}
+	if _, _, err := env.entities.Load(ctx, domain.KindJob, rejectedID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("partial replacement exists after stale supersede err=%v", err)
 	}
 }

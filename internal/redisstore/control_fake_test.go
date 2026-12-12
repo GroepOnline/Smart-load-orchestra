@@ -315,14 +315,24 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
-	maxQueued, maxActive, superseded := atoi(args[5]), atoi(args[6]), atoi(args[7])
+	maxQueued, maxActive := atoi(args[5]), atoi(args[6])
 	concurrencyEnabled := args[8] == "1"
+	type supersedeMutation struct {
+		ID       string `json:"id"`
+		IfMatch  int64  `json:"if_match"`
+		TenantID string `json:"tenant_id"`
+		Payload  string `json:"payload"`
+	}
+	var superseded []supersedeMutation
+	if err := json.Unmarshal([]byte(args[7]), &superseded); err != nil {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	base, ok := controlJobBase(keys)
-	if len(keys) < 6 {
+	if len(keys) != 6+len(superseded)*2 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
-		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 || superseded < 0 ||
+		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 ||
 		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -333,9 +343,82 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	if _, exists := f.db[keys[0]]; exists {
 		return nil, errReply("ERR_ALREADY_EXISTS")
 	}
+	type concurrencyEvidence struct {
+		Group            string `json:"group"`
+		CancelInProgress bool   `json:"cancel_in_progress"`
+	}
+	type sourceEvent struct {
+		Concurrency *concurrencyEvidence `json:"concurrency"`
+	}
+	type impactEvidence struct {
+		Repo        string       `json:"repo"`
+		SourceEvent *sourceEvent `json:"source_event"`
+	}
+	type jobPayload struct {
+		ID       string          `json:"id"`
+		TenantID string          `json:"tenant_id"`
+		State    string          `json:"state"`
+		Revision int64           `json:"revision"`
+		Impact   *impactEvidence `json:"impact"`
+	}
+	identity := func(job jobPayload) (string, string, bool) {
+		if job.Impact == nil {
+			return "", "", false
+		}
+		if job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
+			return job.Impact.Repo, "", false
+		}
+		concurrency := job.Impact.SourceEvent.Concurrency
+		return job.Impact.Repo, concurrency.Group, concurrency.CancelInProgress
+	}
+	type validatedMutation struct {
+		mutation supersedeMutation
+		entKey   string
+		concKey  string
+	}
+	mutations := make([]validatedMutation, 0, len(superseded))
+	seen := map[string]struct{}{}
+	for i, mutation := range superseded {
+		if mutation.ID == "" || mutation.ID == id || mutation.TenantID != tenant || mutation.IfMatch < 1 || mutation.Payload == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if _, duplicate := seen[mutation.ID]; duplicate {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		seen[mutation.ID] = struct{}{}
+		entKey, concKey := keys[6+i*2], keys[7+i*2]
+		if entKey != base+":ent:"+mutation.ID || (concKey != base+":conc:none" && !strings.HasPrefix(concKey, base+":conc:")) {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		currentRev, exists := fakeGet(f, entKey, "rev")
+		if !exists {
+			return nil, errReply("ERR_NOT_FOUND")
+		}
+		if int64(atoi(currentRev)) != mutation.IfMatch {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
+		oldRaw, _ := fakeGet(f, entKey, "payload")
+		var oldJob, newJob jobPayload
+		if err := json.Unmarshal([]byte(oldRaw), &oldJob); err != nil {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
+		if err := json.Unmarshal([]byte(mutation.Payload), &newJob); err != nil {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
+		if oldJob.ID != mutation.ID || oldJob.TenantID != tenant || oldJob.State != "queued" ||
+			newJob.ID != mutation.ID || newJob.TenantID != tenant || newJob.State != "cancelled" || newJob.Revision != mutation.IfMatch+1 {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
+		oldRepo, oldGroup, oldCancel := identity(oldJob)
+		newRepo, newGroup, newCancel := identity(newJob)
+		if oldRepo != newRepo || oldGroup != newGroup || oldCancel != newCancel {
+			return nil, errReply("ERR_REVISION_MISMATCH")
+		}
+		mutations = append(mutations, validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey})
+	}
 	queued, _ := fakeGet(f, keys[2], tenantKey+":queued")
 	active, _ := fakeGet(f, keys[2], tenantKey+":active")
-	effectiveQueued := atoi(queued) - superseded
+	effectiveQueued := atoi(queued) - int64(len(superseded))
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
@@ -347,7 +430,32 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	}
 	if concurrencyEnabled {
 		if holder, exists := f.hash(keys[5])["holder"]; exists && holder != id {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			released := false
+			for _, item := range mutations {
+				if item.concKey == keys[5] && item.mutation.ID == holder {
+					released = true
+					break
+				}
+			}
+			if !released {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+		}
+	}
+	for _, item := range mutations {
+		h := f.hash(item.entKey)
+		h["rev"] = strconv.FormatInt(item.mutation.IfMatch+1, 10)
+		h["payload"] = item.mutation.Payload
+		h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+		field := tenantKey + ":queued"
+		if n := atoi(f.hash(keys[2])[field]); n > 0 {
+			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+		}
+		delete(f.hash(keys[3]), tenantKey+":"+item.mutation.ID)
+		if item.concKey != base+":conc:none" {
+			if holder, exists := f.db[item.concKey]; exists && holder["holder"] == item.mutation.ID {
+				delete(f.db, item.concKey)
+			}
 		}
 	}
 	generation := atoi(f.hash(keys[4])["value"]) + 1

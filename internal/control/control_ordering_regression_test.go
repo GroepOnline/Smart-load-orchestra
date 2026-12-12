@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // Regression: concurrent admissions must serialize through the Job slot's
@@ -89,8 +90,8 @@ func TestPutExclusiveLeaseRenewFailureLeavesEntityUnchanged(t *testing.T) {
 }
 
 // Regression: under DedupeSupersedeQueue the queued job being superseded
-// frees its quota slot before admission, while cancellation still happens only
-// after admission succeeds.
+// frees its quota slot in the same atomic admission transition as the
+// replacement create and queued cancellation.
 func TestSupersedeDedupeFreesQueuedQuotaBeforeAdmission(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
@@ -641,5 +642,79 @@ func TestPutApprovalPreservesServiceOwnedConsumption(t *testing.T) {
 	}
 	if updated.Consumption == nil || updated.Consumption.Token != consumed.Consumption.Token {
 		t.Fatalf("caller altered service-owned consumption: %+v", updated.Consumption)
+	}
+}
+
+type racingCreateJobAdmissionStore struct {
+	AuxStore
+	onCreate func()
+}
+
+func (s *racingCreateJobAdmissionStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error {
+	if s.onCreate != nil {
+		s.onCreate()
+	}
+	return s.AuxStore.CreateJobAdmission(ctx, payload, tenantID, admissionClass, maxQueued, maxActive, superseded)
+}
+
+// Regression: if a queued supersede candidate changes after the pre-admission
+// scan, the replacement create and candidate cancellation must both fail
+// closed atomically instead of leaving either half committed.
+func TestSupersedeAdmissionRaceFailsClosedWithoutPartialMutation(t *testing.T) {
+	var firstJobID string
+	raced := false
+	var racing *racingCreateJobAdmissionStore
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		racing = &racingCreateJobAdmissionStore{AuxStore: d.Aux}
+		d.Aux = racing
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeSupersedeQueue)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-race", impact)
+	first.TenantID = "t-race"
+	createdFirst, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-race-first", TenantID: "t-race"}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstJobID = createdFirst.ID
+	racing.onCreate = func() {
+		if raced {
+			return
+		}
+		raced = true
+		h.store.mu.Lock()
+		entry := h.store.entities[domain.KindJob][firstJobID]
+		entry.rev++
+		h.store.entities[domain.KindJob][firstJobID] = entry
+		h.store.mu.Unlock()
+	}
+
+	second := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-race", copyJobImpact(impact))
+	second.TenantID = "t-race"
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-race-second", TenantID: "t-race"}, second); err == nil {
+		t.Fatal("stale supersede admission unexpectedly succeeded")
+	}
+	after, _, err := h.svc.GetJob(ctx, createdFirst.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.State != domain.JobQueued {
+		t.Fatalf("raced candidate state=%s, want unchanged queued", after.State)
+	}
+	page, err := h.svc.ListJobs(ctx, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, job := range page.Items {
+		if job.TenantID == "t-race" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("raced admission left %d tenant jobs, want only original", count)
 	}
 }
