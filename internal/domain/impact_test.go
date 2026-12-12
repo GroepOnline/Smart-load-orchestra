@@ -170,6 +170,7 @@ func TestValidMergeGroupRefBoundary(t *testing.T) {
 		"leading zero pull":    "refs/heads/gh-readonly-queue/main/pr-07-3333333",
 		"missing suffix":       "refs/heads/gh-readonly-queue/main/pr-7",
 		"short suffix":         "refs/heads/gh-readonly-queue/main/pr-7-333333",
+		"abbreviated suffix":   "refs/heads/gh-readonly-queue/main/pr-7-3333333",
 		"long suffix":          "refs/heads/gh-readonly-queue/main/pr-7-33333333333333333333333333333333333333333333333333333333333333333333333333",
 		"uppercase suffix":     "refs/heads/gh-readonly-queue/main/pr-7-ABCDEF1",
 		"extra suffix dash":    "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333-extra",
