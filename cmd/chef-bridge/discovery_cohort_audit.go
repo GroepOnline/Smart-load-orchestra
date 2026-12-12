@@ -424,9 +424,16 @@ func auditDiscoveryCohortJob(ctx context.Context, resolver commitTreeResolver, e
 			return out
 		}
 	}
-	audit, err := auditPortableWorkflowJob(content, job.Job)
+	fileResolver := func(path string) ([]byte, string, error) {
+		return resolver.GetFileContent(ctx, owner, repo, path, event.executionHeadSHA())
+	}
+	audit, err := auditPortableWorkflowJobWithFileResolver(content, job.Job, fileResolver)
 	if err != nil {
-		out.Status = "binding_blocked"
+		if errors.Is(err, errWorkflowCommandBindingUnverified) {
+			out.Status = "resolution_unverified"
+		} else {
+			out.Status = "binding_blocked"
+		}
 		out.Blocker = err.Error()
 		return out
 	}

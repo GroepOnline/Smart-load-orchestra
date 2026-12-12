@@ -25,14 +25,14 @@ func parseToolchainSelection(raw string) ([]string, error) {
 	for _, part := range parts {
 		toolchain := strings.TrimSpace(part)
 		switch toolchain {
-		case domain.ToolchainNode, domain.ToolchainPython, domain.ToolchainRust:
+		case domain.ToolchainNode, domain.ToolchainPython, domain.ToolchainRust, domain.ToolchainGo:
 			if seen[toolchain] {
 				return nil, fmt.Errorf("duplicate toolchain %q", toolchain)
 			}
 			seen[toolchain] = true
 			selection = append(selection, toolchain)
 		default:
-			return nil, fmt.Errorf("unsupported toolchain %q: want node, python and/or rust", part)
+			return nil, fmt.Errorf("unsupported toolchain %q: want node, python, rust and/or go", part)
 		}
 	}
 	if len(selection) == 0 {
@@ -83,6 +83,12 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 			return "", fmt.Errorf("rust probe output %q does not have the rustc prefix", output)
 		}
 		version = fields[1]
+	case domain.ToolchainGo:
+		fields := strings.Fields(output)
+		if len(fields) != 4 || fields[0] != "go" || fields[1] != "version" || !strings.HasPrefix(fields[2], "go") {
+			return "", fmt.Errorf("go probe output %q does not have the exact go version shape", output)
+		}
+		version = strings.TrimPrefix(fields[2], "go")
 	default:
 		return "", fmt.Errorf("unsupported toolchain %q", toolchain)
 	}
@@ -162,7 +168,7 @@ func parseRegisterToolchainsInvocation(args []string, stderr io.Writer) (registe
 	fs := pflag.NewFlagSet("register-toolchains", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	toolchains := fs.String("toolchains", "node,python", "comma-separated exact toolchains to probe: node,python,rust")
+	toolchains := fs.String("toolchains", "node,python", "comma-separated exact toolchains to probe: node,python,rust,go")
 	rustComponentsRaw := fs.String("rust-components", "", "comma-separated exact Rust components to probe when rust is selected: clippy,rustfmt")
 	probeTimeout := fs.Duration("probe-timeout", 0, "maximum duration for each toolchain probe (required)")
 	dryRun := fs.Bool("dry-run", false, "validate the System update without persisting it")

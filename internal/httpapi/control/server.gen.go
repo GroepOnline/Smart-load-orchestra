@@ -355,6 +355,7 @@ func (e DecisionTraceImpactInputsToolchainRequirementsComponents) Valid() bool {
 
 // Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
 const (
+	DecisionTraceImpactInputsToolchainRequirementsToolchainGo     DecisionTraceImpactInputsToolchainRequirementsToolchain = "go"
 	DecisionTraceImpactInputsToolchainRequirementsToolchainNode   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
 	DecisionTraceImpactInputsToolchainRequirementsToolchainPython DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
 	DecisionTraceImpactInputsToolchainRequirementsToolchainRust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
@@ -363,6 +364,8 @@ const (
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
 func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
 	switch e {
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainGo:
+		return true
 	case DecisionTraceImpactInputsToolchainRequirementsToolchainNode:
 		return true
 	case DecisionTraceImpactInputsToolchainRequirementsToolchainPython:
@@ -625,6 +628,7 @@ func (e JobImpactToolchainRequirementsComponents) Valid() bool {
 
 // Defines values for JobImpactToolchainRequirementsToolchain.
 const (
+	JobImpactToolchainRequirementsToolchainGo     JobImpactToolchainRequirementsToolchain = "go"
 	JobImpactToolchainRequirementsToolchainNode   JobImpactToolchainRequirementsToolchain = "node"
 	JobImpactToolchainRequirementsToolchainPython JobImpactToolchainRequirementsToolchain = "python"
 	JobImpactToolchainRequirementsToolchainRust   JobImpactToolchainRequirementsToolchain = "rust"
@@ -633,6 +637,8 @@ const (
 // Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsToolchain enum.
 func (e JobImpactToolchainRequirementsToolchain) Valid() bool {
 	switch e {
+	case JobImpactToolchainRequirementsToolchainGo:
+		return true
 	case JobImpactToolchainRequirementsToolchainNode:
 		return true
 	case JobImpactToolchainRequirementsToolchainPython:
@@ -877,6 +883,7 @@ func (e JobAdmissionImpactToolchainRequirementsComponents) Valid() bool {
 
 // Defines values for JobAdmissionImpactToolchainRequirementsToolchain.
 const (
+	JobAdmissionImpactToolchainRequirementsToolchainGo     JobAdmissionImpactToolchainRequirementsToolchain = "go"
 	JobAdmissionImpactToolchainRequirementsToolchainNode   JobAdmissionImpactToolchainRequirementsToolchain = "node"
 	JobAdmissionImpactToolchainRequirementsToolchainPython JobAdmissionImpactToolchainRequirementsToolchain = "python"
 	JobAdmissionImpactToolchainRequirementsToolchainRust   JobAdmissionImpactToolchainRequirementsToolchain = "rust"
@@ -885,6 +892,8 @@ const (
 // Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsToolchain enum.
 func (e JobAdmissionImpactToolchainRequirementsToolchain) Valid() bool {
 	switch e {
+	case JobAdmissionImpactToolchainRequirementsToolchainGo:
+		return true
 	case JobAdmissionImpactToolchainRequirementsToolchainNode:
 		return true
 	case JobAdmissionImpactToolchainRequirementsToolchainPython:
@@ -1384,6 +1393,7 @@ func (e SystemToolchainCapabilitiesComponentProbesComponent) Valid() bool {
 
 // Defines values for SystemToolchainCapabilitiesToolchain.
 const (
+	SystemToolchainCapabilitiesToolchainGo     SystemToolchainCapabilitiesToolchain = "go"
 	SystemToolchainCapabilitiesToolchainNode   SystemToolchainCapabilitiesToolchain = "node"
 	SystemToolchainCapabilitiesToolchainPython SystemToolchainCapabilitiesToolchain = "python"
 	SystemToolchainCapabilitiesToolchainRust   SystemToolchainCapabilitiesToolchain = "rust"
@@ -1392,6 +1402,8 @@ const (
 // Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesToolchain enum.
 func (e SystemToolchainCapabilitiesToolchain) Valid() bool {
 	switch e {
+	case SystemToolchainCapabilitiesToolchainGo:
+		return true
 	case SystemToolchainCapabilitiesToolchainNode:
 		return true
 	case SystemToolchainCapabilitiesToolchainPython:

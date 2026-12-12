@@ -54,6 +54,7 @@ type localEvidenceScenario struct {
 	executionTimeoutSec  int64
 	toolchainNode        bool
 	toolchainRust        bool
+	toolchainGoMod       bool
 	checkoutFullHistory  bool
 	expectIncompleteLogs bool
 }
@@ -210,6 +211,9 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	if scenario.toolchainRust {
 		toolchain += "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: rustfmt, clippy\n"
 	}
+	if scenario.toolchainGoMod {
+		toolchain += "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version-file: go.mod\n          cache: false\n"
+	}
 	checkoutDepth := ""
 	if scenario.checkoutFullHistory {
 		checkoutDepth = "          fetch-depth: 0\n"
@@ -220,6 +224,10 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 func localEvidenceGitBlobSHA(content []byte) string {
 	sum := sha1.Sum(append([]byte(fmt.Sprintf("blob %d\x00", len(content))), content...))
 	return fmt.Sprintf("%x", sum)
+}
+
+func localEvidenceGoMod() []byte {
+	return []byte("module example.com/local-evidence\n\ngo 1.23.0\n")
 }
 
 func localEvidenceWorkflowBindingVariant(scenario localEvidenceScenario, command, suffix string) []byte {
@@ -284,6 +292,15 @@ func (fixture localEvidenceGitFixture) executionWorkflow(scenario localEvidenceS
 	return fallback
 }
 
+func addLocalEvidenceFixtureFiles(t *testing.T, src string, scenario localEvidenceScenario) {
+	t.Helper()
+	args := []string{"add", "checked.txt", "pkg/checked.txt", scenario.workflowPath()}
+	if scenario.toolchainGoMod {
+		args = append(args, "go.mod")
+	}
+	runLocalEvidenceGit(t, src, args...)
+}
+
 func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, gitToken string) localEvidenceGitFixture {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -311,6 +328,11 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 		if err := os.WriteFile(filepath.Join(src, ".github", "workflows", scenario.workflowFile), workflow, 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if scenario.toolchainGoMod {
+			if err := os.WriteFile(filepath.Join(src, "go.mod"), localEvidenceGoMod(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	switch scenario.eventType {
 	case "merge_group":
@@ -322,7 +344,7 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 		runLocalEvidenceGit(t, src, "branch", "-M", scenario.pullBaseRef())
 		runLocalEvidenceGit(t, src, "checkout", "--quiet", "-b", "feature")
 		writeEvidenceFiles()
-		runLocalEvidenceGit(t, src, "add", "checked.txt", "pkg/checked.txt", scenario.workflowPath())
+		addLocalEvidenceFixtureFiles(t, src, scenario)
 		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "merge queue candidate fixture")
 		fixture.candidateSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
 
@@ -348,7 +370,7 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 		runLocalEvidenceGit(t, src, "branch", "-M", scenario.pullBaseRef())
 		runLocalEvidenceGit(t, src, "checkout", "--quiet", "-b", scenario.branch)
 		writeEvidenceFiles()
-		runLocalEvidenceGit(t, src, "add", "checked.txt", "pkg/checked.txt", scenario.workflowPath())
+		addLocalEvidenceFixtureFiles(t, src, scenario)
 		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "candidate evidence fixture")
 		fixture.headSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
 		fixture.treeSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD^{tree}")
@@ -376,7 +398,7 @@ func createLocalEvidenceGitRemote(t *testing.T, scenario localEvidenceScenario, 
 		fixture.mergeWorkflow = mergeWorkflow
 	default:
 		writeEvidenceFiles()
-		runLocalEvidenceGit(t, src, "add", "checked.txt", "pkg/checked.txt", scenario.workflowPath())
+		addLocalEvidenceFixtureFiles(t, src, scenario)
 		runLocalEvidenceGit(t, src, "commit", "--quiet", "-m", "exact evidence fixture")
 		runLocalEvidenceGit(t, src, "branch", "-M", scenario.branch)
 		fixture.headSHA = runLocalEvidenceGit(t, src, "rev-parse", "HEAD")
@@ -1569,6 +1591,28 @@ func TestLocalPullRequestRustToolchainExecutesEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, scenario)
 }
 
+func installLocalEvidenceGoProbe(t *testing.T) {
+	t.Helper()
+	realGo, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go toolchain unavailable")
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = version ] && [ \"$#\" -eq 1 ]; then printf 'go version go1.23.0 linux/amd64\\n'; exit 0; fi\nexec " + strconv.Quote(realGo) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestLocalPullRequestGoModToolchainExecutesEndToEnd(t *testing.T) {
+	installLocalEvidenceGoProbe(t)
+	scenario := localEvidencePullRequestScenario()
+	scenario.toolchainGoMod = true
+	scenario.command = localEvidenceCommand + "; test \"$(go version)\" = \"go version go1.23.0 linux/amd64\"; grep -q \"go 1.23.0\" go.mod"
+	runLocalEvidenceScenario(t, scenario)
+}
+
 func TestLocalPullRequestFullHistoryCheckoutExecutesEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	scenario.checkoutFullHistory = true
@@ -2614,14 +2658,27 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	const resolverToken = "resolver-token"
 	const checksToken = "checks-token"
 	const webhookSecret = "webhook-secret"
-	github, checks := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: fixture.workflowBlobSHA, content: candidateWorkflow})
+	apiFiles := []fakeGitHubFile{{path: scenario.workflowPath(), sha: fixture.workflowBlobSHA, content: candidateWorkflow}}
+	if scenario.toolchainGoMod {
+		goMod := localEvidenceGoMod()
+		apiFiles = append(apiFiles, fakeGitHubFile{path: "go.mod", sha: localEvidenceGitBlobSHA(goMod), content: goMod})
+	}
+	github, checks := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, apiFiles...)
 	if scenario.eventType == "pull_request" {
 		checks.setPullMerge(scenario.pullNumber, fixture.mergeSHA, fixture.mergeTreeSHA, fixture.baseSHA, fixture.headSHA)
 		checks.setFileAtCommit(fixture.mergeSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: fixture.mergeWorkflowBlobSHA, content: executionWorkflow})
+		if scenario.toolchainGoMod {
+			goMod := localEvidenceGoMod()
+			checks.setFileAtCommit(fixture.mergeSHA, fakeGitHubFile{path: "go.mod", sha: localEvidenceGitBlobSHA(goMod), content: goMod})
+		}
 	}
 	if scenario.eventType == "merge_group" {
 		checks.setRefCommit("refs/heads/"+scenario.branch, fixture.headSHA, fixture.treeSHA, []string{fixture.baseSHA, fixture.candidateSHA})
 		checks.setFileAtCommit(fixture.headSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: fixture.workflowBlobSHA, content: executionWorkflow})
+		if scenario.toolchainGoMod {
+			goMod := localEvidenceGoMod()
+			checks.setFileAtCommit(fixture.headSHA, fakeGitHubFile{path: "go.mod", sha: localEvidenceGitBlobSHA(goMod), content: goMod})
+		}
 	}
 	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
 	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
@@ -2747,6 +2804,9 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	}
 	if scenario.eventType == "merge_group" {
 		validResolverCalls = []string{wantRefCall, wantCommitCall, wantCommitCall, wantContentsCall}
+	}
+	if scenario.toolchainGoMod {
+		validResolverCalls = append(validResolverCalls, "/repos/"+repo+"/contents/go.mod")
 	}
 	wantResolverCalls := append(append([]string(nil), staleResolverCalls...), validResolverCalls...)
 	if scenario.eventType == "merge_group" && ingressMode == localEvidenceWebhookIngress {
@@ -2894,6 +2954,10 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if in.scenario.toolchainNode {
 		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainNode || impact.ToolchainRequirements[0].VersionSpec != "22" || impact.ToolchainRequirements[0].Action != "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020" {
 			t.Fatalf("canonical toolchain requirements=%+v", impact.ToolchainRequirements)
+		}
+	} else if in.scenario.toolchainGoMod {
+		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainGo || impact.ToolchainRequirements[0].VersionSpec != "1.23.0" || impact.ToolchainRequirements[0].Action != "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff" {
+			t.Fatalf("canonical go toolchain requirements=%+v", impact.ToolchainRequirements)
 		}
 	} else if in.scenario.toolchainRust {
 		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainRust || impact.ToolchainRequirements[0].VersionSpec != "1.98.0" || impact.ToolchainRequirements[0].Action != "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca" || !slices.Equal(impact.ToolchainRequirements[0].Components, []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}) {

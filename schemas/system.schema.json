@@ -102,7 +102,8 @@
             "enum": [
               "node",
               "python",
-              "rust"
+              "rust",
+              "go"
             ]
           },
           "version": {

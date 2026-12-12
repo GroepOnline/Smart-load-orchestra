@@ -320,6 +320,25 @@ func TestRegisterToolchainsPUTConflict(t *testing.T) {
 	}
 }
 
+func TestProbeGoToolchainExact(t *testing.T) {
+	dir := t.TempDir()
+	writeProbeExecutable(t, dir, "go", "go version go1.23.0 linux/amd64")
+	t.Setenv("PATH", dir)
+	capabilities, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainGo}, 2*time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capabilities) != 1 || capabilities[0].Version != "1.23.0" || capabilities[0].ProbeOutput != "go version go1.23.0 linux/amd64" {
+		t.Fatalf("capabilities=%+v", capabilities)
+	}
+	for _, output := range []string{"go version go1.23 linux/amd64", "go version go1.23.0 linux/amd64 extra", "go1.23.0", "go version 1.23.0 linux/amd64"} {
+		writeProbeExecutable(t, dir, "go", output)
+		if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainGo}, 2*time.Second, nil); err == nil {
+			t.Fatalf("go probe output %q accepted", output)
+		}
+	}
+}
+
 func TestParseRustComponentSelection(t *testing.T) {
 	components, err := parseRustComponentSelection("rustfmt, clippy")
 	if err != nil {

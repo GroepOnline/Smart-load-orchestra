@@ -105,6 +105,38 @@ func TestImpactToolchainRequirementRejectsMismatchedSetupAction(t *testing.T) {
 	}
 }
 
+func TestGoToolchainRequirementAndProbeAreExact(t *testing.T) {
+	impact := testJobImpact()
+	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: "go", VersionSpec: "1.23.0", Action: "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff"}}
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("exact pinned go toolchain requirement rejected: %v", err)
+	}
+	impact.ToolchainRequirements[0].VersionSpec = "1.23"
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("partial go toolchain requirement accepted")
+	}
+	argv, err := ToolchainProbeCommand("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(argv) != 2 || argv[0] != "go" || argv[1] != "version" {
+		t.Fatalf("go probe argv=%q", argv)
+	}
+	system := validSystem()
+	system.ToolchainCapabilities = []ToolchainCapability{{Toolchain: "go", Version: "1.23.0", ProbeOutput: "go version go1.23.0 linux/amd64", ProbedAt: system.CreatedAt}}
+	if err := system.Validate(); err != nil {
+		t.Fatalf("exact go system capability rejected: %v", err)
+	}
+	system.ToolchainCapabilities[0].ProbeOutput = "go version go1.23.1 linux/amd64"
+	if err := system.Validate(); err == nil {
+		t.Fatal("mismatched go probe readback accepted")
+	}
+	system.ToolchainCapabilities[0].ProbeOutput = "go version go1.23.0 linux/amd64 extra"
+	if err := system.Validate(); err == nil {
+		t.Fatal("polluted go probe readback accepted")
+	}
+}
+
 func TestRustToolchainComponentsBindExactProbeEvidence(t *testing.T) {
 	probedAt := time.Unix(1700000000, 0).UTC()
 	requirements := []ImpactToolchainRequirement{{

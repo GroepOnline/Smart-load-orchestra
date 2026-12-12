@@ -4612,6 +4612,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
 	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainGo should be valid")
+	}
 	if !DecisionTraceImpactInputsToolchainRequirementsToolchainNode.Valid() {
 		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainNode should be valid")
 	}
@@ -4765,6 +4768,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if JobImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid JobImpactToolchainRequirementsToolchain should be rejected")
 	}
+	if !JobImpactToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainGo should be valid")
+	}
 	if !JobImpactToolchainRequirementsToolchainNode.Valid() {
 		t.Errorf("JobImpactToolchainRequirementsToolchainNode should be valid")
 	}
@@ -4917,6 +4923,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if JobAdmissionImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainGo should be valid")
 	}
 	if !JobAdmissionImpactToolchainRequirementsToolchainNode.Valid() {
 		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainNode should be valid")
@@ -5253,6 +5262,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if SystemToolchainCapabilitiesToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid SystemToolchainCapabilitiesToolchain should be rejected")
+	}
+	if !SystemToolchainCapabilitiesToolchainGo.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainGo should be valid")
 	}
 	if !SystemToolchainCapabilitiesToolchainNode.Valid() {
 		t.Errorf("SystemToolchainCapabilitiesToolchainNode should be valid")

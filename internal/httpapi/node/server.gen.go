@@ -309,6 +309,7 @@ func (e AttemptJobImpactToolchainRequirementsComponents) Valid() bool {
 
 // Defines values for AttemptJobImpactToolchainRequirementsToolchain.
 const (
+	AttemptJobImpactToolchainRequirementsToolchainGo     AttemptJobImpactToolchainRequirementsToolchain = "go"
 	AttemptJobImpactToolchainRequirementsToolchainNode   AttemptJobImpactToolchainRequirementsToolchain = "node"
 	AttemptJobImpactToolchainRequirementsToolchainPython AttemptJobImpactToolchainRequirementsToolchain = "python"
 	AttemptJobImpactToolchainRequirementsToolchainRust   AttemptJobImpactToolchainRequirementsToolchain = "rust"
@@ -317,6 +318,8 @@ const (
 // Valid indicates whether the value is a known member of the AttemptJobImpactToolchainRequirementsToolchain enum.
 func (e AttemptJobImpactToolchainRequirementsToolchain) Valid() bool {
 	switch e {
+	case AttemptJobImpactToolchainRequirementsToolchainGo:
+		return true
 	case AttemptJobImpactToolchainRequirementsToolchainNode:
 		return true
 	case AttemptJobImpactToolchainRequirementsToolchainPython:
@@ -348,6 +351,7 @@ func (e AttemptJobToolchainBindingsComponentProbesComponent) Valid() bool {
 
 // Defines values for AttemptJobToolchainBindingsToolchain.
 const (
+	AttemptJobToolchainBindingsToolchainGo     AttemptJobToolchainBindingsToolchain = "go"
 	AttemptJobToolchainBindingsToolchainNode   AttemptJobToolchainBindingsToolchain = "node"
 	AttemptJobToolchainBindingsToolchainPython AttemptJobToolchainBindingsToolchain = "python"
 	AttemptJobToolchainBindingsToolchainRust   AttemptJobToolchainBindingsToolchain = "rust"
@@ -356,6 +360,8 @@ const (
 // Valid indicates whether the value is a known member of the AttemptJobToolchainBindingsToolchain enum.
 func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
 	switch e {
+	case AttemptJobToolchainBindingsToolchainGo:
+		return true
 	case AttemptJobToolchainBindingsToolchainNode:
 		return true
 	case AttemptJobToolchainBindingsToolchainPython:

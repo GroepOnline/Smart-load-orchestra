@@ -186,7 +186,8 @@
                     "enum": [
                       "node",
                       "python",
-                      "rust"
+                      "rust",
+                      "go"
                     ]
                   },
                   "version_spec": {
@@ -195,7 +196,7 @@
                   },
                   "action": {
                     "type": "string",
-                    "pattern": "^(actions/setup-(node|python)|dtolnay/rust-toolchain)@[0-9a-f]{40}$"
+                    "pattern": "^(actions/setup-(node|python|go)|dtolnay/rust-toolchain)@[0-9a-f]{40}$"
                   },
                   "components": {
                     "type": "array",

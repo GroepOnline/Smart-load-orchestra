@@ -603,6 +603,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
 	}
+	if !Go.Valid() {
+		t.Errorf("Go should be valid")
+	}
 	if !Node.Valid() {
 		t.Errorf("Node should be valid")
 	}

@@ -86,6 +86,10 @@ type portableWorkflowJobAudit struct {
 }
 
 func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJobAudit, error) {
+	return auditPortableWorkflowJobWithFileResolver(content, jobID, nil)
+}
+
+func auditPortableWorkflowJobWithFileResolver(content []byte, jobID string, fileResolver portableWorkflowFileResolver) (portableWorkflowJobAudit, error) {
 	if len(content) == 0 || len(content) > maxWorkflowBindingBlobBytes {
 		return portableWorkflowJobAudit{}, errors.New("workflow blob content is empty or exceeds the bounded workflow size")
 	}
@@ -93,7 +97,7 @@ func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJob
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
-	scripts, requirements, checkoutFetchDepth, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
+	scripts, requirements, checkoutFetchDepth, err := derivePortableWorkflowRunScripts(steps, inheritedEnv, fileResolver)
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
@@ -206,10 +210,17 @@ func auditCatalogWorkload(ctx context.Context, resolver commitTreeResolver, work
 		record.Blocker = "workflow blob content does not match its exact blob identity"
 		return
 	}
-	audit, err := auditPortableWorkflowJob(content, workload.JobID)
+	fileResolver := func(path string) ([]byte, string, error) {
+		return resolver.GetFileContent(ctx, owner, repo, path, workload.SourceCommitSHA)
+	}
+	audit, err := auditPortableWorkflowJobWithFileResolver(content, workload.JobID, fileResolver)
 	record.WorkflowBlobSHA = blobSHA
 	if err != nil {
-		record.Status = "binding_blocked"
+		if errors.Is(err, errWorkflowCommandBindingUnverified) {
+			record.Status = "resolution_unverified"
+		} else {
+			record.Status = "binding_blocked"
+		}
 		record.Blocker = err.Error()
 		return
 	}

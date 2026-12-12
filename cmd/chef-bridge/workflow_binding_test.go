@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -918,6 +919,242 @@ func TestEvaluatePortableWorkflowConcurrencyFailClosed(t *testing.T) {
 			}
 			if _, err := evaluatePortableWorkflowConcurrency(root, ".github/workflows/ci.yml", directTriggerEvent{Event: "push", Ref: "refs/heads/main"}); err == nil {
 				t.Fatal("unsupported concurrency shape accepted")
+			}
+		})
+	}
+}
+
+func TestPortableWorkflowExecutionBindingDerivesPinnedGoToolchainVersion(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.23.0'
+          cache: false
+      - run: go test ./...
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	if err != nil {
+		t.Fatalf("pinned go toolchain workflow rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 1 {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+	requirement := binding.ToolchainRequirements[0]
+	if requirement.Toolchain != "go" || requirement.VersionSpec != "1.23.0" || requirement.Action != "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff" {
+		t.Fatalf("requirement=%+v", requirement)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingResolvesExactGoModVersionFile(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+`)
+	goMod := []byte("module example.com/portable\n\ngo 1.23.0\n")
+	calls := 0
+	binding, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", func(path string) ([]byte, string, error) {
+		calls++
+		if path != "go.mod" {
+			t.Fatalf("resolver path=%q", path)
+		}
+		return goMod, gitBlobSHA1(goMod), nil
+	})
+	if err != nil {
+		t.Fatalf("go-version-file workflow rejected: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("resolver calls=%d, want exactly one", calls)
+	}
+	if len(binding.ToolchainRequirements) != 1 || binding.ToolchainRequirements[0].Toolchain != "go" || binding.ToolchainRequirements[0].VersionSpec != "1.23.0" {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+		t.Fatal("go-version-file accepted without immutable file resolution")
+	}
+}
+
+func TestPortableWorkflowGoModVersionFileResolverFailClosed(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+`)
+	goMod := []byte("module example.com/portable\n\ngo 1.23.0\n")
+	for name, resolver := range map[string]portableWorkflowFileResolver{
+		"resolver error": func(path string) ([]byte, string, error) {
+			return nil, "", errors.New("not found")
+		},
+		"blob mismatch": func(path string) ([]byte, string, error) {
+			return goMod, strings.Repeat("0", 40), nil
+		},
+		"malformed blob": func(path string) ([]byte, string, error) {
+			return goMod, "not-a-blob", nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", resolver)
+			if !errors.Is(err, errWorkflowCommandBindingUnverified) {
+				t.Fatalf("err=%v, want exact immutable resolution failure", err)
+			}
+		})
+	}
+}
+
+func TestAuditPortableWorkflowJobGoModResolverEvidence(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+`)
+	goMod := []byte("module example.com/portable\n\ngo 1.23.0\n")
+	audit, err := auditPortableWorkflowJobWithFileResolver(content, "test", func(path string) ([]byte, string, error) {
+		return goMod, gitBlobSHA1(goMod), nil
+	})
+	if err != nil {
+		t.Fatalf("exact go.mod audit rejected: %v", err)
+	}
+	if len(audit.toolchainRequirements) != 1 || audit.toolchainRequirements[0].Toolchain != "go" || audit.toolchainRequirements[0].VersionSpec != "1.23.0" {
+		t.Fatalf("audit requirements=%+v", audit.toolchainRequirements)
+	}
+	_, err = auditPortableWorkflowJobWithFileResolver(content, "test", func(path string) ([]byte, string, error) {
+		return nil, "", errors.New("resolver unavailable")
+	})
+	if !errors.Is(err, errWorkflowCommandBindingUnverified) {
+		t.Fatalf("resolver error=%v, want unverified evidence", err)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingDerivesMeasuredRadioGoModForm(t *testing.T) {
+	content := []byte(`name: verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bridge-tests:
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify
+        run: bash scripts/verify.sh --skip-mirror=not-applicable
+`)
+	goMod := []byte("module github.com/GroepOnline/chefgroep-radio\n\ngo 1.27.4\n")
+	binding, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "bridge-tests", "bash scripts/verify.sh --skip-mirror=not-applicable", func(path string) ([]byte, string, error) {
+		return goMod, gitBlobSHA1(goMod), nil
+	})
+	if err != nil {
+		t.Fatalf("measured radio go.mod workflow rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 1 || binding.ToolchainRequirements[0].Toolchain != "go" || binding.ToolchainRequirements[0].VersionSpec != "1.27.4" {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingRejectsUnsupportedGoToolchainShapes(t *testing.T) {
+	base := `jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+%s      - run: go test ./...
+`
+	resolver := func(path string) ([]byte, string, error) {
+		content := []byte("module example.com/portable\n\ngo 1.23.0\n")
+		return content, gitBlobSHA1(content), nil
+	}
+	for name, tc := range map[string]struct {
+		step     string
+		resolver portableWorkflowFileResolver
+	}{
+		"unpinned":            {step: "      - uses: actions/setup-go@v5\n        with:\n          go-version: '1.23.0'\n          cache: false\n", resolver: resolver},
+		"range version":       {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '>=1.23.0'\n          cache: false\n", resolver: resolver},
+		"partial version":     {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23'\n          cache: false\n", resolver: resolver},
+		"leading zero":        {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.023.0'\n          cache: false\n", resolver: resolver},
+		"both version inputs": {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23.0'\n          go-version-file: go.mod\n          cache: false\n", resolver: resolver},
+		"non-root go.mod":     {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version-file: sub/go.mod\n          cache: false\n", resolver: resolver},
+		"cache enabled":       {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23.0'\n          cache: true\n", resolver: resolver},
+		"extra input":         {step: "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version: '1.23.0'\n          cache: false\n          check-latest: true\n", resolver: resolver},
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := []byte(fmt.Sprintf(base, tc.step))
+			if _, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", tc.resolver); err == nil {
+				t.Fatal("unsupported go toolchain shape accepted")
+			}
+		})
+	}
+}
+
+func TestPortableWorkflowGoModVersionFileExactness(t *testing.T) {
+	for name, goMod := range map[string]string{
+		"partial go directive": "module example.com/portable\n\ngo 1.23\n",
+		"toolchain directive":  "module example.com/portable\n\ngo 1.23.0\n\ntoolchain go1.23.1\n",
+		"range directive":      "module example.com/portable\n\ngo >=1.23.0\n",
+		"missing directive":    "module example.com/portable\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+`)
+			mod := []byte(goMod)
+			if _, err := derivePortableWorkflowExecutionBindingWithFileResolver(content, gitBlobSHA1(content), "test", "go test ./...", func(path string) ([]byte, string, error) {
+				return mod, gitBlobSHA1(mod), nil
+			}); err == nil {
+				t.Fatal("non-exact go.mod version evidence accepted")
 			}
 		})
 	}

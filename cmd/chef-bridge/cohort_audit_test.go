@@ -219,8 +219,8 @@ jobs:
       - uses: actions/checkout@%s
         with:
           persist-credentials: false
-      - uses: actions/setup-go@%s
-      - run: go test ./...
+      - uses: astral-sh/setup-uv@%s
+      - run: uv run pytest
 `, cohortAuditCheckoutSHA, strings.Repeat("5", 40)))
 	resolver := &cohortAuditResolver{
 		files: map[string]cohortAuditResolverFile{

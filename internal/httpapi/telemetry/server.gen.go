@@ -179,6 +179,7 @@ func (e DecisionTraceImpactInputsToolchainRequirementsComponents) Valid() bool {
 
 // Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
 const (
+	Go     DecisionTraceImpactInputsToolchainRequirementsToolchain = "go"
 	Node   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
 	Python DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
 	Rust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
@@ -187,6 +188,8 @@ const (
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
 func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
 	switch e {
+	case Go:
+		return true
 	case Node:
 		return true
 	case Python:
