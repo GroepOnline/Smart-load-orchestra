@@ -290,7 +290,8 @@ func TestControlledRepeatMeasurementRejectsChangedImpactResponse(t *testing.T) {
 		mode:   "shadow",
 		mutateResponse: func(job *domain.Job) {
 			changed := *job.Impact
-			changed.TreeSHA = strings.Repeat("9", 40)
+			changed.CurrentHeadSHA = strings.Repeat("9", 40)
+			changed.ScannedAt = changed.ScannedAt.Add(time.Second)
 			job.Impact = &changed
 		},
 	}

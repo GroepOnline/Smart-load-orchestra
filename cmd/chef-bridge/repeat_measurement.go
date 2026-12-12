@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -183,6 +184,20 @@ func controlledRepeatResourcesMatch(source, repeated *domain.Resources) bool {
 	return *source.DiskBytes == *repeated.DiskBytes
 }
 
+func controlledRepeatBudgetMatch(source, repeated *string) bool {
+	if source == nil || repeated == nil {
+		return source == nil && repeated == nil
+	}
+	return *source == *repeated
+}
+
+func controlledRepeatImpactsMatch(source, repeated *domain.JobImpact) bool {
+	if source == nil || repeated == nil {
+		return source == nil && repeated == nil
+	}
+	return reflect.DeepEqual(source, repeated)
+}
+
 func controlledRepeatAdmissionFieldsMatch(source, repeated domain.Job) bool {
 	return source.TenantID == repeated.TenantID &&
 		source.PoolID == repeated.PoolID &&
@@ -193,7 +208,8 @@ func controlledRepeatAdmissionFieldsMatch(source, repeated domain.Job) bool {
 		source.HandoffMode == repeated.HandoffMode &&
 		source.EstimatedUnits == repeated.EstimatedUnits &&
 		controlledRepeatResourcesMatch(source.ResourcesOverride, repeated.ResourcesOverride) &&
-		((source.BudgetID == nil && repeated.BudgetID == nil) || (source.BudgetID != nil && repeated.BudgetID != nil && *source.BudgetID == *repeated.BudgetID)) &&
+		controlledRepeatBudgetMatch(source.BudgetID, repeated.BudgetID) &&
+		controlledRepeatImpactsMatch(source.Impact, repeated.Impact) &&
 		source.ImpactIdentitySHA256() == repeated.ImpactIdentitySHA256()
 }
 
