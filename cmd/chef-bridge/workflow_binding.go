@@ -51,6 +51,9 @@ func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTr
 	if err != nil {
 		return nil, fmt.Errorf("%w: resolve exact workflow file content: %v", errWorkflowCommandBindingUnverified, err)
 	}
+	if gitBlobSHA1(content) != blobSHA {
+		return nil, fmt.Errorf("%w: workflow blob content does not match returned blob identity %s", errWorkflowCommandBindingUnverified, blobSHA)
+	}
 	if blobSHA != workflow.BlobSHA {
 		return nil, fmt.Errorf("workflow file blob %s does not match classification blob %s", blobSHA, workflow.BlobSHA)
 	}

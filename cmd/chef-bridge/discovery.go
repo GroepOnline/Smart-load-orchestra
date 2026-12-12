@@ -48,6 +48,7 @@ type sourceDiscoveryRepository struct {
 	Visibility string                     `json:"visibility"`
 	Private    *bool                      `json:"private"`
 	Status     string                     `json:"status"`
+	Errors     []string                   `json:"errors"`
 	Candidates []sourceDiscoveryCandidate `json:"candidates"`
 }
 
@@ -304,6 +305,9 @@ func validatePullRequestDiscoveryCandidate(repo string, candidate sourceDiscover
 	}
 	if candidate.BaseSHA != "" && !validNonZeroBridgeGitSHA(candidate.BaseSHA) {
 		return errors.New("pull_request base_sha must be exact non-zero lowercase provenance when present")
+	}
+	if candidate.SameRepository && candidate.BaseSHA == "" {
+		return errors.New("same-repository pull_request base_sha exact provenance is required")
 	}
 	if candidate.TreeResolution != "RESOLVED_AUTHENTICATED_READ" {
 		return nil

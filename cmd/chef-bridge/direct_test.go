@@ -1483,13 +1483,14 @@ func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
 	unsupported := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./...\n        continue-on-error: true\n")
 	missing := []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    steps:\n      - run: go test ./pkg/...\n")
 	for name, tc := range map[string]struct {
-		content []byte
-		sha     string
+		content           []byte
+		sha               string
+		classificationSHA string
 	}{
 		"command missing":          {content: missing},
 		"duplicate command":        {content: duplicate},
 		"unsupported step shape":   {content: unsupported},
-		"classifier blob mismatch": {content: valid, sha: strings.Repeat("d", 40)},
+		"classifier blob mismatch": {content: valid, classificationSHA: strings.Repeat("d", 40)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
@@ -1498,6 +1499,9 @@ func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
 			resolver := &fakeTreeResolver{tree: testDirectTreeSHA, fileContent: tc.content, fileSHA: tc.sha}
 			report := directWorkflowClassificationReportForTests("pull_request")
 			report.Workflows[0].BlobSHA = gitBlobSHA1(tc.content)
+			if tc.classificationSHA != "" {
+				report.Workflows[0].BlobSHA = tc.classificationSHA
+			}
 			classifier := &fakeWorkflowClassifier{report: report}
 			handler := &webhookIngressHandler{
 				client:             testControlClient(t, 5*time.Second),
@@ -1524,6 +1528,37 @@ func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
 				t.Fatalf("control-plane admission occurred despite invalid workflow command binding: %d", len(rec.requests))
 			}
 		})
+	}
+}
+
+func TestWebhookIngressDirectWorkflowCommandBindingBlobHashMismatchIsUnverified(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA, fileSHA: strings.Repeat("d", 40)}
+	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: directWorkflowClassifierForTests(t),
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-binding-hash-mismatch")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if response.Result != "error" || response.AdmissionReason != "workflow_command_binding_unverified" {
+		t.Fatalf("response=%+v body=%s", response, body)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatalf("control-plane admission occurred despite inconsistent workflow blob evidence: %d", len(rec.requests))
 	}
 }
 

@@ -45,6 +45,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		"publish-local-evidence":    func() int { return cmdPublishLocalEvidence(args[1:], stdout, stderr) },
 		"project-parity-evidence":   func() int { return cmdProjectParityEvidence(args[1:], stdout, stderr) },
 		"audit-workload-catalog":    func() int { return cmdAuditWorkloadCatalog(args[1:], stdout, stderr) },
+		"audit-discovery-cohort":    func() int { return cmdAuditDiscoveryCohort(args[1:], stdin, stdout, stderr) },
 		"repeat-shadow-measurement": func() int { return cmdControlledRepeatMeasurement(args[1:], stdout, stderr) },
 		"parity-report":             func() int { return cmdParityReport(args[1:], stdout, stderr) },
 		"help":                      func() int { usage(stdout); return 0 },
@@ -81,6 +82,7 @@ Usage:
   chef-bridge publish-local-evidence --control-url <url> --telemetry-url <url> --github-token-file <path> --cursor-file <path> --lease-key <key> --lease-holder-id <id> --lease-ttl <dur> --lease-renew-interval <dur> [--github-api-url <url>] [--max-events <n>] [--http-timeout <dur>]
   chef-bridge project-parity-evidence --control-url <url> --telemetry-url <url> --cohort <json> --output <jsonl> [--max-events <n>] [--stability-min-runs <n>] --window-start <rfc3339> --window-end <rfc3339> [--http-timeout <dur>]
   chef-bridge audit-workload-catalog --catalog <json> --github-api-url <url> --github-token-file <path> [--fit <bucket>] [--output <json>] [--http-timeout <dur>]
+  chef-bridge audit-discovery-cohort --discovery <path|-> --github-api-url <url> --github-token-file <path> --classifier-command <path> [--output <json>] [--http-timeout <dur>]
   chef-bridge repeat-shadow-measurement --control-url <url> --job-id <job> --measurement-id <id> --repeats <n> [--http-timeout <dur>]
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)

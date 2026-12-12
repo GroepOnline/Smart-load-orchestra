@@ -220,6 +220,19 @@ chef-bridge audit-workload-catalog \
 
 This read-only audit consumes the existing CI-03 workload catalog as migration-order input, verifies each selected record's exact source commit tree through the authenticated GitHub API, resolves the exact workflow blob at that immutable commit, and evaluates the same portable workflow execution binding used by direct-source admission. `portable_candidate` means the workflow job fits the executable artifact/cache-free shell subset and has at least one unique exact single-line selector command; the report chooses the first such command in YAML order as deterministic selector evidence. `binding_blocked` carries the first exact unsupported-shape reason, while `resolution_unverified` means exact commit/tree/blob evidence could not be proven. The audit is not admission authorization: it does not evaluate concrete source-event semantics, trigger path/activity freshness, ci-runners route trust, capability findings, toolchain availability, fleet capacity or execution outcome, and it never mutates GitHub or control-plane state.
 
+## Current discovery cohort audit
+
+```sh
+chef-bridge audit-discovery-cohort \
+  --discovery <ci-runners-discovery.json|-> \
+  --github-api-url <github-api-url> \
+  --github-token-file <least-privilege-readonly-token-file> \
+  --classifier-command <ci-runners-classifier-wrapper> \
+  --output <discovery-cohort-audit.json>
+```
+
+This read-only audit measures the current ci-runners polling cohort instead of the stale workload-catalog snapshot. Unlike admission consumption, it accepts `PARTIAL` or `UNKNOWN` repository coverage as explicit measurement evidence, but never treats incomplete coverage as permission. For each resolved same-repository candidate Smart re-resolves exact execution provenance: current branch/tree for push and the immutable `refs/pull/<n>/merge` parent/tree binding for pull requests. It then invokes the existing ci-runners exact-head classifier adapter and evaluates concrete source-event semantics, capability coverage, exact workflow blob identity, portable run-step binding, deterministic job-level draft guards and trigger filters. Same-repository pull-request candidates without exact `base_sha` provenance are invalid input, not silently approximated. `portable_candidate` means the job fits Smart's current executable artifact/cache-free subset for that exact current source state; it still says nothing about canonical runtime-entity registration, lockfile/dependency scanning, route inventory, fleet capacity, admission or execution outcome. Missing push `before` evidence stays `resolution_unverified` for paths-filtered push workflows. The command never posts to the control plane and never mutates GitHub.
+
 ## Bootstrap validation
 
 ```sh
