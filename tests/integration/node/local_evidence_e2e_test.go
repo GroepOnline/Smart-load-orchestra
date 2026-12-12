@@ -1617,6 +1617,32 @@ func TestLocalDirectSourceWorkflowCommandBindingFailClosed(t *testing.T) {
 	}
 }
 
+func assertLocalEvidenceWorkflowFilterRejected(t *testing.T, scenario localEvidenceScenario, githubState *fakeGitHubAPI, classifierPath, webhookURL, webhookSecret, eventType, deliveryID, trigger string, payload []byte, base, controlReader string, previousSHA string, wantJobs int) string {
+	t.Helper()
+	content := localEvidenceWorkflowYAMLWithTrigger(scenario, trigger)
+	blobSHA := localEvidenceGitBlobSHA(content)
+	setFakeWorkflowFile(githubState, scenario, fakeGitHubFile{path: scenario.workflowPath(), sha: blobSHA, content: content})
+	rewriteLocalEvidenceClassifierBlob(t, classifierPath, previousSHA, blobSHA)
+	status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, eventType, deliveryID, payload)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	var response struct {
+		Result          string `json:"result"`
+		AdmissionReason string `json:"admission_reason"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatalf("decode ingress response: %v\n%s", err, body)
+	}
+	if response.Result != "skipped" || response.AdmissionReason != "workflow_filter_binding_invalid" {
+		t.Fatalf("response=%+v body=%s", response, body)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != wantJobs {
+		t.Fatalf("invalid workflow filter created wrong control-plane job count: count=%d want=%d", count, wantJobs)
+	}
+	return blobSHA
+}
+
 func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
@@ -1687,28 +1713,7 @@ func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 	previousSHA := initialSHA
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			content := localEvidenceWorkflowYAMLWithTrigger(scenario, tc.trigger)
-			blobSHA := localEvidenceGitBlobSHA(content)
-			setFakeWorkflowFile(githubState, scenario, fakeGitHubFile{path: scenario.workflowPath(), sha: blobSHA, content: content})
-			rewriteLocalEvidenceClassifierBlob(t, classifierPath, previousSHA, blobSHA)
-			previousSHA = blobSHA
-			status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "workflow-filter-invalid-"+strconv.Itoa(i), payload)
-			if status != http.StatusAccepted {
-				t.Fatalf("status=%d body=%s", status, body)
-			}
-			var response struct {
-				Result          string `json:"result"`
-				AdmissionReason string `json:"admission_reason"`
-			}
-			if err := json.Unmarshal(body, &response); err != nil {
-				t.Fatalf("decode ingress response: %v\n%s", err, body)
-			}
-			if response.Result != "skipped" || response.AdmissionReason != "workflow_filter_binding_invalid" {
-				t.Fatalf("response=%+v body=%s", response, body)
-			}
-			if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
-				t.Fatalf("invalid workflow filter created extra control-plane jobs: count=%d", count)
-			}
+			previousSHA = assertLocalEvidenceWorkflowFilterRejected(t, scenario, githubState, classifierPath, webhookURL, webhookSecret, scenario.eventType, "workflow-filter-invalid-"+strconv.Itoa(i), tc.trigger, payload, base, controlReader, previousSHA, 1)
 		})
 	}
 }
@@ -1783,28 +1788,7 @@ func TestLocalDirectSourcePushTagFilterBinding(t *testing.T) {
 	previousSHA := initialSHA
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			content := localEvidenceWorkflowYAMLWithTrigger(scenario, tc.trigger)
-			blobSHA := localEvidenceGitBlobSHA(content)
-			setFakeWorkflowFile(githubState, scenario, fakeGitHubFile{path: scenario.workflowPath(), sha: blobSHA, content: content})
-			rewriteLocalEvidenceClassifierBlob(t, classifierPath, previousSHA, blobSHA)
-			previousSHA = blobSHA
-			status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "tag-filter-invalid-"+strconv.Itoa(i), tagPayload)
-			if status != http.StatusAccepted {
-				t.Fatalf("status=%d body=%s", status, body)
-			}
-			var response struct {
-				Result          string `json:"result"`
-				AdmissionReason string `json:"admission_reason"`
-			}
-			if err := json.Unmarshal(body, &response); err != nil {
-				t.Fatalf("decode ingress response: %v\n%s", err, body)
-			}
-			if response.Result != "skipped" || response.AdmissionReason != "workflow_filter_binding_invalid" {
-				t.Fatalf("response=%+v body=%s", response, body)
-			}
-			if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
-				t.Fatalf("invalid tag filter created extra control-plane jobs: count=%d", count)
-			}
+			previousSHA = assertLocalEvidenceWorkflowFilterRejected(t, scenario, githubState, classifierPath, webhookURL, webhookSecret, scenario.eventType, "tag-filter-invalid-"+strconv.Itoa(i), tc.trigger, tagPayload, base, controlReader, previousSHA, 1)
 		})
 	}
 }
