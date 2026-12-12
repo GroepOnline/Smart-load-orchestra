@@ -33,37 +33,30 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		usage(stderr)
 		return 1
 	}
-	switch args[0] {
-	case "version":
-		return cmdVersion(args[1:], stdout, stderr)
-	case "validate-canary":
-		return cmdValidateCanary(args[1:], stdout, stderr)
-	case "route-check":
-		return cmdRouteCheck(args[1:], stdin, stdout, stderr)
-	case "dispatch-dryrun":
-		return cmdDispatchDryRun(args[1:], stdin, stdout, stderr)
-	case "dispatch-admission":
-		return cmdDispatchAdmission(args[1:], stdin, stdout, stderr)
-	case "dispatch-discovery", "poll-discovery":
-		return cmdDiscovery(args[0], args[1:], stdin, stdout, stderr)
-	case "serve-webhook":
-		return cmdServeWebhook(args[1:], stdout, stderr)
-	case "publish-local-evidence":
-		return cmdPublishLocalEvidence(args[1:], stdout, stderr)
-	case "project-parity-evidence":
-		return cmdProjectParityEvidence(args[1:], stdout, stderr)
-	case "repeat-shadow-measurement":
-		return cmdControlledRepeatMeasurement(args[1:], stdout, stderr)
-	case "parity-report":
-		return cmdParityReport(args[1:], stdout, stderr)
-	case "help", "-h", "--help":
-		usage(stdout)
-		return 0
-	default:
-		warn(stderr, "chef-bridge: unknown command %q\n", args[0])
-		usage(stderr)
-		return 1
+	commands := map[string]func() int{
+		"version":                   func() int { return cmdVersion(args[1:], stdout, stderr) },
+		"validate-canary":           func() int { return cmdValidateCanary(args[1:], stdout, stderr) },
+		"route-check":               func() int { return cmdRouteCheck(args[1:], stdin, stdout, stderr) },
+		"dispatch-dryrun":           func() int { return cmdDispatchDryRun(args[1:], stdin, stdout, stderr) },
+		"dispatch-admission":        func() int { return cmdDispatchAdmission(args[1:], stdin, stdout, stderr) },
+		"dispatch-discovery":        func() int { return cmdDiscovery(args[0], args[1:], stdin, stdout, stderr) },
+		"poll-discovery":            func() int { return cmdDiscovery(args[0], args[1:], stdin, stdout, stderr) },
+		"serve-webhook":             func() int { return cmdServeWebhook(args[1:], stdout, stderr) },
+		"publish-local-evidence":    func() int { return cmdPublishLocalEvidence(args[1:], stdout, stderr) },
+		"project-parity-evidence":   func() int { return cmdProjectParityEvidence(args[1:], stdout, stderr) },
+		"audit-workload-catalog":    func() int { return cmdAuditWorkloadCatalog(args[1:], stdout, stderr) },
+		"repeat-shadow-measurement": func() int { return cmdControlledRepeatMeasurement(args[1:], stdout, stderr) },
+		"parity-report":             func() int { return cmdParityReport(args[1:], stdout, stderr) },
+		"help":                      func() int { usage(stdout); return 0 },
+		"-h":                        func() int { usage(stdout); return 0 },
+		"--help":                    func() int { usage(stdout); return 0 },
 	}
+	if command, ok := commands[args[0]]; ok {
+		return command()
+	}
+	warn(stderr, "chef-bridge: unknown command %q\n", args[0])
+	usage(stderr)
+	return 1
 }
 
 func cmdDiscovery(command string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -87,6 +80,7 @@ Usage:
   chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT) [--direct-trigger --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path>]
   chef-bridge publish-local-evidence --control-url <url> --telemetry-url <url> --github-token-file <path> --cursor-file <path> --lease-key <key> --lease-holder-id <id> --lease-ttl <dur> --lease-renew-interval <dur> [--github-api-url <url>] [--max-events <n>] [--http-timeout <dur>]
   chef-bridge project-parity-evidence --control-url <url> --telemetry-url <url> --cohort <json> --output <jsonl> [--max-events <n>] [--stability-min-runs <n>] --window-start <rfc3339> --window-end <rfc3339> [--http-timeout <dur>]
+  chef-bridge audit-workload-catalog --catalog <json> --github-api-url <url> --github-token-file <path> [--fit <bucket>] [--output <json>] [--http-timeout <dur>]
   chef-bridge repeat-shadow-measurement --control-url <url> --job-id <job> --measurement-id <id> --repeats <n> [--http-timeout <dur>]
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)

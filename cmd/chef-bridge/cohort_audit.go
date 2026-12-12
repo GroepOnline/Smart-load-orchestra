@@ -1,0 +1,281 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+)
+
+const workloadCatalogAuditSchemaVersion = "1.0"
+
+var errPortableSelectorCommandMissing = errors.New("workflow job has no unique exact portable single-line selector command")
+
+type workloadCatalogInput struct {
+	CatalogVersion string                       `json:"catalog_version"`
+	Workloads      []workloadCatalogInputRecord `json:"workloads"`
+}
+
+type workloadCatalogInputRecord struct {
+	Fit                 string          `json:"fit"`
+	Repo                string          `json:"repo"`
+	WorkflowName        string          `json:"workflow_name"`
+	WorkflowPath        string          `json:"workflow_path"`
+	JobID               string          `json:"job_id"`
+	Language            string          `json:"language"`
+	Arch                string          `json:"arch"`
+	RunsOn              json.RawMessage `json:"runs_on"`
+	OrchestratorMapping json.RawMessage `json:"orchestrator_mapping"`
+	SourceCommitSHA     string          `json:"source_commit_sha"`
+	SourceTreeSHA       string          `json:"source_tree_sha"`
+}
+
+type workloadCatalogAuditReport struct {
+	SchemaVersion  string                       `json:"schema_version"`
+	Scope          string                       `json:"scope"`
+	CatalogVersion string                       `json:"catalog_version"`
+	Counts         workloadCatalogAuditCounts   `json:"counts"`
+	Workloads      []workloadCatalogAuditRecord `json:"workloads"`
+}
+
+type workloadCatalogAuditCounts struct {
+	CatalogRecords       int `json:"catalog_records"`
+	Input                int `json:"input"`
+	PortableCandidates   int `json:"portable_candidates"`
+	BindingBlocked       int `json:"binding_blocked"`
+	ResolutionUnverified int `json:"resolution_unverified"`
+	CatalogInputInvalid  int `json:"catalog_input_invalid"`
+}
+
+type workloadCatalogAuditRecord struct {
+	Repo                   string                              `json:"repo"`
+	WorkflowName           string                              `json:"workflow_name,omitempty"`
+	WorkflowPath           string                              `json:"workflow_path"`
+	JobID                  string                              `json:"job_id"`
+	Language               string                              `json:"language,omitempty"`
+	Arch                   string                              `json:"arch,omitempty"`
+	RunsOn                 json.RawMessage                     `json:"runs_on,omitempty"`
+	OrchestratorMapping    json.RawMessage                     `json:"orchestrator_mapping,omitempty"`
+	SourceCommitSHA        string                              `json:"source_commit_sha"`
+	SourceTreeSHA          string                              `json:"source_tree_sha"`
+	Status                 string                              `json:"status"`
+	Blocker                string                              `json:"blocker,omitempty"`
+	WorkflowBlobSHA        string                              `json:"workflow_blob_sha,omitempty"`
+	SelectorCommand        string                              `json:"selector_command,omitempty"`
+	SelectorCandidateCount int                                 `json:"selector_candidate_count,omitempty"`
+	RunStepCount           int                                 `json:"run_step_count,omitempty"`
+	ExecutionTimeoutSec    *int64                              `json:"execution_timeout_sec,omitempty"`
+	ToolchainRequirements  []domain.ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
+}
+
+type portableWorkflowJobAudit struct {
+	selectorCommand        string
+	selectorCandidateCount int
+	runStepCount           int
+	executionTimeoutSec    *int64
+	toolchainRequirements  []domain.ImpactToolchainRequirement
+}
+
+func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJobAudit, error) {
+	_, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
+	if err != nil {
+		return portableWorkflowJobAudit{}, err
+	}
+	scripts, requirements, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
+	if err != nil {
+		return portableWorkflowJobAudit{}, err
+	}
+	occurrences := map[string]int{}
+	for _, script := range scripts {
+		if exactPortableCommandString(script.script) {
+			occurrences[script.script]++
+		}
+	}
+	candidates := make([]string, 0, len(scripts))
+	for _, script := range scripts {
+		if occurrences[script.script] == 1 {
+			candidates = append(candidates, script.script)
+		}
+	}
+	if len(candidates) == 0 {
+		return portableWorkflowJobAudit{}, errPortableSelectorCommandMissing
+	}
+	return portableWorkflowJobAudit{
+		selectorCommand:        candidates[0],
+		selectorCandidateCount: len(candidates),
+		runStepCount:           len(scripts),
+		executionTimeoutSec:    timeoutSec,
+		toolchainRequirements:  requirements,
+	}, nil
+}
+
+func auditWorkloadCatalog(ctx context.Context, catalogPath, fit string, resolver commitTreeResolver) (workloadCatalogAuditReport, error) {
+	if resolver == nil {
+		return workloadCatalogAuditReport{}, errTreeResolverMissing
+	}
+	if fit == "" || strings.ContainsAny(fit, "\x00\r\n") {
+		return workloadCatalogAuditReport{}, errors.New("catalog fit filter is empty or malformed")
+	}
+	raw, err := os.ReadFile(catalogPath)
+	if err != nil {
+		return workloadCatalogAuditReport{}, fmt.Errorf("read workload catalog: %w", err)
+	}
+	var input workloadCatalogInput
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return workloadCatalogAuditReport{}, fmt.Errorf("parse workload catalog: %w", err)
+	}
+	if input.CatalogVersion == "" || len(input.Workloads) == 0 {
+		return workloadCatalogAuditReport{}, errors.New("workload catalog lacks catalog_version or workloads")
+	}
+	report := workloadCatalogAuditReport{
+		SchemaVersion:  workloadCatalogAuditSchemaVersion,
+		Scope:          "portable_binding_only_not_admission_authorization",
+		CatalogVersion: input.CatalogVersion,
+		Counts:         workloadCatalogAuditCounts{CatalogRecords: len(input.Workloads)},
+		Workloads:      make([]workloadCatalogAuditRecord, 0),
+	}
+	for _, workload := range input.Workloads {
+		if workload.Fit != fit {
+			continue
+		}
+		report.Counts.Input++
+		record := workloadCatalogAuditRecord{
+			Repo:                workload.Repo,
+			WorkflowName:        workload.WorkflowName,
+			WorkflowPath:        workload.WorkflowPath,
+			JobID:               workload.JobID,
+			Language:            workload.Language,
+			Arch:                workload.Arch,
+			RunsOn:              workload.RunsOn,
+			OrchestratorMapping: workload.OrchestratorMapping,
+			SourceCommitSHA:     workload.SourceCommitSHA,
+			SourceTreeSHA:       workload.SourceTreeSHA,
+		}
+		auditCatalogWorkload(ctx, resolver, workload, &record)
+		switch record.Status {
+		case "portable_candidate":
+			report.Counts.PortableCandidates++
+		case "binding_blocked":
+			report.Counts.BindingBlocked++
+		case "resolution_unverified":
+			report.Counts.ResolutionUnverified++
+		case "catalog_input_invalid":
+			report.Counts.CatalogInputInvalid++
+		default:
+			return workloadCatalogAuditReport{}, fmt.Errorf("catalog audit produced unknown status %q", record.Status)
+		}
+		report.Workloads = append(report.Workloads, record)
+	}
+	return report, nil
+}
+
+func auditCatalogWorkload(ctx context.Context, resolver commitTreeResolver, workload workloadCatalogInputRecord, record *workloadCatalogAuditRecord) {
+	owner, repo, err := splitGitHubRepo(workload.Repo)
+	if err != nil || !domain.ValidImpactWorkflowPath(workload.WorkflowPath) || workload.JobID == "" || !validSHA1Hex(workload.SourceCommitSHA) || !validSHA1Hex(workload.SourceTreeSHA) {
+		record.Status = "catalog_input_invalid"
+		record.Blocker = "repo, workflow path, job id or exact source identity is malformed"
+		return
+	}
+	treeSHA, err := resolver.GetCommitTree(ctx, owner, repo, workload.SourceCommitSHA)
+	if err != nil || treeSHA != workload.SourceTreeSHA {
+		record.Status = "resolution_unverified"
+		record.Blocker = "exact source commit tree could not be verified"
+		return
+	}
+	content, blobSHA, err := resolver.GetFileContent(ctx, owner, repo, workload.WorkflowPath, workload.SourceCommitSHA)
+	if err != nil {
+		record.Status = "resolution_unverified"
+		record.Blocker = "exact workflow blob could not be resolved"
+		return
+	}
+	if !validSHA1Hex(blobSHA) || gitBlobSHA1(content) != blobSHA {
+		record.Status = "resolution_unverified"
+		record.Blocker = "workflow blob content does not match its exact blob identity"
+		return
+	}
+	audit, err := auditPortableWorkflowJob(content, workload.JobID)
+	record.WorkflowBlobSHA = blobSHA
+	if err != nil {
+		record.Status = "binding_blocked"
+		record.Blocker = err.Error()
+		return
+	}
+	record.Status = "portable_candidate"
+	record.SelectorCommand = audit.selectorCommand
+	record.SelectorCandidateCount = audit.selectorCandidateCount
+	record.RunStepCount = audit.runStepCount
+	record.ExecutionTimeoutSec = audit.executionTimeoutSec
+	record.ToolchainRequirements = audit.toolchainRequirements
+}
+
+func encodeWorkloadCatalogAuditReport(report workloadCatalogAuditReport) ([]byte, error) {
+	out, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+func writeWorkloadCatalogAuditReport(path string, report workloadCatalogAuditReport, stdout io.Writer) error {
+	out, err := encodeWorkloadCatalogAuditReport(report)
+	if err != nil {
+		return err
+	}
+	if path == "" {
+		_, err := stdout.Write(out)
+		return err
+	}
+	return os.WriteFile(path, out, 0o600)
+}
+
+func cmdAuditWorkloadCatalog(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("audit-workload-catalog", stderr)
+	catalogPath := fs.String("catalog", "", "path to the CI-03 workload catalog JSON (required)")
+	fit := fs.String("fit", "go-candidate", "catalog fit bucket to audit")
+	outputPath := fs.String("output", "", "write the machine-readable audit report to this path instead of stdout")
+	githubAPIURL := fs.String("github-api-url", "", "GitHub API base URL (required)")
+	githubTokenFile := fs.String("github-token-file", "", "least-privilege GitHub token file (required)")
+	httpTimeout := fs.Duration("http-timeout", 30*time.Second, "GitHub resolver timeout")
+	if code := parseFlags(fs, args); code >= 0 {
+		return code
+	}
+	if fs.NArg() != 0 {
+		warn(stderr, "chef-bridge audit-workload-catalog: unexpected arguments: %v\n", fs.Args())
+		return 1
+	}
+	if *catalogPath == "" || *githubAPIURL == "" || *githubTokenFile == "" {
+		warn(stderr, "chef-bridge audit-workload-catalog: --catalog, --github-api-url and --github-token-file are required\n")
+		return 1
+	}
+	if *httpTimeout <= 0 {
+		warn(stderr, "chef-bridge audit-workload-catalog: --http-timeout must be positive\n")
+		return 1
+	}
+	token, err := readWebhookSecretFile(*githubTokenFile)
+	if err != nil {
+		warn(stderr, "chef-bridge audit-workload-catalog: read github token file: %v\n", err)
+		return 1
+	}
+	resolver, err := githubbridge.NewChecksClient(*githubAPIURL, string(token), version, *httpTimeout)
+	if err != nil {
+		warn(stderr, "chef-bridge audit-workload-catalog: configure github resolver: %v\n", err)
+		return 1
+	}
+	report, err := auditWorkloadCatalog(context.Background(), *catalogPath, *fit, resolver)
+	if err != nil {
+		warn(stderr, "chef-bridge audit-workload-catalog: %v\n", err)
+		return 1
+	}
+	if err := writeWorkloadCatalogAuditReport(*outputPath, report, stdout); err != nil {
+		warn(stderr, "chef-bridge audit-workload-catalog: write report: %v\n", err)
+		return 1
+	}
+	return 0
+}

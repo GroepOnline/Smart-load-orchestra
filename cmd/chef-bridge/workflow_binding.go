@@ -100,23 +100,31 @@ func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, comm
 	if err := validateWorkflowBindingInputs(content, blobSHA, command); err != nil {
 		return nil, err
 	}
-	root, err := parseWorkflowYAMLDocument(content)
+	_, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
 	if err != nil {
 		return nil, err
 	}
-	workflowEnv, err := portableWorkflowEnvMapping(yamlMappingValue(root, "env"), "workflow")
-	if err != nil {
-		return nil, err
-	}
-	steps, jobEnv, timeoutSec, err := portableWorkflowJobSteps(root, jobID)
-	if err != nil {
-		return nil, err
-	}
-	scripts, requirements, err := portableWorkflowRunScripts(steps, command, mergePortableWorkflowEnv(workflowEnv, jobEnv))
+	scripts, requirements, err := portableWorkflowRunScripts(steps, command, inheritedEnv)
 	if err != nil {
 		return nil, err
 	}
 	return &portableWorkflowExecutionBinding{Command: portableWorkflowShellSequence(scripts), ExecutionTimeoutSec: timeoutSec, ToolchainRequirements: requirements}, nil
+}
+
+func parsePortableWorkflowJob(content []byte, jobID string) (*yaml.Node, *yaml.Node, map[string]string, *int64, error) {
+	root, err := parseWorkflowYAMLDocument(content)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	workflowEnv, err := portableWorkflowEnvMapping(yamlMappingValue(root, "env"), "workflow")
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	steps, jobEnv, timeoutSec, err := portableWorkflowJobSteps(root, jobID)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return root, steps, mergePortableWorkflowEnv(workflowEnv, jobEnv), timeoutSec, nil
 }
 
 func validateWorkflowBindingInputs(content []byte, blobSHA, command string) error {
@@ -448,7 +456,26 @@ type portableWorkflowRunScript struct {
 }
 
 func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, error) {
+	scripts, requirements, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
+	if err != nil {
+		return nil, nil, err
+	}
 	matches := 0
+	for _, script := range scripts {
+		if script.script == command {
+			matches++
+		}
+	}
+	if matches == 0 {
+		return nil, nil, errors.New("workflow job does not contain the exact portable selector command")
+	}
+	if matches != 1 {
+		return nil, nil, errors.New("workflow job contains the exact portable selector command more than once")
+	}
+	return scripts, requirements, nil
+}
+
+func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, error) {
 	checkoutSeen := false
 	scripts := make([]portableWorkflowRunScript, 0, len(steps.Content))
 	requirements := make([]domain.ImpactToolchainRequirement, 0, 2)
@@ -482,19 +509,10 @@ func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv m
 		if !checkoutSeen {
 			return nil, nil, fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
 		}
-		if result.script.script == command {
-			matches++
-		}
 		scripts = append(scripts, result.script)
 	}
 	if !checkoutSeen {
 		return nil, nil, errors.New("workflow job does not contain pinned checkout materialization")
-	}
-	if matches == 0 {
-		return nil, nil, errors.New("workflow job does not contain the exact portable selector command")
-	}
-	if matches != 1 {
-		return nil, nil, errors.New("workflow job contains the exact portable selector command more than once")
 	}
 	return scripts, requirements, nil
 }
