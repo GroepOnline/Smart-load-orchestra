@@ -431,14 +431,14 @@ func evalWorkflowIfLogical(node *workflowIfNode, event directTriggerEvent) (work
 	if err != nil {
 		return workflowIfValue{}, err
 	}
-	right, err := evalWorkflowIfNode(node.right, event)
-	if err != nil {
-		return workflowIfValue{}, err
+	leftTruthy := workflowIfTruthy(left)
+	if node.kind == workflowIfNodeAnd && !leftTruthy {
+		return left, nil
 	}
-	if node.kind == workflowIfNodeAnd {
-		return workflowIfValue{kind: workflowIfValueBool, boolv: workflowIfTruthy(left) && workflowIfTruthy(right)}, nil
+	if node.kind == workflowIfNodeOr && leftTruthy {
+		return left, nil
 	}
-	return workflowIfValue{kind: workflowIfValueBool, boolv: workflowIfTruthy(left) || workflowIfTruthy(right)}, nil
+	return evalWorkflowIfNode(node.right, event)
 }
 
 func evalWorkflowIfEquality(node *workflowIfNode, event directTriggerEvent) (workflowIfValue, error) {

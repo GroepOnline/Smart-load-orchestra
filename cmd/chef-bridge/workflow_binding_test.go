@@ -717,6 +717,8 @@ func TestValidateDirectWorkflowJobIfDeterministicSourceEvents(t *testing.T) {
 		{"empty string loose equality", "'' == false", pushEvent, true},
 		{"startsWith ignores case", "startsWith(github.ref, 'REFS/HEADS/')", pushEvent, true},
 		{"escaped single quote equality", "'it''s exact' == 'it''s exact'", pushEvent, true},
+		{"or operator preserves operand value in nested comparison", "(github.event_name || false) == 'push'", pushEvent, true},
+		{"and operator preserves operand value in nested comparison", "(github.event_name && 'push') == 'push'", pushEvent, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -728,6 +730,16 @@ func TestValidateDirectWorkflowJobIfDeterministicSourceEvents(t *testing.T) {
 				t.Fatal("false deterministic if condition admitted the job")
 			}
 		})
+	}
+}
+
+func TestParseWorkflowIfExpressionBoundedFunctionNesting(t *testing.T) {
+	expression := "'github'"
+	for range maxWorkflowYAMLDepth + 1 {
+		expression = "startsWith(" + expression + ", 'x')"
+	}
+	if _, err := parseWorkflowIfExpression(expression); err == nil || !strings.Contains(err.Error(), "bounded nesting depth") {
+		t.Fatalf("deeply nested startsWith error = %v, want bounded nesting depth", err)
 	}
 }
 
