@@ -441,7 +441,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		return registeredSystem.ToolchainCapabilities
 	}
 	runToolchainRegistration("--dry-run")
-	if capabilities := readToolchainCapabilities(); len(capabilities) != 1 || capabilities[0].ProbeOutput != "v22.23.2" {
+	if capabilities := readToolchainCapabilities(); len(capabilities) != 2 || capabilities[0].ProbeOutput != "v22.23.2" || capabilities[1].Toolchain != domain.ToolchainRust || len(capabilities[1].ComponentProbes) != 2 {
 		t.Fatalf("dry-run changed persisted toolchain capabilities=%+v", capabilities)
 	}
 	runToolchainRegistration()
