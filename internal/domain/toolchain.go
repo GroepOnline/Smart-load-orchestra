@@ -257,6 +257,9 @@ func validateToolchainRequirements(kind EntityKind, field string, requirements [
 		if !validToolchainVersionSpec(requirement.VersionSpec) {
 			return invalid(kind, itemField+".version_spec", "must be an exact numeric major, major.minor or major.minor.patch version spec")
 		}
+		if requirement.Toolchain == ToolchainRust && !validExactToolchainVersion(requirement.VersionSpec) {
+			return invalid(kind, itemField+".version_spec", "rust toolchain requirements must be exact major.minor.patch versions")
+		}
 		if !validPinnedToolchainAction(requirement.Toolchain, requirement.Action) {
 			return invalid(kind, itemField+".action", "must be the matching setup action pinned to a full lowercase commit SHA")
 		}
@@ -279,6 +282,9 @@ func ValidateToolchainBindings(bindings []ToolchainBinding) error {
 		seen[binding.Toolchain] = true
 		if !validToolchainVersionSpec(binding.VersionSpec) || !ToolchainVersionSatisfies(binding.VersionSpec, binding.Version) {
 			return fmt.Errorf("%s.version does not exactly satisfy version_spec", field)
+		}
+		if binding.Toolchain == ToolchainRust && !validExactToolchainVersion(binding.VersionSpec) {
+			return fmt.Errorf("%s.version_spec must be an exact rust major.minor.patch version", field)
 		}
 		if !validToolchainProbeOutput(binding.Toolchain, binding.Version, binding.ProbeOutput) {
 			return fmt.Errorf("%s.probe_output is not the exact version probe readback", field)

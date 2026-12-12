@@ -197,6 +197,41 @@ func TestRegisterToolchainsCommand(t *testing.T) {
 	}
 }
 
+func TestRegisterToolchainsCommandPersistsRustComponentProbes(t *testing.T) {
+	isolateEnv(t)
+	dir := t.TempDir()
+	writeProbeExecutable(t, dir, "rustc", "rustc 1.98.0 (012345678 2026-01-01)")
+	writeProbeExecutable(t, dir, "rustfmt", "rustfmt 1.8.0-stable (0123456789 2026-01-01)")
+	writeProbeExecutable(t, dir, "cargo", "clippy 0.1.98 (0123456789 2026-01-01)")
+	t.Setenv("PATH", dir)
+	var got registerToolchainsRequest
+	server := registerToolchainsServer(t, http.StatusOK, &got)
+	defer server.Close()
+	_, _, err := runCLI(t, []string{
+		"register-toolchains", "sys_01KE5Q8600V6EZPEFVZ0YEB8F0",
+		"--endpoint", server.URL, "--toolchains", "rust", "--rust-components", "clippy,rustfmt", "--probe-timeout", "2s",
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updated struct {
+		ToolchainCapabilities []domain.ToolchainCapability `json:"toolchain_capabilities"`
+	}
+	if err := json.Unmarshal([]byte(got.body), &updated); err != nil {
+		t.Fatalf("PUT body invalid JSON: %v", err)
+	}
+	if len(updated.ToolchainCapabilities) != 1 {
+		t.Fatalf("capabilities=%+v", updated.ToolchainCapabilities)
+	}
+	capability := updated.ToolchainCapabilities[0]
+	if capability.Toolchain != domain.ToolchainRust || capability.Version != "1.98.0" || capability.ProbeOutput != "rustc 1.98.0 (012345678 2026-01-01)" {
+		t.Fatalf("rust capability=%+v", capability)
+	}
+	if len(capability.ComponentProbes) != 2 || capability.ComponentProbes[0].Component != domain.ToolchainComponentClippy || capability.ComponentProbes[0].ProbeOutput != "clippy 0.1.98 (0123456789 2026-01-01)" || capability.ComponentProbes[1].Component != domain.ToolchainComponentRustfmt || capability.ComponentProbes[1].ProbeOutput != "rustfmt 1.8.0-stable (0123456789 2026-01-01)" {
+		t.Fatalf("rust component probes=%+v", capability.ComponentProbes)
+	}
+}
+
 func TestRegisterToolchainsDryRun(t *testing.T) {
 	isolateEnv(t)
 	installToolchainProbes(t, "v22.23.5", "Python 3.12.3")

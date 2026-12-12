@@ -964,6 +964,7 @@ func TestPortableWorkflowExecutionBindingRejectsUnsupportedRustToolchainShapes(t
 	for name, step := range map[string]string{
 		"unpinned":            "      - uses: dtolnay/rust-toolchain@master\n        with:\n          toolchain: 1.98.0\n",
 		"range version":       "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: '>=1.98.0'\n",
+		"partial version":     "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98\n",
 		"unknown component":   "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: miri\n",
 		"duplicate component": "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: rustfmt,rustfmt\n",
 		"extra input":         "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: rustfmt\n          target: x86_64-unknown-linux-gnu\n",

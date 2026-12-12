@@ -139,6 +139,14 @@ func TestRustToolchainComponentsBindExactProbeEvidence(t *testing.T) {
 	}
 }
 
+func TestRustToolchainRequirementRejectsPartialVersion(t *testing.T) {
+	impact := testJobImpact()
+	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: ToolchainRust, VersionSpec: "1.98", Action: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"}}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("partial rust toolchain version accepted")
+	}
+}
+
 func TestRustToolchainValidationFailClosed(t *testing.T) {
 	impact := testJobImpact()
 	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: ToolchainRust, VersionSpec: "1.98.0", Action: "actions/setup-rust@39008827e6b4319a349e9a42dfc90579dd25f1ca"}}

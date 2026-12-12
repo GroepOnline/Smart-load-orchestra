@@ -679,8 +679,8 @@ func portableWorkflowRustToolchainStep(index int, step *yaml.Node, uses string) 
 		return nil, true, fmt.Errorf("workflow rust toolchain step %d has unsupported modifiers or inputs", index)
 	}
 	version := portableWorkflowToolchainVersion(with, "toolchain")
-	if version == "" {
-		return nil, true, fmt.Errorf("workflow rust toolchain step %d does not declare an exact numeric toolchain", index)
+	if version == "" || len(strings.Split(version, ".")) != 3 {
+		return nil, true, fmt.Errorf("workflow rust toolchain step %d does not declare an exact numeric major.minor.patch toolchain", index)
 	}
 	components, validComponents := portableWorkflowRustComponents(yamlMappingValue(with, "components"))
 	if !validComponents {
