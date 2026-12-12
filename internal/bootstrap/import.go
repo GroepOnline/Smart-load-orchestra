@@ -432,13 +432,16 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 		rules = append(rules, domain.Rule{
 			Envelope: envelope(id, ms),
 			When: map[string]any{
-				"route_id":      route.ID,
-				"labels":        slices.Clone(route.Labels),
-				"repositories":  slices.Clone(route.Repositories),
-				"runner_group":  route.RunnerGroup,
-				"trust_class":   route.TrustClass,
-				"route_extras":  cloneExtras(route.Extra),
-				"pool_metadata": poolDefinitionExtras(policy, poolName),
+				"route_id":        route.ID,
+				"labels":          slices.Clone(route.Labels),
+				"repositories":    slices.Clone(route.Repositories),
+				"runner_group":    route.RunnerGroup,
+				"runner_group_id": route.RunnerGroupID,
+				"proof_runs":      slices.Clone(route.ProofRuns),
+				"fallback_for":    route.FallbackFor,
+				"trust_class":     route.TrustClass,
+				"route_extras":    cloneExtras(route.Extra),
+				"pool_metadata":   poolDefinitionExtras(policy, poolName),
 			},
 			Then: map[string]any{
 				"pool":          poolName,

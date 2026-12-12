@@ -3,6 +3,7 @@ package bootstrap_test
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -177,6 +178,15 @@ func TestImportLosslessMapping(t *testing.T) {
 		}
 		if got := rule.When["runner_group"]; got != route.RunnerGroup {
 			t.Errorf("route %s: runner_group %v, want %s", route.ID, got, route.RunnerGroup)
+		}
+		if got := rule.When["runner_group_id"]; !reflect.DeepEqual(got, route.RunnerGroupID) {
+			t.Errorf("route %s: runner_group_id %#v, want %#v", route.ID, got, route.RunnerGroupID)
+		}
+		if got := rule.When["proof_runs"]; !reflect.DeepEqual(got, route.ProofRuns) {
+			t.Errorf("route %s: proof_runs %#v, want %#v", route.ID, got, route.ProofRuns)
+		}
+		if got := rule.When["fallback_for"]; !reflect.DeepEqual(got, route.FallbackFor) {
+			t.Errorf("route %s: fallback_for %#v, want %#v", route.ID, got, route.FallbackFor)
 		}
 		repos := toStrings(t, rule.When["repositories"])
 		if len(repos) != len(route.Repositories) {

@@ -5,10 +5,29 @@
   "created_at": "2026-01-05T00:00:00Z",
   "updated_at": "2026-01-05T00:00:00Z",
   "when": {
+    "fallback_for": null,
     "labels": [
       "example-oci-b"
     ],
     "pool_metadata": {},
+    "proof_runs": [
+      2101,
+      2102,
+      2103,
+      2104,
+      2105,
+      2106,
+      2107,
+      2108,
+      2109,
+      2110,
+      2111,
+      2112,
+      2113,
+      2114,
+      2115,
+      2116
+    ],
     "repositories": [
       "example-org/app-one",
       "example-org/app-two",
@@ -57,6 +76,7 @@
     },
     "route_id": "route-live-shared",
     "runner_group": "example-ephemeral-b",
+    "runner_group_id": 102,
     "trust_class": "untrusted_ephemeral_ci"
   },
   "then": {
