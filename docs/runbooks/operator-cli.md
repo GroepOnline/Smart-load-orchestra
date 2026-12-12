@@ -27,6 +27,18 @@ chef-cli enrollment <enrollment-id>
 
 A non-2xx server response is an error. Authentication and authorization failures are never converted into successful output.
 
+
+## Bridge admission smoke
+
+```sh
+chef-bridge validate-canary --policy <canary-policy.json>
+chef-bridge dispatch-admission --policy <canary-policy.json> --payload <workflow_job.json> --endpoint <control-plane-url>
+```
+
+`dispatch-admission` is the real admission path, not a dry-run: it accepts a normalized `workflow_job` admission payload only when action and status are exactly `queued` and positive `workflow_job.id`/`run_id`/`run_attempt` plus exact lowercase `workflow_job.head_sha` identity are present, then posts the selector's explicit canonical entity mapping to `POST /v1/control/jobs`. A bare `CHEF_CONTROL_ENDPOINT` such as `http://127.0.0.1:8080` is canonicalised to that path; an explicit endpoint path is preserved for proxies. `dispatch-dryrun` remains the non-mutating compatibility probe. A 2xx response is accepted as evidence only when it contains a canonical job id; a malformed success response exits nonzero as `admission_response_invalid` because the idempotent admission may already be committed and must be reconciled before it is treated as proven.
+
+Before real admission the bridge reads `GET /v1/control/policy` on the same canonical control-plane path shape and refuses the POST when its active `dispatch_mode` differs from the bridge policy. The admission POST also carries `expected_dispatch_mode`; the control plane checks that value against the active-policy snapshot used for admission and rejects a mismatch before persisting the job. Explicit proxy paths must therefore preserve the canonical `/v1/control/jobs` suffix; otherwise the policy endpoint cannot be proven and admission fails closed. Redirect responses are never followed, so a redirect is an admission rejection rather than a token-bearing request to another origin. The control-plane authorization boundary intentionally accepts an admission `control:write` credential for this single policy GET because the preflight is required for a safe POST; that exception does not authorize the writer to read jobs or other control-plane resources.
+
 ## Bootstrap validation
 
 ```sh

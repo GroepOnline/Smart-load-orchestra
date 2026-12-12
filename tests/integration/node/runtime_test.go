@@ -215,7 +215,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-1","budget_id":%q,"state":"queued"}`, poolID, sourceID, profileID, budgetID)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-job-1","budget_id":%q}`, poolID, sourceID, profileID, budgetID)
 	headers := http.Header{"Idempotency-Key": {"create-m4-job"}}
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
@@ -500,7 +500,7 @@ func TestM4LeaseReaperFenceMismatch(t *testing.T) {
 		t.Fatalf("read enrollment status=%d body=%s", status, body)
 	}
 
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-reaper-job","state":"queued"}`, poolID, sourceID, profileID)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-reaper-job"}`, poolID, sourceID, profileID)
 	headers = http.Header{"Idempotency-Key": {"create-m4-reaper-job"}}
 	status, body, _ = harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
@@ -607,7 +607,7 @@ func TestM4OfflineRecoveryDrainsBufferedLogs(t *testing.T) {
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-offline-job","state":"queued"}`, poolID, sourceID, profileID)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-offline-job"}`, poolID, sourceID, profileID)
 	headers := http.Header{"Idempotency-Key": {"create-m4-offline-job"}}
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
@@ -696,7 +696,7 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m7-valkey-restart-job","state":"queued"}`, poolID, sourceID, profileID)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m7-valkey-restart-job"}`, poolID, sourceID, profileID)
 	headers := http.Header{"Idempotency-Key": {"create-m7-valkey-restart-job"}}
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {
@@ -764,7 +764,7 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 
 func createRuntimeJob(t *testing.T, base, operator, poolID, sourceID, profileID, logicalKey, httpKey string) string {
 	t.Helper()
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":%q,"state":"queued"}`, poolID, sourceID, profileID, logicalKey)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":%q}`, poolID, sourceID, profileID, logicalKey)
 	headers := http.Header{"Idempotency-Key": {httpKey}}
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
 	if status != http.StatusCreated {

@@ -27,7 +27,7 @@ type dispatchPlan struct {
 // pool-slot offered-attempt projection and budget reservation. Canary and live
 // dispatch accepted work; shadow dispatches only jit_ephemeral verification
 // work, because external-ci/http-burst/cd can have effects outside an ephemeral
-// shadow sandbox.
+// shadow sandbox. Unknown or future modes fail closed without dispatch.
 func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {
 	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
 		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
