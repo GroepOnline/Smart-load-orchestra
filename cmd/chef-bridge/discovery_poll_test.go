@@ -120,6 +120,36 @@ func TestDiscoveryPollLoopFailureThresholdAndReset(t *testing.T) {
 	})
 }
 
+func TestDiscoveryPollLoopInterruptedUnlimitedRunIgnoresRecoveredFailure(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	runner := func(context.Context) (dispatchDiscoveryReport, int, error) {
+		calls++
+		if calls == 1 {
+			return dispatchDiscoveryReport{}, 1, nil
+		}
+		return dispatchDiscoveryReport{Kind: "chef.bridge.discovery_admission", SchemaVersion: "1.0"}, 0, nil
+	}
+	var out bytes.Buffer
+	code := runDiscoveryPollLoop(ctx, discoveryPollConfig{
+		interval:               time.Second,
+		maxCycles:              0,
+		maxConsecutiveFailures: 2,
+		now:                    time.Now,
+		wait: func(context.Context, time.Duration) error {
+			if calls == 2 {
+				cancel()
+			}
+			return nil
+		},
+	}, runner, &out)
+	if code != 0 || calls != 2 {
+		t.Fatalf("code=%d calls=%d output=%s", code, calls, out.String())
+	}
+}
+
 func writeDiscoveryCommandFixture(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "discovery-command")

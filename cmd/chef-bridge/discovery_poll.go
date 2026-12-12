@@ -68,8 +68,8 @@ func validDiscoveryPollConfig(cfg discoveryPollConfig, runner discoveryPollCycle
 	return cfg.interval > 0 && cfg.maxCycles >= 0 && cfg.maxConsecutiveFailures >= 1 && cfg.now != nil && cfg.wait != nil && runner != nil
 }
 
-func discoveryPollExitCode(state discoveryPollState) int {
-	if state.hadFailure {
+func discoveryPollExitCode(state discoveryPollState, finiteRun bool) int {
+	if finiteRun && state.hadFailure {
 		return 1
 	}
 	return 0
@@ -118,7 +118,7 @@ func runDiscoveryPollLoop(ctx context.Context, cfg discoveryPollConfig, runner d
 	state := discoveryPollState{}
 	for cycle := 1; ; cycle++ {
 		if ctx.Err() != nil {
-			return discoveryPollExitCode(state)
+			return discoveryPollExitCode(state, cfg.maxCycles != 0)
 		}
 		started := cfg.now()
 		admission, admissionCode, runErr := runner(ctx)
@@ -147,11 +147,11 @@ func runDiscoveryPollLoop(ctx context.Context, cfg discoveryPollConfig, runner d
 			return 1
 		}
 		if cfg.maxCycles != 0 && cycle >= cfg.maxCycles {
-			return discoveryPollExitCode(state)
+			return discoveryPollExitCode(state, cfg.maxCycles != 0)
 		}
 		if err := waitForNextDiscoveryPollCycle(ctx, cfg, started, completed); err != nil {
 			if ctx.Err() != nil {
-				return discoveryPollExitCode(state)
+				return discoveryPollExitCode(state, cfg.maxCycles != 0)
 			}
 			return 1
 		}
