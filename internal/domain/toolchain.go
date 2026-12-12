@@ -119,6 +119,26 @@ func validSingleLineProbeOutput(output string) bool {
 	return output != "" && !strings.ContainsAny(output, "\r\n\x00")
 }
 
+// ValidGoToolchainTarget is the exact GOOS/GOARCH pair shape printed by
+// `go version` as its fourth field.
+func ValidGoToolchainTarget(target string) bool {
+	parts := strings.Split(target, "/")
+	if len(parts) != 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, char := range part {
+			if (char < 'a' || char > 'z') && (char < '0' || char > '9') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validToolchainProbeOutput(toolchain, version, output string) bool {
 	if !validSingleLineProbeOutput(output) {
 		return false
@@ -129,7 +149,7 @@ func validToolchainProbeOutput(toolchain, version, output string) bool {
 	}
 	if toolchain == ToolchainGo {
 		fields := strings.Fields(output)
-		return len(fields) == 4 && fields[0] == "go" && fields[1] == "version" && fields[2] == "go"+version
+		return len(fields) == 4 && fields[0] == "go" && fields[1] == "version" && fields[2] == "go"+version && ValidGoToolchainTarget(fields[3])
 	}
 	return output == toolchainProbeOutput(toolchain, version)
 }

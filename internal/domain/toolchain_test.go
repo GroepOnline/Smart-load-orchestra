@@ -127,6 +127,12 @@ func TestGoToolchainRequirementAndProbeAreExact(t *testing.T) {
 	if err := system.Validate(); err != nil {
 		t.Fatalf("exact go system capability rejected: %v", err)
 	}
+	for _, output := range []string{"go version go1.23.0 linux", "go version go1.23.0 linux/amd64 extra", "go version go1.23.0 linux//amd64"} {
+		system.ToolchainCapabilities[0].ProbeOutput = output
+		if err := system.Validate(); err == nil {
+			t.Fatalf("malformed go probe target %q accepted", output)
+		}
+	}
 	system.ToolchainCapabilities[0].ProbeOutput = "go version go1.23.1 linux/amd64"
 	if err := system.Validate(); err == nil {
 		t.Fatal("mismatched go probe readback accepted")

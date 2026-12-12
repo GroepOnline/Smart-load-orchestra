@@ -331,7 +331,7 @@ func TestProbeGoToolchainExact(t *testing.T) {
 	if len(capabilities) != 1 || capabilities[0].Version != "1.23.0" || capabilities[0].ProbeOutput != "go version go1.23.0 linux/amd64" {
 		t.Fatalf("capabilities=%+v", capabilities)
 	}
-	for _, output := range []string{"go version go1.23 linux/amd64", "go version go1.23.0 linux/amd64 extra", "go1.23.0", "go version 1.23.0 linux/amd64"} {
+	for _, output := range []string{"go version go1.23 linux/amd64", "go version go1.23.0 linux/amd64 extra", "go version go1.23.0 linux", "go version go1.23.0 linux//amd64", "go1.23.0", "go version 1.23.0 linux/amd64"} {
 		writeProbeExecutable(t, dir, "go", output)
 		if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainGo}, 2*time.Second, nil); err == nil {
 			t.Fatalf("go probe output %q accepted", output)

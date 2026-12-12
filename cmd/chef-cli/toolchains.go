@@ -85,7 +85,7 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 		version = fields[1]
 	case domain.ToolchainGo:
 		fields := strings.Fields(output)
-		if len(fields) != 4 || fields[0] != "go" || fields[1] != "version" || !strings.HasPrefix(fields[2], "go") {
+		if len(fields) != 4 || fields[0] != "go" || fields[1] != "version" || !strings.HasPrefix(fields[2], "go") || !domain.ValidGoToolchainTarget(fields[3]) {
 			return "", fmt.Errorf("go probe output %q does not have the exact go version shape", output)
 		}
 		version = strings.TrimPrefix(fields[2], "go")
