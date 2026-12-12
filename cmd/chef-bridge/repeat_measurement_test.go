@@ -141,9 +141,18 @@ func newControlledRepeatServer(t *testing.T, state *controlledRepeatServer) *htt
 			}
 			repeated := state.source
 			repeated.ID = "job_01KE5Q8600YP1F1M7WM20HANK" + string(rune('B'+index-1))
+			repeated.TenantID = body.TenantID
+			repeated.PoolID = body.PoolID
+			repeated.SourceID = body.SourceID
+			repeated.ProfileID = body.ProfileID
+			repeated.Priority = body.Priority
+			repeated.TrustTier = body.TrustTier
+			repeated.HandoffMode = domain.HandoffMode(body.HandoffMode)
+			repeated.EstimatedUnits = body.EstimatedUnits
+			repeated.ResourcesOverride = body.ResourcesOverride
+			repeated.BudgetID = body.BudgetID
 			repeated.IdempotencyKey = body.IdempotencyKey
 			repeated.Impact = body.Impact
-			repeated.ResourcesOverride = body.ResourcesOverride
 			if state.mutateResponse != nil {
 				state.mutateResponse(&repeated)
 			}
@@ -172,7 +181,7 @@ func TestControlledRepeatMeasurementAdmitsExactShadowCopies(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.CreatedRepeats != 2 || report.ControlDispatch != "shadow" || report.ImpactIdentity != state.source.ImpactIdentitySHA256() {
+	if report.CreatedRepeats != 2 || report.ControlDispatch != "shadow" || report.ControlDedupe != "none" || report.ImpactIdentity != state.source.ImpactIdentitySHA256() {
 		t.Fatalf("report=%+v", report)
 	}
 	if len(report.Results) != 2 {
