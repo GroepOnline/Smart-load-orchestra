@@ -44,6 +44,33 @@ func (s *Store) AckBudgetAction(ctx context.Context, poolID, attemptID string, p
 	return err
 }
 
+// AckLifecycleAction deletes an active lifecycle obligation only when the
+// pooled attempt is still in the exact state observed by the projection pass.
+// The state comparison and ZREM are one atomic script, so a newer claim,
+// start, completion or lease-loss mutation cannot have its obligation removed
+// by a stale in-flight reconciliation.
+func (s *Store) AckLifecycleAction(ctx context.Context, poolID, attemptID, observedState string, pin Pin) (bool, error) {
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	attempt, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return false, err
+	}
+	switch observedState {
+	case "offered", "claimed", "running", "reconciling":
+	default:
+		return false, ErrBadInput
+	}
+	reply, err := s.pin.Run(ctx, ackLifecycleAction, []string{actions, attempt}, []any{attemptID, observedState}, pin)
+	if err != nil {
+		return false, err
+	}
+	acked, err := int64Reply(reply)
+	return acked == 1, err
+}
+
 // DeferBudgetAction moves a failed action out of the due batch without recreating an acknowledged action.
 func (s *Store) DeferBudgetAction(ctx context.Context, poolID, attemptID string, retryAtMs int64, pin Pin) error {
 	key, err := PoolBudgetActionsKey(poolID)

@@ -70,7 +70,11 @@ func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID strin
 		return err
 	}
 	if att.budgetAction == "" && !terminalAttemptState(att.State) {
-		return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)
+		// A lifecycle acknowledgement is valid only for the exact runtime state
+		// read by this pass. If claim/start/completion/lease-loss won the race,
+		// the compare-and-ack leaves its newer obligation queued for a fresh read.
+		_, err := s.deps.Store.AckLifecycleAction(ctx, poolID, attemptID, string(att.State), s.cfg.WritePin)
+		return err
 	}
 	if att.budgetID != nil && *att.budgetID == "" {
 		return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)

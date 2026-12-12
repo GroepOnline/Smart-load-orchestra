@@ -1173,6 +1173,26 @@ func mirrorEnqueueBudgetAction(f *fakeServer, keys, args []string) (any, *replyE
 	return int64(1), nil
 }
 
+func mirrorAckLifecycleAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":budget_actions")
+	observed := args[1]
+	if !ok || checkID("attempt", args[0]) != nil || keys[1] != base+":att:"+args[0] ||
+		(observed != "offered" && observed != "claimed" && observed != "running" && observed != "reconciling") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.zset(keys[0])[args[0]]; !ok {
+		return int64(0), nil
+	}
+	if f.hash(keys[1])["state"] != observed {
+		return int64(0), nil
+	}
+	delete(f.zset(keys[0]), args[0])
+	return int64(1), nil
+}
+
 func mirrorAckBudgetAction(f *fakeServer, keys, args []string) (any, *replyError) {
 	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
 		return int64(0), nil
@@ -1237,6 +1257,7 @@ var scriptImpls = map[string]scriptImpl{
 	"budget_settle":              mirrorSettle,
 	"enqueue_budget_action":      mirrorEnqueueBudgetAction,
 	"ack_budget_action":          mirrorAckBudgetAction,
+	"ack_lifecycle_action":       mirrorAckLifecycleAction,
 	"retry_budget_action":        mirrorDeferBudgetAction,
 	"reap_expired_reservations":  mirrorReapResv,
 }

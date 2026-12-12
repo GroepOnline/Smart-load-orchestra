@@ -104,17 +104,22 @@ var enqueueBudgetActionLua string
 //go:embed lua/ack_budget_action.lua
 var ackBudgetActionLua string
 
+//go:embed lua/ack_lifecycle_action.lua
+var ackLifecycleActionLua string
+
 //go:embed lua/retry_budget_action.lua
 var retryBudgetActionLua string
 
 var enqueueBudgetAction = newScript("enqueue_budget_action", enqueueBudgetActionLua)
 var ackBudgetAction = newScript("ack_budget_action", ackBudgetActionLua)
+var ackLifecycleAction = newScript("ack_lifecycle_action", ackLifecycleActionLua)
 var retryBudgetAction = newScript("retry_budget_action", retryBudgetActionLua)
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
 	enqueueBudgetAction,
 	ackBudgetAction,
+	ackLifecycleAction,
 	retryBudgetAction,
 	OfferAttempt,
 	ClaimAttempt,

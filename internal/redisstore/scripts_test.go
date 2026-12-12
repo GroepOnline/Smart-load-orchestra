@@ -47,6 +47,37 @@ func TestClaimAttemptLifecycle(t *testing.T) {
 	}
 }
 
+func TestAckLifecycleActionComparesObservedState(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "jit_ephemeral")
+	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ := PoolBudgetActionsKey("p1")
+
+	acked, err := env.store.AckLifecycleAction(ctx, "p1", "a1", "offered", Pin{})
+	if err != nil || acked {
+		t.Fatalf("stale offered ack=%v err=%v, want false nil", acked, err)
+	}
+	if _, ok := env.fake.zsets[actions]["a1"]; !ok {
+		t.Fatal("stale lifecycle acknowledgement removed a newer claim obligation")
+	}
+
+	acked, err = env.store.AckLifecycleAction(ctx, "p1", "a1", "claimed", Pin{})
+	if err != nil || !acked {
+		t.Fatalf("exact claimed ack=%v err=%v, want true nil", acked, err)
+	}
+	if _, ok := env.fake.zsets[actions]["a1"]; ok {
+		t.Fatal("exact lifecycle acknowledgement did not remove the obligation")
+	}
+
+	if _, err := env.store.AckLifecycleAction(ctx, "p1", "a1", "succeeded", Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("terminal observed state err=%v, want ErrBadInput", err)
+	}
+}
+
 func TestClaimAttemptRejects(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
@@ -557,6 +588,9 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		{"renew sys", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s2", "a1"}},
 		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew actions key", RenewLease, []string{sys, att, leases, ctr}, []any{now, 1000, 1, "s1", "a1"}},
+		{"lifecycle ack aid", ackLifecycleAction, []string{actions, att}, []any{"a2", "claimed"}},
+		{"lifecycle ack state", ackLifecycleAction, []string{actions, att}, []any{"a1", "succeeded"}},
+		{"lifecycle ack attempt key", ackLifecycleAction, []string{actions, actions}, []any{"a1", "claimed"}},
 		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", "", "", ""}},
 		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", "", "", ""}},
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a2"}},

@@ -116,8 +116,11 @@ func TestRealValkey(t *testing.T) {
 	if got, err := client.ZScore(ctx, actionsKey, "a1").Result(); err != nil || int64(got) != clock.Now().UnixMilli() {
 		t.Fatalf("claim lifecycle action score=%v err=%v, want %d", got, err, clock.Now().UnixMilli())
 	}
-	if err := store.AckBudgetAction(ctx, "rv", "a1", Pin{}); err != nil {
-		t.Fatal(err)
+	if acked, err := store.AckLifecycleAction(ctx, "rv", "a1", "offered", Pin{}); err != nil || acked {
+		t.Fatalf("stale offered lifecycle ack=%v err=%v, want false nil", acked, err)
+	}
+	if acked, err := store.AckLifecycleAction(ctx, "rv", "a1", "claimed", Pin{}); err != nil || !acked {
+		t.Fatalf("exact claimed lifecycle ack=%v err=%v, want true nil", acked, err)
 	}
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence, 45*time.Second, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 		t.Fatalf("real renew: %v", err)
