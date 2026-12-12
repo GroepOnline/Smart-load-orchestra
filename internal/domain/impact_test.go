@@ -95,6 +95,23 @@ func TestImpactIdentityCanonicalizesDependencyOrderAndExcludesScanTime(t *testin
 	}
 }
 
+func TestImpactIdentityCanonicalizesLegacyCheckoutDepthDefault(t *testing.T) {
+	base := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: testJobImpact()}
+	legacyIdentity := base.ImpactIdentitySHA256()
+	explicit := base
+	impact := *base.Impact
+	depth := int64(1)
+	impact.CheckoutFetchDepth = &depth
+	explicit.Impact = &impact
+	if explicit.ImpactIdentitySHA256() != legacyIdentity {
+		t.Fatal("explicit depth-one checkout identity differs from legacy depth-one default")
+	}
+	depth = 2
+	if explicit.ImpactIdentitySHA256() == legacyIdentity {
+		t.Fatal("depth-two checkout identity matches legacy depth-one default")
+	}
+}
+
 func TestImpactScanFreshness(t *testing.T) {
 	impact := testJobImpact()
 	if !impact.ScanFreshAt(impact.ScannedAt.Add(299 * time.Second)) {

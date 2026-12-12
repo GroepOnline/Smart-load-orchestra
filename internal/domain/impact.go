@@ -173,6 +173,10 @@ func (j Job) ImpactIdentitySHA256() string {
 		}
 		return requirements[i].Toolchain < requirements[k].Toolchain
 	})
+	checkoutFetchDepth := int64(1)
+	if j.Impact.CheckoutFetchDepth != nil {
+		checkoutFetchDepth = *j.Impact.CheckoutFetchDepth
+	}
 	closure := append([]ImpactDependency(nil), j.Impact.DependencyClosure...)
 	sort.Slice(closure, func(i, k int) bool {
 		if closure[i].Name == closure[k].Name {
@@ -196,7 +200,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		PolicyDigest:          j.Impact.PolicyDigest,
 		ScanFreshnessSec:      j.Impact.ScanFreshnessSec,
 		ExecutionTimeoutSec:   j.Impact.ExecutionTimeoutSec,
-		CheckoutFetchDepth:    j.Impact.CheckoutFetchDepth,
+		CheckoutFetchDepth:    &checkoutFetchDepth,
 		ToolchainRequirements: requirements,
 		DependencyClosure:     closure,
 		UnknownChanges:        j.Impact.UnknownChanges,
