@@ -2016,6 +2016,24 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatalf("dedupe convergence created=%d patched=%d, want 1/1", createdCount, patchedCount)
 	}
 
+	stdout, stderr, err = runPublisher(cursorFile)
+	if err != nil {
+		t.Fatalf("same-cursor publish-local-evidence failed: %v\nstderr=%s\nstdout=%s", err, redactLocalEvidenceSecretMaterial(stderr, in.gitToken, in.checksToken), redactLocalEvidenceSecretMaterial(stdout, in.gitToken, in.checksToken))
+	}
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("decode same-cursor evidence report %q: %v", stdout, err)
+	}
+	if report.Published != 0 || report.TerminalError {
+		t.Fatalf("same-cursor evidence report=%+v output=%s", report, stdout)
+	}
+	in.checks.mu.Lock()
+	createdCount = len(in.checks.created)
+	patchedCount = len(in.checks.patched)
+	in.checks.mu.Unlock()
+	if createdCount != 1 || patchedCount != 1 {
+		t.Fatalf("clean processed-event cursor repeated mutation created=%d patched=%d, want 1/1", createdCount, patchedCount)
+	}
+
 	proveLocalParityProjection(t, in, completion)
 
 	releaseInput := map[string]any{

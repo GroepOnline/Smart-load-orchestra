@@ -17,11 +17,11 @@ import (
 func TestEvidenceCursorRoundTripAndMalformedInput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cursor")
 	save := evidenceCursorSaver(path)
-	if err := save("evt_1"); err != nil {
+	if err := save("{\"version\":1}"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := loadEvidenceCursor(path)
-	if err != nil || got != "evt_1" {
+	if err != nil || got != "{\"version\":1}" {
 		t.Fatalf("load cursor=%q err=%v", got, err)
 	}
 	info, err := os.Stat(path)
@@ -56,7 +56,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	now := time.Date(2026, 12, 11, 2, 3, 4, 0, time.UTC)
 	event := domain.Event{
-		Envelope: domain.Envelope{ID: "evt_1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
 		Type:     "attempt.completed",
 		Data: map[string]any{
 			"attempt_id":           "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -191,8 +191,15 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("decode report: %v", err)
 	}
-	if report.Scanned != 1 || report.Published != 1 || report.Skipped != 0 || report.LastCursor != "evt_1" || report.CheckName != "local/smart-ci" {
+	if report.Scanned != 1 || report.Published != 1 || report.Skipped != 0 || report.LastCursor == "" || report.CheckName != "local/smart-ci" {
 		t.Fatalf("report=%#v", report)
+	}
+	var cursorState struct {
+		Version  int      `json:"version"`
+		EventIDs []string `json:"processed_event_ids"`
+	}
+	if err := json.Unmarshal([]byte(report.LastCursor), &cursorState); err != nil || cursorState.Version != 1 || len(cursorState.EventIDs) != 1 || cursorState.EventIDs[0] != event.ID {
+		t.Fatalf("report cursor=%q state=%+v err=%v", report.LastCursor, cursorState, err)
 	}
 	if createBody["name"] != "local/smart-ci" || createBody["external_id"] != "smart-local-ci:v1:job_01ARZ3NDEKTSV4RRFFQ69G5FAV:att_01ARZ3NDEKTSV4RRFFQ69G5FAV" || createBody["conclusion"] != "success" {
 		t.Fatalf("create body=%#v", createBody)
@@ -202,7 +209,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 		t.Fatalf("output=%#v", createBody["output"])
 	}
 	cursor, err := os.ReadFile(cursorFile)
-	if err != nil || strings.TrimSpace(string(cursor)) != "evt_1" {
-		t.Fatalf("cursor=%q err=%v", string(cursor), err)
+	if err != nil || strings.TrimSpace(string(cursor)) != report.LastCursor {
+		t.Fatalf("cursor=%q err=%v report=%q", string(cursor), err, report.LastCursor)
 	}
 }

@@ -281,34 +281,6 @@ func newParityProjectionReport(opts parityProjectionOptions) parityProjectionRep
 	}
 }
 
-func listCompleteTelemetryHistory(ctx context.Context, source evidencepublish.EventSource, maxEvents int) ([]domain.Event, error) {
-	events := []domain.Event{}
-	cursor := ""
-	for {
-		page, err := source.ListEvents(ctx, cursor)
-		if err != nil {
-			return nil, fmt.Errorf("list telemetry events: %w", err)
-		}
-		if len(page.Items) == 0 {
-			if page.NextCursor != nil && *page.NextCursor != "" {
-				return nil, errors.New("telemetry event page is empty but still has a next cursor")
-			}
-			return events, nil
-		}
-		if len(events)+len(page.Items) > maxEvents {
-			return nil, fmt.Errorf("telemetry history exceeds bounded scan of %d events", maxEvents)
-		}
-		events = append(events, page.Items...)
-		if page.NextCursor == nil || *page.NextCursor == "" {
-			return events, nil
-		}
-		if *page.NextCursor == cursor {
-			return nil, errors.New("telemetry event cursor did not advance")
-		}
-		cursor = *page.NextCursor
-	}
-}
-
 type parityProjectionCandidate struct {
 	record       parityRecord
 	createdAt    time.Time
@@ -504,7 +476,7 @@ func inParityMeasurementWindow(createdAt, start, end time.Time) bool {
 }
 
 func collectParityCandidateGroups(ctx context.Context, source evidencepublish.EventSource, control evidencepublish.ControlPlane, cohort parityCohort, opts parityProjectionOptions, report *parityProjectionReport) (map[parityKey][]parityProjectionCandidate, error) {
-	events, err := listCompleteTelemetryHistory(ctx, source, opts.maxEvents)
+	events, err := evidencepublish.ListCompleteEventHistory(ctx, source, opts.maxEvents)
 	if err != nil {
 		return nil, err
 	}

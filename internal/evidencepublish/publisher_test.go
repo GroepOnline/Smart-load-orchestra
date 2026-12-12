@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func (f *fakeChecks) UpdateCheckRun(_ context.Context, _, _ string, id int64, in
 func testCompletionEvent() domain.Event {
 	now := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
 	return domain.Event{
-		Envelope: domain.Envelope{ID: "evt_1", CreatedAt: now, UpdatedAt: now, Revision: 1, SchemaVersion: domain.SchemaV1},
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", CreatedAt: now, UpdatedAt: now, Revision: 1, SchemaVersion: domain.SchemaV1},
 		Type:     "attempt.completed",
 		Data: map[string]any{
 			"attempt_id":           "att_01ARZ3NDEKTSV4RRFFQ69G5FAV",
@@ -270,11 +271,15 @@ func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProcessBatch: %v", err)
 	}
-	if result.Scanned != 1 || result.Skipped != 1 || result.Published != 0 || result.LastCursor != event.ID {
+	if result.Scanned != 1 || result.Skipped != 1 || result.Published != 0 || result.LastCursor == "" {
 		t.Fatalf("result = %#v", result)
 	}
-	if len(saved) != 1 || saved[0] != event.ID {
-		t.Fatalf("saved cursors = %#v", saved)
+	state, err := decodeEvidenceCursor(result.LastCursor)
+	if err != nil || len(state.EventIDs) != 1 || state.EventIDs[0] != event.ID {
+		t.Fatalf("cursor state=%+v err=%v result=%#v", state, err, result)
+	}
+	if len(saved) != 1 || saved[0] != result.LastCursor {
+		t.Fatalf("saved cursors = %#v result=%#v", saved, result)
 	}
 	if len(checks.calls) != 0 {
 		t.Fatalf("mutation calls = %#v, want none", checks.calls)
@@ -284,7 +289,7 @@ func TestProcessBatchSkipsUnpublishableAndAdvancesCursor(t *testing.T) {
 func TestProcessBatchUsesServerNextCursor(t *testing.T) {
 	completion := testCompletionEvent()
 	nonCompletion := testCompletionEvent()
-	nonCompletion.ID = "evt_2"
+	nonCompletion.ID = "evt_01ARZ3NDEKTSV4RRFFQ69G5FAW"
 	nonCompletion.Type = "job.admitted"
 	next := "evt_cursor_2"
 	source := &fakeSource{pages: []EventPage{
@@ -306,8 +311,12 @@ func TestProcessBatchUsesServerNextCursor(t *testing.T) {
 	if len(source.seen) != 2 || source.seen[0] != "" || source.seen[1] != next {
 		t.Fatalf("source cursors = %#v", source.seen)
 	}
-	if len(saved) != 2 || saved[0] != completion.ID || saved[1] != nonCompletion.ID {
-		t.Fatalf("saved cursors = %#v", saved)
+	if len(saved) != 1 || saved[0] != result.LastCursor {
+		t.Fatalf("saved cursors = %#v result=%#v", saved, result)
+	}
+	state, err := decodeEvidenceCursor(result.LastCursor)
+	if err != nil || len(state.EventIDs) != 2 || state.EventIDs[0] != completion.ID || state.EventIDs[1] != nonCompletion.ID {
+		t.Fatalf("cursor state=%+v err=%v", state, err)
 	}
 }
 
@@ -336,11 +345,11 @@ func TestProcessBatchDoesNotReportUnpersistedCursor(t *testing.T) {
 	event := testCompletionEvent()
 	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
 	publisher := newTestPublisher(fakeControl{job: testJob()}, &fakeChecks{})
-	result, err := ProcessBatch(context.Background(), source, publisher, "evt_0", 10, func(string) error { return errors.New("disk unavailable") })
+	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, func(string) error { return errors.New("disk unavailable") })
 	if err == nil || !result.TerminalError {
 		t.Fatalf("result=%#v err=%v; want cursor persistence failure", result, err)
 	}
-	if result.LastCursor != "evt_0" {
+	if result.LastCursor != "" {
 		t.Fatalf("LastCursor=%q, want unpersisted previous cursor", result.LastCursor)
 	}
 }
@@ -380,7 +389,7 @@ func TestAPIClientGetJobListEventsAndRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Items[0].ID != "evt_1" {
+	if len(page.Items) != 1 || page.Items[0].ID != "evt_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
 		t.Fatalf("page=%#v", page)
 	}
 	var out any
@@ -476,10 +485,115 @@ func TestProcessBatchRejectsInvalidInputsAndNonAdvancingCursor(t *testing.T) {
 	}
 	event := testCompletionEvent()
 	next := "evt_0"
-	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, NextCursor: &next}}}
-	result, err := ProcessBatch(context.Background(), source, publisher, "evt_0", 10, save)
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}, NextCursor: &next}, {Items: []domain.Event{event}, NextCursor: &next}}}
+	result, err := ProcessBatch(context.Background(), source, publisher, "", 10, save)
 	if err == nil || !result.TerminalError {
 		t.Fatalf("result=%#v err=%v; want non-advancing cursor terminal error", result, err)
+	}
+}
+
+func completionEventWith(id, attemptID string, createdAt time.Time) domain.Event {
+	event := testCompletionEvent()
+	event.ID = id
+	event.CreatedAt = createdAt
+	event.UpdatedAt = createdAt
+	data := make(map[string]any, len(event.Data))
+	for key, value := range event.Data {
+		data[key] = value
+	}
+	data["attempt_id"] = attemptID
+	event.Data = data
+	return event
+}
+
+func TestProcessBatchProcessedCursorDoesNotMissLexicographicallyLowerCompletion(t *testing.T) {
+	firstTime := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
+	secondTime := firstTime.Add(time.Second)
+	highID := "evt_7" + strings.Repeat("Z", 25)
+	lowID := "evt_0" + strings.Repeat("0", 25)
+	first := completionEventWith(highID, "att_01ARZ3NDEKTSV4RRFFQ69G5FAV", firstTime)
+	second := completionEventWith(lowID, "att_01ARZ3NDEKTSV4RRFFQ69G5FAW", secondTime)
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+
+	firstSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first}}}}
+	firstResult, err := ProcessBatch(context.Background(), firstSource, publisher, "", 10, func(string) error { return nil })
+	if err != nil || firstResult.Published != 1 {
+		t.Fatalf("first result=%#v err=%v", firstResult, err)
+	}
+	secondSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{second, first}}}}
+	secondResult, err := ProcessBatch(context.Background(), secondSource, publisher, firstResult.LastCursor, 10, func(string) error { return nil })
+	if err != nil {
+		t.Fatalf("second ProcessBatch: %v", err)
+	}
+	if len(secondSource.seen) == 0 || secondSource.seen[0] != "" {
+		t.Fatalf("processed-event batch did not rescan from the beginning: cursors=%v", secondSource.seen)
+	}
+	if secondResult.Published != 1 || secondResult.Skipped != 0 {
+		t.Fatalf("second result=%#v", secondResult)
+	}
+	state, err := decodeEvidenceCursor(secondResult.LastCursor)
+	if err != nil || len(state.EventIDs) != 2 || !slices.Contains(state.EventIDs, lowID) || !slices.Contains(state.EventIDs, highID) {
+		t.Fatalf("second cursor state=%+v err=%v", state, err)
+	}
+	if len(checks.calls) != 2 {
+		t.Fatalf("check mutation calls=%d, want two distinct attempts", len(checks.calls))
+	}
+}
+
+func TestProcessBatchSameTimestampBoundaryIsExactAndConverges(t *testing.T) {
+	when := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
+	first := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV", when)
+	second := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FAW", "att_01ARZ3NDEKTSV4RRFFQ69G5FAW", when)
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+
+	firstSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first}}}}
+	firstResult, err := ProcessBatch(context.Background(), firstSource, publisher, "", 10, func(string) error { return nil })
+	if err != nil || firstResult.Published != 1 {
+		t.Fatalf("first result=%#v err=%v", firstResult, err)
+	}
+	secondSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}}}}
+	secondResult, err := ProcessBatch(context.Background(), secondSource, publisher, firstResult.LastCursor, 10, func(string) error { return nil })
+	if err != nil || secondResult.Published != 1 {
+		t.Fatalf("same-batch late event was missed: result=%#v err=%v", secondResult, err)
+	}
+	state, err := decodeEvidenceCursor(secondResult.LastCursor)
+	if err != nil || len(state.EventIDs) != 2 {
+		t.Fatalf("processed cursor state=%+v err=%v", state, err)
+	}
+	thirdSource := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}}}}
+	saved := 0
+	thirdResult, err := ProcessBatch(context.Background(), thirdSource, publisher, secondResult.LastCursor, 10, func(string) error { saved++; return nil })
+	if err != nil || thirdResult.Published != 0 || thirdResult.Skipped != 0 || saved != 0 || len(checks.calls) != 2 {
+		t.Fatalf("clean processed cursor did not converge: result=%#v err=%v saved=%d calls=%d", thirdResult, err, saved, len(checks.calls))
+	}
+}
+
+func TestProcessBatchOverlargeHistoryFailsClosedBeforeMutation(t *testing.T) {
+	when := time.Date(2026, 12, 11, 1, 2, 3, 0, time.UTC)
+	first := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", "att_01ARZ3NDEKTSV4RRFFQ69G5FAV", when)
+	second := completionEventWith("evt_01ARZ3NDEKTSV4RRFFQ69G5FAW", "att_01ARZ3NDEKTSV4RRFFQ69G5FAW", when.Add(time.Second))
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{first, second}}}}
+	result, err := ProcessBatch(context.Background(), source, publisher, "", 1, func(string) error { return nil })
+	if err == nil || !result.TerminalError || len(checks.calls) != 0 {
+		t.Fatalf("overlarge history result=%#v err=%v calls=%d", result, err, len(checks.calls))
+	}
+}
+
+func TestProcessBatchLegacyEventIDCursorReprocessesConservatively(t *testing.T) {
+	event := testCompletionEvent()
+	checks := &fakeChecks{}
+	publisher := newTestPublisher(fakeControl{job: testJob()}, checks)
+	source := &fakeSource{pages: []EventPage{{Items: []domain.Event{event}}}}
+	result, err := ProcessBatch(context.Background(), source, publisher, event.ID, 10, func(string) error { return nil })
+	if err != nil || result.Published != 1 || len(source.seen) == 0 || source.seen[0] != "" || len(checks.calls) != 1 {
+		t.Fatalf("legacy cursor migration result=%#v err=%v seen=%v calls=%d", result, err, source.seen, len(checks.calls))
+	}
+	if _, err := decodeEvidenceCursor(result.LastCursor); err != nil {
+		t.Fatalf("legacy migration did not write versioned cursor: %q err=%v", result.LastCursor, err)
 	}
 }
 
