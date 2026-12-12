@@ -442,7 +442,7 @@ func TestM4RuntimeProcessEvidence(t *testing.T) {
 		return registeredSystem.ToolchainCapabilities
 	}
 	runToolchainRegistration("--dry-run")
-	if capabilities := readToolchainCapabilities(); len(capabilities) != 2 || capabilities[0].ProbeOutput != "v22.23.2" || capabilities[1].Toolchain != domain.ToolchainRust || len(capabilities[1].ComponentProbes) != 2 {
+	if capabilities := readToolchainCapabilities(); len(capabilities) != 3 || capabilities[0].ProbeOutput != "v22.23.2" || capabilities[1].Toolchain != domain.ToolchainGo || capabilities[1].ProbeOutput != "go version go1.23.0 linux/amd64" || capabilities[2].Toolchain != domain.ToolchainRust || len(capabilities[2].ComponentProbes) != 2 {
 		t.Fatalf("dry-run changed persisted toolchain capabilities=%+v", capabilities)
 	}
 	runToolchainRegistration()
