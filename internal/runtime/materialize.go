@@ -329,6 +329,26 @@ func (m *ExactRepoMaterializer) verifyFreshness(ctx context.Context, env []strin
 	return nil
 }
 
+func (m *ExactRepoMaterializer) fetchExactHead(ctx context.Context, env []string, repoDir string, impact domain.JobImpact) error {
+	depth := int64(1)
+	if impact.CheckoutFetchDepth != nil {
+		depth = *impact.CheckoutFetchDepth
+	}
+	if depth == 0 {
+		if err := m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "origin", impact.HeadSHA); err != nil {
+			return fmt.Errorf("runtime: fetch exact head full history: %w", err)
+		}
+		if err := m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"); err != nil {
+			return fmt.Errorf("runtime: fetch full branch and tag history: %w", err)
+		}
+		return nil
+	}
+	if err := m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "--no-tags", "--depth="+strconv.FormatInt(depth, 10), "origin", impact.HeadSHA); err != nil {
+		return fmt.Errorf("runtime: fetch exact head: %w", err)
+	}
+	return nil
+}
+
 // Materialize fetches exactly impact.HeadSHA and proves that the checked-out
 // commit object has exactly impact.TreeSHA before returning the worktree.
 func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID string, impact domain.JobImpact) (*ExactRepoCheckout, error) {
@@ -360,8 +380,8 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	if err := m.runGit(ctx, env, "-C", repoDir, "remote", "add", "origin", remote); err != nil {
 		return fail(fmt.Errorf("runtime: configure repository remote: %w", err))
 	}
-	if err := m.runGit(ctx, env, "-C", repoDir, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", impact.HeadSHA); err != nil {
-		return fail(fmt.Errorf("runtime: fetch exact head: %w", err))
+	if err := m.fetchExactHead(ctx, env, repoDir, impact); err != nil {
+		return fail(err)
 	}
 	if err := m.runGit(ctx, env, "-C", repoDir, "checkout", "--quiet", "--detach", impact.HeadSHA); err != nil {
 		return fail(fmt.Errorf("runtime: checkout exact head: %w", err))

@@ -171,6 +171,11 @@
               "maximum": 9223372036,
               "description": "Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout."
             },
+            "checkout_fetch_depth": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default."
+            },
             "toolchain_requirements": {
               "type": "array",
               "items": {

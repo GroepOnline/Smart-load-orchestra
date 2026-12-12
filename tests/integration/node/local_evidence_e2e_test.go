@@ -53,6 +53,7 @@ type localEvidenceScenario struct {
 	controlTimeout       string
 	executionTimeoutSec  int64
 	toolchainNode        bool
+	checkoutFullHistory  bool
 	expectIncompleteLogs bool
 }
 
@@ -205,7 +206,11 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	if scenario.toolchainNode {
 		toolchain = "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: 22\n"
 	}
-	return []byte("name: local-evidence\n" + trigger + "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + toolchain + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
+	checkoutDepth := ""
+	if scenario.checkoutFullHistory {
+		checkoutDepth = "          fetch-depth: 0\n"
+	}
+	return []byte("name: local-evidence\n" + trigger + "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\nenv:\n  SMART_PORTABLE_GLOBAL: workflow\njobs:\n  test:\n    env:\n      SMART_PORTABLE_JOB: job\n    runs-on: chefgroep-ci-oci\n" + timeout + "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n" + checkoutDepth + toolchain + "      - run: >-\n          " + scenario.executionCommand() + "\n      - name: isolated second step\n        run: |\n          " + secondStep + "\n      - name: explicit bash working-directory evidence\n        run: test \"$(cat checked.txt)\" = nested-content\n        working-directory: pkg\n        shell: bash\n")
 }
 
 func localEvidenceGitBlobSHA(content []byte) string {
@@ -1533,6 +1538,13 @@ func TestLocalDirectSourceIncompleteLogEvidenceEndToEnd(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	scenario.command = `python3 -c "print(chr(97)*16384); print(chr(98)*16384); print(chr(99)*16384); print(chr(100)*16384); print(chr(101)*16384)"`
 	scenario.expectIncompleteLogs = true
+	runLocalEvidenceScenario(t, scenario)
+}
+
+func TestLocalPullRequestFullHistoryCheckoutExecutesEndToEnd(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	scenario.checkoutFullHistory = true
+	scenario.command = localEvidenceCommand + "; test \"$(git rev-list --count HEAD)\" -ge 4"
 	runLocalEvidenceScenario(t, scenario)
 }
 

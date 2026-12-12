@@ -252,3 +252,63 @@ func TestExactRepoMaterializerIgnoresInheritedGitEnvironment(t *testing.T) {
 		t.Fatalf("content=%q", content)
 	}
 }
+
+func TestExactRepoMaterializerFetchesFullHistoryWhenCheckoutDepthZero(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, src, "init", "--quiet")
+	if err := os.WriteFile(filepath.Join(src, "checked.txt"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, src, "add", "checked.txt")
+	runTestGit(t, src, "commit", "--quiet", "-m", "initial")
+	runTestGit(t, src, "branch", "-M", "main")
+	runTestGit(t, src, "tag", "v1")
+	runTestGit(t, src, "checkout", "--quiet", "-b", "side")
+	if err := os.WriteFile(filepath.Join(src, "side.txt"), []byte("side\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, src, "add", "side.txt")
+	runTestGit(t, src, "commit", "--quiet", "-m", "side")
+	runTestGit(t, src, "checkout", "--quiet", "main")
+	if err := os.WriteFile(filepath.Join(src, "checked.txt"), []byte("two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, src, "add", "checked.txt")
+	runTestGit(t, src, "commit", "--quiet", "-m", "second")
+	sha := runTestGit(t, src, "rev-parse", "HEAD")
+	tree := runTestGit(t, src, "rev-parse", "HEAD^{tree}")
+	remote := filepath.Join(root, "remotes", "org", "repo")
+	if err := os.MkdirAll(filepath.Dir(remote), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, root, "clone", "--quiet", "--mirror", src, remote)
+	m := newTestExactMaterializer(t, "file://"+filepath.Join(root, "remotes"))
+	depth := int64(0)
+	impact := testExactImpact("org/repo", sha, tree)
+	impact.CheckoutFetchDepth = &depth
+
+	checkout, err := m.Materialize(context.Background(), "att_full_history", impact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = checkout.Cleanup() }()
+	if count := runTestGit(t, checkout.Dir, "rev-list", "--count", "HEAD"); count != "2" {
+		t.Fatalf("HEAD history count=%s, want 2", count)
+	}
+	if shallow := runTestGit(t, checkout.Dir, "rev-parse", "--is-shallow-repository"); shallow != "false" {
+		t.Fatalf("full-history checkout remains shallow: %s", shallow)
+	}
+	if ref := runTestGit(t, checkout.Dir, "rev-parse", "--verify", "refs/remotes/origin/side"); len(ref) != 40 {
+		t.Fatalf("side branch ref missing or invalid: %q", ref)
+	}
+	if ref := runTestGit(t, checkout.Dir, "rev-parse", "--verify", "refs/tags/v1"); len(ref) != 40 {
+		t.Fatalf("tag ref missing or invalid: %q", ref)
+	}
+}

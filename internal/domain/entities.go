@@ -301,6 +301,7 @@ type JobImpact struct {
 	PolicyDigest          string                       `json:"policy_digest"`
 	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
 	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
+	CheckoutFetchDepth    *int64                       `json:"checkout_fetch_depth,omitempty"`
 	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 	ScannedAt             time.Time                    `json:"scanned_at"`
 	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`

@@ -19,6 +19,7 @@ func contractDigest(ch byte) string {
 
 func contractImpact() *domain.JobImpact {
 	executionTimeoutSec := int64(600)
+	checkoutFetchDepth := int64(0)
 	return &domain.JobImpact{
 		WorkloadID:          "workload",
 		WorkloadVersion:     "1",
@@ -34,6 +35,7 @@ func contractImpact() *domain.JobImpact {
 		PolicyDigest:        contractDigest('d'),
 		ScanFreshnessSec:    300,
 		ExecutionTimeoutSec: &executionTimeoutSec,
+		CheckoutFetchDepth:  &checkoutFetchDepth,
 		ToolchainRequirements: []domain.ImpactToolchainRequirement{
 			{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"},
 		},

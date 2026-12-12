@@ -88,6 +88,7 @@ type portableWorkflowExecutionBinding struct {
 	Command               string
 	ExecutionTimeoutSec   *int64
 	ToolchainRequirements []domain.ImpactToolchainRequirement
+	CheckoutFetchDepth    int64
 	Concurrency           *domain.ImpactWorkflowConcurrency
 }
 
@@ -107,11 +108,11 @@ func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, comm
 	if err != nil {
 		return nil, err
 	}
-	scripts, requirements, err := portableWorkflowRunScripts(steps, command, inheritedEnv)
+	scripts, requirements, checkoutFetchDepth, err := portableWorkflowRunScripts(steps, command, inheritedEnv)
 	if err != nil {
 		return nil, err
 	}
-	return &portableWorkflowExecutionBinding{Command: portableWorkflowShellSequence(scripts), ExecutionTimeoutSec: timeoutSec, ToolchainRequirements: requirements}, nil
+	return &portableWorkflowExecutionBinding{Command: portableWorkflowShellSequence(scripts), ExecutionTimeoutSec: timeoutSec, ToolchainRequirements: requirements, CheckoutFetchDepth: checkoutFetchDepth}, nil
 }
 
 func parsePortableWorkflowJob(content []byte, jobID string) (*yaml.Node, *yaml.Node, map[string]string, *int64, error) {
@@ -455,10 +456,10 @@ type portableWorkflowRunScript struct {
 	explicitBash     bool
 }
 
-func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, error) {
-	scripts, requirements, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
+func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv map[string]string) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, error) {
+	scripts, requirements, checkoutFetchDepth, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	matches := 0
 	for _, script := range scripts {
@@ -467,60 +468,63 @@ func portableWorkflowRunScripts(steps *yaml.Node, command string, inheritedEnv m
 		}
 	}
 	if matches == 0 {
-		return nil, nil, errors.New("workflow job does not contain the exact portable selector command")
+		return nil, nil, 0, errors.New("workflow job does not contain the exact portable selector command")
 	}
 	if matches != 1 {
-		return nil, nil, errors.New("workflow job contains the exact portable selector command more than once")
+		return nil, nil, 0, errors.New("workflow job contains the exact portable selector command more than once")
 	}
-	return scripts, requirements, nil
+	return scripts, requirements, checkoutFetchDepth, nil
 }
 
-func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, error) {
+func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]string) ([]portableWorkflowRunScript, []domain.ImpactToolchainRequirement, int64, error) {
 	checkoutSeen := false
+	checkoutFetchDepth := int64(1)
 	scripts := make([]portableWorkflowRunScript, 0, len(steps.Content))
 	requirements := make([]domain.ImpactToolchainRequirement, 0, 2)
 	requirementSeen := map[string]bool{}
 	for index, step := range steps.Content {
 		result, err := portableWorkflowStep(index, step, inheritedEnv)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, 0, err
 		}
 		if result.checkout {
 			if checkoutSeen {
-				return nil, nil, errors.New("workflow job contains checkout materialization more than once")
+				return nil, nil, 0, errors.New("workflow job contains checkout materialization more than once")
 			}
 			checkoutSeen = true
+			checkoutFetchDepth = result.checkoutFetchDepth
 			continue
 		}
 		if result.toolchain != nil {
 			if !checkoutSeen {
-				return nil, nil, fmt.Errorf("workflow toolchain setup step %d precedes pinned checkout materialization", index)
+				return nil, nil, 0, fmt.Errorf("workflow toolchain setup step %d precedes pinned checkout materialization", index)
 			}
 			if len(scripts) != 0 {
-				return nil, nil, fmt.Errorf("workflow toolchain setup step %d follows a run step", index)
+				return nil, nil, 0, fmt.Errorf("workflow toolchain setup step %d follows a run step", index)
 			}
 			if requirementSeen[result.toolchain.Toolchain] {
-				return nil, nil, fmt.Errorf("workflow toolchain setup step %d repeats toolchain %q", index, result.toolchain.Toolchain)
+				return nil, nil, 0, fmt.Errorf("workflow toolchain setup step %d repeats toolchain %q", index, result.toolchain.Toolchain)
 			}
 			requirementSeen[result.toolchain.Toolchain] = true
 			requirements = append(requirements, *result.toolchain)
 			continue
 		}
 		if !checkoutSeen {
-			return nil, nil, fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
+			return nil, nil, 0, fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
 		}
 		scripts = append(scripts, result.script)
 	}
 	if !checkoutSeen {
-		return nil, nil, errors.New("workflow job does not contain pinned checkout materialization")
+		return nil, nil, 0, errors.New("workflow job does not contain pinned checkout materialization")
 	}
-	return scripts, requirements, nil
+	return scripts, requirements, checkoutFetchDepth, nil
 }
 
 type portableWorkflowStepResult struct {
-	script    portableWorkflowRunScript
-	checkout  bool
-	toolchain *domain.ImpactToolchainRequirement
+	script             portableWorkflowRunScript
+	checkout           bool
+	checkoutFetchDepth int64
+	toolchain          *domain.ImpactToolchainRequirement
 }
 
 func portableWorkflowStep(index int, step *yaml.Node, inheritedEnv map[string]string) (portableWorkflowStepResult, error) {
@@ -532,8 +536,8 @@ func portableWorkflowStep(index int, step *yaml.Node, inheritedEnv map[string]st
 		script, checkout, err := portableWorkflowRunStep(index, step, run, inheritedEnv)
 		return portableWorkflowStepResult{script: script, checkout: checkout}, err
 	}
-	script, checkout, toolchain, err := portableWorkflowUsesStep(index, step)
-	return portableWorkflowStepResult{script: script, checkout: checkout, toolchain: toolchain}, err
+	script, checkout, checkoutFetchDepth, toolchain, err := portableWorkflowUsesStep(index, step)
+	return portableWorkflowStepResult{script: script, checkout: checkout, checkoutFetchDepth: checkoutFetchDepth, toolchain: toolchain}, err
 }
 
 func portableWorkflowRunStep(index int, step, run *yaml.Node, inheritedEnv map[string]string) (portableWorkflowRunScript, bool, error) {
@@ -611,21 +615,21 @@ func portableWorkflowWorkingDirectoryChar(char rune) bool {
 	return (char >= 'A' && char <= 'Z') || (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '_' || char == '-' || char == '.'
 }
 
-func portableWorkflowUsesStep(index int, step *yaml.Node) (portableWorkflowRunScript, bool, *domain.ImpactToolchainRequirement, error) {
+func portableWorkflowUsesStep(index int, step *yaml.Node) (portableWorkflowRunScript, bool, int64, *domain.ImpactToolchainRequirement, error) {
 	uses := yamlMappingValue(step, "uses")
 	if uses == nil {
-		return portableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow step %d has neither run nor uses", index)
+		return portableWorkflowRunScript{}, false, 0, nil, fmt.Errorf("workflow step %d has neither run nor uses", index)
 	}
 	if uses.Kind != yaml.ScalarNode || uses.Tag != "!!str" {
-		return portableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow uses step %d is not an exact action reference", index)
+		return portableWorkflowRunScript{}, false, 0, nil, fmt.Errorf("workflow uses step %d is not an exact action reference", index)
 	}
-	if portableWorkflowCheckoutStepShape(step) && portableWorkflowCheckoutUses(uses.Value) {
-		return portableWorkflowRunScript{}, true, nil, nil
+	if checkoutFetchDepth, validShape := portableWorkflowCheckoutStepShape(step); validShape && portableWorkflowCheckoutUses(uses.Value) {
+		return portableWorkflowRunScript{}, true, checkoutFetchDepth, nil, nil
 	}
 	if requirement, matched, err := portableWorkflowToolchainStep(index, step, uses.Value); matched || err != nil {
-		return portableWorkflowRunScript{}, false, requirement, err
+		return portableWorkflowRunScript{}, false, 0, requirement, err
 	}
-	return portableWorkflowRunScript{}, false, nil, fmt.Errorf("workflow uses step %d is not an exact pinned checkout or allowlisted toolchain setup step", index)
+	return portableWorkflowRunScript{}, false, 0, nil, fmt.Errorf("workflow uses step %d is not an exact pinned checkout or allowlisted toolchain setup step", index)
 }
 
 func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, bool, error) {
@@ -987,37 +991,70 @@ func portableWorkflowStepShape(step *yaml.Node) bool {
 	return true
 }
 
-func portableWorkflowCheckoutStepShape(step *yaml.Node) bool {
+func portableWorkflowCheckoutStepShape(step *yaml.Node) (int64, bool) {
 	validCredentialsInput := false
+	fetchDepth := int64(1)
 	for i := 0; i+1 < len(step.Content); i += 2 {
 		key := step.Content[i].Value
 		switch key {
 		case "name", "uses":
 		case "with":
-			validCredentialsInput = portableWorkflowCheckoutWith(step.Content[i+1])
-			if !validCredentialsInput {
-				return false
+			depth, valid := portableWorkflowCheckoutWith(step.Content[i+1])
+			if !valid {
+				return 0, false
 			}
+			validCredentialsInput = true
+			fetchDepth = depth
 		default:
-			return false
+			return 0, false
 		}
 	}
-	return validCredentialsInput
+	return fetchDepth, validCredentialsInput
 }
 
-func portableWorkflowCheckoutWith(with *yaml.Node) bool {
-	if with == nil {
-		return false
+func portableWorkflowCheckoutWith(with *yaml.Node) (int64, bool) {
+	if with == nil || with.Kind != yaml.MappingNode || (len(with.Content) != 2 && len(with.Content) != 4) {
+		return 0, false
 	}
-	if with.Kind != yaml.MappingNode || len(with.Content) != 2 {
-		return false
-	}
+	fetchDepth := int64(1)
+	credentialsDisabled := false
 	for i := 0; i+1 < len(with.Content); i += 2 {
 		key := with.Content[i]
 		value := with.Content[i+1]
-		if key.Value != "persist-credentials" || value.Kind != yaml.ScalarNode || value.Tag != "!!bool" || value.Value != "false" {
-			return false
+		switch key.Value {
+		case "persist-credentials":
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" || value.Value != "false" {
+				return 0, false
+			}
+			credentialsDisabled = true
+		case "fetch-depth":
+			depth, valid := portableWorkflowCheckoutFetchDepth(value)
+			if !valid {
+				return 0, false
+			}
+			fetchDepth = depth
+		default:
+			return 0, false
 		}
 	}
-	return true
+	return fetchDepth, credentialsDisabled
+}
+
+func portableWorkflowCheckoutFetchDepth(value *yaml.Node) (int64, bool) {
+	if value.Kind != yaml.ScalarNode || (value.Tag != "!!int" && value.Tag != "!!str") || strings.TrimSpace(value.Value) != value.Value || strings.Contains(value.Value, "${{") {
+		return 0, false
+	}
+	if value.Value == "" {
+		return 0, false
+	}
+	for _, char := range value.Value {
+		if char < '0' || char > '9' {
+			return 0, false
+		}
+	}
+	depth, err := strconv.ParseInt(value.Value, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return depth, true
 }

@@ -620,6 +620,9 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 			return invalid(kind, field+".execution_timeout_sec", "exceeds the monotonic timer range")
 		}
 	}
+	if impact.CheckoutFetchDepth != nil && *impact.CheckoutFetchDepth < 0 {
+		return invalid(kind, field+".checkout_fetch_depth", "must be zero or positive")
+	}
 	if err := checkUTC(impact.ScannedAt); err != nil {
 		return invalid(kind, field+".scanned_at", err.Error())
 	}

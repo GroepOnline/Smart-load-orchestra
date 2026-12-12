@@ -66,6 +66,7 @@ type impactIdentityCanonical struct {
 	PolicyDigest          string                       `json:"policy_digest"`
 	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
 	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
+	CheckoutFetchDepth    *int64                       `json:"checkout_fetch_depth,omitempty"`
 	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
 	UnknownChanges        bool                         `json:"unknown_changes"`
@@ -195,6 +196,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		PolicyDigest:          j.Impact.PolicyDigest,
 		ScanFreshnessSec:      j.Impact.ScanFreshnessSec,
 		ExecutionTimeoutSec:   j.Impact.ExecutionTimeoutSec,
+		CheckoutFetchDepth:    j.Impact.CheckoutFetchDepth,
 		ToolchainRequirements: requirements,
 		DependencyClosure:     closure,
 		UnknownChanges:        j.Impact.UnknownChanges,

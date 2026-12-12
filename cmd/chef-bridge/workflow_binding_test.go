@@ -167,6 +167,25 @@ func TestPortableWorkflowExecutionCommandRunsIsolatedStepsInOrder(t *testing.T) 
 	}
 }
 
+func TestPortableWorkflowExecutionBindingDerivesCheckoutFetchDepth(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: go test ./...
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+	if err != nil {
+		t.Fatalf("full-history checkout binding rejected: %v", err)
+	}
+	if binding.CheckoutFetchDepth != 0 {
+		t.Fatalf("checkout fetch depth=%d, want full-history depth 0", binding.CheckoutFetchDepth)
+	}
+}
+
 func TestPortableWorkflowExecutionCommandAppliesExactEnvironmentPrecedence(t *testing.T) {
 	content := []byte(`env:
   SMART_PORTABLE_GLOBAL: workflow
@@ -415,6 +434,59 @@ jobs:
 `)
 	if err := validatePortableWorkflowCommand(content, gitBlobSHA1(content), "ui-slop-gate", "python3 -m unittest tests/test_check_ui_slop.py -v"); err != nil {
 		t.Fatalf("live-like portable workflow shape rejected: %v", err)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingCheckoutFetchDepthExactness(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  int64
+	}{
+		{name: "positive integer", value: "2", want: 2},
+		{name: "positive string integer", value: "'2'", want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n          fetch-depth: " + tc.value + "\n      - run: go test ./...\n")
+			binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./...")
+			if err != nil {
+				t.Fatalf("checkout fetch-depth %s rejected: %v", tc.value, err)
+			}
+			if binding.CheckoutFetchDepth != tc.want {
+				t.Fatalf("checkout fetch depth=%d, want %d", binding.CheckoutFetchDepth, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{name: "negative", value: "-1"},
+		{name: "fractional", value: "1.5"},
+		{name: "boolean", value: "true"},
+		{name: "expression", value: "${{ github.event.inputs.depth }}"},
+		{name: "empty", value: "''"},
+		{name: "trailing whitespace string", value: "'2 '"},
+	} {
+		t.Run("reject "+tc.name, func(t *testing.T) {
+			content := []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false\n          fetch-depth: " + tc.value + "\n      - run: go test ./...\n")
+			if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+				t.Fatalf("non-exact checkout fetch-depth %s accepted", tc.value)
+			}
+		})
+	}
+}
+
+func TestPortableWorkflowExecutionBindingRejectsDuplicateCheckoutInputs(t *testing.T) {
+	for _, input := range []string{
+		"persist-credentials: false\n          persist-credentials: false",
+		"fetch-depth: 1\n          fetch-depth: 2\n          persist-credentials: false",
+	} {
+		content := []byte("jobs:\n  test:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          " + input + "\n      - run: go test ./...\n")
+		if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
+			t.Fatalf("duplicate checkout input accepted: %s", input)
+		}
 	}
 }
 

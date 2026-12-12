@@ -54,6 +54,10 @@ func TestImpactIdentityChangesWithEveryIdentityInput(t *testing.T) {
 			timeout := int64(600)
 			j.Impact.ExecutionTimeoutSec = &timeout
 		},
+		"checkout fetch depth": func(j *Job) {
+			depth := int64(0)
+			j.Impact.CheckoutFetchDepth = &depth
+		},
 		"dependency closure": func(j *Job) { j.Impact.DependencyClosure[0].Digest = testImpactDigest('5') },
 		"unknown changes":    func(j *Job) { j.Impact.UnknownChanges = true },
 		"workload":           func(j *Job) { j.Impact.WorkloadID = "other" },
@@ -446,5 +450,21 @@ func TestJobImpactValidationRejectsNonPositiveExecutionTimeout(t *testing.T) {
 	impact.ExecutionTimeoutSec = &timeout
 	if err := ValidateJobImpact(impact); err == nil {
 		t.Fatal("execution timeout beyond the monotonic timer range accepted")
+	}
+}
+
+func TestJobImpactValidationRejectsNegativeCheckoutFetchDepth(t *testing.T) {
+	impact := testJobImpact()
+	depth := int64(-1)
+	impact.CheckoutFetchDepth = &depth
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("negative checkout fetch depth accepted")
+	}
+	for _, valid := range []int64{0, 1, 2} {
+		impact = testJobImpact()
+		impact.CheckoutFetchDepth = &valid
+		if err := ValidateJobImpact(impact); err != nil {
+			t.Fatalf("checkout fetch depth %d rejected: %v", valid, err)
+		}
 	}
 }

@@ -76,6 +76,7 @@ type discoveryCohortAuditJob struct {
 	SelectorCommand       string                              `json:"selector_command,omitempty"`
 	RunStepCount          int                                 `json:"run_step_count,omitempty"`
 	ExecutionTimeoutSec   *int64                              `json:"execution_timeout_sec,omitempty"`
+	CheckoutFetchDepth    *int64                              `json:"checkout_fetch_depth,omitempty"`
 	ToolchainRequirements []domain.ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 }
 
@@ -434,6 +435,8 @@ func auditDiscoveryCohortJob(ctx context.Context, resolver commitTreeResolver, e
 	out.SelectorCommand = audit.selectorCommand
 	out.RunStepCount = audit.runStepCount
 	out.ExecutionTimeoutSec = audit.executionTimeoutSec
+	checkoutFetchDepth := audit.checkoutFetchDepth
+	out.CheckoutFetchDepth = &checkoutFetchDepth
 	out.ToolchainRequirements = audit.toolchainRequirements
 	if err != nil {
 		reason, unverified := directWorkflowBindingFailure(err)

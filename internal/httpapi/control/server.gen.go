@@ -1503,9 +1503,11 @@ type DecisionTrace struct {
 	Impact       *struct {
 		IdentitySha256 string `json:"identity_sha256"`
 		Inputs         struct {
-			Command           string  `json:"command"`
-			CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-			DependencyClosure []struct {
+			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+			Command            string  `json:"command"`
+			CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+			DependencyClosure  []struct {
 				Digest string `json:"digest"`
 				Name   string `json:"name"`
 			} `json:"dependency_closure"`
@@ -1676,9 +1678,11 @@ type Job struct {
 	Id             string         `json:"id"`
 	IdempotencyKey string         `json:"idempotency_key"`
 	Impact         *struct {
-		Command           string  `json:"command"`
-		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-		DependencyClosure []struct {
+		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+		Command            string  `json:"command"`
+		CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+		DependencyClosure  []struct {
 			Digest string `json:"digest"`
 			Name   string `json:"name"`
 		} `json:"dependency_closure"`
@@ -1797,9 +1801,11 @@ type JobAdmission struct {
 	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
 	IdempotencyKey string                  `json:"idempotency_key"`
 	Impact         *struct {
-		Command           string  `json:"command"`
-		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-		DependencyClosure []struct {
+		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+		Command            string  `json:"command"`
+		CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+		DependencyClosure  []struct {
 			Digest string `json:"digest"`
 			Name   string `json:"name"`
 		} `json:"dependency_closure"`

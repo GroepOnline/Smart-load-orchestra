@@ -1748,6 +1748,25 @@ func TestWebhookIngressDirectWorkflowCommandBindingResolverErrorIsUnverified(t *
 	}
 }
 
+func TestDirectJobImpactCarriesExactCheckoutFetchDepth(t *testing.T) {
+	selector := directPolicy(t).Selectors[0]
+	trigger := selector.DirectTrigger
+	classification := directWorkflowClassificationReportForTests("push")
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA, TreeSHA: testDirectTreeSHA, FreshnessRef: "refs/heads/main"}
+	binding := &portableWorkflowExecutionBinding{Command: trigger.Command, CheckoutFetchDepth: 0}
+	impact := directJobImpact(event, trigger, selector.Admission, classification, &classification.Jobs[0], &classification.Workflows[0], binding)
+	if impact.CheckoutFetchDepth == nil || *impact.CheckoutFetchDepth != 0 {
+		t.Fatalf("impact checkout fetch depth=%v, want full-history depth 0", impact.CheckoutFetchDepth)
+	}
+	*binding = portableWorkflowExecutionBinding{Command: trigger.Command, CheckoutFetchDepth: 2}
+	if *impact.CheckoutFetchDepth != 0 {
+		t.Fatalf("impact aliases workflow checkout fetch-depth input: %d", *impact.CheckoutFetchDepth)
+	}
+	if err := domain.ValidateJobImpact(impact); err != nil {
+		t.Fatalf("impact with exact checkout fetch depth rejected: %v", err)
+	}
+}
+
 func TestDirectJobImpactCarriesExactExecutionTimeout(t *testing.T) {
 	selector := directPolicy(t).Selectors[0]
 	trigger := selector.DirectTrigger

@@ -57,6 +57,34 @@ func TestAuditPortableWorkflowJobPositive(t *testing.T) {
 	}
 }
 
+func TestCheckoutFetchDepthEvidenceIsAbsentBeforePortableBinding(t *testing.T) {
+	workloadJSON, err := json.Marshal(workloadCatalogAuditRecord{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(workloadJSON, []byte("checkout_fetch_depth")) {
+		t.Fatalf("unbound workload audit emits misleading checkout depth: %s", workloadJSON)
+	}
+	discoveryJSON, err := json.Marshal(discoveryCohortAuditJob{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(discoveryJSON, []byte("checkout_fetch_depth")) {
+		t.Fatalf("unbound discovery audit emits misleading checkout depth: %s", discoveryJSON)
+	}
+}
+
+func TestAuditPortableWorkflowJobReportsCheckoutFetchDepth(t *testing.T) {
+	content := bytes.Replace(cohortAuditPortableWorkflow(), []byte("persist-credentials: false\n"), []byte("persist-credentials: false\n          fetch-depth: 0\n"), 1)
+	audit, err := auditPortableWorkflowJob(content, "validate")
+	if err != nil {
+		t.Fatalf("full-history portable workflow audit rejected: %v", err)
+	}
+	if audit.checkoutFetchDepth != 0 {
+		t.Fatalf("checkout fetch depth=%d, want full-history depth 0", audit.checkoutFetchDepth)
+	}
+}
+
 func TestAuditPortableWorkflowJobRejectsMissingCheckout(t *testing.T) {
 	content := []byte(`name: Invalid
 on: push

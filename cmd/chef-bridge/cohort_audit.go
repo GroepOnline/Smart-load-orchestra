@@ -72,6 +72,7 @@ type workloadCatalogAuditRecord struct {
 	SelectorCandidateCount int                                 `json:"selector_candidate_count,omitempty"`
 	RunStepCount           int                                 `json:"run_step_count,omitempty"`
 	ExecutionTimeoutSec    *int64                              `json:"execution_timeout_sec,omitempty"`
+	CheckoutFetchDepth     *int64                              `json:"checkout_fetch_depth,omitempty"`
 	ToolchainRequirements  []domain.ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
 }
 
@@ -80,6 +81,7 @@ type portableWorkflowJobAudit struct {
 	selectorCandidateCount int
 	runStepCount           int
 	executionTimeoutSec    *int64
+	checkoutFetchDepth     int64
 	toolchainRequirements  []domain.ImpactToolchainRequirement
 }
 
@@ -91,7 +93,7 @@ func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJob
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
-	scripts, requirements, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
+	scripts, requirements, checkoutFetchDepth, err := derivePortableWorkflowRunScripts(steps, inheritedEnv)
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
 	}
@@ -115,6 +117,7 @@ func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJob
 		selectorCandidateCount: len(candidates),
 		runStepCount:           len(scripts),
 		executionTimeoutSec:    timeoutSec,
+		checkoutFetchDepth:     checkoutFetchDepth,
 		toolchainRequirements:  requirements,
 	}, nil
 }
@@ -215,6 +218,8 @@ func auditCatalogWorkload(ctx context.Context, resolver commitTreeResolver, work
 	record.SelectorCandidateCount = audit.selectorCandidateCount
 	record.RunStepCount = audit.runStepCount
 	record.ExecutionTimeoutSec = audit.executionTimeoutSec
+	checkoutFetchDepth := audit.checkoutFetchDepth
+	record.CheckoutFetchDepth = &checkoutFetchDepth
 	record.ToolchainRequirements = audit.toolchainRequirements
 }
 
