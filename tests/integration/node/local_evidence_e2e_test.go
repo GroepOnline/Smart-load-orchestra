@@ -1004,6 +1004,7 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 			"repository": localEvidenceRepositoryPayload(repo),
 			"pull_request": map[string]any{
 				"number": scenario.pullNumber,
+				"state":  "open",
 				"draft":  false,
 				"head": map[string]any{
 					"sha":  headSHA,
@@ -1151,7 +1152,7 @@ func decodeLocalEvidenceDiscoveryReport(t *testing.T, stdout string) localEviden
 	return report
 }
 
-func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScenario, bridgeBin, base, controlReader, controlWriter, policyPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA string, baseSHAs ...string) string {
+func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScenario, bridgeBin, base, controlReader, controlWriter, policyPath, githubURL, resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA, idempotencyHeadSHA string, baseSHAs ...string) string {
 	t.Helper()
 	staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
 	stalePath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, staleHeadSHA, treeSHA, baseSHAs...)
@@ -1201,7 +1202,7 @@ func runLocalEvidenceDiscoveryAdmission(t *testing.T, scenario localEvidenceScen
 		t.Fatalf("discovery item=%+v", item)
 	}
 	admission := item.Admissions[0]
-	wantKey := localEvidenceIdempotencyKey(repo, scenario, headSHA)
+	wantKey := localEvidenceIdempotencyKey(repo, scenario, idempotencyHeadSHA)
 	if !admission.Posted || admission.HTTPStatus != http.StatusCreated || !admission.Decision.Selected || admission.AdmissionReason != "admission_posted" || admission.IdempotencyKey != wantKey {
 		t.Fatalf("discovery admission=%+v want key %q", admission, wantKey)
 	}
@@ -1449,8 +1450,8 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	if routeInventoryPath == "" || classifierPath == "" {
 		t.Skip("SMART_LIVE_ROUTE_INVENTORY and SMART_LIVE_CLASSIFIER_COMMAND must name the pinned ci-runners contracts for live evidence")
 	}
-	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
 	executionHeadSHA, executionTreeSHA, executionWorkflowBlobSHA := resolveLivePullRequestMergeEvidence(t, repo, resolverTokenFile, pullNumber, os.Getenv("SMART_LIVE_GITHUB_BASE_SHA"), headSHA, scenario.workflowPath())
+	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA, executionHeadSHA)
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
 		scenario:          scenario,
@@ -2299,12 +2300,12 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		if err := domain.ValidateEntityID(domain.KindJob, createdJobID); err != nil {
 			t.Fatalf("admitted job id %q invalid: %v", createdJobID, err)
 		}
-		wantKey := localEvidenceIdempotencyKey(repo, scenario, headSHA)
+		wantKey := localEvidenceIdempotencyKey(repo, scenario, executionHeadSHA)
 		if admissionResult.IdempotencyKey != wantKey {
 			t.Fatalf("idempotency key=%q want %q", admissionResult.IdempotencyKey, wantKey)
 		}
 	} else {
-		createdJobID = runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA, fixture.baseSHA)
+		createdJobID = runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA, executionHeadSHA, fixture.baseSHA)
 	}
 
 	checks.mu.Lock()

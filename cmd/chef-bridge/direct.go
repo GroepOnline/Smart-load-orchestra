@@ -334,7 +334,7 @@ func validatePullRequestLifecycleConsistency(probe *directTriggerProbe) error {
 		if probe.PullRequest.State != "closed" {
 			return errors.New("pull_request closed action conflicts with open state")
 		}
-	} else if probe.PullRequest.State != "open" {
+	} else if probe.Action != "edited" && probe.PullRequest.State != "open" {
 		return errors.New("pull_request non-closed action conflicts with closed state")
 	}
 	if probe.Action == "ready_for_review" && *probe.PullRequest.Draft {
