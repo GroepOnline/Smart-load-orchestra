@@ -161,6 +161,19 @@ func TestControlPolicyReadAllowsAdmissionWriterPreflightOnly(t *testing.T) {
 	}
 }
 
+func TestSystemAdmissionUsesApprovalScopeOnly(t *testing.T) {
+	policy := ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	for _, path := range []string{"/v1/control/systems/sys_1/approve", "/v1/control/systems/sys_1/reject"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		if !hasAnyScope([]string{"control:approve"}, requiredScopes(policy, req)) {
+			t.Fatalf("approval scope cannot call %s", path)
+		}
+		if hasAnyScope([]string{"control:write"}, requiredScopes(policy, req)) {
+			t.Fatalf("write scope unexpectedly retains system admission on %s", path)
+		}
+	}
+}
+
 func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
 	policy := ScopePolicy{
 		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},
@@ -237,6 +250,9 @@ func TestControlHTTPScopeAuthorization(t *testing.T) {
 		{"approval write rejected", http.MethodPut, "/v1/control/approvals/apr_1", []string{"control:write"}, http.StatusForbidden},
 		{"sync proposal approve write rejected", http.MethodPost, "/v1/control/sync-proposals/sp_1/approve", []string{"control:write"}, http.StatusForbidden},
 		{"sync proposal reject write rejected", http.MethodPost, "/v1/control/sync-proposals/sp_1/reject", []string{"control:write"}, http.StatusForbidden},
+		{"system approve write rejected", http.MethodPost, "/v1/control/systems/sys_1/approve", []string{"control:write"}, http.StatusForbidden},
+		{"system reject write rejected", http.MethodPost, "/v1/control/systems/sys_1/reject", []string{"control:write"}, http.StatusForbidden},
+		{"system pause remains write", http.MethodPost, "/v1/control/systems/sys_1/pause", []string{"control:write"}, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := &customStubService{}

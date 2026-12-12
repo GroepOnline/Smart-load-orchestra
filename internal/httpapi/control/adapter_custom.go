@@ -29,6 +29,8 @@ type customControlService interface {
 	ApproveSyncProposal(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.SyncProposal, error)
 	RejectSyncProposal(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.SyncProposal, error)
 	DrainSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
+	ApproveSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
+	RejectSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	PauseSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	GetSystemPricing(ctx context.Context, id string) (domain.RateCard, int64, error)
 	ResumeSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
@@ -333,6 +335,22 @@ func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRe
 		return nil, err
 	}
 	return DrainSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error) {
+	result, err := a.svc.ApproveSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
+	if err != nil {
+		return nil, err
+	}
+	return ApproveSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error) {
+	result, err := a.svc.RejectSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
+	if err != nil {
+		return nil, err
+	}
+	return RejectSystem202JSONResponse(acceptedBody(result)), nil
 }
 
 func (a *CustomTransport) PauseSystem(ctx context.Context, request PauseSystemRequestObject) (PauseSystemResponseObject, error) {

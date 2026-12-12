@@ -254,6 +254,19 @@ This remains an offline dry-run mapper: it never writes to the control plane. Th
 
 `configs/ci-runners/bootstrap-mapping.json` is the current explicit seed mapping for the ci-runners inventory. Source-proven routes map to their reviewed rollout mode (`active_proven` to `live`, `admitted_unproven` to `canary`, unproven or planned states to `shadow`) only when they resolve to an admitted source pool; every route currently quarantined to `external` has an explicit per-route `shadow` override. Every generated System remains `pending`: ci-runners route proof is evidence about the incumbent GitHub lane, not proof that Smart has a registered online execution system. The isolated `commander-general-ci` route is deliberately quarantined to `external` because the current one-System-per-profile bootstrap model cannot represent the same resource profile in both the generic and commander ARC pools without losing lane labels; do not “fix” that by silently reusing the generic lane. `vault-docker-ci` currently uses the `medium` resource envelope only as shadow-planning input; that does not claim Docker capability, privileged isolation or activation for the planned DinD lane. Runtime registration, capability proof and the separate system-activation path remain mandatory gates.
 
+## System admission lifecycle
+
+A pending System is admitted or rejected only through the control-plane lifecycle actions:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
+  "$CHEF_CONTROL_ENDPOINT/v1/control/systems/<system-id>/approve"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
+  "$CHEF_CONTROL_ENDPOINT/v1/control/systems/<system-id>/reject"
+```
+
+These are approval decisions, not ordinary writes: the caller needs the configured approval scope (`control:approve` in the checked-in control-plane config), while `control:write` alone is rejected. Approval transitions only a pending System to `online`; rejection transitions only a pending System to `rejected`. Both actions are idempotent under their exact key and fail closed on an illegal lifecycle state. They do not prove that a real host is enrolled, registered, healthy, capability-probed or placed; runtime registration/binding and operational placement remain separate gates. Do not use these endpoints as production activation authority without the owning rollout review.
+
 ## Configuration transfer
 
 ```sh

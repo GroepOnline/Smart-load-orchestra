@@ -194,6 +194,16 @@ func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOption
 	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, true, nil
 }
 
+// ApproveSystem admits a pending System as online capacity.
+func (s *Service) ApproveSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.transitionSystem(ctx, opts, id, domain.SystemApprove)
+}
+
+// RejectSystem rejects a pending System as capacity.
+func (s *Service) RejectSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.transitionSystem(ctx, opts, id, domain.SystemReject)
+}
+
 // PauseSystem transitions an online System to paused.
 func (s *Service) PauseSystem(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
 	return s.transitionSystem(ctx, opts, id, domain.SystemPause)

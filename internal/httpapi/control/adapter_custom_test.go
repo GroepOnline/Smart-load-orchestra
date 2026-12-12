@@ -91,6 +91,16 @@ func (s *customStubService) DrainSystem(_ context.Context, opts controlsvc.Mutat
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: id, State: "draining"}, nil
 }
+func (s *customStubService) ApproveSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "online"}, nil
+}
+func (s *customStubService) RejectSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "rejected"}, nil
+}
 func (s *customStubService) PauseSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
 	s.lastID = id
 	s.lastOpts = opts
@@ -256,6 +266,14 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 	for name, call := range map[string]func() error{
 		"drain": func() error {
 			_, err := adapter.DrainSystem(ctx, DrainSystemRequestObject{Id: "sys_1", Params: DrainSystemParams{IdempotencyKey: "d-1"}})
+			return err
+		},
+		"approve": func() error {
+			_, err := adapter.ApproveSystem(ctx, ApproveSystemRequestObject{Id: "sys_1", Params: ApproveSystemParams{IdempotencyKey: "a-1"}})
+			return err
+		},
+		"reject": func() error {
+			_, err := adapter.RejectSystem(ctx, RejectSystemRequestObject{Id: "sys_1", Params: RejectSystemParams{IdempotencyKey: "j-1"}})
 			return err
 		},
 		"pause": func() error {

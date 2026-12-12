@@ -2565,6 +2565,12 @@ type PutSystemParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// ApproveSystemParams defines parameters for ApproveSystem.
+type ApproveSystemParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // DrainSystemParams defines parameters for DrainSystem.
 type DrainSystemParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -2573,6 +2579,12 @@ type DrainSystemParams struct {
 
 // PauseSystemParams defines parameters for PauseSystem.
 type PauseSystemParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// RejectSystemParams defines parameters for RejectSystem.
+type RejectSystemParams struct {
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
@@ -2975,6 +2987,9 @@ type ServerInterface interface {
 	// PutSystem Put System
 	// (PUT /v1/control/systems/{id})
 	PutSystem(w http.ResponseWriter, r *http.Request, id string, params PutSystemParams)
+	// ApproveSystem Approve System
+	// (POST /v1/control/systems/{id}/approve)
+	ApproveSystem(w http.ResponseWriter, r *http.Request, id string, params ApproveSystemParams)
 	// DrainSystem Drain System
 	// (POST /v1/control/systems/{id}/drain)
 	DrainSystem(w http.ResponseWriter, r *http.Request, id string, params DrainSystemParams)
@@ -2984,6 +2999,9 @@ type ServerInterface interface {
 	// GetSystemPricing Get System Pricing
 	// (GET /v1/control/systems/{id}/pricing)
 	GetSystemPricing(w http.ResponseWriter, r *http.Request, id string)
+	// RejectSystem Reject System
+	// (POST /v1/control/systems/{id}/reject)
+	RejectSystem(w http.ResponseWriter, r *http.Request, id string, params RejectSystemParams)
 	// ResumeSystem Resume System
 	// (POST /v1/control/systems/{id}/resume)
 	ResumeSystem(w http.ResponseWriter, r *http.Request, id string, params ResumeSystemParams)
@@ -6724,6 +6742,60 @@ func (siw *ServerInterfaceWrapper) PutSystem(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ApproveSystem operation middleware
+func (siw *ServerInterfaceWrapper) ApproveSystem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveSystemParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveSystem(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DrainSystem operation middleware
 func (siw *ServerInterfaceWrapper) DrainSystem(w http.ResponseWriter, r *http.Request) {
 
@@ -6849,6 +6921,60 @@ func (siw *ServerInterfaceWrapper) GetSystemPricing(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSystemPricing(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectSystem operation middleware
+func (siw *ServerInterfaceWrapper) RejectSystem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectSystemParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectSystem(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7469,6 +7595,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.GetWebhookDestination)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.PutWebhookDestination)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/pause", wrapper.PauseSystem)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/approve", wrapper.ApproveSystem)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/reject", wrapper.RejectSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/resume", wrapper.ResumeSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/drain", wrapper.DrainSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/test", wrapper.TestSystem)
@@ -18643,6 +18771,158 @@ func (response PutSystemdefaultApplicationProblemPlusJSONResponse) VisitPutSyste
 	return err
 }
 
+type ApproveSystemRequestObject struct {
+	Id     string `json:"id"`
+	Params ApproveSystemParams
+}
+
+type ApproveSystemResponseObject interface {
+	VisitApproveSystemResponse(w http.ResponseWriter) error
+}
+
+type ApproveSystem202JSONResponse Accepted
+
+func (response ApproveSystem202JSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem400ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem401ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem403ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem404ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem409ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem422ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem503ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystemdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ApproveSystemdefaultApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DrainSystemRequestObject struct {
 	Id     string `json:"id"`
 	Params DrainSystemParams
@@ -19039,6 +19319,158 @@ type GetSystemPricingdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetSystemPricingdefaultApplicationProblemPlusJSONResponse) VisitGetSystemPricingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystemRequestObject struct {
+	Id     string `json:"id"`
+	Params RejectSystemParams
+}
+
+type RejectSystemResponseObject interface {
+	VisitRejectSystemResponse(w http.ResponseWriter) error
+}
+
+type RejectSystem202JSONResponse Accepted
+
+func (response RejectSystem202JSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem400ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem401ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem403ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem404ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem409ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem422ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem503ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystemdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RejectSystemdefaultApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -20541,6 +20973,9 @@ type StrictServerInterface interface {
 	// PutSystem Put System
 	// (PUT /v1/control/systems/{id})
 	PutSystem(ctx context.Context, request PutSystemRequestObject) (PutSystemResponseObject, error)
+	// ApproveSystem Approve System
+	// (POST /v1/control/systems/{id}/approve)
+	ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error)
 	// DrainSystem Drain System
 	// (POST /v1/control/systems/{id}/drain)
 	DrainSystem(ctx context.Context, request DrainSystemRequestObject) (DrainSystemResponseObject, error)
@@ -20550,6 +20985,9 @@ type StrictServerInterface interface {
 	// GetSystemPricing Get System Pricing
 	// (GET /v1/control/systems/{id}/pricing)
 	GetSystemPricing(ctx context.Context, request GetSystemPricingRequestObject) (GetSystemPricingResponseObject, error)
+	// RejectSystem Reject System
+	// (POST /v1/control/systems/{id}/reject)
+	RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error)
 	// ResumeSystem Resume System
 	// (POST /v1/control/systems/{id}/resume)
 	ResumeSystem(ctx context.Context, request ResumeSystemRequestObject) (ResumeSystemResponseObject, error)
@@ -22946,6 +23384,33 @@ func (sh *strictHandler) PutSystem(w http.ResponseWriter, r *http.Request, id st
 	}
 }
 
+// ApproveSystem operation middleware
+func (sh *strictHandler) ApproveSystem(w http.ResponseWriter, r *http.Request, id string, params ApproveSystemParams) {
+	var request ApproveSystemRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveSystem(ctx, request.(ApproveSystemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveSystem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveSystemResponseObject); ok {
+		if err := validResponse.VisitApproveSystemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DrainSystem operation middleware
 func (sh *strictHandler) DrainSystem(w http.ResponseWriter, r *http.Request, id string, params DrainSystemParams) {
 	var request DrainSystemRequestObject
@@ -23019,6 +23484,33 @@ func (sh *strictHandler) GetSystemPricing(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSystemPricingResponseObject); ok {
 		if err := validResponse.VisitGetSystemPricingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectSystem operation middleware
+func (sh *strictHandler) RejectSystem(w http.ResponseWriter, r *http.Request, id string, params RejectSystemParams) {
+	var request RejectSystemRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectSystem(ctx, request.(RejectSystemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectSystem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectSystemResponseObject); ok {
+		if err := validResponse.VisitRejectSystemResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

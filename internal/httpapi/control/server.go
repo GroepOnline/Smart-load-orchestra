@@ -202,12 +202,19 @@ func isExclusiveLeaseMutation(method, path string) bool {
 }
 
 // isApprovalDecision reports whether the request is an approval decision that
-// applies a privileged outcome: deciding an approval, or approving/rejecting a
-// sync proposal (which mutates PlatformPolicy).
+// applies a privileged outcome: deciding an approval, approving/rejecting a
+// sync proposal (which mutates PlatformPolicy), or admitting/rejecting a System.
 func isApprovalDecision(method, path string) bool {
-	return (method == http.MethodPut && strings.HasPrefix(path, "/v1/control/approvals/")) ||
-		(method == http.MethodPost && strings.HasPrefix(path, "/v1/control/sync-proposals/") &&
-			(strings.HasSuffix(path, "/approve") || strings.HasSuffix(path, "/reject")))
+	if method == http.MethodPut && strings.HasPrefix(path, "/v1/control/approvals/") {
+		return true
+	}
+	if method != http.MethodPost {
+		return false
+	}
+	if !strings.HasSuffix(path, "/approve") && !strings.HasSuffix(path, "/reject") {
+		return false
+	}
+	return strings.HasPrefix(path, "/v1/control/sync-proposals/") || strings.HasPrefix(path, "/v1/control/systems/")
 }
 
 // RequireScopeAuthorization enforces the authenticated principal's scopes at

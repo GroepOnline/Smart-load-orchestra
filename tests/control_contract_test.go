@@ -29,6 +29,32 @@ func TestControlSchemaWriteContract(t *testing.T) {
 	}
 }
 
+func TestControlSystemAdmissionLifecycleContract(t *testing.T) {
+	doc := loadControlContract(t)
+	for _, step := range []struct{ path, method string }{
+		{"/v1/control/systems/{id}/approve", "post"},
+		{"/v1/control/systems/{id}/reject", "post"},
+	} {
+		op, exists := doc.Paths[step.path][step.method]
+		if !exists {
+			t.Fatalf("%s %s missing", step.method, step.path)
+		}
+		idempotencyRequired := false
+		for _, param := range op.Parameters {
+			if param.Name == "Idempotency-Key" && param.In == "header" && param.Required {
+				idempotencyRequired = true
+			}
+		}
+		if !idempotencyRequired {
+			t.Errorf("%s %s does not require Idempotency-Key", step.method, step.path)
+		}
+		response := op.Responses["202"]
+		if ref := response.Content["application/json"].Schema.Ref; ref != "#/components/schemas/Accepted" {
+			t.Errorf("%s %s 202 uses %q; want Accepted", step.method, step.path, ref)
+		}
+	}
+}
+
 func TestControlSyncProposalCanBeFollowed(t *testing.T) {
 	doc := loadControlContract(t)
 	proposal := doc.Components.Schemas["SyncProposal"]
