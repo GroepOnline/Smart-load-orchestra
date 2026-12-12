@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bootstrap"
@@ -22,6 +23,7 @@ type importReport struct {
 	Routing           string          `json:"routing"`
 	Policy            string          `json:"policy"`
 	Mapping           string          `json:"mapping"`
+	AdapterTypes      int             `json:"adapter_types"`
 	Pools             int             `json:"pools"`
 	Systems           int             `json:"systems"`
 	ExecutionProfiles int             `json:"execution_profiles"`
@@ -40,6 +42,7 @@ func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdou
 	fs.SetOutput(stderr)
 	at := fs.String("at", "", "import timestamp (RFC 3339, must be UTC; required for deterministic output)")
 	asJSON := fs.Bool("json", false, "emit a machine-readable dry-run report")
+	bundleOutput := fs.String("config-bundle-output", "", "write canonical ConfigBundle JSON to a new 0600 file")
 	dryRun := fs.Bool("dry-run", false, "required: run the import without persisting anything")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -63,6 +66,15 @@ func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdou
 	if err != nil {
 		return err
 	}
+	if *bundleOutput != "" {
+		bundle, err := marshalImportConfigBundle(result)
+		if err != nil {
+			return err
+		}
+		if err := writeNewImportEvidenceFile(*bundleOutput, bundle); err != nil {
+			return err
+		}
+	}
 	entities, err := result.Marshal()
 	if err != nil {
 		return fmt.Errorf("marshal import result: %w", err)
@@ -74,6 +86,7 @@ func importCIRunnersCmd(_ context.Context, args []string, stdin io.Reader, stdou
 			Routing:           paths[0],
 			Policy:            paths[1],
 			Mapping:           paths[2],
+			AdapterTypes:      len(result.AdapterTypes),
 			Pools:             len(result.Pools),
 			Systems:           len(result.Systems),
 			ExecutionProfiles: len(result.ExecutionProfiles),
@@ -136,6 +149,33 @@ func readImportSources(stdin io.Reader, paths []string) ([][]byte, error) {
 	return sources, nil
 }
 
+func marshalImportConfigBundle(result bootstrap.Result) ([]byte, error) {
+	return result.MarshalConfigBundle()
+}
+
+// writeNewImportEvidenceFile writes deterministic operator evidence without
+// overwriting or following an existing path. A partial file is removed so a
+// failed write cannot be mistaken for a complete ConfigBundle.
+func writeNewImportEvidenceFile(path string, data []byte) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create config bundle output %s: %w", path, err)
+	}
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(path)
+		}
+	}()
+	if _, err = file.Write(data); err != nil {
+		return fmt.Errorf("write config bundle output %s: %w", path, err)
+	}
+	if err = file.Close(); err != nil {
+		return fmt.Errorf("close config bundle output %s: %w", path, err)
+	}
+	return nil
+}
+
 // encodeImportReport writes the machine-readable report with two-space
 // indentation, mirroring the other chef-cli --json outputs. The embedded
 // result is re-indented by the encoder, keeping the whole document uniform.
@@ -149,8 +189,8 @@ func encodeImportReport(w io.Writer, report importReport) error {
 // line naming the inputs and entity counts, followed by the deterministic
 // entity JSON that a persisted import would produce.
 func printImportReport(w io.Writer, paths []string, at string, result bootstrap.Result, entities []byte) error {
-	if _, err := fmt.Fprintf(w, "dry-run: %s + %s + %s at %s: %d pools, %d systems, %d execution_profiles, %d rules\n",
-		paths[0], paths[1], paths[2], at, len(result.Pools), len(result.Systems), len(result.ExecutionProfiles), len(result.Rules)); err != nil {
+	if _, err := fmt.Fprintf(w, "dry-run: %s + %s + %s at %s: %d adapter_types, %d pools, %d systems, %d execution_profiles, %d rules\n",
+		paths[0], paths[1], paths[2], at, len(result.AdapterTypes), len(result.Pools), len(result.Systems), len(result.ExecutionProfiles), len(result.Rules)); err != nil {
 		return err
 	}
 	if _, err := w.Write(entities); err != nil {

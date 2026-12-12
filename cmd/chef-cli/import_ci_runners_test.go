@@ -105,6 +105,80 @@ func TestImportCIRunnersStdinMapping(t *testing.T) {
 	}
 }
 
+func TestImportCIRunnersConfigBundleOutput(t *testing.T) {
+	isolateEnv(t)
+	dir := t.TempDir()
+	bundlePath := filepath.Join(dir, "config-bundle.json")
+	stdout, _, err := runCLI(t, []string{
+		"import-ci-runners", "--dry-run", "--at", testAt, "--config-bundle-output", bundlePath, testRouting, testPolicy, testMapping,
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "7 pools, 4 systems, 4 execution_profiles, 7 rules") {
+		t.Errorf("bundle output changed the dry-run report: %s", stdout)
+	}
+	raw, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle struct {
+		Resources []struct {
+			ID string `json:"id"`
+		} `json:"resources"`
+	}
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		t.Fatalf("bundle is not valid JSON: %v\n%s", err, raw)
+	}
+	if len(bundle.Resources) != 25 {
+		t.Fatalf("bundle resource count = %d, want 25", len(bundle.Resources))
+	}
+	wantPrefixes := []string{}
+	wantPrefixes = append(wantPrefixes, repeatString("adt_", 3)...)
+	wantPrefixes = append(wantPrefixes, repeatString("polp_", 7)...)
+	wantPrefixes = append(wantPrefixes, repeatString("sys_", 4)...)
+	wantPrefixes = append(wantPrefixes, repeatString("prf_", 4)...)
+	wantPrefixes = append(wantPrefixes, repeatString("rul_", 7)...)
+	for i, resource := range bundle.Resources {
+		if !strings.HasPrefix(resource.ID, wantPrefixes[i]) {
+			t.Errorf("resource %d id %q does not start with %q", i, resource.ID, wantPrefixes[i])
+		}
+	}
+	info, err := os.Stat(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("bundle output mode=%o, want 0600", info.Mode().Perm())
+	}
+	secondPath := filepath.Join(dir, "config-bundle-second.json")
+	if _, _, err := runCLI(t, []string{
+		"import-ci-runners", "--dry-run", "--at", testAt, "--config-bundle-output", secondPath, testRouting, testPolicy, testMapping,
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(secondPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(second) != string(raw) {
+		t.Error("repeated config bundle rendering differs")
+	}
+	if _, _, err := runCLI(t, []string{
+		"import-ci-runners", "--dry-run", "--at", testAt, "--config-bundle-output", bundlePath, testRouting, testPolicy, testMapping,
+	}, ""); err == nil || !strings.Contains(err.Error(), "create config bundle output") {
+		t.Fatalf("existing bundle output was overwritten or errored unclearly: %v", err)
+	}
+}
+
+func repeatString(value string, count int) []string {
+	out := make([]string, count)
+	for i := range out {
+		out[i] = value
+	}
+	return out
+}
+
 func TestImportCIRunnersRejectsNonDryRun(t *testing.T) {
 	isolateEnv(t)
 	_, stderr, err := runCLI(t, []string{

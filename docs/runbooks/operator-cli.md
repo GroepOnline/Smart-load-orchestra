@@ -241,6 +241,17 @@ chef-cli validate-bootstrap --schemas schemas configs/bootstrap
 
 This requires an existing bootstrap directory with `platform-policy.json`, `pool.json`, `system.json` and `execution-profile.json`, validates every bootstrap JSON document against the complete domain schema set, rejects inconsistent policy timing invariants, and validates the cross-entity deployment contract: non-empty runner-safe `control_endpoints`, pool/profile references and isolation fit. Bootstrap files are also scanned fail-closed for hardcoded credential material; secrets must remain external `SecretRef` values, never literals. The schema directory and bootstrap directory are explicit arguments so the same binary can validate local, staging, and fleet configuration without hardcoded paths.
 
+## ci-runners bootstrap bundle rendering
+
+```sh
+chef-cli import-ci-runners --dry-run \
+  --at <explicit-utc-rfc3339> \
+  --config-bundle-output <new-ci-runners-config-bundle.json> \
+  <workflow-routing.json> <dynamic-ci-capacity-policy.json> <bootstrap-mapping.json>
+```
+
+This remains an offline dry-run mapper: it never writes to the control plane. The optional output is a canonical `ConfigBundle` containing deterministic adapter-type, pool, system, execution-profile and rule entities in control-plane import order. The output path must be new; the command fails rather than overwriting or following an existing file and writes it mode `0600`. Use the separate `import-config` operation below for any authorized control-plane mutation, after reviewing the exact bundle and revision precondition.
+
 ## Configuration transfer
 
 ```sh

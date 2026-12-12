@@ -14,6 +14,7 @@ import (
 // Result is the lossless import output: the imported entity kinds in
 // deterministic order plus the parsed sources for provenance.
 type Result struct {
+	AdapterTypes      []domain.AdapterType      `json:"adapter_types"`
 	Pools             []domain.Pool             `json:"pools"`
 	Systems           []domain.System           `json:"systems"`
 	ExecutionProfiles []domain.ExecutionProfile `json:"execution_profiles"`
@@ -27,6 +28,7 @@ type Result struct {
 // entity id and encoding/json sorts object keys, so repeated imports of
 // identical sources produce byte-identical output.
 func (r Result) Marshal() ([]byte, error) {
+	slices.SortFunc(r.AdapterTypes, func(a, b domain.AdapterType) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.Pools, func(a, b domain.Pool) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.Systems, func(a, b domain.System) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.ExecutionProfiles, func(a, b domain.ExecutionProfile) int { return strcmp(a.ID, b.ID) })
@@ -67,6 +69,10 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 		return Result{}, err
 	}
 
+	adapters, err := buildAdapterTypes(cfg, ms)
+	if err != nil {
+		return Result{}, err
+	}
 	poolIDs, pools, err := buildPools(policy, cfg, ms)
 	if err != nil {
 		return Result{}, err
@@ -84,6 +90,7 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 		return Result{}, err
 	}
 	return Result{
+		AdapterTypes:      adapters,
 		Pools:             pools,
 		Systems:           systems,
 		ExecutionProfiles: profiles,
@@ -91,6 +98,89 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 		Routing:           routing,
 		Policy:            policy,
 	}, nil
+}
+
+// ConfigBundle is the canonical control-plane configuration transfer shape
+// for the entity subset produced by Import.
+type ConfigBundle struct {
+	Resources []json.RawMessage `json:"resources"`
+}
+
+// MarshalConfigBundle renders imported entities in control-plane ConfigBundle
+// order. Adapter types precede pools, systems, execution profiles and rules so
+// every local reference introduced by this import appears before its consumer.
+func (r Result) MarshalConfigBundle() ([]byte, error) {
+	if _, err := r.Marshal(); err != nil {
+		return nil, fmt.Errorf("canonicalize import result: %w", err)
+	}
+	resources := make([]json.RawMessage, 0, len(r.AdapterTypes)+len(r.Pools)+len(r.Systems)+len(r.ExecutionProfiles)+len(r.Rules))
+	appendResource := func(value any) error {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("marshal config bundle resource: %w", err)
+		}
+		resources = append(resources, json.RawMessage(raw))
+		return nil
+	}
+	for _, adapter := range r.AdapterTypes {
+		if err := appendResource(adapter); err != nil {
+			return nil, err
+		}
+	}
+	for _, pool := range r.Pools {
+		if err := appendResource(pool); err != nil {
+			return nil, err
+		}
+	}
+	for _, system := range r.Systems {
+		if err := appendResource(system); err != nil {
+			return nil, err
+		}
+	}
+	for _, profile := range r.ExecutionProfiles {
+		if err := appendResource(profile); err != nil {
+			return nil, err
+		}
+	}
+	for _, rule := range r.Rules {
+		if err := appendResource(rule); err != nil {
+			return nil, err
+		}
+	}
+	return json.MarshalIndent(ConfigBundle{Resources: resources}, "", "  ")
+}
+
+// buildAdapterTypes creates the adapter registrations referenced by imported
+// Systems. The adapter name is validated mapping configuration; the empty
+// config schema preserves the current declarative node/runner contract without
+// inventing adapter-specific settings.
+func buildAdapterTypes(cfg MappingConfig, ms int64) ([]domain.AdapterType, error) {
+	names := map[string]bool{}
+	for _, binding := range cfg.ProfileBindings {
+		names[binding.Adapter] = true
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	slices.Sort(ordered)
+	adapters := make([]domain.AdapterType, 0, len(ordered))
+	for _, name := range ordered {
+		id, err := deterministicID(domain.KindAdapterType, name, ms)
+		if err != nil {
+			return nil, err
+		}
+		adapter := domain.AdapterType{
+			Envelope:     envelope(id, ms),
+			Name:         domain.AdapterName(name),
+			ConfigSchema: map[string]any{},
+		}
+		if err := adapter.Validate(); err != nil {
+			return nil, importErr(fileMapping, "profile_bindings", "adapter", "imported adapter type %q is invalid: %v", name, err)
+		}
+		adapters = append(adapters, adapter)
+	}
+	return adapters, nil
 }
 
 // buildPools creates one Pool per source route definition, named after the

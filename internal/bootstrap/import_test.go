@@ -40,6 +40,9 @@ func importCanonical(t *testing.T) bootstrap.Result {
 
 func TestImportCanonicalSources(t *testing.T) {
 	result := importCanonical(t)
+	if len(result.AdapterTypes) != 3 {
+		t.Errorf("adapter types = %d, want 3", len(result.AdapterTypes))
+	}
 	if len(result.Pools) != 7 {
 		t.Errorf("pools = %d, want 7", len(result.Pools))
 	}
@@ -52,12 +55,22 @@ func TestImportCanonicalSources(t *testing.T) {
 	if len(result.Rules) != 7 {
 		t.Errorf("rules = %d, want 7", len(result.Rules))
 	}
+	adapterIDs := map[string]bool{}
+	for _, adapter := range result.AdapterTypes {
+		adapterIDs[adapter.ID] = true
+		if err := adapter.Validate(); err != nil {
+			t.Errorf("adapter type %s: %v", adapter.ID, err)
+		}
+	}
 	for _, pool := range result.Pools {
 		if err := pool.Validate(); err != nil {
 			t.Errorf("pool %s: %v", pool.ID, err)
 		}
 	}
 	for _, system := range result.Systems {
+		if !adapterIDs[system.AdapterTypeID] {
+			t.Errorf("system %s references missing adapter type %s", system.ID, system.AdapterTypeID)
+		}
 		if err := system.Validate(); err != nil {
 			t.Errorf("system %s: %v", system.ID, err)
 		}
