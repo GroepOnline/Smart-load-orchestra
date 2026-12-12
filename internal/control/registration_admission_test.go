@@ -53,7 +53,7 @@ func registrationFitFixture(t *testing.T, h *testControlHarness) (domain.System,
 	t.Helper()
 	pool, onlineSys, _, _, _ := seedBasicInfra(t, h)
 	sys := createRegistrationSystem(t, h, "seed-registration-system", onlineSys.AdapterTypeID, pool.ID, domain.SystemPending)
-	reg := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless", "jit_ephemeral"})
+	reg := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless"})
 	return sys, reg
 }
 
@@ -136,7 +136,7 @@ func TestApproveRegistrationBindsExactPendingSystem(t *testing.T) {
 		requireControlStatus(t, err, 409)
 	}
 
-	dryReg := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless", "jit_ephemeral"})
+	dryReg := seedRegistrationFixture(t, h, domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless"})
 	dry, err := h.svc.ApproveRegistration(ctx, MutateOptions{IdempotencyKey: "registration-approve-dry", DryRun: true, Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, dryReg.ID, binding)
 	if err != nil || dry.State != string(domain.RegistrationApproved) {
 		t.Fatalf("dry ApproveRegistration=%+v err=%v", dry, err)
@@ -162,9 +162,9 @@ func TestApproveRegistrationRequiresExactNodeSystemFit(t *testing.T) {
 		systemStatus domain.SystemStatus
 		want         int
 	}{
-		{"missing handoff capability", domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless"}, domain.SystemPending, 422},
-		{"insufficient cpu", domain.Resources{CPUMillis: 3999, MemoryBytes: 8192}, []string{"linux", "moby-rootless", "jit_ephemeral"}, domain.SystemPending, 422},
-		{"online system", domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless", "jit_ephemeral"}, domain.SystemOnline, 409},
+		{"missing isolation capability", domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux"}, domain.SystemPending, 422},
+		{"insufficient cpu", domain.Resources{CPUMillis: 3999, MemoryBytes: 8192}, []string{"linux", "moby-rootless"}, domain.SystemPending, 422},
+		{"online system", domain.Resources{CPUMillis: 8000, MemoryBytes: 8192}, []string{"linux", "moby-rootless"}, domain.SystemOnline, 409},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestControlHarness(t)

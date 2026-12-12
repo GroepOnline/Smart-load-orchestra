@@ -106,23 +106,46 @@ func (s *Service) executeRegistrationTransition(ctx context.Context, opts Mutate
 			return recovered, err
 		}
 	}
+	prepared, err := s.prepareRegistrationTransition(ctx, id, event, binding, requiredRev)
+	if err != nil {
+		return out, err
+	}
+	if !opts.DryRun {
+		if _, err := s.deps.Entities.Save(ctx, domain.KindRegistration, prepared.raw, prepared.revision); err != nil {
+			return out, translateError(err)
+		}
+		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, prepared.registration, binding, opts)); err != nil {
+			return out, err
+		}
+	}
+	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(prepared.registration.Status)}, Status: 202}, nil
+}
+
+type preparedRegistrationTransition struct {
+	registration domain.Registration
+	raw          json.RawMessage
+	revision     int64
+}
+
+func (s *Service) prepareRegistrationTransition(ctx context.Context, id string, event domain.DecisionEvent, binding *RegistrationBinding, requiredRev int64) (preparedRegistrationTransition, error) {
+	var prepared preparedRegistrationTransition
 	reg, curRev, err := getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
 	if err != nil {
-		return out, beforeSideEffects(err)
+		return prepared, beforeSideEffects(err)
 	}
 	if curRev != requiredRev {
-		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("registration revision is rev-%d, not the required rev-%d", curRev, requiredRev), nil))
+		return prepared, beforeSideEffects(preconditionFailed(fmt.Sprintf("registration revision is rev-%d, not the required rev-%d", curRev, requiredRev), nil))
 	}
 	if reg.SystemID != nil {
-		return out, beforeSideEffects(conflict(ErrCodeStateConflict, "pending registration already carries system binding evidence", nil))
+		return prepared, beforeSideEffects(conflict(ErrCodeStateConflict, "pending registration already carries system binding evidence", nil))
 	}
 	if event == domain.DecisionApprove {
 		if err := s.validateRegistrationBinding(ctx, reg, *binding); err != nil {
-			return out, beforeSideEffects(err)
+			return prepared, beforeSideEffects(err)
 		}
 	}
 	if err := reg.Apply(event); err != nil {
-		return out, beforeSideEffects(translateError(err))
+		return prepared, beforeSideEffects(translateError(err))
 	}
 	if event == domain.DecisionApprove {
 		systemID := binding.SystemID
@@ -132,20 +155,12 @@ func (s *Service) executeRegistrationTransition(ctx context.Context, opts Mutate
 	reg.UpdatedAt = s.nowUTC()
 	raw, err := json.Marshal(reg)
 	if err != nil {
-		return out, beforeSideEffects(err)
+		return prepared, beforeSideEffects(err)
 	}
 	if err := s.validateRawAndDomain(ctx, domain.KindRegistration, raw, reg.Validate); err != nil {
-		return out, beforeSideEffects(err)
+		return prepared, beforeSideEffects(err)
 	}
-	if !opts.DryRun {
-		if _, err := s.deps.Entities.Save(ctx, domain.KindRegistration, raw, curRev); err != nil {
-			return out, translateError(err)
-		}
-		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, reg, binding, opts)); err != nil {
-			return out, err
-		}
-	}
-	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(reg.Status)}, Status: 202}, nil
+	return preparedRegistrationTransition{registration: reg, raw: raw, revision: curRev}, nil
 }
 
 func bindingSystemID(event domain.DecisionEvent, binding *RegistrationBinding) *string {
@@ -227,12 +242,9 @@ func (s *Service) validateRegistrationBinding(ctx context.Context, reg domain.Re
 	if sys.Resources.DiskBytes != nil && (reg.Resources.DiskBytes == nil || *reg.Resources.DiskBytes < *sys.Resources.DiskBytes) {
 		return unprocessable(ErrCodeUnprocessable, "registration disk evidence does not cover the reviewed System resources", nil)
 	}
-	required := make([]string, 0, len(sys.Capabilities)+len(sys.SupportedIsolation)+len(sys.HandoffModes))
+	required := make([]string, 0, len(sys.Capabilities)+len(sys.SupportedIsolation))
 	required = append(required, sys.Capabilities...)
 	required = append(required, sys.SupportedIsolation...)
-	for _, mode := range sys.HandoffModes {
-		required = append(required, string(mode))
-	}
 	seen := make(map[string]bool, len(required))
 	for _, capability := range required {
 		if seen[capability] {
