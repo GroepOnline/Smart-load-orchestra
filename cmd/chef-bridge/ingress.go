@@ -416,10 +416,11 @@ func readWebhookSecretFile(path string) ([]byte, error) {
 }
 
 func runWebhookHTTPServer(server *http.Server, listener net.Listener, shutdownTimeout time.Duration, stderr io.Writer) int {
-	errCh := make(chan error, 1)
-	go func() { errCh <- server.Serve(listener) }()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	server.BaseContext = func(net.Listener) context.Context { return ctx }
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Serve(listener) }()
 	select {
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
