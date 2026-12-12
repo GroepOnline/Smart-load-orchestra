@@ -227,7 +227,7 @@ func TestWebhookIngressDirectCapabilityFindingBlocksBeforeControl(t *testing.T) 
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-capability")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "18917629-c5a0-3295-4bb4-6f2eca2d5cc5")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -261,7 +261,7 @@ func TestWebhookIngressDirectUnknownPermissionScopeBlocksBeforeControl(t *testin
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-unknown-permission")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "40250bbc-46d2-49cb-68c1-86ee233fc6f5")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)

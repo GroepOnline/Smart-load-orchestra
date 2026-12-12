@@ -109,7 +109,7 @@ func TestWebhookIngressDirectRouteInventoryBlocksBeforeTreeOrControl(t *testing.
 	inventory := directRouteInventoryForTests(t)
 	inventory.Routes[0].Repositories = []string{"org/other"}
 	handler, resolver, rec := directIngressWithInventory(t, inventory)
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-no-route")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "2902631f-71dc-1f16-a2ba-926eb0acbea4")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -127,7 +127,7 @@ func TestWebhookIngressDirectRouteTrustMismatchBlocksAdmission(t *testing.T) {
 	inventory := directRouteInventoryForTests(t)
 	inventory.Routes[0].TrustClass = "trusted_persistent_cd"
 	handler, resolver, rec := directIngressWithInventory(t, inventory)
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-trust-mismatch")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "c7e0e87b-5877-0be8-97bb-4f21862e989e")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)

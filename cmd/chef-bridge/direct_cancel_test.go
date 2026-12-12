@@ -201,7 +201,7 @@ func TestWebhookIngressDirectClosedCancelsActivePullRequestJobs(t *testing.T) {
 	resolver := &fakeTreeResolver{}
 	handler := cancellationIngressHandler(t, server.URL, resolver, directWorkflowClassifierForTests(t))
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("closed"), "pull_request", "delivery-close")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("closed"), "pull_request", "657beafd-38ab-ee4e-742d-b1428c555295")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -274,7 +274,7 @@ func TestWebhookIngressDirectReadyForReviewUsesExactWorkflowTypes(t *testing.T) 
 	resolver := &fakeTreeResolver{fileContent: lifecycleWorkflowBlobForTests()}
 	handler := cancellationIngressHandler(t, control.URL, resolver, lifecycleWorkflowClassifierForTests())
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("ready_for_review"), "pull_request", "delivery-ready")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("ready_for_review"), "pull_request", "9f2382ef-af40-58e0-43cd-cf95226b6a87")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -299,7 +299,7 @@ func TestWebhookIngressDirectDefaultTypesRejectReadyForReview(t *testing.T) {
 	resolver := &fakeTreeResolver{}
 	handler := cancellationIngressHandler(t, control.URL, resolver, directWorkflowClassifierForTests(t))
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("ready_for_review"), "pull_request", "delivery-ready-default")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("ready_for_review"), "pull_request", "c94dd2ff-080a-6eb4-4872-359131e71f0f")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -320,7 +320,7 @@ func TestWebhookIngressDirectEditedBaseRetargetCancelsBeforeExactReadmission(t *
 	resolver := &fakeTreeResolver{fileContent: lifecycleWorkflowBlobForTests()}
 	handler := cancellationIngressHandler(t, server.URL, resolver, lifecycleWorkflowClassifierForTests())
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestEditedPayload(true), "pull_request", "delivery-base-retarget")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestEditedPayload(true), "pull_request", "ff6a8cbc-a396-60f9-ef36-8ac29d6bf868")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -345,7 +345,7 @@ func TestWebhookIngressDirectEditedTitleOnlyIsIgnored(t *testing.T) {
 	resolver := &fakeTreeResolver{}
 	handler := cancellationIngressHandler(t, control.URL, resolver, directWorkflowClassifierForTests(t))
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestEditedPayload(false), "pull_request", "delivery-title-edit")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestEditedPayload(false), "pull_request", "478c7242-03bd-c8ce-7e15-6ac6da36c33e")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -366,7 +366,7 @@ func TestWebhookIngressDirectConvertedToDraftCancelsWithoutResolution(t *testing
 	resolver := &fakeTreeResolver{}
 	handler := cancellationIngressHandler(t, server.URL, resolver, directWorkflowClassifierForTests(t))
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("converted_to_draft"), "pull_request", "delivery-draft")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("converted_to_draft"), "pull_request", "21c5bf32-7024-8283-f490-d15534381376")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -410,7 +410,7 @@ func TestWebhookIngressDirectCancellationFailureIsFailClosed(t *testing.T) {
 	resolver := &fakeTreeResolver{}
 	handler := cancellationIngressHandler(t, control.URL, resolver, directWorkflowClassifierForTests(t))
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("closed"), "pull_request", "delivery-close-unverified")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("closed"), "pull_request", "c4910a1e-f1bf-75d5-3f00-4e928b01624b")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -446,7 +446,7 @@ func TestCancelDirectPullRequestJobsCountsRereadAlreadyInactive(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("closed")), "delivery-cancel-unit")
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("closed")), "5df65643-46da-2fae-0abe-ff28257e2150")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestWebhookIngressDirectClosedWithoutActiveJobsReportsNoActiveJobs(t *testi
 	defer server.Close()
 	handler := cancellationIngressHandler(t, server.URL, &fakeTreeResolver{}, directWorkflowClassifierForTests(t))
 
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("closed"), "pull_request", "delivery-close-no-active")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("closed"), "pull_request", "384aceb5-a08c-5e49-28ac-cf49973611ea")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)

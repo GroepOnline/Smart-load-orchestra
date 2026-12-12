@@ -2221,7 +2221,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 
 		staleHeadSHA := mutatedLocalEvidenceSHA(headSHA)
-		staleStatus, staleBody := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-stale-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, staleHeadSHA, treeSHA, fixture.baseSHA))
+		staleStatus, staleBody := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-42184a6d-96f1-df60-b572-c4038ad765a5"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, staleHeadSHA, treeSHA, fixture.baseSHA))
 		if staleStatus != http.StatusBadGateway {
 			t.Fatalf("stale direct source webhook status=%d body=%s", staleStatus, staleBody)
 		}
@@ -2278,7 +2278,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 			checks.setRefCommit(queueRef, fixture.headSHA, fixture.treeSHA, []string{fixture.baseSHA, fixture.candidateSHA})
 		}
 
-		status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-delivery-valid-"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA, fixture.baseSHA))
+		status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "local-direct-9ec43d5e-ba9d-65b3-4d07-cb6b589d56e0"+scenario.eventType, localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA, fixture.baseSHA))
 		if status != http.StatusOK {
 			t.Fatalf("direct source webhook admission status=%d body=%s", status, body)
 		}

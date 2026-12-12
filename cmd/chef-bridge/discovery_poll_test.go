@@ -187,6 +187,20 @@ func TestExecuteDiscoveryCommandFailClosedBoundaries(t *testing.T) {
 			t.Fatalf("err=%v", err)
 		}
 	})
+	t.Run("parseable report behind nonzero exit remains strict failure", func(t *testing.T) {
+		reportPath := filepath.Join(t.TempDir(), "discovery.json")
+		if err := os.WriteFile(reportPath, []byte(discoveryReportJSON()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		command := writeDiscoveryCommandFixture(t, "#!/bin/sh\ncat "+reportPath+"\nexit 7\n")
+		report, err := executeDiscoveryCommand(context.Background(), command)
+		if err == nil || !strings.Contains(err.Error(), "discovery command failed") {
+			t.Fatalf("report=%v err=%v", report, err)
+		}
+		if report != nil {
+			t.Fatalf("nonzero discovery exit returned report evidence: %+v", report)
+		}
+	})
 	t.Run("malformed stdout rejected", func(t *testing.T) {
 		command := writeDiscoveryCommandFixture(t, "#!/bin/sh\nprintf '{not-json'\n")
 		_, err := executeDiscoveryCommand(context.Background(), command)

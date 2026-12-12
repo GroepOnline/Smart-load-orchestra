@@ -75,7 +75,7 @@ func TestWebhookIngressQueuedAdmissionPostsCanonicalJob(t *testing.T) {
 	}
 	payload := workflowJobAdmissionPayload("queued", "", "")
 
-	for _, deliveryID := range []string{"delivery-first", "delivery-retry"} {
+	for _, deliveryID := range []string{"66121145-5c21-ad1b-b57e-fb5d82bed1c7", "4bb72b93-5191-b810-93db-af3f6847bcdb"} {
 		req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, deliveryID)
 		status, body := serveIngress(handler, req)
 		if status != http.StatusOK {
@@ -124,7 +124,7 @@ func TestWebhookIngressControlPolicyMismatchBlocksPost(t *testing.T) {
 		stderr:         io.Discard,
 	}
 	payload := workflowJobAdmissionPayload("queued", "", "")
-	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-mode-mismatch")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "bfe867b9-6018-8abd-83f2-29bba140ece7")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%q, want deployment mismatch as 500", status, body)
@@ -151,7 +151,7 @@ func TestWebhookIngressPropagatesRequestContextToAdmissionPost(t *testing.T) {
 		stderr:         io.Discard,
 	}
 	payload := workflowJobAdmissionPayload("queued", "", "")
-	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-cancelled")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "0692fe63-8654-911b-8912-2e8a7004c836")
 	ctx, cancel := context.WithCancel(req.Context())
 	cancel()
 	req = req.WithContext(ctx)
@@ -191,9 +191,13 @@ func TestWebhookIngressAuthenticationAndTransportHeadersFailClosed(t *testing.T)
 			r.Header.Set(githubbridge.HeaderSignature256, "sha256="+strings.Repeat("0", 64))
 		}, http.StatusUnauthorized, "webhook_verification_failed"},
 		{"missing delivery", func(r *http.Request) { r.Header.Del(githubbridge.HeaderDeliveryID) }, http.StatusBadRequest, "delivery_id_missing"},
+		{"non UUID delivery", func(r *http.Request) { r.Header.Set(githubbridge.HeaderDeliveryID, "delivery-1") }, http.StatusBadRequest, "delivery_id_invalid"},
+		{"uppercase UUID delivery", func(r *http.Request) {
+			r.Header.Set(githubbridge.HeaderDeliveryID, "01234567-89AB-4DEF-8123-456789ABCDEF")
+		}, http.StatusBadRequest, "delivery_id_invalid"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-1")
+			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "0b220df1-9691-1513-9ffe-bb337981298d")
 			tt.mutate(req)
 			status, body := serveIngress(handler, req)
 			if status != tt.wantStatus {
@@ -234,7 +238,7 @@ func TestWebhookIngressSkipsNonWorkflowAndNonQueuedWithoutPost(t *testing.T) {
 		{"in progress skipped", workflowJobAdmissionPayload("in_progress", "", ""), githubbridge.EventWorkflowJob, "lifecycle_not_queued"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", tt.payload, tt.event, "delivery-"+tt.name)
+			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", tt.payload, tt.event, "01234567-89ab-4def-8123-456789abcdef")
 			status, body := serveIngress(handler, req)
 			if status != http.StatusAccepted {
 				t.Fatalf("status=%d body=%q", status, body)
@@ -281,7 +285,7 @@ func TestWebhookIngressFailClosedInputAndConfig(t *testing.T) {
 		{"missing head sha", missingHeadSHA, http.StatusBadRequest, "", "run_identity_missing"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", tt.payload, githubbridge.EventWorkflowJob, "delivery-"+tt.name)
+			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", tt.payload, githubbridge.EventWorkflowJob, "01234567-89ab-4def-8123-456789abcdef")
 			status, body := serveIngress(handler, req)
 			if status != tt.wantStatus {
 				t.Fatalf("status=%d want %d body=%q", status, tt.wantStatus, body)
@@ -298,7 +302,7 @@ func TestWebhookIngressFailClosedInputAndConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler.policy = mappingless
-	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", workflowJobAdmissionPayload("queued", "", ""), githubbridge.EventWorkflowJob, "delivery-config")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", workflowJobAdmissionPayload("queued", "", ""), githubbridge.EventWorkflowJob, "48d4086b-19c6-dc79-bfc9-f65f48b60487")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -334,7 +338,7 @@ func TestWebhookIngressUpstreamFailureIsFailClosedAndBounded(t *testing.T) {
 				stderr:         io.Discard,
 			}
 			payload := workflowJobAdmissionPayload("queued", "", "")
-			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-upstream")
+			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "061ca71a-434e-f48a-86c1-0ee46d43069e")
 			status, body := serveIngress(handler, req)
 			if status != http.StatusBadGateway {
 				t.Fatalf("status=%d body=%q", status, body)
@@ -369,7 +373,7 @@ func TestPostControlJSONHonorsContextCancellation(t *testing.T) {
 
 func TestWebhookIngressMethodNotAllowed(t *testing.T) {
 	handler := &webhookIngressHandler{secret: []byte(testWebhookSecret)}
-	req := signedWebhookRequest(t, http.MethodGet, "/github/workflow_job", `{}`, githubbridge.EventWorkflowJob, "delivery-get")
+	req := signedWebhookRequest(t, http.MethodGet, "/github/workflow_job", `{}`, githubbridge.EventWorkflowJob, "2cbaf76b-2033-7931-5d88-2f8f5d68f131")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusMethodNotAllowed {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -390,7 +394,7 @@ func TestWebhookIngressReloadsPolicyPerRequest(t *testing.T) {
 		stderr:         io.Discard,
 	}
 	payload := workflowJobAdmissionPayload("queued", "", "")
-	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-before-reload")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "9a6d0d6f-42a8-b917-39b8-c3c62ba26f31")
 	status, _ := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("initial status=%d, want 200", status)
@@ -399,7 +403,7 @@ func TestWebhookIngressReloadsPolicyPerRequest(t *testing.T) {
 	if err := os.WriteFile(policyPath, []byte(policyWith("shadow", 100, defaultSelectors())), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	req = signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "delivery-after-reload")
+	req = signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", payload, githubbridge.EventWorkflowJob, "76d2127a-38ba-7c87-04ab-7a8457dd586f")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusInternalServerError {
 		t.Fatalf("reloaded status=%d body=%q, want 500", status, body)

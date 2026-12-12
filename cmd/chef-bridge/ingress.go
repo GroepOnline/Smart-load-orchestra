@@ -139,6 +139,10 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 		h.writeIngressError(w, http.StatusBadRequest, "delivery_id_missing")
 		return
 	}
+	if !githubDeliveryUUIDPattern.MatchString(deliveryID) {
+		h.writeIngressError(w, http.StatusBadRequest, "delivery_id_invalid")
+		return
+	}
 	stderr := h.stderr
 	if stderr == nil {
 		stderr = io.Discard

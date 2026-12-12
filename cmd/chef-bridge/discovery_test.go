@@ -486,7 +486,7 @@ func TestDispatchSourceQueueCLIConsumesEnvelopeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	inventoryPath := writeFile(t, "workflow-routing.json", string(inventoryRaw))
-	data := directSourceQueuePayloadData(directPushPayload(), "push", "delivery-push")
+	data := directSourceQueuePayloadData(directPushPayload(), "push", "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	queuePath := writeFile(t, "queue-envelope.json", directSourceQueueEnvelopeJSON(data))
 	tokenPath := writeFile(t, "github-token", "test-token")
 	pushReport := directWorkflowClassificationReportForTests("push")
@@ -517,7 +517,7 @@ func TestDispatchSourceQueueCLIConsumesEnvelopeEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(outText), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Kind != "chef.bridge.source_queue_admission" || out.Event != "push" || out.DeliveryID != "delivery-push" || len(out.Admissions) != 1 || len(rec.requests) != 1 {
+	if out.Kind != "chef.bridge.source_queue_admission" || out.Event != "push" || out.DeliveryID != "71f30b63-e1bd-d33c-e6b2-622d289b9f6d" || len(out.Admissions) != 1 || len(rec.requests) != 1 {
 		t.Fatalf("out=%+v requests=%d", out, len(rec.requests))
 	}
 }

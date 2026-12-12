@@ -383,18 +383,18 @@ func directMergeGroupClassifierForTests() *fakeWorkflowClassifier {
 }
 
 func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
-	event, err := decodeDirectTriggerEvent("push", []byte(directPushPayload()), "delivery-push")
+	event, err := decodeDirectTriggerEvent("push", []byte(directPushPayload()), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.FreshnessRef != "refs/heads/main" || event.DeliveryID != "delivery-push" || event.RepositoryID != 1001 || event.RepositoryVisibility != "private" || !event.RepositoryPrivate {
+	if event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.FreshnessRef != "refs/heads/main" || event.DeliveryID != "71f30b63-e1bd-d33c-e6b2-622d289b9f6d" || event.RepositoryID != 1001 || event.RepositoryVisibility != "private" || !event.RepositoryPrivate {
 		t.Fatalf("event=%+v", event)
 	}
-	if _, err := decodeDirectTriggerEvent("push", []byte(strings.Replace(directPushPayload(), `"private":true,`, ``, 1)), "delivery-push"); err == nil {
+	if _, err := decodeDirectTriggerEvent("push", []byte(strings.Replace(directPushPayload(), `"private":true,`, ``, 1)), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d"); err == nil {
 		t.Fatal("push without repository privacy provenance accepted")
 	}
 	missingTree := strings.Replace(directPushPayload(), `"head_commit":{"id":"`+testDirectHeadSHA+`","tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1)
-	if _, err := decodeDirectTriggerEvent("push", []byte(missingTree), "delivery-push"); err == nil {
+	if _, err := decodeDirectTriggerEvent("push", []byte(missingTree), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d"); err == nil {
 		t.Fatal("push without head_commit.tree_id accepted")
 	}
 }
@@ -407,39 +407,47 @@ func TestDecodeDirectTriggerEventRejectsInconsistentOrMissingExactBooleans(t *te
 		"raw private mismatch":    strings.Replace(directPushPayload(), `"private":true`, `"private":false`, 1),
 	}
 	for name, payload := range pushCases {
-		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
+		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d"); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
 	missingMerged := strings.Replace(directPullRequestPayload("synchronize"), `"merged":false,`, ``, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingMerged), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingMerged), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without exact merged provenance accepted")
 	}
 	headVisibilityMismatch := strings.Replace(directPullRequestPayload("synchronize"), `"ref":"feature","repo":{"full_name":"org/repo","id":1001,"private":true,"visibility":"private"}`, `"ref":"feature","repo":{"full_name":"org/repo","id":1001,"private":true,"visibility":"public"}`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(headVisibilityMismatch), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(headVisibilityMismatch), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request with inconsistent head repository visibility/privacy accepted")
 	}
 	basePrivateMismatch := strings.Replace(directPullRequestPayload("synchronize"), `"ref":"main","repo":{"full_name":"org/repo","id":1001,"private":true,"visibility":"private"}`, `"ref":"main","repo":{"full_name":"org/repo","id":1001,"private":false,"visibility":"private"}`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(basePrivateMismatch), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(basePrivateMismatch), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request with inconsistent base repository visibility/privacy accepted")
+	}
+}
+
+func TestDecodeDirectTriggerEventRejectsNonExactDeliveryUUID(t *testing.T) {
+	for _, delivery := range []string{"delivery-push", "01234567-89AB-4DEF-8123-456789ABCDEF", "01234567-89ab-4def-8123-456789abcde"} {
+		if _, err := decodeDirectTriggerEvent("push", []byte(directPushPayload()), delivery); err == nil {
+			t.Fatalf("push with non-exact delivery id %q accepted", delivery)
+		}
 	}
 }
 
 func TestDecodeDirectTriggerEventRejectsPullRequestLifecycleContradictions(t *testing.T) {
 	mergedSynchronize := strings.Replace(directPullRequestPayload("synchronize"), `"merged":false`, `"merged":true`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(mergedSynchronize), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(mergedSynchronize), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request synchronize with merged evidence accepted")
 	}
 	draftReady := strings.Replace(directPullRequestPayload("ready_for_review"), `"draft":false`, `"draft":true`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(draftReady), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(draftReady), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request ready_for_review with draft evidence accepted")
 	}
 	nonDraftConverted := strings.Replace(directPullRequestPayload("converted_to_draft"), `"draft":true`, `"draft":false`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(nonDraftConverted), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(nonDraftConverted), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request converted_to_draft without draft evidence accepted")
 	}
 	closedMerged := strings.Replace(directPullRequestPayload("closed"), `"merged":false`, `"merged":true`, 1)
-	event, err := decodeDirectTriggerEvent("pull_request", []byte(closedMerged), "delivery-pr")
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(closedMerged), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +459,7 @@ func TestDecodeDirectTriggerEventRejectsPullRequestLifecycleContradictions(t *te
 func TestDecodeDirectTriggerEventDeletedPushIsExactNonExecutableLifecycle(t *testing.T) {
 	payload := strings.Replace(directPushPayload(), `"after":"`+testDirectHeadSHA+`"`, `"after":"`+strings.Repeat("0", 40)+`"`, 1)
 	payload = strings.Replace(payload, `"deleted":false`, `"deleted":true`, 1)
-	event, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push")
+	event, err := decodeDirectTriggerEvent("push", []byte(payload), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,12 +476,12 @@ func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
 		"tag ref":         strings.Replace(directPushPayload(), `"ref":"refs/heads/main"`, `"ref":"refs/tags/v1"`, 1),
 		"missing before":  strings.Replace(directPushPayload(), `"before":"`+testDirectBeforeSHA+`",`, "", 1),
 	} {
-		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
+		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d"); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
 	created := strings.Replace(directPushPayload(), testDirectBeforeSHA, strings.Repeat("0", 40), 1)
-	event, err := decodeDirectTriggerEvent("push", []byte(created), "delivery-push")
+	event, err := decodeDirectTriggerEvent("push", []byte(created), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,20 +493,20 @@ func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
 func TestDecodeDirectTriggerEventPushRejectsTreeFromDifferentHead(t *testing.T) {
 	otherHead := "3333333333333333333333333333333333333333"
 	payload := fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"after":%q,"forced":false,"deleted":false,"repository":%s,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, directRepositoryJSON(), otherHead, testDirectTreeSHA)
-	if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
+	if _, err := decodeDirectTriggerEvent("push", []byte(payload), "71f30b63-e1bd-d33c-e6b2-622d289b9f6d"); err == nil {
 		t.Fatal("push accepted tree provenance from a different head commit")
 	}
 }
 
 func TestDecodeDirectTriggerEventPullRequestRequiresActionProvenance(t *testing.T) {
 	payload := strings.Replace(directPullRequestPayload("opened"), `"action":"opened",`, "", 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without action accepted")
 	}
 }
 
 func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
-	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("synchronize")), "delivery-pr")
+	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("synchronize")), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,32 +514,32 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 		t.Fatalf("event=%+v", event)
 	}
 	missingBaseSHA := strings.Replace(directPullRequestPayload("synchronize"), `"sha":"3333333333333333333333333333333333333333",`, ``, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingBaseSHA), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingBaseSHA), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without exact base SHA accepted")
 	}
 	missingDraft := strings.Replace(directPullRequestPayload("synchronize"), `"draft":false,`, ``, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingDraft), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingDraft), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without exact draft provenance accepted")
 	}
 	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"other/repo","id":2002,"private":true,"visibility":"private"}`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("forked pull_request head accepted in direct trigger scope")
 	}
 	sameNameDifferentHeadID := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"org/repo","id":2002,"private":true,"visibility":"private"}`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(sameNameDifferentHeadID), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(sameNameDifferentHeadID), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("same-name pull_request head repository with conflicting id accepted")
 	}
 	sameNameDifferentBaseID := strings.Replace(directPullRequestPayload("synchronize"), `"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":`+directRepositoryJSON()+`}`, `"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":{"full_name":"org/repo","id":2002,"private":true,"visibility":"private"}}`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(sameNameDifferentBaseID), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(sameNameDifferentBaseID), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("same-name pull_request base repository with conflicting id accepted")
 	}
 	missingRepositoryID := strings.Replace(directPullRequestPayload("synchronize"), `"id":1001,`, ``, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingRepositoryID), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingRepositoryID), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without positive repository id accepted")
 	}
 	for name, repo := range map[string]string{"whitespace": "org /repo", "unicode": "org/répo", "empty owner": "/repo"} {
 		payload := strings.Replace(directPullRequestPayload("synchronize"), `"full_name":"org/repo"`, `"full_name":"`+repo+`"`, 1)
-		if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
+		if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 			t.Fatalf("pull_request with %s repository identity accepted", name)
 		}
 	}
@@ -540,19 +548,19 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 func TestDecodeDirectTriggerEventPullRequestRequiresExactNumber(t *testing.T) {
 	withoutNumber := strings.Replace(directPullRequestPayload("opened"), `"number":7,`, "", 1)
 	withoutNumber = strings.Replace(withoutNumber, `"pull_request":{"number":7,`, `"pull_request":{`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(withoutNumber), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(withoutNumber), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without exact number accepted")
 	}
 	conflicting := strings.Replace(directPullRequestPayload("opened"), `"pull_request":{"number":7,`, `"pull_request":{"number":8,`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(conflicting), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(conflicting), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request with conflicting root/object numbers accepted")
 	}
 	objectOnly := strings.Replace(directPullRequestPayload("opened"), `"number":7,`, "", 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(objectOnly), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(objectOnly), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request with missing outer number accepted")
 	}
 	nestedOnly := strings.Replace(directPullRequestPayload("opened"), `"pull_request":{"number":7,`, `"pull_request":{`, 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(nestedOnly), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(nestedOnly), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request with missing nested number accepted")
 	}
 }
@@ -605,7 +613,7 @@ func TestDirectJobImpactUsesDeterministicNoScanSentinel(t *testing.T) {
 
 func TestDecodeDirectTriggerEventPullRequestRequiresHeadRef(t *testing.T) {
 	payload := strings.Replace(directPullRequestPayload("opened"), `"ref":"feature",`, "", 1)
-	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "50d5cb38-7b21-ed3e-beb3-6e6f717a68e9"); err == nil {
 		t.Fatal("pull_request without exact head ref accepted")
 	}
 }
@@ -716,7 +724,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	}
 	payload := directPullRequestPayload("synchronize")
 
-	for _, deliveryID := range []string{"delivery-direct-first", "delivery-direct-retry"} {
+	for _, deliveryID := range []string{"42736220-7a79-c825-26fd-a723a759d57d", "65f52a48-2286-a4e8-ca32-702dc6438914"} {
 		req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "pull_request", deliveryID)
 		status, body := serveIngress(handler, req)
 		if status != http.StatusOK {
@@ -816,14 +824,14 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 }
 
 func TestDecodeDirectTriggerEventMergeGroupIdentity(t *testing.T) {
-	event, err := decodeDirectTriggerEvent("merge_group", []byte(directMergeGroupPayload("checks_requested")), "delivery-merge-group")
+	event, err := decodeDirectTriggerEvent("merge_group", []byte(directMergeGroupPayload("checks_requested")), "85af035e-114c-cec2-8c57-185db7366f97")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if event.Event != "merge_group" || event.Action != "checks_requested" || event.HeadSHA != testDirectMergeSHA || event.TreeSHA != testDirectMergeTreeSHA || event.BaseSHA != testDirectBaseSHA || event.Ref != testDirectMergeGroupRef || event.FreshnessRef != testDirectMergeGroupRef || event.BaseRef != "main" || event.PullNumber != 0 {
 		t.Fatalf("event=%+v", event)
 	}
-	destroyed, err := decodeDirectTriggerEvent("merge_group", []byte(directMergeGroupPayload("destroyed")), "delivery-merge-group-destroyed")
+	destroyed, err := decodeDirectTriggerEvent("merge_group", []byte(directMergeGroupPayload("destroyed")), "50544999-1889-6ca4-f488-481ff01999a4")
 	if err != nil || destroyed.Action != "destroyed" {
 		t.Fatalf("destroyed event=%+v err=%v", destroyed, err)
 	}
@@ -843,7 +851,7 @@ func TestDecodeDirectTriggerEventMergeGroupFailClosed(t *testing.T) {
 		"uppercase suffix":     strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/gh-readonly-queue/main/pr-7-ABCDEF1", 1),
 	}
 	for name, payload := range cases {
-		if _, err := decodeDirectTriggerEvent("merge_group", []byte(payload), "delivery-merge-group"); err == nil {
+		if _, err := decodeDirectTriggerEvent("merge_group", []byte(payload), "85af035e-114c-cec2-8c57-185db7366f97"); err == nil {
 			t.Fatalf("%s accepted", name)
 		}
 	}
@@ -906,7 +914,7 @@ func TestWebhookIngressDirectMergeGroupPostsCanonicalImpactJob(t *testing.T) {
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("checks_requested"), "merge_group", "delivery-merge-group-valid")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("checks_requested"), "merge_group", "6d55f1f8-e1e2-a668-569b-ca5e58caa971")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -964,7 +972,7 @@ func TestWebhookIngressDirectMergeGroupProvenanceFailures(t *testing.T) {
 				controlTimeout:     time.Second,
 				stderr:             io.Discard,
 			}
-			req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("checks_requested"), "merge_group", "delivery-merge-group-invalid")
+			req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("checks_requested"), "merge_group", "9287ef73-7f0f-0505-486e-761870851f20")
 			status, body := serveIngress(handler, req)
 			if status != http.StatusBadGateway {
 				t.Fatalf("status=%d body=%q", status, body)
@@ -990,7 +998,7 @@ func TestWebhookIngressDirectMergeGroupDestroyedSkipsBeforeResolution(t *testing
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("destroyed"), "merge_group", "delivery-merge-group-destroyed")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directMergeGroupPayload("destroyed"), "merge_group", "50544999-1889-6ca4-f488-481ff01999a4")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1029,7 +1037,7 @@ func TestWebhookIngressDirectRejectsPublicRepositoryScope(t *testing.T) {
 		stderr:             io.Discard,
 	}
 	payload := strings.ReplaceAll(directPullRequestPayload("opened"), `"private":true,"visibility":"private"`, `"private":false,"visibility":"public"`)
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "pull_request", "delivery-public")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "pull_request", "0152184f-6bc9-fbe0-f156-dd51451d2d14")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1060,7 +1068,7 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-fanout")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "cf67f9ad-a012-6308-3c14-3dd5bb70e6e7")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1103,7 +1111,7 @@ func TestWebhookIngressDirectControlPolicyMismatchBlocksPostAndTreeResolution(t 
 		controlTimeout: time.Second,
 		stderr:         io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-direct-mode-mismatch")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "08850ed8-657a-83c9-fe15-b58be6c921a9")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%q, want deployment mismatch as 500", status, body)
@@ -1134,7 +1142,7 @@ func TestWebhookIngressDirectPushVerifiesPayloadTreeByAuthenticatedReadback(t *t
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-push")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1164,7 +1172,7 @@ func TestWebhookIngressDirectRejectsStaleSourceHeadBeforeAdmission(t *testing.T)
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-stale-head")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "fb8cebfe-b034-c165-1cf7-ab77bcd089fe")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1198,7 +1206,7 @@ func TestWebhookIngressDirectPushRejectsTreeReadbackMismatch(t *testing.T) {
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-tree-mismatch")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "a77ac432-0e32-d821-0a31-4a5d1c544cef")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1223,7 +1231,7 @@ func TestWebhookIngressDirectUnmatchedEventDoesNotResolveTree(t *testing.T) {
 		stderr:         io.Discard,
 	}
 	payload := strings.ReplaceAll(directPushPayload(), "org/repo", "org/other")
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "push", "delivery-unmatched")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", payload, "push", "292f20a9-0027-178a-ff07-4dc9306913ad")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1250,7 +1258,7 @@ func TestWebhookIngressDirectFailClosedWithoutTreeResolver(t *testing.T) {
 		controlTimeout: time.Second,
 		stderr:         io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-no-resolver")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "b76e654c-46b3-34a7-6fa8-d01744d2e9fc")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1279,7 +1287,7 @@ func TestWebhookIngressDirectUnsupportedAndDisabledEventsDoNotPost(t *testing.T)
 		controlTimeout: time.Second,
 		stderr:         io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("labeled"), "pull_request", "delivery-labeled")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("labeled"), "pull_request", "74225d6c-bf2c-faaa-e36d-dcb8bafa70c0")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1289,7 +1297,7 @@ func TestWebhookIngressDirectUnsupportedAndDisabledEventsDoNotPost(t *testing.T)
 	}
 
 	handler.directTrigger = false
-	req = signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "delivery-disabled")
+	req = signedWebhookRequest(t, http.MethodPost, "/github/source", directPushPayload(), "push", "e4a0871e-0f0d-9087-4693-3a0ff587189f")
 	status, body = serveIngress(handler, req)
 	if status != http.StatusAccepted {
 		t.Fatalf("disabled status=%d body=%q", status, body)
@@ -1362,23 +1370,23 @@ func directSourceQueuePayloadData(payload, eventType, deliveryID string) string 
 func directSourceQueueEnvelopeJSON(data string) string {
 	return fmt.Sprintf(`{
 		"schema_version":%q,
-		"event_id":"delivery-push",
-		"idempotency_key":"github:delivery-push",
+		"event_id":"71f30b63-e1bd-d33c-e6b2-622d289b9f6d",
+		"idempotency_key":"github:71f30b63-e1bd-d33c-e6b2-622d289b9f6d",
 		"source":"github",
 		"timestamp":"2026-12-10T20:00:00Z",
 		"edge_verification":{"hmac_sha256":"validated","raw_sha256":%q},
-		"raw_archive":{"bucket":"evidence","key":"github/delivery-push.json","sha256":%q},
+		"raw_archive":{"bucket":"evidence","key":"github/71f30b63-e1bd-d33c-e6b2-622d289b9f6d.json","sha256":%q},
 		"data":%s
 	}`, directSourceQueueSchemaVersion, queueDigest("a"), queueDigest("a"), data)
 }
 
 func TestDecodeDirectSourceQueueEventRequiresExactProvenanceContract(t *testing.T) {
-	data := directSourceQueuePayloadData(directPushPayload(), "push", "delivery-push")
+	data := directSourceQueuePayloadData(directPushPayload(), "push", "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	event, err := decodeDirectSourceQueueEvent([]byte(directSourceQueueEnvelopeJSON(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.Event != "push" || event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.DeliveryID != "delivery-push" {
+	if event.Event != "push" || event.Repo != "org/repo" || event.HeadSHA != testDirectHeadSHA || event.TreeSHA != testDirectTreeSHA || event.DeliveryID != "71f30b63-e1bd-d33c-e6b2-622d289b9f6d" {
 		t.Fatalf("event=%+v", event)
 	}
 
@@ -1386,12 +1394,12 @@ func TestDecodeDirectSourceQueueEventRequiresExactProvenanceContract(t *testing.
 	cases := map[string]string{
 		"schema drift":         strings.Replace(valid, directSourceQueueSchemaVersion, "other/v0", 1),
 		"source drift":         strings.Replace(valid, `"source":"github"`, `"source":"linear"`, 1),
-		"idempotency drift":    strings.Replace(valid, "github:delivery-push", "github:other", 1),
+		"idempotency drift":    strings.Replace(valid, "github:71f30b63-e1bd-d33c-e6b2-622d289b9f6d", "github:other", 1),
 		"non-UTC timestamp":    strings.Replace(valid, "2026-12-10T20:00:00Z", "2026-12-10T21:00:00+01:00", 1),
 		"missing archive":      strings.Replace(valid, `"bucket":"evidence"`, `"bucket":""`, 1),
 		"bad raw digest":       strings.Replace(valid, `"raw_sha256":"`+queueDigest("a")+`"`, `"raw_sha256":"sha256:nothex"`, 1),
-		"bad archive digest":   strings.Replace(valid, `"raw_archive":{"bucket":"evidence","key":"github/delivery-push.json","sha256":"`+queueDigest("a")+`"}`, `"raw_archive":{"bucket":"evidence","key":"github/delivery-push.json","sha256":"sha256:nothex"}`, 1),
-		"delivery mismatch":    strings.Replace(valid, `"delivery_id":"delivery-push"`, `"delivery_id":"other"`, 1),
+		"bad archive digest":   strings.Replace(valid, `"raw_archive":{"bucket":"evidence","key":"github/71f30b63-e1bd-d33c-e6b2-622d289b9f6d.json","sha256":"`+queueDigest("a")+`"}`, `"raw_archive":{"bucket":"evidence","key":"github/71f30b63-e1bd-d33c-e6b2-622d289b9f6d.json","sha256":"sha256:nothex"}`, 1),
+		"delivery mismatch":    strings.Replace(valid, `"delivery_id":"71f30b63-e1bd-d33c-e6b2-622d289b9f6d"`, `"delivery_id":"other"`, 1),
 		"unknown envelope key": strings.Replace(valid, `"data":`, `"unexpected":true,"data":`, 1),
 		"trailing document":    valid + `{}`,
 	}
@@ -1401,14 +1409,14 @@ func TestDecodeDirectSourceQueueEventRequiresExactProvenanceContract(t *testing.
 		}
 	}
 
-	missingTreeData := directSourceQueuePayloadData(strings.Replace(directPushPayload(), `"head_commit":{"id":"`+testDirectHeadSHA+`","tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1), "push", "delivery-push")
+	missingTreeData := directSourceQueuePayloadData(strings.Replace(directPushPayload(), `"head_commit":{"id":"`+testDirectHeadSHA+`","tree_id":"`+testDirectTreeSHA+`"}`, `"head_commit":null`, 1), "push", "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	if _, err := decodeDirectSourceQueueEvent([]byte(directSourceQueueEnvelopeJSON(missingTreeData))); err == nil {
 		t.Fatal("queue envelope without exact push tree provenance accepted")
 	}
 }
 
 func TestDecodeDirectSourceQueueEventPullRequestKeepsResolverBoundary(t *testing.T) {
-	data := directSourceQueuePayloadData(directPullRequestPayload("synchronize"), "pull_request", "delivery-push")
+	data := directSourceQueuePayloadData(directPullRequestPayload("synchronize"), "pull_request", "71f30b63-e1bd-d33c-e6b2-622d289b9f6d")
 	event, err := decodeDirectSourceQueueEvent([]byte(directSourceQueueEnvelopeJSON(data)))
 	if err != nil {
 		t.Fatal(err)
@@ -1591,7 +1599,7 @@ func TestWebhookIngressDirectAcceptsCleanHostedMigrationCandidate(t *testing.T) 
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-hosted-clean")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "da8419db-5052-1472-9e88-51f53d60e3dd")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1650,7 +1658,7 @@ func TestWebhookIngressDirectWorkflowCommandBindingFailClosed(t *testing.T) {
 				controlTimeout:     time.Second,
 				stderr:             io.Discard,
 			}
-			req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-binding-invalid")
+			req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "16b464ea-24bc-5bfb-bca7-bc80ccbb4efd")
 			status, body := serveIngress(handler, req)
 			if status != http.StatusAccepted {
 				t.Fatalf("status=%d body=%q", status, body)
@@ -1683,7 +1691,7 @@ func TestWebhookIngressDirectWorkflowCommandBindingBlobHashMismatchIsUnverified(
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-binding-hash-mismatch")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "47ef96fc-8cfb-3a36-4f6e-7b641f278f96")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%q", status, body)
@@ -1714,7 +1722,7 @@ func TestWebhookIngressDirectWorkflowCommandBindingResolverErrorIsUnverified(t *
 		controlTimeout:     time.Second,
 		stderr:             io.Discard,
 	}
-	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "delivery-binding-unverified")
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("synchronize"), "pull_request", "5d9137fe-3709-bc31-d327-bd08ea0caa8c")
 	status, body := serveIngress(handler, req)
 	if status != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%q", status, body)

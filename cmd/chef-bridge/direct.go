@@ -227,6 +227,9 @@ func decodeDirectTriggerEvent(eventType string, data []byte, deliveryID string) 
 	if event.DeliveryID == "" {
 		return event, errors.New("delivery id is required")
 	}
+	if !githubDeliveryUUIDPattern.MatchString(event.DeliveryID) {
+		return event, errors.New("delivery id must be exact lowercase GitHub delivery UUID provenance")
+	}
 	var probe directTriggerProbe
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return event, fmt.Errorf("parse direct trigger payload: %w", err)

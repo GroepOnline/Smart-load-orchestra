@@ -18,7 +18,7 @@ const directSourceQueueSchemaVersion = "ci03-direct-source-queue/v1"
 
 const cloudflareGitHubIngressSchema = "github-ingress-v1"
 
-var cloudflareGitHubDeliveryPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var githubDeliveryUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // directSourceQueueEnvelope is the strongest contract-only shape the explicit
 // event-mesh archive consumer may receive: it carries independently verifiable
@@ -233,7 +233,7 @@ func validateCloudflareGitHubQueueEnvelope(event *cloudflareGitHubQueueEvent) (s
 		return "", errors.New("cloudflare github ingress event_id must use evt-gh-<delivery>")
 	}
 	delivery := strings.TrimPrefix(event.EventID, eventPrefix)
-	if !cloudflareGitHubDeliveryPattern.MatchString(delivery) {
+	if !githubDeliveryUUIDPattern.MatchString(delivery) {
 		return "", errors.New("cloudflare github ingress delivery id must be exact lowercase uuid provenance")
 	}
 	if event.IdempotencyKey != "github:"+delivery {
