@@ -83,7 +83,7 @@ func parityProjectJob(jobID, headSHA, eventType string, createdAt time.Time) dom
 				SelectorState:               "STATIC",
 				Selectors:                   []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
 				TargetUntrustedEphemeral:    true,
-				Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
+				Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, PermissionResolution: "JOB_EXPLICIT", SecretReferences: []string{}},
 				FindingCodes:                []string{},
 				ClassificationMode:          domain.ImpactWorkflowClassificationMode,
 				ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion,

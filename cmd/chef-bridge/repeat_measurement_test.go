@@ -42,7 +42,7 @@ func controlledRepeatTestImpact() *domain.JobImpact {
 			SelectorState:               "STATIC",
 			Selectors:                   []domain.ImpactWorkflowSelector{{Group: &group, Labels: []string{"chefgroep-ci-oci"}}},
 			TargetUntrustedEphemeral:    true,
-			Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
+			Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, PermissionResolution: "JOB_EXPLICIT", SecretReferences: []string{}},
 			FindingCodes:                []string{},
 			ClassificationMode:          domain.ImpactWorkflowClassificationMode,
 			ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion,

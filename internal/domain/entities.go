@@ -232,6 +232,8 @@ type ImpactDependency struct {
 // permission to execute.
 type ImpactWorkflowCapabilities struct {
 	WritePermissions            []string `json:"write_permissions"`
+	PermissionResolution        string   `json:"permission_resolution"`
+	PermissionScopeUnknown      bool     `json:"permission_scope_unknown"`
 	Environment                 bool     `json:"environment"`
 	SecretReferences            []string `json:"secret_references"`
 	SecretsInherit              bool     `json:"secrets_inherit"`

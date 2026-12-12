@@ -504,6 +504,21 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !INVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("INVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JOBEXPLICIT.Valid() {
+		t.Errorf("JOBEXPLICIT should be valid")
+	}
+	if !UNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("UNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !WORKFLOWEXPLICIT.Valid() {
+		t.Errorf("WORKFLOWEXPLICIT should be valid")
+	}
 	if DecisionTraceImpactInputsSourceEventClassificationMode("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationMode should be rejected")
 	}

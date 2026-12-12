@@ -18,6 +18,30 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
+const (
+	INVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JOBEXPLICIT                DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	UNKNOWNREPOSITORYDEFAULT   DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	WORKFLOWEXPLICIT           DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution enum.
+func (e DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case INVALIDEXPLICITPERMISSIONS:
+		return true
+	case JOBEXPLICIT:
+		return true
+	case UNKNOWNREPOSITORYDEFAULT:
+		return true
+	case WORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsSourceEventClassificationMode.
 const (
 	READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION DecisionTraceImpactInputsSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
@@ -482,15 +506,17 @@ type DecisionTrace struct {
 			ScannedAt           time.Time `json:"scanned_at"`
 			SourceEvent         *struct {
 				Capabilities struct {
-					ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
-					ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
-					DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
-					Environment                 bool     `json:"environment"`
-					ProvenanceAttestation       bool     `json:"provenance_attestation"`
-					SecretReferences            []string `json:"secret_references"`
-					SecretsInherit              bool     `json:"secrets_inherit"`
-					SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
-					WritePermissions            []string `json:"write_permissions"`
+					ActionsArtifactDependency   bool                                                                 `json:"actions_artifact_dependency"`
+					ActionsArtifactStepCount    int                                                                  `json:"actions_artifact_step_count"`
+					DeployOrHostControlLanguage bool                                                                 `json:"deploy_or_host_control_language"`
+					Environment                 bool                                                                 `json:"environment"`
+					PermissionResolution        DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+					PermissionScopeUnknown      bool                                                                 `json:"permission_scope_unknown"`
+					ProvenanceAttestation       bool                                                                 `json:"provenance_attestation"`
+					SecretReferences            []string                                                             `json:"secret_references"`
+					SecretsInherit              bool                                                                 `json:"secrets_inherit"`
+					SudoOrDockerLanguage        bool                                                                 `json:"sudo_or_docker_language"`
+					WritePermissions            []string                                                             `json:"write_permissions"`
 				} `json:"capabilities"`
 				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
 				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
@@ -538,6 +564,9 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
+type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
 
 // DecisionTraceImpactInputsSourceEventClassificationMode defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationMode.
 type DecisionTraceImpactInputsSourceEventClassificationMode string

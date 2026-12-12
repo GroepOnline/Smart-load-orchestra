@@ -44,6 +44,13 @@ func TestValidateWorkflowClassificationReportExactProvenance(t *testing.T) {
 		"inconsistent artifact capability": func(r *workflowClassificationReport) {
 			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
 		},
+		"invalid permission resolution": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.PermissionResolution = "READ_ONLY"
+		},
+		"inconsistent unknown permission evidence": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.PermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+			r.Jobs[0].Capabilities.PermissionScopeUnknown = false
+		},
 		"missing selectors": func(r *workflowClassificationReport) {
 			r.Jobs[0].Selectors = nil
 		},
@@ -112,6 +119,14 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 		"write capability": func(r *workflowClassificationReport) {
 			r.Jobs[0].Capabilities.WritePermissions = []string{"id-token"}
 		},
+		"unknown repository default permission scope": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.PermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+			r.Jobs[0].Capabilities.PermissionScopeUnknown = true
+		},
+		"invalid explicit permission scope": func(r *workflowClassificationReport) {
+			r.Jobs[0].Capabilities.PermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+			r.Jobs[0].Capabilities.PermissionScopeUnknown = true
+		},
 		"artifact capability": func(r *workflowClassificationReport) {
 			r.Jobs[0].Capabilities.ActionsArtifactDependency = true
 			r.Jobs[0].Capabilities.ActionsArtifactStepCount = 1
@@ -121,15 +136,17 @@ func TestDirectJobClassificationDecisionFailClosedMatrix(t *testing.T) {
 		},
 	}
 	want := map[string]string{
-		"missing job":         "workflow_classification_job_missing",
-		"reusable":            "workflow_classification_shape_blocked",
-		"dynamic selector":    "workflow_classification_selector_unknown",
-		"coverage missing":    "workflow_capability_coverage_missing",
-		"capability finding":  "workflow_capability_blocked",
-		"secret capability":   "workflow_capability_blocked",
-		"write capability":    "workflow_capability_blocked",
-		"artifact capability": "workflow_capability_blocked",
-		"artifact finding":    "workflow_capability_blocked",
+		"missing job":        "workflow_classification_job_missing",
+		"reusable":           "workflow_classification_shape_blocked",
+		"dynamic selector":   "workflow_classification_selector_unknown",
+		"coverage missing":   "workflow_capability_coverage_missing",
+		"capability finding": "workflow_capability_blocked",
+		"secret capability":  "workflow_capability_blocked",
+		"write capability":   "workflow_capability_blocked",
+		"unknown repository default permission scope": "workflow_capability_blocked",
+		"invalid explicit permission scope":           "workflow_capability_blocked",
+		"artifact capability":                         "workflow_capability_blocked",
+		"artifact finding":                            "workflow_capability_blocked",
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -221,6 +238,40 @@ func TestWebhookIngressDirectCapabilityFindingBlocksBeforeControl(t *testing.T) 
 	}
 	if len(rec.requests) != 0 {
 		t.Fatal("capability-blocked direct admission reached control plane")
+	}
+}
+
+func TestWebhookIngressDirectUnknownPermissionScopeBlocksBeforeControl(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
+	classification := directWorkflowClassificationReportForTests()
+	classification.Jobs[0].Capabilities.PermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	classification.Jobs[0].Capabilities.PermissionScopeUnknown = true
+	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
+		policy:             directPolicy(t),
+		secret:             []byte(testWebhookSecret),
+		target:             control.URL + "/v1/control/jobs",
+		directTrigger:      true,
+		treeResolver:       resolver,
+		workflowClassifier: &fakeWorkflowClassifier{report: classification},
+		routeInventory:     directRouteInventoryForTests(t),
+		controlTimeout:     time.Second,
+		stderr:             io.Discard,
+	}
+	req := signedWebhookRequest(t, http.MethodPost, "/github/source", directPullRequestPayload("opened"), "pull_request", "delivery-unknown-permission")
+	status, body := serveIngress(handler, req)
+	if status != http.StatusAccepted {
+		t.Fatalf("status=%d body=%q", status, body)
+	}
+	response := decodeIngressResponse(t, body)
+	if len(response.Results) != 1 || response.Results[0].AdmissionReason != "workflow_capability_blocked" {
+		t.Fatalf("response=%+v", response)
+	}
+	if len(rec.requests) != 0 {
+		t.Fatal("unknown-permission direct admission reached control plane")
 	}
 }
 

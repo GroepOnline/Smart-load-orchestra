@@ -185,8 +185,9 @@ func cleanWorkflowSelectorsForTests() []workflowClassificationSelector {
 
 func cleanWorkflowCapabilitiesForTests() *workflowClassificationCapabilities {
 	return &workflowClassificationCapabilities{
-		WritePermissions: []string{},
-		SecretReferences: []string{},
+		WritePermissions:     []string{},
+		PermissionResolution: "JOB_EXPLICIT",
+		SecretReferences:     []string{},
 	}
 }
 
@@ -453,6 +454,18 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	forked := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"other/repo","id":2002,"private":true,"visibility":"private"}`, 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(forked), "delivery-pr"); err == nil {
 		t.Fatal("forked pull_request head accepted in direct trigger scope")
+	}
+	sameNameDifferentHeadID := strings.Replace(directPullRequestPayload("synchronize"), `"repo":`+directRepositoryJSON(), `"repo":{"full_name":"org/repo","id":2002,"private":true,"visibility":"private"}`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(sameNameDifferentHeadID), "delivery-pr"); err == nil {
+		t.Fatal("same-name pull_request head repository with conflicting id accepted")
+	}
+	sameNameDifferentBaseID := strings.Replace(directPullRequestPayload("synchronize"), `"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":`+directRepositoryJSON()+`}`, `"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":{"full_name":"org/repo","id":2002,"private":true,"visibility":"private"}}`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(sameNameDifferentBaseID), "delivery-pr"); err == nil {
+		t.Fatal("same-name pull_request base repository with conflicting id accepted")
+	}
+	missingRepositoryID := strings.Replace(directPullRequestPayload("synchronize"), `"id":1001,`, ``, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingRepositoryID), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without positive repository id accepted")
 	}
 }
 
@@ -1401,6 +1414,18 @@ func TestDecodeCloudflareQueueEventPushAndPullRequest(t *testing.T) {
 	}
 	if pull.Event != "pull_request" || pull.Action != "synchronize" || pull.PullNumber != 7 || pull.Ref != "feature" || pull.FreshnessRef != "refs/heads/feature" || pull.HeadSHA != testDirectHeadSHA || pull.BaseSHA != testDirectBeforeSHA || pull.TreeSHA != "" || pull.RepositoryID != 1001 || pull.RepositoryVisibility != "private" || !pull.RepositoryPrivate {
 		t.Fatalf("pull=%+v", pull)
+	}
+}
+
+func TestDecodeCloudflareQueueEventMarksEditedAsValidatedBaseRetarget(t *testing.T) {
+	payload := strings.Replace(cloudflarePullRequestPayloadJSON(), `"action":"synchronize"`, `"action":"edited"`, 1)
+	raw := cloudflareQueueEventJSON("github.pull_request", "pull_request", "org/repo#7", payload)
+	event, err := decodeDirectSourceQueueEvent([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Action != "edited" || !event.BaseRetarget || directPullRequestLifecycleKind(event) != "admission" {
+		t.Fatalf("edited event=%+v lifecycle=%q", event, directPullRequestLifecycleKind(event))
 	}
 }
 

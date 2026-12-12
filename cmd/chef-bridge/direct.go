@@ -614,6 +614,8 @@ func directImpactCapabilities(capabilities *workflowClassificationCapabilities) 
 	}
 	return &domain.ImpactWorkflowCapabilities{
 		WritePermissions:            append([]string{}, capabilities.WritePermissions...),
+		PermissionResolution:        capabilities.PermissionResolution,
+		PermissionScopeUnknown:      capabilities.PermissionScopeUnknown,
 		Environment:                 capabilities.Environment,
 		SecretReferences:            append([]string{}, capabilities.SecretReferences...),
 		SecretsInherit:              capabilities.SecretsInherit,

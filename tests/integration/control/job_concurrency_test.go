@@ -626,7 +626,7 @@ func workflowConcurrencyJobPayload(t *testing.T, poolID, sourceID, profileID, ke
 				WorkflowBlobSHA: sha, TriggerEvents: []string{"push"}, ExecutionSemantics: "EXACT_SOURCE_EVENT",
 				SelectorState: "STATIC", Selectors: []domain.ImpactWorkflowSelector{{Labels: []string{"m4"}}}, TargetUntrustedEphemeral: true,
 				Concurrency:  &domain.ImpactWorkflowConcurrency{Group: group, CancelInProgress: cancelInProgress},
-				Capabilities: &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
+				Capabilities: &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, PermissionResolution: "JOB_EXPLICIT", SecretReferences: []string{}},
 				FindingCodes: []string{}, ClassificationMode: domain.ImpactWorkflowClassificationMode,
 				ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion, ClassificationObservedAt: now,
 			},

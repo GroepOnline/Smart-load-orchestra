@@ -557,6 +557,8 @@ cat <<EOF
       "target_untrusted_ephemeral": true,
       "capabilities": {
         "write_permissions": [],
+        "permission_resolution": "JOB_EXPLICIT",
+        "permission_scope_unknown": false,
         "environment": false,
         "secret_references": [],
         "secrets_inherit": false,

@@ -194,6 +194,30 @@ func (e CacheStoreSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
+const (
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT                DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT   DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT           DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution enum.
+func (e DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS:
+		return true
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT:
+		return true
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT:
+		return true
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsSourceEventClassificationMode.
 const (
 	DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION DecisionTraceImpactInputsSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
@@ -419,6 +443,30 @@ func (e JobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactSourceEventCapabilitiesPermissionResolution.
+const (
+	JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT                JobImpactSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT   JobImpactSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT           JobImpactSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventCapabilitiesPermissionResolution enum.
+func (e JobImpactSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS:
+		return true
+	case JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT:
+		return true
+	case JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT:
+		return true
+	case JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobImpactSourceEventClassificationMode.
 const (
 	JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION JobImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
@@ -620,6 +668,30 @@ func (e JobAdmissionHandoffMode) Valid() bool {
 	case JobAdmissionHandoffModeHttpBurst:
 		return true
 	case JobAdmissionHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventCapabilitiesPermissionResolution.
+const (
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT                JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT   JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT           JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventCapabilitiesPermissionResolution enum.
+func (e JobAdmissionImpactSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS:
+		return true
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT:
+		return true
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT:
+		return true
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT:
 		return true
 	default:
 		return false
@@ -1450,15 +1522,17 @@ type DecisionTrace struct {
 			ScannedAt           time.Time `json:"scanned_at"`
 			SourceEvent         *struct {
 				Capabilities struct {
-					ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
-					ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
-					DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
-					Environment                 bool     `json:"environment"`
-					ProvenanceAttestation       bool     `json:"provenance_attestation"`
-					SecretReferences            []string `json:"secret_references"`
-					SecretsInherit              bool     `json:"secrets_inherit"`
-					SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
-					WritePermissions            []string `json:"write_permissions"`
+					ActionsArtifactDependency   bool                                                                 `json:"actions_artifact_dependency"`
+					ActionsArtifactStepCount    int                                                                  `json:"actions_artifact_step_count"`
+					DeployOrHostControlLanguage bool                                                                 `json:"deploy_or_host_control_language"`
+					Environment                 bool                                                                 `json:"environment"`
+					PermissionResolution        DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+					PermissionScopeUnknown      bool                                                                 `json:"permission_scope_unknown"`
+					ProvenanceAttestation       bool                                                                 `json:"provenance_attestation"`
+					SecretReferences            []string                                                             `json:"secret_references"`
+					SecretsInherit              bool                                                                 `json:"secrets_inherit"`
+					SudoOrDockerLanguage        bool                                                                 `json:"sudo_or_docker_language"`
+					WritePermissions            []string                                                             `json:"write_permissions"`
 				} `json:"capabilities"`
 				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
 				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
@@ -1506,6 +1580,9 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
+type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
 
 // DecisionTraceImpactInputsSourceEventClassificationMode defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationMode.
 type DecisionTraceImpactInputsSourceEventClassificationMode string
@@ -1615,15 +1692,17 @@ type Job struct {
 		ScannedAt           time.Time `json:"scanned_at"`
 		SourceEvent         *struct {
 			Capabilities struct {
-				ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
-				ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
-				DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
-				Environment                 bool     `json:"environment"`
-				ProvenanceAttestation       bool     `json:"provenance_attestation"`
-				SecretReferences            []string `json:"secret_references"`
-				SecretsInherit              bool     `json:"secrets_inherit"`
-				SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
-				WritePermissions            []string `json:"write_permissions"`
+				ActionsArtifactDependency   bool                                                 `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int                                                  `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool                                                 `json:"deploy_or_host_control_language"`
+				Environment                 bool                                                 `json:"environment"`
+				PermissionResolution        JobImpactSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+				PermissionScopeUnknown      bool                                                 `json:"permission_scope_unknown"`
+				ProvenanceAttestation       bool                                                 `json:"provenance_attestation"`
+				SecretReferences            []string                                             `json:"secret_references"`
+				SecretsInherit              bool                                                 `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool                                                 `json:"sudo_or_docker_language"`
+				WritePermissions            []string                                             `json:"write_permissions"`
 			} `json:"capabilities"`
 			ClassificationMode          JobImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                       `json:"classification_observed_at"`
@@ -1678,6 +1757,9 @@ type Job struct {
 // JobHandoffMode defines model for Job.HandoffMode.
 type JobHandoffMode string
 
+// JobImpactSourceEventCapabilitiesPermissionResolution defines model for Job.Impact.SourceEvent.Capabilities.PermissionResolution.
+type JobImpactSourceEventCapabilitiesPermissionResolution string
+
 // JobImpactSourceEventClassificationMode defines model for Job.Impact.SourceEvent.ClassificationMode.
 type JobImpactSourceEventClassificationMode string
 
@@ -1728,15 +1810,17 @@ type JobAdmission struct {
 		ScannedAt           time.Time `json:"scanned_at"`
 		SourceEvent         *struct {
 			Capabilities struct {
-				ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
-				ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
-				DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
-				Environment                 bool     `json:"environment"`
-				ProvenanceAttestation       bool     `json:"provenance_attestation"`
-				SecretReferences            []string `json:"secret_references"`
-				SecretsInherit              bool     `json:"secrets_inherit"`
-				SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
-				WritePermissions            []string `json:"write_permissions"`
+				ActionsArtifactDependency   bool                                                          `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int                                                           `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool                                                          `json:"deploy_or_host_control_language"`
+				Environment                 bool                                                          `json:"environment"`
+				PermissionResolution        JobAdmissionImpactSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+				PermissionScopeUnknown      bool                                                          `json:"permission_scope_unknown"`
+				ProvenanceAttestation       bool                                                          `json:"provenance_attestation"`
+				SecretReferences            []string                                                      `json:"secret_references"`
+				SecretsInherit              bool                                                          `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool                                                          `json:"sudo_or_docker_language"`
+				WritePermissions            []string                                                      `json:"write_permissions"`
 			} `json:"capabilities"`
 			ClassificationMode          JobAdmissionImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                                `json:"classification_observed_at"`
@@ -1789,6 +1873,9 @@ type JobAdmission struct {
 
 // JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
 type JobAdmissionHandoffMode string
+
+// JobAdmissionImpactSourceEventCapabilitiesPermissionResolution defines model for JobAdmission.Impact.SourceEvent.Capabilities.PermissionResolution.
+type JobAdmissionImpactSourceEventCapabilitiesPermissionResolution string
 
 // JobAdmissionImpactSourceEventClassificationMode defines model for JobAdmission.Impact.SourceEvent.ClassificationMode.
 type JobAdmissionImpactSourceEventClassificationMode string

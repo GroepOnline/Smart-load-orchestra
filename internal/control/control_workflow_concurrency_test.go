@@ -29,8 +29,9 @@ func controlConcurrencyImpact(scannedAt time.Time, group string, cancelInProgres
 			CancelInProgress: cancelInProgress,
 		},
 		Capabilities: &domain.ImpactWorkflowCapabilities{
-			WritePermissions: []string{},
-			SecretReferences: []string{},
+			WritePermissions:     []string{},
+			PermissionResolution: "JOB_EXPLICIT",
+			SecretReferences:     []string{},
 		},
 		FindingCodes:                []string{},
 		ClassificationMode:          domain.ImpactWorkflowClassificationMode,

@@ -43,8 +43,9 @@ func cancellationTestImpact() *domain.JobImpact {
 			SelectorState:      "STATIC",
 			Selectors:          []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
 			Capabilities: &domain.ImpactWorkflowCapabilities{
-				WritePermissions: []string{},
-				SecretReferences: []string{},
+				WritePermissions:     []string{},
+				PermissionResolution: "JOB_EXPLICIT",
+				SecretReferences:     []string{},
 			},
 			FindingCodes:                []string{},
 			ClassificationMode:          domain.ImpactWorkflowClassificationMode,

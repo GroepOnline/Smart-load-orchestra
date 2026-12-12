@@ -407,6 +407,18 @@
                     "pattern": "^\\S+$"
                   }
                 },
+                "permission_resolution": {
+                  "type": "string",
+                  "enum": [
+                    "JOB_EXPLICIT",
+                    "WORKFLOW_EXPLICIT",
+                    "UNKNOWN_REPOSITORY_DEFAULT",
+                    "INVALID_EXPLICIT_PERMISSIONS"
+                  ]
+                },
+                "permission_scope_unknown": {
+                  "type": "boolean"
+                },
                 "environment": {
                   "type": "boolean"
                 },
@@ -443,6 +455,8 @@
               },
               "required": [
                 "write_permissions",
+                "permission_resolution",
+                "permission_scope_unknown",
                 "environment",
                 "secret_references",
                 "secrets_inherit",

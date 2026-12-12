@@ -49,7 +49,7 @@ func controlledRepeatIntegrationImpact(scenario localEvidenceScenario, repo, hea
 			SelectorState:               "STATIC",
 			Selectors:                   []domain.ImpactWorkflowSelector{{Group: &group, Labels: []string{"chefgroep-ci-oci"}}},
 			TargetUntrustedEphemeral:    true,
-			Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
+			Capabilities:                &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, PermissionResolution: "JOB_EXPLICIT", SecretReferences: []string{}},
 			Concurrency:                 &domain.ImpactWorkflowConcurrency{Group: "local-evidence-" + scenario.sourceEventRef, CancelInProgress: false},
 			FindingCodes:                []string{},
 			ClassificationMode:          domain.ImpactWorkflowClassificationMode,

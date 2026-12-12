@@ -820,6 +820,14 @@ func validateImpactCapabilitiesShape(kind EntityKind, field string, capabilities
 	if err := validateImpactStringSet(kind, field+".write_permissions", capabilities.WritePermissions); err != nil {
 		return err
 	}
+	switch capabilities.PermissionResolution {
+	case "JOB_EXPLICIT", "WORKFLOW_EXPLICIT", "UNKNOWN_REPOSITORY_DEFAULT", "INVALID_EXPLICIT_PERMISSIONS":
+	default:
+		return invalid(kind, field+".permission_resolution", "must be exact ci-runners permission resolution evidence")
+	}
+	if capabilities.PermissionScopeUnknown != (capabilities.PermissionResolution == "UNKNOWN_REPOSITORY_DEFAULT" || capabilities.PermissionResolution == "INVALID_EXPLICIT_PERMISSIONS") {
+		return invalid(kind, field+".permission_scope_unknown", "must exactly match permission_resolution")
+	}
 	if capabilities.SecretReferences == nil {
 		return invalid(kind, field+".secret_references", "must be present (array, possibly empty)")
 	}
@@ -849,6 +857,9 @@ func validateImpactStringSet(kind EntityKind, field string, values []string) err
 func validateImpactCapabilitiesClean(kind EntityKind, field string, capabilities *ImpactWorkflowCapabilities) error {
 	if len(capabilities.WritePermissions) != 0 {
 		return invalid(kind, field+".write_permissions", "must be empty for artifact/cache-free local admission")
+	}
+	if capabilities.PermissionScopeUnknown {
+		return invalid(kind, field+".permission_scope_unknown", "must be false because unknown repository default token scope is not read-only proof")
 	}
 	if capabilities.Environment {
 		return invalid(kind, field+".environment", "must be false for artifact/cache-free local admission")

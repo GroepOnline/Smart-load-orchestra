@@ -148,6 +148,30 @@ func (e AttemptJobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for AttemptJobImpactSourceEventCapabilitiesPermissionResolution.
+const (
+	INVALIDEXPLICITPERMISSIONS AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JOBEXPLICIT                AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	UNKNOWNREPOSITORYDEFAULT   AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	WORKFLOWEXPLICIT           AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventCapabilitiesPermissionResolution enum.
+func (e AttemptJobImpactSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case INVALIDEXPLICITPERMISSIONS:
+		return true
+	case JOBEXPLICIT:
+		return true
+	case UNKNOWNREPOSITORYDEFAULT:
+		return true
+	case WORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptJobImpactSourceEventClassificationMode.
 const (
 	READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION AttemptJobImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
@@ -625,15 +649,17 @@ type AttemptJob struct {
 		ScannedAt           time.Time `json:"scanned_at"`
 		SourceEvent         *struct {
 			Capabilities struct {
-				ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
-				ActionsArtifactStepCount    int      `json:"actions_artifact_step_count"`
-				DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
-				Environment                 bool     `json:"environment"`
-				ProvenanceAttestation       bool     `json:"provenance_attestation"`
-				SecretReferences            []string `json:"secret_references"`
-				SecretsInherit              bool     `json:"secrets_inherit"`
-				SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
-				WritePermissions            []string `json:"write_permissions"`
+				ActionsArtifactDependency   bool                                                        `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int                                                         `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool                                                        `json:"deploy_or_host_control_language"`
+				Environment                 bool                                                        `json:"environment"`
+				PermissionResolution        AttemptJobImpactSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+				PermissionScopeUnknown      bool                                                        `json:"permission_scope_unknown"`
+				ProvenanceAttestation       bool                                                        `json:"provenance_attestation"`
+				SecretReferences            []string                                                    `json:"secret_references"`
+				SecretsInherit              bool                                                        `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool                                                        `json:"sudo_or_docker_language"`
+				WritePermissions            []string                                                    `json:"write_permissions"`
 			} `json:"capabilities"`
 			ClassificationMode          AttemptJobImpactSourceEventClassificationMode          `json:"classification_mode"`
 			ClassificationObservedAt    time.Time                                              `json:"classification_observed_at"`
@@ -683,6 +709,9 @@ type AttemptJob struct {
 
 // AttemptJobHandoffMode defines model for AttemptJob.HandoffMode.
 type AttemptJobHandoffMode string
+
+// AttemptJobImpactSourceEventCapabilitiesPermissionResolution defines model for AttemptJob.Impact.SourceEvent.Capabilities.PermissionResolution.
+type AttemptJobImpactSourceEventCapabilitiesPermissionResolution string
 
 // AttemptJobImpactSourceEventClassificationMode defines model for AttemptJob.Impact.SourceEvent.ClassificationMode.
 type AttemptJobImpactSourceEventClassificationMode string

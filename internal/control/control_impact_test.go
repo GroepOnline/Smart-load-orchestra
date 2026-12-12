@@ -122,8 +122,9 @@ func TestJobIdempotencyIgnoresImpactObservationEvidence(t *testing.T) {
 		Selectors:                []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
 		TargetUntrustedEphemeral: true,
 		Capabilities: &domain.ImpactWorkflowCapabilities{
-			WritePermissions: []string{},
-			SecretReferences: []string{},
+			WritePermissions:     []string{},
+			PermissionResolution: "JOB_EXPLICIT",
+			SecretReferences:     []string{},
 		},
 		FindingCodes:                []string{},
 		ClassificationMode:          domain.ImpactWorkflowClassificationMode,

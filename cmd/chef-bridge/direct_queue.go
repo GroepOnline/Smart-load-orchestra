@@ -288,6 +288,10 @@ func decodeCloudflarePullRequestPayload(raw json.RawMessage, delivery string) (d
 		return event, errors.New("cloudflare pull_request action must be exact event provenance")
 	}
 	event.Action = payload.Action
+	// github-ingress-v1 emits pull_request edited only after the edge validates
+	// an exact changes.base retarget. The normalized payload intentionally does
+	// not duplicate that metadata; its presence is the validated retarget signal.
+	event.BaseRetarget = payload.Action == "edited"
 	if err := validateCloudflarePullRequestIdentity(&payload); err != nil {
 		return event, err
 	}

@@ -238,8 +238,9 @@ func testImpactSourceEvent() *ImpactSourceEvent {
 			CancelInProgress: true,
 		},
 		Capabilities: &ImpactWorkflowCapabilities{
-			WritePermissions: []string{},
-			SecretReferences: []string{},
+			WritePermissions:     []string{},
+			PermissionResolution: "JOB_EXPLICIT",
+			SecretReferences:     []string{},
 		},
 		FindingCodes:                []string{},
 		ClassificationMode:          ImpactWorkflowClassificationMode,
@@ -278,6 +279,17 @@ func TestImpactSourceEventValidationAndIdentity(t *testing.T) {
 	changed.Impact = &changedImpact
 	if changed.ImpactIdentitySHA256() == baseIdentity {
 		t.Fatal("workflow classification identity input did not change impact identity")
+	}
+	permissionImpact := *impact
+	permissionSource := *impact.SourceEvent
+	permissionCapabilities := *impact.SourceEvent.Capabilities
+	permissionCapabilities.PermissionResolution = "WORKFLOW_EXPLICIT"
+	permissionSource.Capabilities = &permissionCapabilities
+	permissionImpact.SourceEvent = &permissionSource
+	permissionChanged := base
+	permissionChanged.Impact = &permissionImpact
+	if permissionChanged.ImpactIdentitySHA256() == baseIdentity {
+		t.Fatal("permission resolution evidence did not change canonical workload identity")
 	}
 	selectorImpact := *impact
 	selectorSource := *impact.SourceEvent
@@ -367,7 +379,22 @@ func TestImpactSourceEventValidationFailClosed(t *testing.T) {
 		},
 		"missing capabilities":        func(s *ImpactSourceEvent) { s.Capabilities = nil },
 		"write permission capability": func(s *ImpactSourceEvent) { s.Capabilities.WritePermissions = []string{"contents"} },
-		"secret capability":           func(s *ImpactSourceEvent) { s.Capabilities.SecretReferences = []string{"DEPLOY_TOKEN"} },
+		"invalid permission resolution": func(s *ImpactSourceEvent) {
+			s.Capabilities.PermissionResolution = "READ_ONLY"
+		},
+		"inconsistent unknown permission evidence": func(s *ImpactSourceEvent) {
+			s.Capabilities.PermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+			s.Capabilities.PermissionScopeUnknown = false
+		},
+		"unknown repository default permission scope": func(s *ImpactSourceEvent) {
+			s.Capabilities.PermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+			s.Capabilities.PermissionScopeUnknown = true
+		},
+		"invalid explicit permission scope": func(s *ImpactSourceEvent) {
+			s.Capabilities.PermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+			s.Capabilities.PermissionScopeUnknown = true
+		},
+		"secret capability": func(s *ImpactSourceEvent) { s.Capabilities.SecretReferences = []string{"DEPLOY_TOKEN"} },
 		"artifact capability": func(s *ImpactSourceEvent) {
 			s.Capabilities.ActionsArtifactDependency = true
 			s.Capabilities.ActionsArtifactStepCount = 1

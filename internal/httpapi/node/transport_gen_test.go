@@ -722,6 +722,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptJobHandoffModeJitEphemeral.Valid() {
 		t.Errorf("AttemptJobHandoffModeJitEphemeral should be valid")
 	}
+	if AttemptJobImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !INVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("INVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JOBEXPLICIT.Valid() {
+		t.Errorf("JOBEXPLICIT should be valid")
+	}
+	if !UNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("UNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !WORKFLOWEXPLICIT.Valid() {
+		t.Errorf("WORKFLOWEXPLICIT should be valid")
+	}
 	if AttemptJobImpactSourceEventClassificationMode("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobImpactSourceEventClassificationMode should be rejected")
 	}

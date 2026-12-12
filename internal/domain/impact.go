@@ -19,6 +19,8 @@ const (
 
 type impactWorkflowCapabilitiesIdentity struct {
 	WritePermissions            []string `json:"write_permissions"`
+	PermissionResolution        string   `json:"permission_resolution"`
+	PermissionScopeUnknown      bool     `json:"permission_scope_unknown"`
 	Environment                 bool     `json:"environment"`
 	SecretReferences            []string `json:"secret_references"`
 	SecretsInherit              bool     `json:"secrets_inherit"`
@@ -79,6 +81,8 @@ func canonicalImpactWorkflowCapabilities(capabilities *ImpactWorkflowCapabilitie
 	sort.Strings(secrets)
 	return &impactWorkflowCapabilitiesIdentity{
 		WritePermissions:            writes,
+		PermissionResolution:        capabilities.PermissionResolution,
+		PermissionScopeUnknown:      capabilities.PermissionScopeUnknown,
 		Environment:                 capabilities.Environment,
 		SecretReferences:            secrets,
 		SecretsInherit:              capabilities.SecretsInherit,

@@ -4388,6 +4388,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !CacheStoreSchemaVersionN10.Valid() {
 		t.Errorf("CacheStoreSchemaVersionN10 should be valid")
 	}
+	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT should be valid")
+	}
 	if DecisionTraceImpactInputsSourceEventClassificationMode("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationMode should be rejected")
 	}
@@ -4514,6 +4529,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobHandoffModeJitEphemeral should be valid")
 	}
+	if JobImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT should be valid")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT should be valid")
+	}
 	if JobImpactSourceEventClassificationMode("m0-invalid").Valid() {
 		t.Errorf("invalid JobImpactSourceEventClassificationMode should be rejected")
 	}
@@ -4639,6 +4669,21 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobAdmissionHandoffModeJitEphemeral should be valid")
+	}
+	if JobAdmissionImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT should be valid")
 	}
 	if JobAdmissionImpactSourceEventClassificationMode("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionImpactSourceEventClassificationMode should be rejected")

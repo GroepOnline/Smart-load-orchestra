@@ -62,6 +62,8 @@ type workflowClassificationWorkflow struct {
 
 type workflowClassificationCapabilities struct {
 	WritePermissions            []string `json:"write_permissions"`
+	PermissionResolution        string   `json:"permission_resolution"`
+	PermissionScopeUnknown      bool     `json:"permission_scope_unknown"`
 	Environment                 bool     `json:"environment"`
 	SecretReferences            []string `json:"secret_references"`
 	SecretsInherit              bool     `json:"secrets_inherit"`
@@ -428,6 +430,14 @@ func validateClassificationCapabilities(shape string, capabilities *workflowClas
 	if capabilities.WritePermissions == nil || capabilities.SecretReferences == nil {
 		return errors.New("classification capabilities arrays must be present")
 	}
+	switch capabilities.PermissionResolution {
+	case "JOB_EXPLICIT", "WORKFLOW_EXPLICIT", "UNKNOWN_REPOSITORY_DEFAULT", "INVALID_EXPLICIT_PERMISSIONS":
+	default:
+		return errors.New("classification permission_resolution must be exact ci-runners evidence")
+	}
+	if capabilities.PermissionScopeUnknown != (capabilities.PermissionResolution == "UNKNOWN_REPOSITORY_DEFAULT" || capabilities.PermissionResolution == "INVALID_EXPLICIT_PERMISSIONS") {
+		return errors.New("classification permission_scope_unknown does not exactly match permission_resolution")
+	}
 	if err := validateExactStringSet("capability write_permissions", capabilities.WritePermissions); err != nil {
 		return err
 	}
@@ -481,6 +491,7 @@ func directJobClassificationDecision(report *workflowClassificationReport, trigg
 
 func classificationCapabilitiesClean(capabilities *workflowClassificationCapabilities) bool {
 	return len(capabilities.WritePermissions) == 0 &&
+		!capabilities.PermissionScopeUnknown &&
 		!capabilities.Environment &&
 		len(capabilities.SecretReferences) == 0 &&
 		!capabilities.SecretsInherit &&
