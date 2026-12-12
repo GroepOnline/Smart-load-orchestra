@@ -2141,6 +2141,155 @@ func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 	}
 }
 
+func TestLocalDiscoveryPollingPullRequestStaleHeadSupersedesExactOccupantEndToEnd(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	content := localEvidenceWorkflowYAML(scenario)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	workflowFile := fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content}
+	const resolverToken = "poll-stale-head-resolver-token"
+	const checksToken = "poll-stale-head-checks-token"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, workflowFile)
+	configureFakePullMerge(githubState, scenario, headSHA, workflowFile)
+	githubState.setPullFiles(scenario.pullNumber, []string{"checked.txt"})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA, fakePullBaseSHA)
+	discoveryCommand := filepath.Join(t.TempDir(), "discovery-command")
+	if err := os.WriteFile(discoveryCommand, []byte("#!/bin/sh\ncat "+discoveryPath+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runPoll := func() (string, error) {
+		cmd := exec.CommandContext(t.Context(), bridgeBin,
+			"poll-discovery",
+			"--policy", policyPath,
+			"--discovery-command", discoveryCommand,
+			"--github-api-url", github.URL,
+			"--github-token-file", resolverTokenFile,
+			"--route-inventory", routeInventoryPath,
+			"--classifier-command", classifierPath,
+			"--endpoint", base,
+			"--interval", "1ms",
+			"--discovery-timeout", "2s",
+			"--control-timeout", scenario.discoveryControlTimeout(),
+			"--max-cycles", "1",
+			"--max-consecutive-failures", "1",
+		)
+		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlWriter)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		if strings.Contains(stdout.String()+stderr.String(), resolverToken) {
+			t.Fatalf("poll-discovery output leaks resolver credential stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		return stdout.String(), runErr
+	}
+	decodeAdmission := func(stdout string) (string, string) {
+		t.Helper()
+		lines := strings.Split(strings.TrimSpace(stdout), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("poll-discovery lines=%d stdout=%s", len(lines), stdout)
+		}
+		var cycle struct {
+			Result    string                       `json:"result"`
+			Admission localEvidenceDiscoveryReport `json:"admission"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &cycle); err != nil {
+			t.Fatalf("decode poll cycle %q: %v", lines[0], err)
+		}
+		if cycle.Result != "completed" || len(cycle.Admission.Items) != 1 || len(cycle.Admission.Items[0].Admissions) != 1 {
+			t.Fatalf("poll cycle=%+v", cycle)
+		}
+		admission := cycle.Admission.Items[0].Admissions[0]
+		if admission.ControlJobID == "" || admission.HTTPStatus != http.StatusCreated || admission.AdmissionReason != "admission_posted" {
+			t.Fatalf("admission=%+v", admission)
+		}
+		return admission.ControlJobID, admission.IdempotencyKey
+	}
+	readJob := func(jobID string) domain.Job {
+		t.Helper()
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+jobID, controlReader, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("read job %s status=%d body=%s", jobID, status, body)
+		}
+		var job domain.Job
+		if err := json.Unmarshal(body, &job); err != nil {
+			t.Fatalf("decode job %s: %v\n%s", jobID, err, body)
+		}
+		return job
+	}
+
+	stdout, err := runPoll()
+	if err != nil {
+		t.Fatalf("initial poll-discovery failed: %v\nstdout=%s", err, stdout)
+	}
+	firstJobID, firstKey := decodeAdmission(stdout)
+	firstJob := readJob(firstJobID)
+	if firstJob.Impact == nil || firstJob.Impact.HeadSHA != fakePullMergeSHA || firstJob.Impact.TreeSHA != fakePullMergeTreeSHA {
+		t.Fatalf("initial impact=%+v", firstJob.Impact)
+	}
+
+	changedHeadSHA := strings.Repeat("a", 40)
+	changedTreeSHA := strings.Repeat("b", 40)
+	changedMergeSHA := strings.Repeat("c", 40)
+	changedMergeTreeSHA := strings.Repeat("d", 40)
+	githubState.setRefCommit("refs/heads/"+scenario.branch, changedHeadSHA, changedTreeSHA, nil)
+	githubState.setPullMerge(scenario.pullNumber, changedMergeSHA, changedMergeTreeSHA, fakePullBaseSHA, changedHeadSHA)
+	githubState.setFileAtCommit(changedHeadSHA, workflowFile)
+	githubState.setFileAtCommit(changedMergeSHA, workflowFile)
+	changedDiscoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, changedHeadSHA, changedTreeSHA, fakePullBaseSHA)
+	changedDiscovery, err := os.ReadFile(changedDiscoveryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(discoveryPath, changedDiscovery, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, err = runPoll()
+	if err != nil {
+		t.Fatalf("stale-head poll-discovery failed: %v\nstdout=%s", err, stdout)
+	}
+	replacementJobID, replacementKey := decodeAdmission(stdout)
+	if replacementJobID == firstJobID || replacementKey == firstKey {
+		t.Fatalf("stale head did not produce a distinct exact admission first=%q/%q replacement=%q/%q", firstJobID, firstKey, replacementJobID, replacementKey)
+	}
+	firstAfter := readJob(firstJobID)
+	if firstAfter.State != domain.JobCancelled {
+		t.Fatalf("stale first job state=%q, want cancelled", firstAfter.State)
+	}
+	replacement := readJob(replacementJobID)
+	if replacement.State != domain.JobQueued && replacement.State != domain.JobDispatching {
+		t.Fatalf("replacement state=%q, want active queued/dispatching occupancy", replacement.State)
+	}
+	if replacement.Impact == nil || replacement.Impact.HeadSHA != changedMergeSHA || replacement.Impact.TreeSHA != changedMergeTreeSHA || replacement.Impact.RepositoryID != localEvidenceRepositoryID {
+		t.Fatalf("replacement impact=%+v", replacement.Impact)
+	}
+	if replacement.Impact.SourceEvent == nil || replacement.Impact.SourceEvent.PullNumber != scenario.pullNumber || replacement.Impact.SourceEvent.Concurrency == nil || !replacement.Impact.SourceEvent.Concurrency.CancelInProgress {
+		t.Fatalf("replacement source event=%+v", replacement.Impact.SourceEvent)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 2 {
+		t.Fatalf("stale-head polling created %d control-plane jobs, want cancelled predecessor plus replacement", count)
+	}
+}
+
 func TestLocalDiscoveryPollingReconcilesAbsentPullRequestEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)
