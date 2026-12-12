@@ -155,6 +155,7 @@ func TestWebhookIngressDirectCapabilityFindingBlocksBeforeControl(t *testing.T) 
 	classification := directWorkflowClassificationReportForTests()
 	classification.Jobs[0].FindingCodes = []string{"UNTRUSTED_SECRET_REVIEW"}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",

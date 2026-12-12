@@ -352,6 +352,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",
@@ -457,6 +458,7 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directTwoSelectorPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",
@@ -500,6 +502,7 @@ func TestWebhookIngressDirectControlPolicyMismatchBlocksPostAndTreeResolution(t 
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         directPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -529,6 +532,7 @@ func TestWebhookIngressDirectPushVerifiesPayloadTreeByAuthenticatedReadback(t *t
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",
@@ -558,6 +562,7 @@ func TestWebhookIngressDirectPushRejectsTreeReadbackMismatch(t *testing.T) {
 	defer control.Close()
 	resolver := &fakeTreeResolver{tree: strings.Repeat("9", 40)}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",
@@ -583,6 +588,7 @@ func TestWebhookIngressDirectUnmatchedEventDoesNotResolveTree(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         directPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -610,6 +616,7 @@ func TestWebhookIngressDirectFailClosedWithoutTreeResolver(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         directPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -637,6 +644,7 @@ func TestWebhookIngressDirectUnsupportedAndDisabledEventsDoNotPost(t *testing.T)
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         directPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -793,6 +801,7 @@ func TestWebhookIngressDirectAcceptsCleanHostedMigrationCandidate(t *testing.T) 
 	classification.Jobs[0].TargetUntrustedEphemeral = false
 	classification.Jobs[0].FindingCodes = []string{"GITHUB_HOSTED"}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",
