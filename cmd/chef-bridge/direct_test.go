@@ -330,7 +330,7 @@ func directPullRequestPayload(action string) string {
 	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"draft":false,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
 }
 
-const testDirectMergeGroupRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333"
+const testDirectMergeGroupRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333"
 
 func directMergeGroupPayload(action string) string {
 	return fmt.Sprintf(`{"action":%q,"repository":%s,"merge_group":{"head_sha":%q,"head_ref":%q,"base_sha":%q,"base_ref":"refs/heads/main","head_commit":{"id":%q,"tree_id":%q}}}`, action, directRepositoryJSON(), testDirectMergeSHA, testDirectMergeGroupRef, testDirectBaseSHA, testDirectMergeSHA, testDirectMergeTreeSHA)
@@ -739,9 +739,9 @@ func TestDecodeDirectTriggerEventMergeGroupFailClosed(t *testing.T) {
 		"missing group":        strings.Replace(valid, `"merge_group":{`, `"merge_group_old":{`, 1),
 		"bad head sha":         strings.Replace(valid, testDirectMergeSHA, strings.Repeat("0", 40), 1),
 		"head commit mismatch": strings.Replace(valid, `"head_commit":{"id":"`+testDirectMergeSHA+`"`, `"head_commit":{"id":"`+testDirectHeadSHA+`"`, 1),
-		"bad base sha":         strings.Replace(valid, testDirectBaseSHA, strings.Repeat("0", 40), 1),
+		"bad base sha":         strings.Replace(valid, `"base_sha":"`+testDirectBaseSHA+`"`, `"base_sha":"`+strings.Repeat("0", 40)+`"`, 1),
 		"branch base ref":      strings.Replace(valid, `"base_ref":"refs/heads/main"`, `"base_ref":"main"`, 1),
-		"wrong encoded base":   strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/gh-readonly-queue/release/pr-7-3333333", 1),
+		"wrong encoded base":   strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/gh-readonly-queue/release/pr-7-3333333333333333333333333333333333333333", 1),
 		"ordinary branch ref":  strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/main", 1),
 		"uppercase suffix":     strings.Replace(valid, testDirectMergeGroupRef, "refs/heads/gh-readonly-queue/main/pr-7-ABCDEF1", 1),
 	}

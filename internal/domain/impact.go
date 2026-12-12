@@ -233,7 +233,7 @@ func ValidPullMergeRef(ref string) bool {
 }
 
 // ValidMergeGroupRef reports whether ref is exactly a conservative GitHub
-// merge-queue ref shape refs/heads/gh-readonly-queue/<base>/pr-<number>-<hex>.
+// merge-queue ref shape refs/heads/gh-readonly-queue/<base>/pr-<number>-<40-hex>.
 // The final suffix is validated as exact lowercase hexadecimal provenance, but
 // its meaning is deliberately not inferred: it is a queue-generated ref suffix,
 // not necessarily the merge-group head SHA.
@@ -261,7 +261,7 @@ func validMergeGroupPullComponent(component string) bool {
 	if !strings.HasPrefix(component, "pr-") || len(fields) != 2 {
 		return false
 	}
-	return validPositiveDecimalToken(fields[0], 19) && validLowerHexToken(fields[1], 7, 40)
+	return validPositiveDecimalToken(fields[0], 19) && validLowerHexToken(fields[1], 40, 40)
 }
 
 func validPositiveDecimalToken(token string, maxLength int) bool {

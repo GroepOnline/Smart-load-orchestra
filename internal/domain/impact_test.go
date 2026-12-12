@@ -157,7 +157,7 @@ func TestValidPullMergeRefBoundary(t *testing.T) {
 
 func TestValidMergeGroupRefBoundary(t *testing.T) {
 	for _, ref := range []string{
-		"refs/heads/gh-readonly-queue/main/pr-7-3333333",
+		"refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333",
 		"refs/heads/gh-readonly-queue/releases/v1/pr-123456789-0123456789abcdef0123456789abcdef01234567",
 	} {
 		if !ValidMergeGroupRef(ref) || !ValidExecutionFreshnessRef(ref) {
@@ -165,14 +165,14 @@ func TestValidMergeGroupRefBoundary(t *testing.T) {
 		}
 	}
 	for name, ref := range map[string]string{
-		"missing queue prefix": "refs/heads/main/pr-7-3333333",
+		"missing queue prefix": "refs/heads/main/pr-7-3333333333333333333333333333333333333333",
 		"non numeric pull":     "refs/heads/gh-readonly-queue/main/pr-x-3333333",
 		"leading zero pull":    "refs/heads/gh-readonly-queue/main/pr-07-3333333",
 		"missing suffix":       "refs/heads/gh-readonly-queue/main/pr-7",
 		"short suffix":         "refs/heads/gh-readonly-queue/main/pr-7-333333",
-		"long suffix":          "refs/heads/gh-readonly-queue/main/pr-7-33333333333333333333333333333333333333333",
+		"long suffix":          "refs/heads/gh-readonly-queue/main/pr-7-33333333333333333333333333333333333333333333333333333333333333333333333333",
 		"uppercase suffix":     "refs/heads/gh-readonly-queue/main/pr-7-ABCDEF1",
-		"extra suffix dash":    "refs/heads/gh-readonly-queue/main/pr-7-3333333-extra",
+		"extra suffix dash":    "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333-extra",
 		"space":                "refs/heads/gh-readonly-queue/main/pr-7-3333 33",
 	} {
 		if ValidMergeGroupRef(ref) {
@@ -183,7 +183,7 @@ func TestValidMergeGroupRefBoundary(t *testing.T) {
 
 func TestJobImpactValidationAcceptsMergeGroupSourceEvent(t *testing.T) {
 	impact := testJobImpact()
-	impact.FreshnessRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333"
+	impact.FreshnessRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333"
 	impact.SourceEvent = testImpactSourceEvent()
 	impact.SourceEvent.EventType = "merge_group"
 	impact.SourceEvent.Ref = impact.FreshnessRef

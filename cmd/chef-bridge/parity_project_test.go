@@ -50,7 +50,7 @@ func parityProjectJob(jobID, headSHA, eventType string, createdAt time.Time) dom
 		triggerEvents = []string{"pull_request"}
 	}
 	if eventType == "merge_group" {
-		ref = "refs/heads/gh-readonly-queue/main/pr-7-3333333"
+		ref = "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333"
 		triggerEvents = []string{"merge_group"}
 	}
 	return domain.Job{
@@ -221,7 +221,7 @@ func TestProjectParityEvidenceProjectsExactPullRequestMergeRecord(t *testing.T) 
 }
 
 func TestProjectParityEvidenceProjectsExactMergeGroupRecord(t *testing.T) {
-	assertProjectedExactDirectParityRecord(t, "merge_group", "refs/heads/gh-readonly-queue/main/pr-7-3333333", strings.Repeat("6", 40))
+	assertProjectedExactDirectParityRecord(t, "merge_group", "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333", strings.Repeat("6", 40))
 }
 
 func assertProjectedExactDirectParityRecord(t *testing.T, eventType, ref, headSHA string) {

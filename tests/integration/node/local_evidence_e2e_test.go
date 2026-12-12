@@ -128,7 +128,7 @@ func localEvidencePullRequestScenario() localEvidenceScenario {
 }
 
 func localEvidenceMergeGroupScenario() localEvidenceScenario {
-	queueBranch := "gh-readonly-queue/main/pr-7-3333333"
+	queueBranch := "gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333"
 	queueRef := "refs/heads/" + queueBranch
 	return localEvidenceScenario{
 		eventType:           "merge_group",
