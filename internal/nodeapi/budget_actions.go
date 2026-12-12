@@ -103,32 +103,82 @@ func (s *Service) deferCancellationAction(ctx context.Context, poolID, attemptID
 	return s.deps.Store.DeferCancellationAction(ctx, poolID, attemptID, deferAt, s.cfg.WritePin)
 }
 
-func (s *Service) applyCancellationAction(ctx context.Context, poolID, attemptID string, retryInterval time.Duration) error {
+type cancellationAttemptResolution struct {
+	attempt Attempt
+	jobID   string
+	missing bool
+}
+
+func (s *Service) resolveCancellationAttempt(ctx context.Context, poolID, attemptID string) (cancellationAttemptResolution, error) {
 	att, readErr := s.readAttempt(ctx, poolID, attemptID)
-	if readErr != nil && !errors.Is(readErr, ErrNotFound) {
-		return readErr
-	}
-	jobID := ""
 	if readErr == nil {
-		jobID = att.JobID
-	} else {
-		// A pre-offer cancellation placeholder carries exact ownership evidence in
-		// the pool hash, but readAttempt intentionally treats stateless hashes as
-		// absent. Activation below revalidates that ownership atomically.
-		key, err := redisstore.PoolAttemptKey(poolID, attemptID)
-		if err != nil {
-			return err
-		}
-		c, err := s.cmd(ctx, key)
-		if err != nil {
-			return err
-		}
-		jobID, err = c.HGet(ctx, key, "job").Result()
-		if err != nil {
-			return fmt.Errorf("nodeapi: read cancellation placeholder job for %q: %w", attemptID, err)
-		}
+		return cancellationAttemptResolution{attempt: att, jobID: att.JobID}, nil
 	}
-	cancelled, err := s.cancellationJobIsCancelled(ctx, jobID)
+	if !errors.Is(readErr, ErrNotFound) {
+		return cancellationAttemptResolution{}, readErr
+	}
+	// A pre-offer cancellation placeholder carries exact ownership evidence in
+	// the pool hash, but readAttempt intentionally treats stateless hashes as
+	// absent. Activation below revalidates that ownership atomically.
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return cancellationAttemptResolution{}, err
+	}
+	c, err := s.cmd(ctx, key)
+	if err != nil {
+		return cancellationAttemptResolution{}, err
+	}
+	jobID, err := c.HGet(ctx, key, "job").Result()
+	if err != nil {
+		return cancellationAttemptResolution{}, fmt.Errorf("nodeapi: read cancellation placeholder job for %q: %w", attemptID, err)
+	}
+	return cancellationAttemptResolution{jobID: jobID, missing: true}, nil
+}
+
+func (s *Service) ackTerminalCancellationState(ctx context.Context, poolID, attemptID, state string) error {
+	if state == string(domain.AttemptCancelled) {
+		return s.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.cfg.WritePin)
+	}
+	return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", attemptID, state)
+}
+
+func (s *Service) ackTerminalCancellationAttempt(ctx context.Context, poolID string, att Attempt) error {
+	if att.State == domain.AttemptCancelled && att.OutcomeClass != nil && *att.OutcomeClass == domain.OutcomeClassCancelled {
+		return s.deps.Store.AckCancellationAction(ctx, poolID, att.ID, s.cfg.WritePin)
+	}
+	return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", att.ID, att.State)
+}
+
+func validateOfferedCancellationState(attemptID, state string) (bool, error) {
+	if terminalPoolAttemptState(state) {
+		if state == string(domain.AttemptCancelled) {
+			return true, nil
+		}
+		return true, fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", attemptID, state)
+	}
+	if state != string(domain.AttemptClaimed) && state != string(domain.AttemptRunning) && state != string(domain.AttemptReconciling) {
+		return true, fmt.Errorf("nodeapi: cancellation for attempt %q observed unsupported state %q", attemptID, state)
+	}
+	return false, nil
+}
+
+func (s *Service) activateAndDeferCancellation(ctx context.Context, poolID string, att Attempt, jobID string, retryInterval time.Duration) error {
+	state, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, att.ID, jobID, s.cfg.WritePin)
+	if err != nil {
+		return err
+	}
+	if terminalPoolAttemptState(state) {
+		return s.ackTerminalCancellationState(ctx, poolID, att.ID, state)
+	}
+	return s.deferCancellationAction(ctx, poolID, att.ID, att.LeaseExpiresAtMs, retryInterval)
+}
+
+func (s *Service) applyCancellationAction(ctx context.Context, poolID, attemptID string, retryInterval time.Duration) error {
+	resolved, err := s.resolveCancellationAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		return err
+	}
+	cancelled, err := s.cancellationJobIsCancelled(ctx, resolved.jobID)
 	if err != nil {
 		return err
 	}
@@ -138,44 +188,27 @@ func (s *Service) applyCancellationAction(ctx context.Context, poolID, attemptID
 		// race with a commit that may be just about to succeed.
 		return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
 	}
-	if errors.Is(readErr, ErrNotFound) {
-		if _, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, s.cfg.WritePin); err != nil {
+	if resolved.missing {
+		if _, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, attemptID, resolved.jobID, s.cfg.WritePin); err != nil {
 			return err
 		}
 		return s.deferCancellationAction(ctx, poolID, attemptID, 0, retryInterval)
 	}
+	att := resolved.attempt
 	if terminalAttemptState(att.State) {
-		if att.State == domain.AttemptCancelled && att.OutcomeClass != nil && *att.OutcomeClass == domain.OutcomeClassCancelled {
-			return s.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.cfg.WritePin)
-		}
-		return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", att.ID, att.State)
+		return s.ackTerminalCancellationAttempt(ctx, poolID, att)
 	}
 	if att.State == domain.AttemptOffered {
-		state, err := s.deps.Store.CancelOfferedAttempt(ctx, poolID, attemptID, jobID, s.cfg.WritePin)
+		state, err := s.deps.Store.CancelOfferedAttempt(ctx, poolID, attemptID, resolved.jobID, s.cfg.WritePin)
 		if err != nil {
 			return err
 		}
-		if terminalPoolAttemptState(state) {
-			if state == string(domain.AttemptCancelled) {
-				return nil
-			}
-			return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", att.ID, state)
-		}
-		if state != string(domain.AttemptClaimed) && state != string(domain.AttemptRunning) && state != string(domain.AttemptReconciling) {
-			return fmt.Errorf("nodeapi: cancellation for attempt %q observed unsupported state %q", att.ID, state)
+		done, err := validateOfferedCancellationState(attemptID, state)
+		if done || err != nil {
+			return err
 		}
 	}
-	state, err := s.deps.Store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, s.cfg.WritePin)
-	if err != nil {
-		return err
-	}
-	if terminalPoolAttemptState(state) {
-		if state == string(domain.AttemptCancelled) {
-			return s.deps.Store.AckCancellationAction(ctx, poolID, attemptID, s.cfg.WritePin)
-		}
-		return fmt.Errorf("nodeapi: cancellation for attempt %q lost to terminal state %q", att.ID, state)
-	}
-	return s.deferCancellationAction(ctx, poolID, attemptID, att.LeaseExpiresAtMs, retryInterval)
+	return s.activateAndDeferCancellation(ctx, poolID, att, resolved.jobID, retryInterval)
 }
 
 func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID string) error {

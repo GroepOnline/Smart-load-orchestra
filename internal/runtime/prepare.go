@@ -213,6 +213,67 @@ func wallClockUsageStartedAtFromError(err error) time.Time {
 	return time.Time{}
 }
 
+func (p *jobImpactPreparer) validatedExecutionJob(ctx context.Context, attempt Attempt) (AttemptJob, time.Duration, error) {
+	job, err := p.plane.GetAttemptJob(ctx, attempt.ID)
+	if err != nil {
+		return AttemptJob{}, 0, fmt.Errorf("runtime: read attempt job impact: %w", err)
+	}
+	if job.JobID != attempt.JobID {
+		return AttemptJob{}, 0, fmt.Errorf("runtime: attempt job response %q does not match claimed job %q", job.JobID, attempt.JobID)
+	}
+	if job.CancelRequested {
+		return AttemptJob{}, 0, errCancellationRequested
+	}
+	if err := validateImpactForLocalExecution(job.Impact); err != nil {
+		return AttemptJob{}, 0, err
+	}
+	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
+		return AttemptJob{}, 0, fmt.Errorf("runtime: invalid attempt toolchain bindings: %w", err)
+	}
+	timeout, err := impactExecutionTimeout(job.Impact.ExecutionTimeoutSec)
+	if err != nil {
+		return AttemptJob{}, 0, err
+	}
+	return job, timeout, nil
+}
+
+func executionTimeoutContext(ctx context.Context, started time.Time, timeout time.Duration) (context.Context, context.CancelFunc, time.Time) {
+	if timeout <= 0 {
+		return ctx, context.CancelFunc(func() {}), time.Time{}
+	}
+	deadline := started.Add(timeout)
+	executionCtx, cancel := context.WithTimeoutCause(ctx, timeout, errImpactExecutionTimeout)
+	return executionCtx, cancel, deadline
+}
+
+func remainingExecutionTime(timeout time.Duration, deadline time.Time) (time.Duration, error) {
+	if timeout <= 0 {
+		return timeout, nil
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return 0, fmt.Errorf("%w before command start", errImpactExecutionTimeout)
+	}
+	return remaining, nil
+}
+
+func (p *jobImpactPreparer) failIfCancellationRequested(ctx context.Context, attempt Attempt) error {
+	cancelCheck, err := p.plane.GetAttemptJob(ctx, attempt.ID)
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errImpactExecutionTimeout) {
+			return fmt.Errorf("%w during cancellation check", errImpactExecutionTimeout)
+		}
+		return fmt.Errorf("runtime: reread attempt job cancellation state: %w", err)
+	}
+	if cancelCheck.JobID != attempt.JobID {
+		return fmt.Errorf("runtime: cancellation check job response %q does not match claimed job %q", cancelCheck.JobID, attempt.JobID)
+	}
+	if cancelCheck.CancelRequested {
+		return errCancellationRequested
+	}
+	return nil
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := time.Now()
 	defer func() {
@@ -220,33 +281,11 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 			err = &measuredPreparationError{startedAt: prepareStarted, err: err}
 		}
 	}()
-	job, err := p.plane.GetAttemptJob(ctx, attempt.ID)
-	if err != nil {
-		return PreparedCommand{}, fmt.Errorf("runtime: read attempt job impact: %w", err)
-	}
-	if job.JobID != attempt.JobID {
-		return PreparedCommand{}, fmt.Errorf("runtime: attempt job response %q does not match claimed job %q", job.JobID, attempt.JobID)
-	}
-	if job.CancelRequested {
-		return PreparedCommand{}, errCancellationRequested
-	}
-	if err := validateImpactForLocalExecution(job.Impact); err != nil {
-		return PreparedCommand{}, err
-	}
-	if err := domain.ToolchainBindingsMatchRequirements(job.Impact.ToolchainRequirements, job.ToolchainBindings); err != nil {
-		return PreparedCommand{}, fmt.Errorf("runtime: invalid attempt toolchain bindings: %w", err)
-	}
-	timeout, err := impactExecutionTimeout(job.Impact.ExecutionTimeoutSec)
+	job, timeout, err := p.validatedExecutionJob(ctx, attempt)
 	if err != nil {
 		return PreparedCommand{}, err
 	}
-	executionCtx := ctx
-	cancel := context.CancelFunc(func() {})
-	deadline := time.Time{}
-	if timeout > 0 {
-		deadline = prepareStarted.Add(timeout)
-		executionCtx, cancel = context.WithTimeoutCause(ctx, timeout, errImpactExecutionTimeout)
-	}
+	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
 	checkout, err := p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
 	if err != nil {
@@ -264,29 +303,14 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 		_ = checkout.Cleanup()
 		return PreparedCommand{}, err
 	}
-	remaining := timeout
-	if timeout > 0 {
-		remaining = time.Until(deadline)
-		if remaining <= 0 {
-			_ = checkout.Cleanup()
-			return PreparedCommand{}, fmt.Errorf("%w before command start", errImpactExecutionTimeout)
-		}
-	}
-	cancelCheck, err := p.plane.GetAttemptJob(executionCtx, attempt.ID)
+	remaining, err := remainingExecutionTime(timeout, deadline)
 	if err != nil {
 		_ = checkout.Cleanup()
-		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
-			return PreparedCommand{}, fmt.Errorf("%w during cancellation check", errImpactExecutionTimeout)
-		}
-		return PreparedCommand{}, fmt.Errorf("runtime: reread attempt job cancellation state: %w", err)
+		return PreparedCommand{}, err
 	}
-	if cancelCheck.JobID != attempt.JobID {
+	if err := p.failIfCancellationRequested(executionCtx, attempt); err != nil {
 		_ = checkout.Cleanup()
-		return PreparedCommand{}, fmt.Errorf("runtime: cancellation check job response %q does not match claimed job %q", cancelCheck.JobID, attempt.JobID)
-	}
-	if cancelCheck.CancelRequested {
-		_ = checkout.Cleanup()
-		return PreparedCommand{}, errCancellationRequested
+		return PreparedCommand{}, err
 	}
 	return PreparedCommand{
 		Argv:                    []string{"sh", "-c", job.Impact.Command},

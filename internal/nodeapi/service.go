@@ -294,12 +294,32 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	return out, applyAttemptOptionalEvidence(fields, attemptID, &out)
 }
 
-func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, out *Attempt) error {
+func applyAttemptCancellationMarker(fields map[string]string, attemptID string, out *Attempt) error {
 	if value := fields["cancel_requested"]; value != "" {
 		if value != "1" {
 			return fmt.Errorf("nodeapi: attempt %q has invalid cancellation marker %q", attemptID, value)
 		}
 		out.cancelRequested = true
+	}
+	return nil
+}
+
+func validateAttemptOutcomeEvidence(attemptID string, out *Attempt) error {
+	if out.OutcomeClass == nil {
+		return nil
+	}
+	if !terminalAttemptState(out.State) {
+		return fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
+	}
+	if out.OutcomeClass.TerminalAttemptState() != out.State {
+		return fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
+	}
+	return nil
+}
+
+func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, out *Attempt) error {
+	if err := applyAttemptCancellationMarker(fields, attemptID, out); err != nil {
+		return err
 	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
@@ -332,16 +352,7 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 		}
 		out.OutcomeClass = &class
 	}
-	if out.OutcomeClass == nil {
-		return nil
-	}
-	if !terminalAttemptState(out.State) {
-		return fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
-	}
-	if out.OutcomeClass.TerminalAttemptState() != out.State {
-		return fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
-	}
-	return nil
+	return validateAttemptOutcomeEvidence(attemptID, out)
 }
 
 // GetAttemptJob returns the canonical job impact for a live claimed or

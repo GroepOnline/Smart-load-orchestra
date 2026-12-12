@@ -555,6 +555,33 @@ func TestLifecycleCancellationAfterClaimPropagatesWithoutFabricatingEvidence(t *
 	}
 }
 
+func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	claimed := claimLifecycleAttempt(t, env, sysID, attemptID)
+	if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptClaimed) {
+		t.Fatalf("request cancellation state=%q err=%v, want claimed", state, err)
+	}
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, claimed.FenceToken, redisstore.OutcomeCancelled, domain.OutcomeClassSkipped, "skipped before cancellation activation", "", 1, redisstore.Pin{}); err != nil {
+		t.Fatalf("terminal skipped completion before activation: %v", err)
+	}
+	cancelCanonicalLifecycleJob(t, env, jobID)
+
+	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err == nil {
+		t.Fatal("non-cancelled terminal evidence was accepted as fulfilled cancellation propagation")
+	}
+	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+		t.Fatal("non-cancelled terminal evidence removed the cancellation obligation")
+	}
+}
+
 func TestLifecycleCancellationLostRunnerStaysOpenWithoutFabricatingEvidence(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
