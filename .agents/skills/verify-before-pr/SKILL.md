@@ -63,3 +63,7 @@ Normal build and verification receipts are not release evidence. When used befor
 - Green tests alone are not proof of shared-resource isolation; verify the invariant directly with probes/readback where the candidate depends on it.
 - Never weaken or bypass a gate. If a correctness or resource-hygiene issue is discovered, fix it before the gate. A draft PR may document an unresolved risk, but merge, release evidence, and completion claims are prohibited until the risk is resolved or a human explicitly accepts a documented exception.
 - After the repository's escalation threshold is reached on the same gate, stop and escalate with exact output. Never reduce scope or loosen a gate to make the run pass.
+
+## Public repository runners
+
+Check PR head repository identity before interpreting verification receipts. For a fork, confirm both native jobs and both Docker jobs ran on disposable GitHub-hosted runners and coverage publication was skipped. Verify organization restrictions independently. A workflow condition alone cannot prevent an altered workflow from requesting another label. Record missing access or unavailable capacity as incomplete.
