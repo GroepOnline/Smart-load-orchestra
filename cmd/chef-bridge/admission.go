@@ -63,11 +63,24 @@ func validateAdmissionLifecycle(job webhookJob) (string, error) {
 	if job.Status != "" && job.Status != job.Action {
 		return "lifecycle_conflict", fmt.Errorf("workflow_job action %q conflicts with status %q", job.Action, job.Status)
 	}
-	if job.Action != githubbridge.ActionQueued {
+	switch job.Action {
+	case githubbridge.ActionQueued:
+	case "waiting", "in_progress", "completed":
 		return "lifecycle_not_queued", nil
+	default:
+		return "lifecycle_invalid", fmt.Errorf("unsupported workflow_job action %q", job.Action)
+	}
+	if job.Status == "" {
+		return "lifecycle_missing", errors.New("queued workflow_job admission requires exact status provenance")
+	}
+	if job.Status != githubbridge.ActionQueued {
+		return "lifecycle_conflict", fmt.Errorf("workflow_job queued action conflicts with status %q", job.Status)
 	}
 	if !stableRunIdentity(job) {
-		return "run_identity_missing", errors.New("queued workflow_job admission requires run_id, workflow_job.id and run_attempt")
+		return "run_identity_missing", errors.New("queued workflow_job admission requires positive run_id, workflow_job.id and run_attempt")
+	}
+	if !validBridgeGitSHA(job.HeadSHA) {
+		return "run_identity_missing", errors.New("queued workflow_job admission requires exact lowercase head_sha")
 	}
 	return "", nil
 }
