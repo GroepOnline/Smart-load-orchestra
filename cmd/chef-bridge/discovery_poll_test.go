@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,6 +210,101 @@ func TestExecuteDiscoveryCommandFailClosedBoundaries(t *testing.T) {
 			t.Fatalf("err=%v", err)
 		}
 	})
+}
+
+func TestWaitDiscoveryPollInterval(t *testing.T) {
+	t.Parallel()
+	if err := waitDiscoveryPollInterval(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("wait err=%v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitDiscoveryPollInterval(ctx, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled wait err=%v", err)
+	}
+}
+
+func pollDiscoveryRequiredArgs(command, policy, inventory, tokenFile string) []string {
+	return []string{
+		"--policy", policy,
+		"--discovery-command", command,
+		"--github-api-url", "http://127.0.0.1",
+		"--github-token-file", tokenFile,
+		"--route-inventory", inventory,
+		"--classifier-command", command,
+		"--interval", "1ms",
+		"--discovery-timeout", "1s",
+		"--max-consecutive-failures", "1",
+		"--endpoint", "http://127.0.0.1:1",
+	}
+}
+
+func TestParsePollDiscoveryOptionsBoundaries(t *testing.T) {
+	args := pollDiscoveryRequiredArgs("/opt/ci-runners/discovery-wrapper", "policy.json", "workflow-routing.json", "github-token")
+	opts, code := parsePollDiscoveryOptions(args, io.Discard)
+	if code != -1 {
+		t.Fatalf("happy path code=%d", code)
+	}
+	if opts.policyPath != "policy.json" || opts.target != "http://127.0.0.1:1/v1/control/jobs" || opts.interval != time.Millisecond || opts.discoveryTimeout != time.Second || opts.controlTimeout != 30*time.Second || opts.maxCycles != 0 || opts.maxConsecutiveFailures != 1 {
+		t.Fatalf("opts=%+v", opts)
+	}
+	tests := []struct {
+		name   string
+		mutate func([]string) []string
+		want   string
+	}{
+		{"missing endpoint", func(in []string) []string { return in[:len(in)-2] }, "endpoint is required"},
+		{"unexpected positional", func(in []string) []string { return append(in, "unexpected") }, "unexpected arguments"},
+		{"insecure github api", func(in []string) []string {
+			in[5] = "http://github.example"
+			return in
+		}, "must use https"},
+		{"zero interval", func(in []string) []string {
+			in[13] = "0s"
+			return in
+		}, "--interval must be positive"},
+		{"negative max cycles", func(in []string) []string { return append(in, "--max-cycles", "-1") }, "--max-cycles must not be negative"},
+		{"missing failure threshold", func(in []string) []string {
+			in[17] = "0"
+			return in
+		}, "--max-consecutive-failures must be positive"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			_, code := parsePollDiscoveryOptions(tt.mutate(append([]string(nil), args...)), &stderr)
+			if code != 1 || !strings.Contains(stderr.String(), tt.want) {
+				t.Fatalf("code=%d stderr=%q want %q", code, stderr.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestCmdPollDiscoveryEmitsMachineReadableAdmissionFailure(t *testing.T) {
+	reportPath := filepath.Join(t.TempDir(), "discovery.json")
+	if err := os.WriteFile(reportPath, []byte(discoveryReportJSON()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := writeDiscoveryCommandFixture(t, "#!/bin/sh\ncat "+reportPath+"\n")
+	inventory := strings.Replace(validRouteInventoryFixture(), "GroepOnline/example", "org/repo", 1)
+	tokenFile := writeFile(t, "github-token", "github-read-token\n")
+	args := append(pollDiscoveryRequiredArgs(command, directPolicyPath(t), writeRouteInventoryFixture(t, inventory), tokenFile), "--control-timeout", "50ms", "--max-cycles", "1")
+	var stdout, stderr bytes.Buffer
+	code := cmdPollDiscovery(args, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("unexpected success stdout=%s stderr=%s", stdout.String(), stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("lines=%d stdout=%s", len(lines), stdout.String())
+	}
+	var report discoveryPollCycleReport
+	if err := json.Unmarshal([]byte(lines[0]), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Result != discoveryPollResultAdmissionError || report.ConsecutiveFailures != 1 || report.Admission == nil || len(report.Admission.Items) == 0 {
+		t.Fatalf("report=%+v stdout=%s", report, stdout.String())
+	}
 }
 
 func TestCredentialScrubbedEnvScrubsCredentials(t *testing.T) {
