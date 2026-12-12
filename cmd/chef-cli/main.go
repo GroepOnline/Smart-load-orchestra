@@ -102,7 +102,7 @@ Commands:
   migrate-config   Upgrade a config document to the current schema version (dry-run only)
   import-ci-runners  Map source inventory documents into entities (dry-run only)
   insight      Aggregate error signals into deduplicated GitHub issue plans
-  register-toolchains  Probe node/python exactly and update one System with ETag CAS
+  register-toolchains  Probe node/python/rust exactly and update one System with ETag CAS
   health       Read GET /healthz
   ready        Read GET /readyz
   job          Inspect one control-plane job
