@@ -211,7 +211,7 @@ func validateDiscoveryRepositoryForAudit(repo sourceDiscoveryRepository) error {
 		}
 	}
 	for _, candidate := range repo.Candidates {
-		if err := validateDiscoveryCandidate(repo.Repository, candidate); err != nil {
+		if err := validateDiscoveryCandidate(repo, candidate); err != nil {
 			return fmt.Errorf("discovery candidate %s %s: %w", repo.Repository, candidate.HeadSHA, err)
 		}
 	}

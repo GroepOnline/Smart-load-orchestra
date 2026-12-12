@@ -33,13 +33,78 @@ func pullRequestFilterEventForTests() directTriggerEvent {
 	}
 }
 
-func validateWorkflowFilterBindingForTests(content []byte, event directTriggerEvent, resolver *fakeTreeResolver) error {
+func validateWorkflowFilterBindingForTests(content []byte, event directTriggerEvent, resolver *fakeTreeResolver, workflows ...*workflowClassificationWorkflow) error {
 	trigger := &directTrigger{WorkflowPath: ".github/workflows/ci.yml", JobID: "test", Command: "go test ./..."}
 	workflow := &workflowClassificationWorkflow{BlobSHA: gitBlobSHA1(content)}
+	if len(workflows) != 0 {
+		workflow = workflows[0]
+		workflow.BlobSHA = gitBlobSHA1(content)
+	}
 	resolver.fileContent = content
 	resolver.fileSHA = workflow.BlobSHA
 	_, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow)
 	return err
+}
+
+func classificationTriggerFilterDetailForTests(configured bool, values ...string) workflowClassificationTriggerFilterDetail {
+	return workflowClassificationTriggerFilterDetail{Configured: configured, Valid: true, Values: append([]string{}, values...)}
+}
+
+func emptyClassificationTriggerFilterForTests() workflowClassificationTriggerFilter {
+	empty := classificationTriggerFilterDetailForTests(false)
+	return workflowClassificationTriggerFilter{
+		Types:          empty,
+		Branches:       empty,
+		BranchesIgnore: empty,
+		Tags:           empty,
+		TagsIgnore:     empty,
+		Paths:          empty,
+		PathsIgnore:    empty,
+	}
+}
+
+func TestWorkflowFilterBindingCrossChecksClassifierTriggerFilterEvidence(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "web/components/ui/**"
+      - "scripts/check-ui-slop.py"
+`)
+	resolver := &fakeTreeResolver{pullFiles: []string{"web/components/ui/tabs.tsx"}}
+	event := pullRequestFilterEventForTests()
+	evidence := emptyClassificationTriggerFilterForTests()
+	evidence.Branches = classificationTriggerFilterDetailForTests(true, "dev", "main")
+	evidence.Paths = classificationTriggerFilterDetailForTests(true, "web/components/ui/**", "scripts/check-ui-slop.py")
+	workflow := &workflowClassificationWorkflow{TriggerFilters: map[string]workflowClassificationTriggerFilter{"pull_request": evidence}}
+	if err := validateWorkflowFilterBindingForTests(content, event, resolver, workflow); err != nil {
+		t.Fatalf("matching classifier trigger-filter evidence rejected: %v", err)
+	}
+
+	for name, mutate := range map[string]func(*workflowClassificationTriggerFilter){
+		"value mismatch": func(filter *workflowClassificationTriggerFilter) {
+			filter.Paths.Values[0] = "web/other/**"
+		},
+		"configured mismatch": func(filter *workflowClassificationTriggerFilter) {
+			filter.Types = classificationTriggerFilterDetailForTests(true, "synchronize")
+		},
+		"malformed evidence": func(filter *workflowClassificationTriggerFilter) {
+			filter.Malformed = true
+		},
+		"unsupported other key": func(filter *workflowClassificationTriggerFilter) {
+			filter.OtherKeys = []string{"unexpected"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mutated := evidence
+			mutate(&mutated)
+			badWorkflow := &workflowClassificationWorkflow{TriggerFilters: map[string]workflowClassificationTriggerFilter{"pull_request": mutated}}
+			resolver := &fakeTreeResolver{pullFiles: []string{"web/components/ui/tabs.tsx"}}
+			if err := validateWorkflowFilterBindingForTests(content, event, resolver, badWorkflow); err == nil {
+				t.Fatal("inconsistent classifier trigger-filter evidence accepted")
+			}
+		})
+	}
 }
 
 func TestWorkflowFilterBindingPullRequestPaths(t *testing.T) {

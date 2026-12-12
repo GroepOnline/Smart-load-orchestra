@@ -44,12 +44,13 @@ type sourceDiscoveryReport struct {
 }
 
 type sourceDiscoveryRepository struct {
-	Repository string                     `json:"repository"`
-	Visibility string                     `json:"visibility"`
-	Private    *bool                      `json:"private"`
-	Status     string                     `json:"status"`
-	Errors     []string                   `json:"errors"`
-	Candidates []sourceDiscoveryCandidate `json:"candidates"`
+	Repository   string                     `json:"repository"`
+	RepositoryID int64                      `json:"repository_id"`
+	Visibility   string                     `json:"visibility"`
+	Private      *bool                      `json:"private"`
+	Status       string                     `json:"status"`
+	Errors       []string                   `json:"errors"`
+	Candidates   []sourceDiscoveryCandidate `json:"candidates"`
 }
 
 type sourceDiscoveryCandidate struct {
@@ -64,8 +65,13 @@ type sourceDiscoveryCandidate struct {
 	WorkloadClassification string `json:"workload_classification"`
 	PullNumber             int    `json:"pull_number"`
 	Draft                  *bool  `json:"draft"`
-	SameRepository         bool   `json:"same_repository"`
+	SameRepository         *bool  `json:"same_repository"`
+	RepositoryID           int64  `json:"repository_id"`
 	HeadRepo               string `json:"head_repo"`
+	HeadRepoID             int64  `json:"head_repo_id"`
+	BaseRepo               string `json:"base_repo"`
+	BaseRepoID             int64  `json:"base_repo_id"`
+	BaseRepositoryExact    *bool  `json:"base_repository_exact"`
 	BaseRef                string `json:"base_ref"`
 	BaseSHA                string `json:"base_sha"`
 }
@@ -222,6 +228,9 @@ func validateDiscoveryRepository(repo sourceDiscoveryRepository) error {
 	if _, _, err := splitGitHubRepo(repo.Repository); err != nil {
 		return fmt.Errorf("discovery repository %q is not canonical owner/repo: %w", repo.Repository, err)
 	}
+	if repo.RepositoryID <= 0 {
+		return fmt.Errorf("discovery repository %s missing exact positive repository id", repo.Repository)
+	}
 	switch repo.Status {
 	case "OBSERVED", "SKIPPED_ARCHIVED", "OUT_OF_SCOPE_PUBLIC_OR_UNKNOWN_VISIBILITY":
 	case "UNKNOWN", "PARTIAL":
@@ -232,23 +241,38 @@ func validateDiscoveryRepository(repo sourceDiscoveryRepository) error {
 	if repo.Status != "OBSERVED" && len(repo.Candidates) != 0 {
 		return fmt.Errorf("discovery repository %s status %s must not carry candidates", repo.Repository, repo.Status)
 	}
+	if err := validateDiscoveryRepositoryMetadata(repo); err != nil {
+		return err
+	}
 	if repo.Status == "OBSERVED" {
 		if repo.Visibility != "private" && repo.Visibility != "internal" {
 			return fmt.Errorf("discovery repository %s observed visibility %q is outside the private/internal scope", repo.Repository, repo.Visibility)
 		}
-		if repo.Private == nil {
-			return fmt.Errorf("discovery repository %s observed private metadata is missing", repo.Repository)
-		}
 	}
 	for _, candidate := range repo.Candidates {
-		if err := validateDiscoveryCandidate(repo.Repository, candidate); err != nil {
+		if err := validateDiscoveryCandidate(repo, candidate); err != nil {
 			return fmt.Errorf("discovery candidate %s %s: %w", repo.Repository, candidate.HeadSHA, err)
 		}
 	}
 	return nil
 }
 
-func validateDiscoveryCandidate(repo string, candidate sourceDiscoveryCandidate) error {
+func validateDiscoveryRepositoryMetadata(repo sourceDiscoveryRepository) error {
+	switch repo.Visibility {
+	case "public", "private", "internal":
+	default:
+		return fmt.Errorf("discovery repository %s visibility %q is not exact provenance", repo.Repository, repo.Visibility)
+	}
+	if repo.Private == nil {
+		return fmt.Errorf("discovery repository %s private boolean provenance is missing", repo.Repository)
+	}
+	if (repo.Visibility == "public") == *repo.Private {
+		return fmt.Errorf("discovery repository %s visibility/private metadata is internally inconsistent", repo.Repository)
+	}
+	return nil
+}
+
+func validateDiscoveryCandidate(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
 	if err := validateDiscoveryCandidateControls(candidate); err != nil {
 		return err
 	}
@@ -293,12 +317,40 @@ func validateDefaultBranchDiscoveryCandidate(candidate sourceDiscoveryCandidate)
 	return nil
 }
 
-func validatePullRequestDiscoveryCandidate(repo string, candidate sourceDiscoveryCandidate) error {
+func validatePullRequestDiscoveryCandidate(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
+	if err := validatePullRequestDiscoveryProvenance(repo, candidate); err != nil {
+		return err
+	}
+	if err := validatePullRequestDiscoveryRepoIdentity(repo, candidate); err != nil {
+		return err
+	}
+	if *candidate.SameRepository && candidate.BaseSHA == "" {
+		return errors.New("same-repository pull_request base_sha exact provenance is required")
+	}
+	if candidate.TreeResolution != "RESOLVED_AUTHENTICATED_READ" {
+		return nil
+	}
+	if !*candidate.SameRepository {
+		return errors.New("resolved pull_request candidate must be same-repository")
+	}
+	return nil
+}
+
+func validatePullRequestDiscoveryProvenance(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
 	if candidate.PullNumber <= 0 {
 		return errors.New("pull_request candidate requires a positive pull number")
 	}
-	if strings.HasPrefix(candidate.Ref, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.Ref) {
+	if !exactNonEmptyContractString(candidate.Ref) || strings.HasPrefix(candidate.Ref, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.Ref) {
 		return errors.New("pull_request ref must be exact branch-name provenance")
+	}
+	if candidate.Draft == nil {
+		return errors.New("pull_request draft boolean provenance is required")
+	}
+	if candidate.SameRepository == nil || candidate.BaseRepositoryExact == nil {
+		return errors.New("pull_request repository equality boolean provenance is required")
+	}
+	if candidate.RepositoryID <= 0 || candidate.RepositoryID != repo.RepositoryID {
+		return errors.New("pull_request repository_id must equal exact repository identity")
 	}
 	if !exactNonEmptyContractString(candidate.BaseRef) || strings.HasPrefix(candidate.BaseRef, "refs/") || !domain.ValidFreshnessRef("refs/heads/"+candidate.BaseRef) {
 		return errors.New("pull_request base_ref must be exact branch-name provenance")
@@ -306,17 +358,30 @@ func validatePullRequestDiscoveryCandidate(repo string, candidate sourceDiscover
 	if candidate.BaseSHA != "" && !validNonZeroBridgeGitSHA(candidate.BaseSHA) {
 		return errors.New("pull_request base_sha must be exact non-zero lowercase provenance when present")
 	}
-	if candidate.SameRepository && candidate.BaseSHA == "" {
-		return errors.New("same-repository pull_request base_sha exact provenance is required")
+	return nil
+}
+
+func validatePullRequestDiscoveryRepoIdentity(repo sourceDiscoveryRepository, candidate sourceDiscoveryCandidate) error {
+	if _, _, err := splitGitHubRepo(candidate.HeadRepo); err != nil {
+		return fmt.Errorf("pull_request head_repo is not exact repository identity: %w", err)
 	}
-	if candidate.TreeResolution != "RESOLVED_AUTHENTICATED_READ" {
-		return nil
+	if _, _, err := splitGitHubRepo(candidate.BaseRepo); err != nil {
+		return fmt.Errorf("pull_request base_repo is not exact repository identity: %w", err)
 	}
-	if !candidate.SameRepository {
-		return errors.New("resolved pull_request candidate must be same-repository")
+	if candidate.HeadRepoID <= 0 || candidate.BaseRepoID <= 0 {
+		return errors.New("pull_request head/base repository ids must be positive exact provenance")
 	}
-	if !strings.EqualFold(candidate.HeadRepo, repo) {
-		return errors.New("resolved pull_request head_repo must match the repository")
+	baseExact := strings.EqualFold(candidate.BaseRepo, repo.Repository) && candidate.BaseRepoID == repo.RepositoryID
+	if !baseExact || !*candidate.BaseRepositoryExact {
+		return errors.New("pull_request base repository must exactly match discovery repository identity")
+	}
+	headNameMatches := strings.EqualFold(candidate.HeadRepo, repo.Repository)
+	if headNameMatches && candidate.HeadRepoID != repo.RepositoryID {
+		return errors.New("same-name pull_request head repository id contradicts discovery repository identity")
+	}
+	headExact := headNameMatches && candidate.HeadRepoID == repo.RepositoryID
+	if *candidate.SameRepository != headExact {
+		return errors.New("pull_request same_repository evidence is inconsistent with exact repository ids")
 	}
 	return nil
 }
@@ -341,7 +406,7 @@ func directEventFromDiscovery(repository sourceDiscoveryRepository, candidate so
 		base.FreshnessRef = candidate.Ref
 		base.DeliveryID = fmt.Sprintf("discovery:%s:default_branch:%s:%s", strings.ToLower(repo), candidate.Ref, candidate.HeadSHA)
 	case "pull_request":
-		if !candidate.SameRepository || !strings.EqualFold(candidate.HeadRepo, repo) {
+		if candidate.SameRepository == nil || !*candidate.SameRepository || !strings.EqualFold(candidate.HeadRepo, repo) {
 			return base, "", "fork_or_unknown_head"
 		}
 		base.Event = "pull_request"
@@ -414,9 +479,9 @@ func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, repor
 	return out, exitCode
 }
 
-type dispatchDiscoveryOptions struct {
+type dispatchDirectSourceOptions struct {
 	policyPath        string
-	discoveryPath     string
+	inputPath         string
 	target            string
 	githubAPIURL      string
 	githubTokenFile   string
@@ -425,11 +490,11 @@ type dispatchDiscoveryOptions struct {
 	timeout           time.Duration
 }
 
-func parseDispatchDiscoveryOptions(args []string, stderr io.Writer) (dispatchDiscoveryOptions, int) {
-	opts := dispatchDiscoveryOptions{}
-	fs := newFlagSet("dispatch-discovery", stderr)
+func parseDispatchDirectSourceOptions(command, inputName, inputDescription string, args []string, stderr io.Writer) (dispatchDirectSourceOptions, int) {
+	opts := dispatchDirectSourceOptions{}
+	fs := newFlagSet(command, stderr)
 	policyPath := fs.String("policy", "", "path to the Class-C canary selector policy JSON (required)")
-	discoveryPath := fs.String("discovery", "", "path to ci-runners discovery report JSON ('-' reads stdin; required)")
+	inputPath := fs.String(inputName, "", inputDescription+" ('-' reads stdin; required)")
 	endpointFlag := fs.String("endpoint", "", "control-plane jobs endpoint or base URL (overrides "+envControlEndpoint+")")
 	githubAPIURL := fs.String("github-api-url", "", "GitHub REST API base URL used to re-resolve exact commit trees (required)")
 	githubTokenFile := fs.String("github-token-file", "", "file containing the GitHub API token used for exact tree readback (required)")
@@ -440,13 +505,13 @@ func parseDispatchDiscoveryOptions(args []string, stderr io.Writer) (dispatchDis
 		return opts, code
 	}
 	if fs.NArg() != 0 {
-		warn(stderr, "chef-bridge dispatch-discovery: unexpected arguments: %v\n", fs.Args())
+		warn(stderr, "chef-bridge %s: unexpected arguments: %v\n", command, fs.Args())
 		return opts, 1
 	}
 	missing := []string{}
 	for name, value := range map[string]string{
 		"--policy":             *policyPath,
-		"--discovery":          *discoveryPath,
+		"--" + inputName:       *inputPath,
 		"--github-api-url":     strings.TrimSpace(*githubAPIURL),
 		"--github-token-file":  strings.TrimSpace(*githubTokenFile),
 		"--route-inventory":    strings.TrimSpace(*routeInventory),
@@ -457,11 +522,11 @@ func parseDispatchDiscoveryOptions(args []string, stderr io.Writer) (dispatchDis
 		}
 	}
 	if len(missing) != 0 {
-		warn(stderr, "chef-bridge dispatch-discovery: missing required flags: %s\n", strings.Join(missing, ", "))
+		warn(stderr, "chef-bridge %s: missing required flags: %s\n", command, strings.Join(missing, ", "))
 		return opts, 1
 	}
 	if !secureGitHubAPIURL(strings.TrimSpace(*githubAPIURL)) {
-		warn(stderr, "chef-bridge dispatch-discovery: --github-api-url must use https, or http only on loopback for tests\n")
+		warn(stderr, "chef-bridge %s: --github-api-url must use https, or http only on loopback for tests\n", command)
 		return opts, 1
 	}
 	endpoint := strings.TrimSpace(*endpointFlag)
@@ -469,20 +534,20 @@ func parseDispatchDiscoveryOptions(args []string, stderr io.Writer) (dispatchDis
 		endpoint = os.Getenv(envControlEndpoint)
 	}
 	if endpoint == "" {
-		warn(stderr, "chef-bridge dispatch-discovery: endpoint is required (set --endpoint or %s)\n", envControlEndpoint)
+		warn(stderr, "chef-bridge %s: endpoint is required (set --endpoint or %s)\n", command, envControlEndpoint)
 		return opts, 1
 	}
 	target, err := canonicalJobsEndpoint(endpoint)
 	if err != nil {
-		warn(stderr, "chef-bridge dispatch-discovery: %v\n", err)
+		warn(stderr, "chef-bridge %s: %v\n", command, err)
 		return opts, 1
 	}
 	if *timeout <= 0 {
-		warn(stderr, "chef-bridge dispatch-discovery: --control-timeout must be positive\n")
+		warn(stderr, "chef-bridge %s: --control-timeout must be positive\n", command)
 		return opts, 1
 	}
 	opts.policyPath = *policyPath
-	opts.discoveryPath = *discoveryPath
+	opts.inputPath = *inputPath
 	opts.target = target
 	opts.githubAPIURL = strings.TrimSpace(*githubAPIURL)
 	opts.githubTokenFile = strings.TrimSpace(*githubTokenFile)
@@ -492,49 +557,70 @@ func parseDispatchDiscoveryOptions(args []string, stderr io.Writer) (dispatchDis
 	return opts, -1
 }
 
+func parseDispatchDiscoveryOptions(args []string, stderr io.Writer) (dispatchDirectSourceOptions, int) {
+	return parseDispatchDirectSourceOptions("dispatch-discovery", "discovery", "path to ci-runners discovery report JSON", args, stderr)
+}
+
+func parseDispatchSourceQueueOptions(args []string, stderr io.Writer) (dispatchDirectSourceOptions, int) {
+	return parseDispatchDirectSourceOptions("dispatch-source-queue", "queue", "path to one direct-source queue/archive envelope JSON", args, stderr)
+}
+
+type dispatchDirectExecutionSetup struct {
+	policy     *canaryPolicy
+	inventory  *directRouteInventory
+	resolver   commitTreeResolver
+	classifier workflowClassifier
+	client     *httpclient.Client
+}
+
+func prepareDispatchDirectExecution(opts dispatchDirectSourceOptions) (dispatchDirectExecutionSetup, error) {
+	setup := dispatchDirectExecutionSetup{}
+	var err error
+	setup.policy, err = loadCanaryPolicy(opts.policyPath)
+	if err != nil {
+		return setup, err
+	}
+	setup.inventory, err = loadDirectRouteInventory(opts.routeInventory)
+	if err != nil {
+		return setup, err
+	}
+	token, err := readWebhookSecretFile(opts.githubTokenFile)
+	if err != nil {
+		return setup, fmt.Errorf("read github token file: %w", err)
+	}
+	setup.resolver, err = githubbridge.NewChecksClient(opts.githubAPIURL, string(token), version, opts.timeout)
+	if err != nil {
+		return setup, fmt.Errorf("configure github commit tree resolver: %w", err)
+	}
+	setup.classifier, err = newCommandWorkflowClassifier(opts.classifierCommand, string(token))
+	if err != nil {
+		return setup, fmt.Errorf("configure workflow classifier: %w", err)
+	}
+	setup.client, err = newControlClient(opts.timeout)
+	if err != nil {
+		return setup, fmt.Errorf("configure control client: %w", err)
+	}
+	return setup, nil
+}
+
 func cmdDispatchDiscovery(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, code := parseDispatchDiscoveryOptions(args, stderr)
 	if code >= 0 {
 		return code
 	}
-	policy, err := loadCanaryPolicy(opts.policyPath)
+	report, err := loadSourceDiscoveryReport(opts.inputPath, stdin)
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-discovery: %v\n", err)
 		return 1
 	}
-	report, err := loadSourceDiscoveryReport(opts.discoveryPath, stdin)
+	setup, err := prepareDispatchDirectExecution(opts)
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-discovery: %v\n", err)
-		return 1
-	}
-	inventory, err := loadDirectRouteInventory(opts.routeInventory)
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-discovery: %v\n", err)
-		return 1
-	}
-	token, err := readWebhookSecretFile(opts.githubTokenFile)
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-discovery: read github token file: %v\n", err)
-		return 1
-	}
-	resolver, err := githubbridge.NewChecksClient(opts.githubAPIURL, string(token), version, opts.timeout)
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-discovery: configure github commit tree resolver: %v\n", err)
-		return 1
-	}
-	classifier, err := newCommandWorkflowClassifier(opts.classifierCommand, string(token))
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-discovery: configure workflow classifier: %v\n", err)
-		return 1
-	}
-	client, err := newControlClient(opts.timeout)
-	if err != nil {
-		warn(stderr, "chef-bridge dispatch-discovery: configure control client: %v\n", err)
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
 	defer cancel()
-	out, exitCode := executeDiscoveryAdmissions(ctx, policy, report, resolver, classifier, inventory, opts.target, client, stderr)
+	out, exitCode := executeDiscoveryAdmissions(ctx, setup.policy, report, setup.resolver, setup.classifier, setup.inventory, opts.target, setup.client, stderr)
 	data, err := json.Marshal(out)
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-discovery: encode report: %v\n", err)
@@ -542,6 +628,53 @@ func cmdDispatchDiscovery(args []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 	if _, err := stdout.Write(append(data, '\n')); err != nil {
 		warn(stderr, "chef-bridge dispatch-discovery: write report: %v\n", err)
+		return 1
+	}
+	return exitCode
+}
+
+type dispatchSourceQueueReport struct {
+	Kind          string                  `json:"kind"`
+	SchemaVersion string                  `json:"schema_version"`
+	Event         string                  `json:"event"`
+	Action        string                  `json:"action,omitempty"`
+	DeliveryID    string                  `json:"delivery_id"`
+	Admissions    []directAdmissionReport `json:"admissions"`
+}
+
+func cmdDispatchSourceQueue(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	opts, code := parseDispatchSourceQueueOptions(args, stderr)
+	if code >= 0 {
+		return code
+	}
+	event, err := loadDirectSourceQueueEvent(opts.inputPath, stdin)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-source-queue: %v\n", err)
+		return 1
+	}
+	setup, err := prepareDispatchDirectExecution(opts)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-source-queue: %v\n", err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
+	defer cancel()
+	reports, exitCode := executeDirectAdmissions(ctx, "dispatch-source-queue", setup.policy, event, setup.resolver, setup.classifier, setup.inventory, opts.target, setup.client, stderr)
+	out := dispatchSourceQueueReport{
+		Kind:          "chef.bridge.source_queue_admission",
+		SchemaVersion: "1.0",
+		Event:         event.Event,
+		Action:        event.Action,
+		DeliveryID:    event.DeliveryID,
+		Admissions:    reports,
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-source-queue: encode report: %v\n", err)
+		return 1
+	}
+	if _, err := stdout.Write(append(data, '\n')); err != nil {
+		warn(stderr, "chef-bridge dispatch-source-queue: write report: %v\n", err)
 		return 1
 	}
 	return exitCode

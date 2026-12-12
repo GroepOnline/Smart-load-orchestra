@@ -44,6 +44,7 @@ func discoveryReportJSON() string {
 		],
 		"repositories":[{
 			"repository":"org/repo",
+			"repository_id":1001,
 			"status":"OBSERVED",
 			"visibility":"private",
 			"private":true,
@@ -75,8 +76,12 @@ func discoveryReportJSON() string {
 					"pull_number":7,
 					"draft":false,
 					"same_repository":true,
+					"repository_id":1001,
 					"head_repo":"org/repo",
+					"head_repo_id":1001,
 					"base_repo":"org/repo",
+					"base_repo_id":1001,
+					"base_repository_exact":true,
 					"base_ref":"main",
 					"base_sha":%q,
 					"updated_at":"2026-12-10T21:00:00Z",
@@ -95,8 +100,12 @@ func discoveryReportJSON() string {
 					"pull_number":8,
 					"draft":true,
 					"same_repository":false,
+					"repository_id":1001,
 					"head_repo":"other/repo",
+					"head_repo_id":2002,
 					"base_repo":"org/repo",
+					"base_repo_id":1001,
+					"base_repository_exact":true,
 					"base_ref":"main"
 				}
 			]
@@ -210,6 +219,39 @@ func TestLoadSourceDiscoveryReportRejectsInconsistentSummaryOrReportControls(t *
 		},
 		"invalid pull request base sha": func(raw string) string {
 			return strings.Replace(raw, `"base_sha":"`+testDirectBeforeSHA+`"`, `"base_sha":"bad"`, 1)
+		},
+		"missing repository id": func(raw string) string {
+			return strings.Replace(raw, `"repository_id":1001,`, ``, 1)
+		},
+		"missing repository private provenance": func(raw string) string {
+			return strings.Replace(raw, `"private":true,`, ``, 1)
+		},
+		"repository visibility private mismatch": func(raw string) string {
+			return strings.Replace(raw, `"visibility":"private"`, `"visibility":"public"`, 1)
+		},
+		"repository private visibility mismatch": func(raw string) string {
+			return strings.Replace(raw, `"private":true`, `"private":false`, 1)
+		},
+		"missing draft provenance": func(raw string) string {
+			return strings.Replace(raw, `"draft":false,`, ``, 1)
+		},
+		"missing head repository id": func(raw string) string {
+			return strings.Replace(raw, `"head_repo_id":1001,`, ``, 1)
+		},
+		"same-name contradictory head id": func(raw string) string {
+			return strings.Replace(raw, `"head_repo_id":1001,`, `"head_repo_id":2002,`, 1)
+		},
+		"missing base exactness evidence": func(raw string) string {
+			return strings.Replace(raw, `"base_repository_exact":true,`, ``, 1)
+		},
+		"base repository id mismatch": func(raw string) string {
+			return strings.Replace(raw, `"base_repo_id":1001,`, `"base_repo_id":2002,`, 1)
+		},
+		"same repository evidence mismatch": func(raw string) string {
+			return strings.Replace(raw, `"same_repository":true,`, `"same_repository":false,`, 1)
+		},
+		"missing head ref": func(raw string) string {
+			return strings.Replace(raw, `"ref":"feature",`, `"ref":"",`, 1)
 		},
 	} {
 		base := discoveryReportJSON()
@@ -411,6 +453,71 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if out.CandidatesSeen != 3 || out.CandidatesEligible != 2 || len(rec.requests) != 2 {
+		t.Fatalf("out=%+v requests=%d", out, len(rec.requests))
+	}
+}
+
+func TestDispatchSourceQueueCLIConsumesEnvelopeEndToEnd(t *testing.T) {
+	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
+	control := newDispatchServer(t, rec)
+	defer control.Close()
+	githubAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/org/repo/git/ref/heads/main":
+			_, _ = fmt.Fprintf(w, `{"ref":"refs/heads/main","object":{"sha":"%s","type":"commit"}}`, testDirectHeadSHA)
+			return
+		case "/repos/org/repo/contents/.github/workflows/ci.yml":
+			content := directWorkflowBlobForTests()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"type": "file", "path": ".github/workflows/ci.yml", "sha": gitBlobSHA1(content),
+				"size": len(content), "encoding": "base64", "content": base64.StdEncoding.EncodeToString(content),
+			})
+			return
+		case "/repos/org/repo/commits/" + testDirectHeadSHA:
+			_, _ = fmt.Fprintf(w, `{"sha":"%s","commit":{"tree":{"sha":"%s"}},"parents":[]}`, testDirectHeadSHA, testDirectTreeSHA)
+			return
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer githubAPI.Close()
+	inventoryRaw, err := json.Marshal(directRouteInventoryForTests(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventoryPath := writeFile(t, "workflow-routing.json", string(inventoryRaw))
+	data := directSourceQueuePayloadData(directPushPayload(), "push", "delivery-push")
+	queuePath := writeFile(t, "queue-envelope.json", directSourceQueueEnvelopeJSON(data))
+	tokenPath := writeFile(t, "github-token", "test-token")
+	pushReport := directWorkflowClassificationReportForTests("push")
+	pushJSON, err := json.Marshal(pushReport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classifierPath := filepath.Join(t.TempDir(), "classifier-wrapper")
+	classifierBody := fmt.Sprintf("#!/usr/bin/env python3\nimport sys\nif sys.argv[4] == %q:\n    print(%q)\nelse:\n    raise SystemExit(9)\n", testDirectHeadSHA, string(pushJSON))
+	if err := os.WriteFile(classifierPath, []byte(classifierBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, outText, errText := invoke(t, []string{
+		"dispatch-source-queue",
+		"--policy", directPolicyPath(t),
+		"--queue", queuePath,
+		"--github-api-url", githubAPI.URL,
+		"--github-token-file", tokenPath,
+		"--route-inventory", inventoryPath,
+		"--classifier-command", classifierPath,
+		"--endpoint", control.URL,
+		"--control-timeout", "2s",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("code=%d out=%q err=%q", code, outText, errText)
+	}
+	var out dispatchSourceQueueReport
+	if err := json.Unmarshal([]byte(outText), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Kind != "chef.bridge.source_queue_admission" || out.Event != "push" || out.DeliveryID != "delivery-push" || len(out.Admissions) != 1 || len(rec.requests) != 1 {
 		t.Fatalf("out=%+v requests=%d", out, len(rec.requests))
 	}
 }

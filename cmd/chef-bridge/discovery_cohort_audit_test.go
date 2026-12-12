@@ -172,7 +172,12 @@ func discoveryCohortReportJSON(includeFork bool) string {
 					"pull_number":8,
 					"draft":false,
 					"same_repository":false,
+					"repository_id":1001,
 					"head_repo":"other/repo",
+					"head_repo_id":2002,
+					"base_repo":"org/repo",
+					"base_repo_id":1001,
+					"base_repository_exact":true,
 					"base_ref":"main"
 				}`, discoveryCohortOtherHeadSHA)
 	}
@@ -193,6 +198,7 @@ func discoveryCohortReportJSON(includeFork bool) string {
 		],
 		"repositories":[{
 			"repository":"org/repo",
+			"repository_id":1001,
 			"status":"OBSERVED",
 			"visibility":"private",
 			"private":true,
@@ -222,7 +228,12 @@ func discoveryCohortReportJSON(includeFork bool) string {
 					"pull_number":7,
 					"draft":false,
 					"same_repository":true,
+					"repository_id":1001,
 					"head_repo":"org/repo",
+					"head_repo_id":1001,
+					"base_repo":"org/repo",
+					"base_repo_id":1001,
+					"base_repository_exact":true,
 					"base_ref":"main",
 					"base_sha":%q
 				}%s

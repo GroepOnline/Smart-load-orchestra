@@ -1058,8 +1058,12 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		candidate["pull_number"] = scenario.pullNumber
 		candidate["draft"] = os.Getenv("SMART_LIVE_GITHUB_DRAFT") == "true"
 		candidate["same_repository"] = true
+		candidate["repository_id"] = 1001
 		candidate["head_repo"] = repo
+		candidate["head_repo_id"] = 1001
 		candidate["base_repo"] = repo
+		candidate["base_repo_id"] = 1001
+		candidate["base_repository_exact"] = true
 		candidate["base_ref"] = scenario.pullBaseRef()
 		baseSHA := os.Getenv("SMART_LIVE_GITHUB_BASE_SHA")
 		if len(baseSHAs) != 0 {
@@ -1089,6 +1093,7 @@ func writeLocalEvidenceDiscoveryReport(t *testing.T, scenario localEvidenceScena
 		},
 		"repositories": []any{map[string]any{
 			"repository":     repo,
+			"repository_id":  1001,
 			"status":         "OBSERVED",
 			"visibility":     "private",
 			"private":        true,

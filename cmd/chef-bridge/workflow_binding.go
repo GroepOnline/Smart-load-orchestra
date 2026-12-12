@@ -65,7 +65,7 @@ func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTr
 	if err != nil {
 		return nil, err
 	}
-	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root); err != nil {
+	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
 		return nil, err
 	}
 	if err := validateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {

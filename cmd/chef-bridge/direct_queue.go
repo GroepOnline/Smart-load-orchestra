@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -19,11 +20,11 @@ const cloudflareGitHubIngressSchema = "github-ingress-v1"
 
 var cloudflareGitHubDeliveryPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// directSourceQueueEnvelope is the strongest contract-only shape a future
-// event-mesh queue consumer may receive: it carries independently verifiable
+// directSourceQueueEnvelope is the strongest contract-only shape the explicit
+// event-mesh archive consumer may receive: it carries independently verifiable
 // raw-archive evidence for edge-verified GitHub source events. Smart does not
-// activate a queue consumer in this slice; strict decoders exist so convergence
-// cannot silently accept lossy or ambiguous envelopes.
+// activate a background queue consumer in this slice; dispatch-source-queue
+// consumes one operator-supplied envelope fail-closed.
 type directSourceQueueEnvelope struct {
 	SchemaVersion    string `json:"schema_version"`
 	EventID          string `json:"event_id"`
@@ -75,7 +76,7 @@ type cloudflarePushPayload struct {
 	Ref                  string  `json:"ref"`
 	AfterSHA             string  `json:"after_sha"`
 	BeforeSHA            *string `json:"before_sha"`
-	Forced               bool    `json:"forced"`
+	Forced               *bool   `json:"forced"`
 	URL                  string  `json:"url"`
 }
 
@@ -94,7 +95,7 @@ type cloudflarePullRequestPayload struct {
 	BaseRepoID           int64   `json:"base_repo_id"`
 	HeadRepoSameAsBase   *bool   `json:"head_repo_same_as_base"`
 	Draft                *bool   `json:"draft"`
-	Merged               bool    `json:"merged"`
+	Merged               *bool   `json:"merged"`
 	MergeSHA             *string `json:"merge_sha"`
 	URL                  string  `json:"url"`
 }
@@ -111,6 +112,28 @@ func decodeOneDirectQueueJSON(raw []byte, out any, strict bool) error {
 		return errors.New("direct source queue envelope must contain exactly one JSON document")
 	}
 	return nil
+}
+
+func loadDirectSourceQueueEvent(path string, stdin io.Reader) (directTriggerEvent, error) {
+	var reader io.Reader
+	if path == "-" {
+		reader = stdin
+	} else {
+		file, err := os.Open(path)
+		if err != nil {
+			return directTriggerEvent{}, err
+		}
+		defer func() { _ = file.Close() }()
+		reader = file
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, maxDiscoveryReportBytes+1))
+	if err != nil {
+		return directTriggerEvent{}, err
+	}
+	if len(data) == 0 || len(data) > maxDiscoveryReportBytes {
+		return directTriggerEvent{}, errors.New("direct source queue input is empty or exceeds the bounded input size")
+	}
+	return decodeDirectSourceQueueEvent(data)
 }
 
 func decodeDirectSourceQueueEvent(raw []byte) (directTriggerEvent, error) {
@@ -253,6 +276,10 @@ func decodeCloudflarePushPayload(raw json.RawMessage, delivery string) (directTr
 		return event, errors.New("cloudflare push before_sha must be exact lowercase SHA provenance")
 	}
 	event.Before = *payload.BeforeSHA
+	if payload.Forced == nil {
+		return event, errors.New("cloudflare push forced boolean provenance is required")
+	}
+	event.Forced = *payload.Forced
 	event.HeadSHA = payload.AfterSHA
 	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
 		return event, errors.New("cloudflare push after_sha must be a non-zero lowercase 40-character hex SHA")
@@ -280,10 +307,11 @@ func decodeCloudflarePullRequestPayload(raw json.RawMessage, delivery string) (d
 		return event, errors.New("cloudflare pull_request number must be positive exact event provenance")
 	}
 	event.PullNumber = payload.Number
-	if payload.Draft == nil {
-		return event, errors.New("cloudflare pull_request draft provenance is required")
+	if payload.Draft == nil || payload.Merged == nil {
+		return event, errors.New("cloudflare pull_request draft/merged boolean provenance is required")
 	}
 	event.Draft = payload.Draft
+	event.Merged = *payload.Merged
 	if !exactNonEmptyContractString(payload.Action) {
 		return event, errors.New("cloudflare pull_request action must be exact event provenance")
 	}
@@ -319,6 +347,9 @@ func validateCloudflareRepositoryMetadata(id int64, visibility string, private *
 	}
 	if private == nil {
 		return errors.New("cloudflare repository_private boolean provenance is required")
+	}
+	if (visibility == "public") == *private {
+		return errors.New("cloudflare repository visibility/privacy metadata is internally inconsistent")
 	}
 	return nil
 }

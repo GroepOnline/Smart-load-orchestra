@@ -324,7 +324,7 @@ func directRepositoryJSON() string {
 }
 
 func directPushPayload() string {
-	return fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":%s,"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, directRepositoryJSON(), testDirectHeadSHA, testDirectHeadSHA, testDirectTreeSHA)
+	return fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"after":%q,"forced":false,"deleted":false,"repository":%s,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, directRepositoryJSON(), testDirectHeadSHA, testDirectTreeSHA)
 }
 
 func directPullRequestPayload(action string) string {
@@ -336,7 +336,7 @@ func directPullRequestPayload(action string) string {
 	if action == "converted_to_draft" {
 		draft = "true"
 	}
-	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"state":%q,"draft":%s,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), state, draft, testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
+	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"state":%q,"draft":%s,"merged":false,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), state, draft, testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
 }
 
 const testDirectMergeGroupRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333"
@@ -399,6 +399,36 @@ func TestDecodeDirectTriggerEventPushRequiresExactTree(t *testing.T) {
 	}
 }
 
+func TestDecodeDirectTriggerEventRejectsInconsistentOrMissingExactBooleans(t *testing.T) {
+	pushCases := map[string]string{
+		"missing push forced":     strings.Replace(directPushPayload(), `"forced":false,`, ``, 1),
+		"missing push deleted":    strings.Replace(directPushPayload(), `"deleted":false,`, ``, 1),
+		"raw visibility mismatch": strings.Replace(directPushPayload(), `"visibility":"private"`, `"visibility":"public"`, 1),
+		"raw private mismatch":    strings.Replace(directPushPayload(), `"private":true`, `"private":false`, 1),
+	}
+	for name, payload := range pushCases {
+		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	missingMerged := strings.Replace(directPullRequestPayload("synchronize"), `"merged":false,`, ``, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingMerged), "delivery-pr"); err == nil {
+		t.Fatal("pull_request without exact merged provenance accepted")
+	}
+}
+
+func TestDecodeDirectTriggerEventDeletedPushIsExactNonExecutableLifecycle(t *testing.T) {
+	payload := strings.Replace(directPushPayload(), `"after":"`+testDirectHeadSHA+`"`, `"after":"`+strings.Repeat("0", 40)+`"`, 1)
+	payload = strings.Replace(payload, `"deleted":false`, `"deleted":true`, 1)
+	event, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !event.Deleted || event.Forced || event.HeadSHA != strings.Repeat("0", 40) {
+		t.Fatalf("event=%+v", event)
+	}
+}
+
 func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
 	for name, payload := range map[string]string{
 		"missing ref":     strings.Replace(directPushPayload(), `"ref":"refs/heads/main",`, "", 1),
@@ -423,7 +453,7 @@ func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
 
 func TestDecodeDirectTriggerEventPushRejectsTreeFromDifferentHead(t *testing.T) {
 	otherHead := "3333333333333333333333333333333333333333"
-	payload := fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"repository":%s,"after":%q,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, directRepositoryJSON(), testDirectHeadSHA, otherHead, testDirectTreeSHA)
+	payload := fmt.Sprintf(`{"ref":"refs/heads/main","before":%q,"after":%q,"forced":false,"deleted":false,"repository":%s,"head_commit":{"id":%q,"tree_id":%q}}`, testDirectBeforeSHA, testDirectHeadSHA, directRepositoryJSON(), otherHead, testDirectTreeSHA)
 	if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
 		t.Fatal("push accepted tree provenance from a different head commit")
 	}
@@ -493,6 +523,14 @@ func TestDecodeDirectTriggerEventPullRequestRequiresExactNumber(t *testing.T) {
 	nestedOnly := strings.Replace(directPullRequestPayload("opened"), `"pull_request":{"number":7,`, `"pull_request":{`, 1)
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(nestedOnly), "delivery-pr"); err == nil {
 		t.Fatal("pull_request with missing nested number accepted")
+	}
+}
+
+func TestExecuteDirectAdmissionsSkipsDeletedPushBeforeResolution(t *testing.T) {
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", FreshnessRef: "refs/heads/main", HeadSHA: strings.Repeat("0", 40), Deleted: true}
+	reports, code := executeDirectAdmissions(context.Background(), "test", directPolicy(t), event, nil, nil, nil, "", nil, io.Discard)
+	if code != 0 || len(reports) != 1 || reports[0].AdmissionReason != "lifecycle_not_triggered" || reports[0].Posted {
+		t.Fatalf("code=%d reports=%+v", code, reports)
 	}
 }
 
@@ -1440,28 +1478,33 @@ func TestDecodeCloudflareQueueEventRejectsContractDrift(t *testing.T) {
 	validPush := cloudflareQueueEventJSON("github.push", "push", testDirectHeadSHA, cloudflarePushPayloadJSON())
 	validPull := cloudflareQueueEventJSON("github.pull_request", "pull_request", "org/repo#7", cloudflarePullRequestPayloadJSON())
 	cases := map[string]string{
-		"schema drift":           strings.Replace(validPush, `"schema":"github-ingress-v1"`, `"schema":"other"`, 1),
-		"source mismatch":        strings.Replace(validPush, `"source_id":"org/repo"`, `"source_id":"other/repo"`, 1),
-		"correlation mismatch":   strings.Replace(validPush, `"correlation_id":"`+testDirectHeadSHA+`"`, `"correlation_id":"other"`, 1),
-		"uppercase delivery":     strings.Replace(validPush, "evt-gh-01234567-89ab-4def-8123-456789abcdef", "evt-gh-01234567-89AB-4def-8123-456789abcdef", 1),
-		"idempotency mismatch":   strings.Replace(validPush, `"idempotency_key":"github:01234567-89ab-4def-8123-456789abcdef"`, `"idempotency_key":"github:other"`, 1),
-		"unknown payload key":    strings.Replace(validPush, `"forced":false,`, `"forced":false,"extra":true,`, 1),
-		"push before missing":    strings.Replace(validPush, `"before_sha":"`+testDirectBeforeSHA+`"`, `"before_sha":null`, 1),
-		"push tag ref":           strings.Replace(validPush, `"ref":"refs/heads/main"`, `"ref":"refs/tags/v1"`, 1),
-		"push url mismatch":      strings.Replace(validPush, `"url":"https://github.com/org/repo/commit/`+testDirectHeadSHA+`"`, `"url":"https://example.test/commit"`, 1),
-		"fork head blocked":      strings.Replace(validPull, `"head_repo_same_as_base":true`, `"head_repo_same_as_base":false`, 1),
-		"repo id inconsistency":  strings.Replace(validPull, `"base_repo_id":1001`, `"base_repo_id":2002`, 1),
-		"missing head repo id":   strings.Replace(validPull, `"head_repo_id":1001,`, ``, 1),
-		"missing base sha":       strings.Replace(validPull, `"base_sha":"`+testDirectBeforeSHA+`",`, ``, 1),
-		"zero base sha":          strings.Replace(validPull, `"base_sha":"`+testDirectBeforeSHA+`"`, `"base_sha":"`+strings.Repeat("0", 40)+`"`, 1),
-		"missing repository id":  strings.Replace(validPull, `"repository_id":1001,`, ``, 1),
-		"visibility invalid":     strings.Replace(validPull, `"repository_visibility":"private"`, `"repository_visibility":"organization"`, 1),
-		"private flag missing":   strings.Replace(validPull, `"repository_private":true,`, ``, 1),
-		"repository whitespace":  strings.Replace(validPull, `"repository":"org/repo"`, `"repository":"org /repo"`, 1),
-		"repository unicode":     strings.Replace(validPull, `"repository":"org/repo"`, `"repository":"org/répo"`, 1),
-		"head id not repository": strings.Replace(validPull, `"head_repo_id":1001`, `"head_repo_id":2002`, 1),
-		"full head ref rejected": strings.Replace(validPull, `"head_ref":"feature"`, `"head_ref":"refs/heads/feature"`, 1),
-		"unknown top-level key":  strings.Replace(validPush, `"payload":`, `"unexpected":true,"payload":`, 1),
+		"schema drift":                strings.Replace(validPush, `"schema":"github-ingress-v1"`, `"schema":"other"`, 1),
+		"source mismatch":             strings.Replace(validPush, `"source_id":"org/repo"`, `"source_id":"other/repo"`, 1),
+		"correlation mismatch":        strings.Replace(validPush, `"correlation_id":"`+testDirectHeadSHA+`"`, `"correlation_id":"other"`, 1),
+		"uppercase delivery":          strings.Replace(validPush, "evt-gh-01234567-89ab-4def-8123-456789abcdef", "evt-gh-01234567-89AB-4def-8123-456789abcdef", 1),
+		"idempotency mismatch":        strings.Replace(validPush, `"idempotency_key":"github:01234567-89ab-4def-8123-456789abcdef"`, `"idempotency_key":"github:other"`, 1),
+		"unknown payload key":         strings.Replace(validPush, `"forced":false,`, `"forced":false,"extra":true,`, 1),
+		"push before missing":         strings.Replace(validPush, `"before_sha":"`+testDirectBeforeSHA+`"`, `"before_sha":null`, 1),
+		"push tag ref":                strings.Replace(validPush, `"ref":"refs/heads/main"`, `"ref":"refs/tags/v1"`, 1),
+		"push url mismatch":           strings.Replace(validPush, `"url":"https://github.com/org/repo/commit/`+testDirectHeadSHA+`"`, `"url":"https://example.test/commit"`, 1),
+		"fork head blocked":           strings.Replace(validPull, `"head_repo_same_as_base":true`, `"head_repo_same_as_base":false`, 1),
+		"repo id inconsistency":       strings.Replace(validPull, `"base_repo_id":1001`, `"base_repo_id":2002`, 1),
+		"missing head repo id":        strings.Replace(validPull, `"head_repo_id":1001,`, ``, 1),
+		"missing base sha":            strings.Replace(validPull, `"base_sha":"`+testDirectBeforeSHA+`",`, ``, 1),
+		"zero base sha":               strings.Replace(validPull, `"base_sha":"`+testDirectBeforeSHA+`"`, `"base_sha":"`+strings.Repeat("0", 40)+`"`, 1),
+		"missing repository id":       strings.Replace(validPull, `"repository_id":1001,`, ``, 1),
+		"visibility invalid":          strings.Replace(validPull, `"repository_visibility":"private"`, `"repository_visibility":"organization"`, 1),
+		"private flag missing":        strings.Replace(validPull, `"repository_private":true,`, ``, 1),
+		"visibility privacy mismatch": strings.Replace(validPull, `"repository_visibility":"private"`, `"repository_visibility":"public"`, 1),
+		"private visibility mismatch": strings.Replace(validPull, `"repository_private":true`, `"repository_private":false`, 1),
+		"missing pull draft":          strings.Replace(validPull, `"draft":false,`, ``, 1),
+		"missing push forced":         strings.Replace(validPush, `"forced":false,`, ``, 1),
+		"missing pull merged":         strings.Replace(validPull, `"merged":false,`, ``, 1),
+		"repository whitespace":       strings.Replace(validPull, `"repository":"org/repo"`, `"repository":"org /repo"`, 1),
+		"repository unicode":          strings.Replace(validPull, `"repository":"org/repo"`, `"repository":"org/répo"`, 1),
+		"head id not repository":      strings.Replace(validPull, `"head_repo_id":1001`, `"head_repo_id":2002`, 1),
+		"full head ref rejected":      strings.Replace(validPull, `"head_ref":"feature"`, `"head_ref":"refs/heads/feature"`, 1),
+		"unknown top-level key":       strings.Replace(validPush, `"payload":`, `"unexpected":true,"payload":`, 1),
 	}
 	for name, raw := range cases {
 		if _, err := decodeDirectSourceQueueEvent([]byte(raw)); err == nil {

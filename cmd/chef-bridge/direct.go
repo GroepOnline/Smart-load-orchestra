@@ -35,6 +35,9 @@ type directTriggerEvent struct {
 	Before               string
 	HeadSHA              string
 	TreeSHA              string
+	Forced               bool
+	Deleted              bool
+	Merged               bool
 	MergeSHA             string
 	MergeTreeSHA         string
 	MergeRef             string
@@ -60,6 +63,8 @@ type directTriggerProbe struct {
 	Ref        string             `json:"ref"`
 	Before     string             `json:"before"`
 	After      string             `json:"after"`
+	Forced     *bool              `json:"forced"`
+	Deleted    *bool              `json:"deleted"`
 	Repository *webhookRepository `json:"repository"`
 	HeadCommit *struct {
 		ID     string `json:"id"`
@@ -69,6 +74,7 @@ type directTriggerProbe struct {
 		Number int    `json:"number"`
 		State  string `json:"state"`
 		Draft  *bool  `json:"draft"`
+		Merged *bool  `json:"merged"`
 		Head   struct {
 			SHA  string             `json:"sha"`
 			Ref  string             `json:"ref"`
@@ -192,6 +198,9 @@ func directRepositoryMetadata(repo *webhookRepository) (int64, string, bool, err
 	if repo.Private == nil {
 		return 0, "", false, errors.New("repository.private boolean provenance is required")
 	}
+	if (repo.Visibility == "public") == *repo.Private {
+		return 0, "", false, errors.New("repository.visibility and repository.private are internally inconsistent")
+	}
 	return repo.ID, repo.Visibility, *repo.Private, nil
 }
 
@@ -255,11 +264,22 @@ func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe)
 		return errors.New("push ref must be a conservative exact refs/heads freshness ref")
 	}
 	event.FreshnessRef = event.Ref
+	if probe.Forced == nil || probe.Deleted == nil {
+		return errors.New("push forced/deleted boolean provenance is required")
+	}
+	event.Forced = *probe.Forced
+	event.Deleted = *probe.Deleted
 	if !validBridgeGitSHA(probe.Before) {
 		return errors.New("push before SHA must be a lowercase 40-character hex SHA")
 	}
 	event.Before = probe.Before
 	event.HeadSHA = probe.After
+	if event.Deleted {
+		if event.HeadSHA != strings.Repeat("0", 40) {
+			return errors.New("deleted push after SHA must be exact zero provenance")
+		}
+		return nil
+	}
 	if !validNonZeroBridgeGitSHA(event.HeadSHA) {
 		return errors.New("push after SHA must be a non-zero lowercase 40-character hex SHA")
 	}
@@ -337,8 +357,8 @@ func validateEditedBaseRetarget(event *directTriggerEvent, probe *directTriggerP
 }
 
 func validatePullRequestLifecycleConsistency(probe *directTriggerProbe) error {
-	if probe.PullRequest.Draft == nil {
-		return errors.New("pull_request draft provenance is required")
+	if probe.PullRequest.Draft == nil || probe.PullRequest.Merged == nil {
+		return errors.New("pull_request draft/merged boolean provenance is required")
 	}
 	if probe.PullRequest.State != "open" && probe.PullRequest.State != "closed" {
 		return errors.New("pull_request state must be exact open/closed provenance")
@@ -373,6 +393,7 @@ func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTrigge
 		return err
 	}
 	event.Draft = probe.PullRequest.Draft
+	event.Merged = *probe.PullRequest.Merged
 	if err := validatePullRequestHead(event, probe); err != nil {
 		return err
 	}
@@ -937,6 +958,10 @@ func directSelectorlessLifecycleReports(cancellation *directCancellationReport, 
 
 func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *httpclient.Client, stderr io.Writer) directAdmissionPreflight {
 	out := directAdmissionPreflight{event: event}
+	if event.Event == "push" && event.Deleted {
+		out.reports = []directAdmissionReport{{AdmissionReason: "lifecycle_not_triggered"}}
+		return out
+	}
 	lifecycleKind := directPullRequestLifecycleKind(event)
 	if lifecycleKind == "ignored" || (event.Event != "pull_request" && !supportedDirectLifecycleAction(event)) {
 		return out
@@ -956,6 +981,10 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 			return out
 		}
 	}
+	return completeDirectAdmissionPreflight(ctx, component, policy, event, resolver, classifier, routeInventory, target, client, stderr, out)
+}
+
+func completeDirectAdmissionPreflight(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *httpclient.Client, stderr io.Writer, out directAdmissionPreflight) directAdmissionPreflight {
 	route, blocked := preflightDirectScopeAndRoute(component, event, routeInventory, stderr)
 	if blocked != nil {
 		out.reports = blocked.reports

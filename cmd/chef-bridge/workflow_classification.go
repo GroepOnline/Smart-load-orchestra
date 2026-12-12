@@ -52,12 +52,31 @@ type workflowClassificationReport struct {
 	Jobs             []workflowClassificationJob      `json:"jobs"`
 }
 
+type workflowClassificationTriggerFilterDetail struct {
+	Configured bool     `json:"configured"`
+	Valid      bool     `json:"valid"`
+	Values     []string `json:"values"`
+}
+
+type workflowClassificationTriggerFilter struct {
+	Malformed      bool                                      `json:"malformed"`
+	OtherKeys      []string                                  `json:"other_keys"`
+	Types          workflowClassificationTriggerFilterDetail `json:"types"`
+	Branches       workflowClassificationTriggerFilterDetail `json:"branches"`
+	BranchesIgnore workflowClassificationTriggerFilterDetail `json:"branches_ignore"`
+	Tags           workflowClassificationTriggerFilterDetail `json:"tags"`
+	TagsIgnore     workflowClassificationTriggerFilterDetail `json:"tags_ignore"`
+	Paths          workflowClassificationTriggerFilterDetail `json:"paths"`
+	PathsIgnore    workflowClassificationTriggerFilterDetail `json:"paths_ignore"`
+}
+
 type workflowClassificationWorkflow struct {
-	Workflow           string            `json:"workflow"`
-	TriggerEvents      []string          `json:"trigger_events"`
-	ExecutionSemantics string            `json:"execution_semantics"`
-	EventSemantics     map[string]string `json:"event_semantics"`
-	BlobSHA            string            `json:"blob_sha"`
+	Workflow           string                                         `json:"workflow"`
+	TriggerEvents      []string                                       `json:"trigger_events"`
+	ExecutionSemantics string                                         `json:"execution_semantics"`
+	EventSemantics     map[string]string                              `json:"event_semantics"`
+	TriggerFilters     map[string]workflowClassificationTriggerFilter `json:"trigger_filters"`
+	BlobSHA            string                                         `json:"blob_sha"`
 }
 
 type workflowClassificationCapabilities struct {
