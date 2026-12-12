@@ -5,6 +5,7 @@ package control
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,18 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 )
+
+func jobConcurrencyRedisOptions(addr string) *redis.Options {
+	return &redis.Options{
+		Addr: addr,
+		// Match chef-server's supported Valkey configuration. In particular,
+		// disabling unsupported maintenance-notification negotiation avoids a
+		// go-redis handshake race when concurrent pinned admissions cold-start.
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+	}
+}
 
 type jobConcurrencyClock struct{}
 
@@ -25,7 +37,7 @@ func (jobConcurrencyClock) Now() time.Time { return time.Now().UTC() }
 
 func TestRedisJobAdmissionConcurrencyGuard(t *testing.T) {
 	valkeyAddr := startValkey(t)
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -89,7 +101,7 @@ func TestRedisJobAdmissionConcurrencyGuard(t *testing.T) {
 
 func TestRedisJobAdmissionWorkflowConcurrencyQueuePolicy(t *testing.T) {
 	valkeyAddr := startValkey(t)
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -199,7 +211,7 @@ func TestRedisJobAdmissionWorkflowConcurrencyQueuePolicy(t *testing.T) {
 
 func TestRedisJobAdmissionWorkflowConcurrencyUnpromotedReplacementCannotBeJumped(t *testing.T) {
 	valkeyAddr := startValkey(t)
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -252,7 +264,7 @@ func TestRedisJobAdmissionWorkflowConcurrencyUnpromotedReplacementCannotBeJumped
 
 func TestRedisJobAdmissionWorkflowConcurrencyConcurrentAdmission(t *testing.T) {
 	valkeyAddr := startValkey(t)
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -309,9 +321,55 @@ func TestRedisJobAdmissionWorkflowConcurrencyConcurrentAdmission(t *testing.T) {
 	}
 }
 
+func TestRedisJobConcurrencyRejectsHolderPendingCorruption(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
+	defer func() { _ = client.Close() }()
+	clock := jobConcurrencyClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, group := "GroepOnline/cloudflare", "corrupt holder pending overlap"
+	payload := func(id string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1,"tenant_id":"t1","state":"queued","impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, id, repo, group))
+	}
+	ctx := context.Background()
+	if err := entities.CreateJobAdmission(ctx, payload(firstID), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.CreateJobAdmission(ctx, payload(secondID), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	key := "{tenant:ctl-job}:conc:" + fmt.Sprintf("%x", sum[:])
+	corruptPending := fmt.Sprintf(`[{"id":%q,"since_ms":1},{"id":%q,"since_ms":2}]`, firstID, secondID)
+	if err := client.HSet(ctx, key, "pending", corruptPending).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities.LoadJobConcurrencyState(ctx, repo, group); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
+		t.Fatalf("corrupt load err=%v, want ErrConcurrencyConflict", err)
+	}
+	if _, err := entities.PromoteJobConcurrency(ctx, repo, group); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
+		t.Fatalf("corrupt promote err=%v, want ErrConcurrencyConflict", err)
+	}
+}
+
 func TestRedisJobAdmissionAtomicSupersede(t *testing.T) {
 	valkeyAddr := startValkey(t)
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -414,7 +472,7 @@ func TestRedisJobAdmissionAtomicSupersede(t *testing.T) {
 
 func TestRedisJobAdmissionAtomicSupersedeMultiple(t *testing.T) {
 	valkeyAddr := startValkey(t)
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -467,7 +525,7 @@ func TestRedisJobAdmissionAtomicSupersedeMultiple(t *testing.T) {
 
 func seedJobConcurrencyRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	clock := jobConcurrencyClock{}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
@@ -609,7 +667,7 @@ func TestControlWorkflowConcurrencyEndToEnd(t *testing.T) {
 		return created.ID
 	}
 
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
 	if err != nil {

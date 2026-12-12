@@ -57,12 +57,17 @@ local holder = redis.call('HGET', KEYS[2], 'holder')
 if holder == '' then
   return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
 end
-if holder ~= false then
-  return ''
-end
 local pending = decode_pending(redis.call('HGET', KEYS[2], 'pending'))
 if pending == nil then
   return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+end
+if holder ~= false then
+  for i = 1, #pending do
+    if pending[i].id == holder then
+      return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+    end
+  end
+  return ''
 end
 if #pending == 0 then
   return ''

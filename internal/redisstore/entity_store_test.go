@@ -888,6 +888,14 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	if _, err := env.entities.PromoteJobConcurrency(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder promote err=%v, want ErrConcurrencyConflict", err)
 	}
+	env.fake.db[concurrencyKey]["holder"] = replacementID
+	env.fake.db[concurrencyKey]["pending"] = fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
+		t.Fatalf("holder-pending overlap load err=%v, want ErrConcurrencyConflict", err)
+	}
+	if _, err := env.entities.PromoteJobConcurrency(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
+		t.Fatalf("holder-pending overlap promote err=%v, want ErrConcurrencyConflict", err)
+	}
 }
 
 func TestEntityStoreJobMutationJournalLifecycle(t *testing.T) {

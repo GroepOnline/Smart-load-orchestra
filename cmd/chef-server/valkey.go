@@ -13,6 +13,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/observability"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 )
 
 type valkeyConnection interface {
@@ -127,6 +128,10 @@ func valkeyClient() (valkeyConnection, error) {
 			Password:        password,
 			DisableIdentity: true,
 			TLSConfig:       tlsConfig,
+			// Valkey is the supported server; it does not use Redis maintenance
+			// notification negotiation. Disable it explicitly so concurrent pinned
+			// connections cannot race while downgrading the shared client options.
+			MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
 		}
 		if len(translations) != 0 {
 			options.Dialer = mappedClusterDialer(translations, tlsConfig, &options.DialTimeout)
@@ -139,6 +144,9 @@ func valkeyClient() (valkeyConnection, error) {
 		Password:        password,
 		DisableIdentity: true,
 		TLSConfig:       tlsConfig,
+		// See the cluster options above: maintenance notifications are not part
+		// of the supported Valkey protocol surface.
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
 	})}, nil
 }
 

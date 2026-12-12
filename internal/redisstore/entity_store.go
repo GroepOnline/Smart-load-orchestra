@@ -694,6 +694,11 @@ func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repo, group s
 	if holder, exists := fields["holder"]; exists && holder == "" {
 		return JobConcurrencyState{}, fmt.Errorf("%w: malformed workflow concurrency holder evidence", ErrConcurrencyConflict)
 	}
+	for _, entry := range pending {
+		if entry.ID == fields["holder"] {
+			return JobConcurrencyState{}, fmt.Errorf("%w: workflow concurrency holder is also pending", ErrConcurrencyConflict)
+		}
+	}
 	return JobConcurrencyState{Holder: fields["holder"], Pending: pending}, nil
 }
 

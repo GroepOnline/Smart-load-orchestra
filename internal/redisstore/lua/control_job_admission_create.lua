@@ -197,6 +197,9 @@ local function make_conc_state(key, holder, raw_pending)
     return nil
   end
   local state = { noop = false, holder = holder, pending = pending, touched = false }
+  if holder ~= false and pending_has(state, holder) then
+    return nil
+  end
   conc_states[key] = state
   return state
 end

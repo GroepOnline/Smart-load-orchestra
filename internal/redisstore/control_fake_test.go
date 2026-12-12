@@ -345,6 +345,13 @@ func fakeConcurrencyState(f *fakeServer, key string) (string, bool, []JobConcurr
 	if holderExists && holder == "" {
 		return "", false, nil, false
 	}
+	if holderExists {
+		for _, entry := range pending {
+			if entry.ID == holder {
+				return "", false, nil, false
+			}
+		}
+	}
 	return holder, holderExists, pending, true
 }
 
