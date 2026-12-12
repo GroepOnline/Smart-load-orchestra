@@ -676,9 +676,10 @@ func TestJobTransportCRUDMapping(t *testing.T) {
 	}
 
 	body := Job{TenantId: "tenant-test"}
+	createBody := JobAdmission{TenantId: "tenant-test"}
 	createRes, err := adapter.CreateJob(ctx, CreateJobRequestObject{
 		Params: CreateJobParams{IdempotencyKey: "idem-job", DryRun: &dry},
-		Body:   &body,
+		Body:   &createBody,
 	})
 	if err != nil {
 		t.Fatal(err)

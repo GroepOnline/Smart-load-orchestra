@@ -20,6 +20,11 @@ type webhookJob struct {
 	CurrentHeadSHA string
 	Workflow       string
 	JobName        string
+	Action         string
+	Status         string
+	RunID          int64
+	RunAttempt     int64
+	WorkflowJobID  int64
 }
 
 type webhookRepository struct {
@@ -27,6 +32,10 @@ type webhookRepository struct {
 }
 
 type webhookWorkflowJob struct {
+	ID           int64           `json:"id"`
+	RunID        int64           `json:"run_id"`
+	RunAttempt   int64           `json:"run_attempt"`
+	Status       string          `json:"status"`
 	HeadSHA      string          `json:"head_sha"`
 	WorkflowName string          `json:"workflow_name"`
 	Name         string          `json:"name"`
@@ -46,6 +55,11 @@ type webhookProbe struct {
 	WorkflowName   string              `json:"workflow_name"`
 	Job            string              `json:"job"`
 	JobName        string              `json:"job_name"`
+	Action         string              `json:"action"`
+	Status         string              `json:"status"`
+	RunID          int64               `json:"run_id"`
+	RunAttempt     int64               `json:"run_attempt"`
+	WorkflowJobID  int64               `json:"workflow_job_id"`
 	WorkflowJob    *webhookWorkflowJob `json:"workflow_job"`
 	CheckRun       *struct {
 		HeadSHA string `json:"head_sha"`
@@ -91,6 +105,67 @@ func (p *webhookProbe) jobName() string {
 	return job
 }
 
+func (p *webhookProbe) status() string {
+	status := p.Status
+	if status == "" && p.WorkflowJob != nil {
+		status = p.WorkflowJob.Status
+	}
+	return status
+}
+
+func (p *webhookProbe) runID() int64 {
+	if p.RunID != 0 {
+		return p.RunID
+	}
+	if p.WorkflowJob != nil {
+		return p.WorkflowJob.RunID
+	}
+	return 0
+}
+
+func (p *webhookProbe) runAttempt() int64 {
+	if p.RunAttempt != 0 {
+		return p.RunAttempt
+	}
+	if p.WorkflowJob != nil {
+		return p.WorkflowJob.RunAttempt
+	}
+	return 0
+}
+
+func (p *webhookProbe) workflowJobID() int64 {
+	if p.WorkflowJobID != 0 {
+		return p.WorkflowJobID
+	}
+	if p.WorkflowJob != nil {
+		return p.WorkflowJob.ID
+	}
+	return 0
+}
+
+func (p *webhookProbe) validateIdentityConflicts() error {
+	if p.WorkflowJob == nil {
+		return nil
+	}
+	if p.Status != "" && p.WorkflowJob.Status != "" && p.Status != p.WorkflowJob.Status {
+		return fmt.Errorf("conflicting workflow_job status values %q and %q", p.Status, p.WorkflowJob.Status)
+	}
+	for _, pair := range []struct {
+		name string
+		flat int64
+		nest int64
+	}{
+		{"run_id", p.RunID, p.WorkflowJob.RunID},
+		{"run_attempt", p.RunAttempt, p.WorkflowJob.RunAttempt},
+		{"workflow_job_id", p.WorkflowJobID, p.WorkflowJob.ID},
+	} {
+		if pair.flat != 0 && pair.nest != 0 && pair.flat != pair.nest {
+			return fmt.Errorf("conflicting workflow_job %s values %d and %d", pair.name, pair.flat, pair.nest)
+		}
+	}
+	return nil
+}
+
 // UnmarshalJSON accepts the canonical bridge payload
 // {"repo": "...", "labels": [...], "delivery_id": "..."} plus common
 // GitHub shapes: "repository.full_name", label objects {"name": ...},
@@ -98,6 +173,9 @@ func (p *webhookProbe) jobName() string {
 func (j *webhookJob) UnmarshalJSON(data []byte) error {
 	var probe webhookProbe
 	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	if err := probe.validateIdentityConflicts(); err != nil {
 		return err
 	}
 	repo, err := decodeRepo(probe.Repo, probe.Repository)
@@ -115,6 +193,11 @@ func (j *webhookJob) UnmarshalJSON(data []byte) error {
 	j.CurrentHeadSHA = probe.CurrentHeadSHA
 	j.Workflow = probe.workflow()
 	j.JobName = probe.jobName()
+	j.Action = probe.Action
+	j.Status = probe.status()
+	j.RunID = probe.runID()
+	j.RunAttempt = probe.runAttempt()
+	j.WorkflowJobID = probe.workflowJobID()
 	return nil
 }
 
@@ -223,8 +306,8 @@ func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deli
 	if set["job"] {
 		job.JobName = strings.TrimSpace(*jobNameFlag)
 	}
-	if job.DeliveryID == "" {
-		return job, errors.New("delivery_id is required (use --delivery-id or include it in --payload)")
+	if job.DeliveryID == "" && !stableRunIdentity(job) {
+		return job, errors.New("delivery_id is required unless stable workflow_job run identity is present")
 	}
 	if job.Repo == "" {
 		return job, errors.New("repo is required (use --repo or include it in --payload)")

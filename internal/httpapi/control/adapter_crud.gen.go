@@ -562,6 +562,10 @@ func domainJobFromGenerated(item Job) (domain.Job, error) {
 	return convertJSON[Job, domain.Job](item)
 }
 
+func domainJobAdmissionFromGenerated(item JobAdmission) (domain.Job, error) {
+	return convertJSON[JobAdmission, domain.Job](item)
+}
+
 func (a *JobTransport) ListJob(ctx context.Context, request ListJobRequestObject) (ListJobResponseObject, error) {
 	page, err := a.svc.ListJobs(ctx, listCursor(request.Params.Cursor), a.defaultLimit)
 	if err != nil {
@@ -586,11 +590,16 @@ func (a *JobTransport) CreateJob(ctx context.Context, request CreateJobRequestOb
 	if request.Body == nil {
 		return nil, transportBadRequest("create job body is required")
 	}
-	domainBody, err := domainJobFromGenerated(*request.Body)
+	domainBody, err := domainJobAdmissionFromGenerated(*request.Body)
 	if err != nil {
 		return nil, err
 	}
-	created, rev, err := a.svc.CreateJob(ctx, mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID), domainBody)
+	mutationOpts := mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)
+	if request.Params.ExpectedDispatchMode != nil {
+		expected := domain.DispatchMode(string(*request.Params.ExpectedDispatchMode))
+		mutationOpts.ExpectedDispatchMode = &expected
+	}
+	created, rev, err := a.svc.CreateJob(ctx, mutationOpts, domainBody)
 	if err != nil {
 		return nil, err
 	}

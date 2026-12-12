@@ -1,7 +1,10 @@
 package control
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -48,7 +51,32 @@ func NewStrictHTTPHandler(ssi StrictServerInterface) http.Handler {
 		RequestErrorHandlerFunc:  requestProblemErrorHandler,
 		ResponseErrorHandlerFunc: ProblemErrorHandler,
 	})
-	return HandlerWithOptions(strict, StdHTTPServerOptions{ErrorHandlerFunc: requestProblemErrorHandler})
+	return requireSingleJobAdmissionJSONBody(HandlerWithOptions(strict, StdHTTPServerOptions{ErrorHandlerFunc: requestProblemErrorHandler}))
+}
+
+// requireSingleJobAdmissionJSONBody closes the streaming-decoder gap for job
+// admission: the generated binder passes only the first JSON value to
+// JobAdmission.UnmarshalJSON, while clients must not smuggle a second value
+// after a valid admission. Production body-size enforcement stays in the WAF.
+func requireSingleJobAdmissionJSONBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/control/jobs" || r.Body == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		raw, err := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		if err != nil {
+			requestProblemErrorHandler(w, r, err)
+			return
+		}
+		if !json.Valid(raw) {
+			requestProblemErrorHandler(w, r, errors.New("job admission body must be exactly one JSON value"))
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		next.ServeHTTP(w, r)
+	})
 }
 
 func requestProblemErrorHandler(w http.ResponseWriter, r *http.Request, err error) {
@@ -120,6 +148,13 @@ func hasAnyScope(granted, required []string) bool {
 
 func requiredScopes(policy ScopePolicy, r *http.Request) []string {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if r.URL.Path == "/v1/control/policy" {
+			// Admission writers must verify rollout consistency before POSTing a
+			// job. Permit their write scope on this one policy read without
+			// turning it into a general control-plane read permission.
+			scopes := append([]string{}, policy.Read...)
+			return append(scopes, policy.Write...)
+		}
 		return policy.Read
 	}
 	if isApprovalDecision(r.Method, r.URL.Path) {
