@@ -84,11 +84,11 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 		}
 		version = fields[1]
 	case domain.ToolchainGo:
-		fields := strings.Fields(output)
-		if len(fields) != 4 || fields[0] != "go" || fields[1] != "version" || !strings.HasPrefix(fields[2], "go") || !domain.ValidGoToolchainTarget(fields[3]) {
-			return "", fmt.Errorf("go probe output %q does not have the exact go version shape", output)
+		goVersion, err := exactGoVersionFromProbe(output)
+		if err != nil {
+			return "", err
 		}
-		version = strings.TrimPrefix(fields[2], "go")
+		version = goVersion
 	default:
 		return "", fmt.Errorf("unsupported toolchain %q", toolchain)
 	}
@@ -97,6 +97,14 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 		return "", fmt.Errorf("%s probe output %q is not an exact numeric major.minor.patch version", toolchain, output)
 	}
 	return version, nil
+}
+
+func exactGoVersionFromProbe(output string) (string, error) {
+	fields := strings.Fields(output)
+	if len(fields) != 4 || fields[0] != "go" || fields[1] != "version" || !strings.HasPrefix(fields[2], "go") || !domain.ValidGoToolchainTarget(fields[3]) {
+		return "", fmt.Errorf("go probe output %q does not have the exact go version shape", output)
+	}
+	return strings.TrimPrefix(fields[2], "go"), nil
 }
 
 func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeout time.Duration, rustComponents []string) ([]domain.ToolchainCapability, error) {
