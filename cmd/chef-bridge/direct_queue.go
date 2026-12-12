@@ -245,8 +245,8 @@ func decodeCloudflarePushPayload(raw json.RawMessage, delivery string) (directTr
 	}
 	event.Repo = payload.Repository
 	event.Ref = payload.Ref
-	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/") || !domain.ValidFreshnessRef(event.Ref) {
-		return event, errors.New("cloudflare push ref must be a conservative exact refs/heads or refs/tags ref")
+	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/heads/") || !domain.ValidFreshnessRef(event.Ref) {
+		return event, errors.New("cloudflare push ref must be a conservative exact refs/heads branch ref")
 	}
 	event.FreshnessRef = event.Ref
 	if payload.BeforeSHA == nil || !validBridgeGitSHA(*payload.BeforeSHA) {

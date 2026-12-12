@@ -404,6 +404,7 @@ func TestDecodeDirectTriggerEventPushRequiresRefAndBefore(t *testing.T) {
 		"missing ref":     strings.Replace(directPushPayload(), `"ref":"refs/heads/main",`, "", 1),
 		"non refs ref":    strings.Replace(directPushPayload(), `"ref":"refs/heads/main"`, `"ref":"main"`, 1),
 		"pull pseudo ref": strings.Replace(directPushPayload(), `"ref":"refs/heads/main"`, `"ref":"refs/pull/1/head"`, 1),
+		"tag ref":         strings.Replace(directPushPayload(), `"ref":"refs/heads/main"`, `"ref":"refs/tags/v1"`, 1),
 		"missing before":  strings.Replace(directPushPayload(), `"before":"`+testDirectBeforeSHA+`",`, "", 1),
 	} {
 		if _, err := decodeDirectTriggerEvent("push", []byte(payload), "delivery-push"); err == nil {
@@ -467,6 +468,12 @@ func TestDecodeDirectTriggerEventPullRequestIdentity(t *testing.T) {
 	if _, err := decodeDirectTriggerEvent("pull_request", []byte(missingRepositoryID), "delivery-pr"); err == nil {
 		t.Fatal("pull_request without positive repository id accepted")
 	}
+	for name, repo := range map[string]string{"whitespace": "org /repo", "unicode": "org/répo", "empty owner": "/repo"} {
+		payload := strings.Replace(directPullRequestPayload("synchronize"), `"full_name":"org/repo"`, `"full_name":"`+repo+`"`, 1)
+		if _, err := decodeDirectTriggerEvent("pull_request", []byte(payload), "delivery-pr"); err == nil {
+			t.Fatalf("pull_request with %s repository identity accepted", name)
+		}
+	}
 }
 
 func TestDecodeDirectTriggerEventPullRequestRequiresExactNumber(t *testing.T) {
@@ -480,12 +487,12 @@ func TestDecodeDirectTriggerEventPullRequestRequiresExactNumber(t *testing.T) {
 		t.Fatal("pull_request with conflicting root/object numbers accepted")
 	}
 	objectOnly := strings.Replace(directPullRequestPayload("opened"), `"number":7,`, "", 1)
-	event, err := decodeDirectTriggerEvent("pull_request", []byte(objectOnly), "delivery-pr")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(objectOnly), "delivery-pr"); err == nil {
+		t.Fatal("pull_request with missing outer number accepted")
 	}
-	if event.PullNumber != 7 {
-		t.Fatalf("pull number=%d", event.PullNumber)
+	nestedOnly := strings.Replace(directPullRequestPayload("opened"), `"pull_request":{"number":7,`, `"pull_request":{`, 1)
+	if _, err := decodeDirectTriggerEvent("pull_request", []byte(nestedOnly), "delivery-pr"); err == nil {
+		t.Fatal("pull_request with missing nested number accepted")
 	}
 }
 
@@ -1440,6 +1447,7 @@ func TestDecodeCloudflareQueueEventRejectsContractDrift(t *testing.T) {
 		"idempotency mismatch":   strings.Replace(validPush, `"idempotency_key":"github:01234567-89ab-4def-8123-456789abcdef"`, `"idempotency_key":"github:other"`, 1),
 		"unknown payload key":    strings.Replace(validPush, `"forced":false,`, `"forced":false,"extra":true,`, 1),
 		"push before missing":    strings.Replace(validPush, `"before_sha":"`+testDirectBeforeSHA+`"`, `"before_sha":null`, 1),
+		"push tag ref":           strings.Replace(validPush, `"ref":"refs/heads/main"`, `"ref":"refs/tags/v1"`, 1),
 		"push url mismatch":      strings.Replace(validPush, `"url":"https://github.com/org/repo/commit/`+testDirectHeadSHA+`"`, `"url":"https://example.test/commit"`, 1),
 		"fork head blocked":      strings.Replace(validPull, `"head_repo_same_as_base":true`, `"head_repo_same_as_base":false`, 1),
 		"repo id inconsistency":  strings.Replace(validPull, `"base_repo_id":1001`, `"base_repo_id":2002`, 1),
@@ -1449,6 +1457,8 @@ func TestDecodeCloudflareQueueEventRejectsContractDrift(t *testing.T) {
 		"missing repository id":  strings.Replace(validPull, `"repository_id":1001,`, ``, 1),
 		"visibility invalid":     strings.Replace(validPull, `"repository_visibility":"private"`, `"repository_visibility":"organization"`, 1),
 		"private flag missing":   strings.Replace(validPull, `"repository_private":true,`, ``, 1),
+		"repository whitespace":  strings.Replace(validPull, `"repository":"org/repo"`, `"repository":"org /repo"`, 1),
+		"repository unicode":     strings.Replace(validPull, `"repository":"org/repo"`, `"repository":"org/répo"`, 1),
 		"head id not repository": strings.Replace(validPull, `"head_repo_id":1001`, `"head_repo_id":2002`, 1),
 		"full head ref rejected": strings.Replace(validPull, `"head_ref":"feature"`, `"head_ref":"refs/heads/feature"`, 1),
 		"unknown top-level key":  strings.Replace(validPush, `"payload":`, `"unexpected":true,"payload":`, 1),

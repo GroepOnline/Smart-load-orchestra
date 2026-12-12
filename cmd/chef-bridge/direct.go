@@ -124,10 +124,23 @@ func exactNonEmptyContractString(value string) bool {
 	return value != "" && strings.TrimSpace(value) == value
 }
 
+func exactGitHubRepoPart(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func splitGitHubRepo(fullName string) (string, string, error) {
 	parts := strings.Split(fullName, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.TrimSpace(fullName) != fullName {
-		return "", "", errors.New("repository must use owner/repo")
+	if len(fullName) > 256 || len(parts) != 2 || !exactGitHubRepoPart(parts[0]) || !exactGitHubRepoPart(parts[1]) {
+		return "", "", errors.New("repository must use exact OWNER/REPO source identity")
 	}
 	return parts[0], parts[1], nil
 }
@@ -235,11 +248,11 @@ func decodeDirectTriggerEvent(eventType string, data []byte, deliveryID string) 
 
 func decodePushDirectEvent(event *directTriggerEvent, probe *directTriggerProbe) error {
 	event.Ref = probe.Ref
-	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/") {
-		return errors.New("push ref must be exact refs/ provenance")
+	if !exactNonEmptyContractString(event.Ref) || !strings.HasPrefix(event.Ref, "refs/heads/") {
+		return errors.New("push ref must be exact refs/heads branch provenance")
 	}
 	if !domain.ValidFreshnessRef(event.Ref) {
-		return errors.New("push ref must be a conservative exact refs/heads or refs/tags freshness ref")
+		return errors.New("push ref must be a conservative exact refs/heads freshness ref")
 	}
 	event.FreshnessRef = event.Ref
 	if !validBridgeGitSHA(probe.Before) {
@@ -427,16 +440,13 @@ func validatePullRequestBase(event *directTriggerEvent, probe *directTriggerProb
 }
 
 func validatePullRequestNumber(event *directTriggerEvent, probe *directTriggerProbe) error {
-	event.PullNumber = probe.Number
-	if event.PullNumber == 0 {
-		event.PullNumber = probe.PullRequest.Number
+	if probe.Number <= 0 || probe.PullRequest.Number <= 0 {
+		return errors.New("pull_request outer and nested numbers must be positive exact event provenance")
 	}
-	if event.PullNumber <= 0 {
-		return errors.New("pull_request number must be positive exact event provenance")
-	}
-	if probe.Number != 0 && probe.PullRequest.Number != 0 && probe.Number != probe.PullRequest.Number {
+	if probe.Number != probe.PullRequest.Number {
 		return errors.New("pull_request root and object numbers conflict")
 	}
+	event.PullNumber = probe.Number
 	return nil
 }
 
