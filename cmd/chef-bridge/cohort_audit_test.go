@@ -403,3 +403,28 @@ func TestAuditCatalogWorkloadRejectsUnverifiedExactEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditPortableWorkflowJobRejectsOversizedBlob(t *testing.T) {
+	content := append(cohortAuditPortableWorkflow(), bytes.Repeat([]byte("# comment\n"), maxWorkflowBindingBlobBytes)...)
+	if _, err := auditPortableWorkflowJob(content, "validate"); err == nil || !strings.Contains(err.Error(), "bounded workflow size") {
+		t.Fatalf("oversized workflow was not rejected like direct admission: %v", err)
+	}
+}
+
+func TestWriteWorkloadCatalogAuditReportRestrictsExistingOutputMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report := workloadCatalogAuditReport{SchemaVersion: workloadCatalogAuditSchemaVersion, Scope: "test", CatalogVersion: "test/v1"}
+	if err := writeWorkloadCatalogAuditReport(path, report, &bytes.Buffer{}); err != nil {
+		t.Fatalf("write output report: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("report output mode is %o", info.Mode().Perm())
+	}
+}

@@ -84,6 +84,9 @@ type portableWorkflowJobAudit struct {
 }
 
 func auditPortableWorkflowJob(content []byte, jobID string) (portableWorkflowJobAudit, error) {
+	if len(content) == 0 || len(content) > maxWorkflowBindingBlobBytes {
+		return portableWorkflowJobAudit{}, errors.New("workflow blob content is empty or exceeds the bounded workflow size")
+	}
 	_, steps, inheritedEnv, timeoutSec, err := parsePortableWorkflowJob(content, jobID)
 	if err != nil {
 		return portableWorkflowJobAudit{}, err
@@ -232,7 +235,10 @@ func writeWorkloadCatalogAuditReport(path string, report workloadCatalogAuditRep
 		_, err := stdout.Write(out)
 		return err
 	}
-	return os.WriteFile(path, out, 0o600)
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 func cmdAuditWorkloadCatalog(args []string, stdout, stderr io.Writer) int {
