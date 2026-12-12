@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
@@ -151,14 +150,14 @@ func controlPolicyEndpoint(jobsEndpoint string) (string, error) {
 	return u.String(), nil
 }
 
-func verifyControlDispatchMode(ctx context.Context, component, target string, want dispatchMode, timeout time.Duration, report *admissionReport, stderr io.Writer) bool {
+func verifyControlDispatchMode(ctx context.Context, component, target string, want dispatchMode, client *http.Client, report *admissionReport, stderr io.Writer) bool {
 	policyEndpoint, err := controlPolicyEndpoint(target)
 	if err != nil {
 		report.AdmissionReason = "control_policy_endpoint_unverified"
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
 		return false
 	}
-	resp, err := getControlJSON(ctx, component, policyEndpoint, timeout, stderr)
+	resp, err := getControlJSON(ctx, component, policyEndpoint, client, stderr)
 	report.ControlPolicyHTTPStatus = resp.status
 	if err != nil {
 		report.AdmissionReason = "control_policy_unverified"
@@ -239,7 +238,7 @@ func admissionPostResult(status int, body string) (reason, jobID string, exitCod
 // executeAdmission performs the shared policy gate and canonical control-plane
 // POST for one normalized workflow_job delivery. The CLI prints the full
 // report; the webhook ingress maps the same report to fail-closed HTTP status.
-func executeAdmission(ctx context.Context, component string, policy *canaryPolicy, job webhookJob, target string, timeout time.Duration, stderr io.Writer) (admissionReport, int) {
+func executeAdmission(ctx context.Context, component string, policy *canaryPolicy, job webhookJob, target string, client *http.Client, stderr io.Writer) (admissionReport, int) {
 	report := admissionReport{Decision: policy.decide(job)}
 	selector, proceed, exitCode := precheckAdmission(component, policy, job, &report, stderr)
 	if !proceed {
@@ -254,10 +253,10 @@ func executeAdmission(ctx context.Context, component string, policy *canaryPolic
 		warn(stderr, "chef-bridge %s: %v\n", component, err)
 		return report, 1
 	}
-	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, timeout, &report, stderr) {
+	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, client, &report, stderr) {
 		return report, 1
 	}
-	resp, err := postControlJSON(ctx, component, postTarget, admissionJobBody(selector.Admission, key), key, timeout, stderr)
+	resp, err := postControlJSON(ctx, component, postTarget, admissionJobBody(selector.Admission, key), key, client, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
@@ -297,7 +296,12 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
 		return 1
 	}
-	report, exitCode := executeAdmission(context.Background(), "dispatch-admission", policy, job, opts.target, opts.timeout, stderr)
+	client, err := newControlClient(opts.timeout)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
+		return 1
+	}
+	report, exitCode := executeAdmission(context.Background(), "dispatch-admission", policy, job, opts.target, client, stderr)
 	return printAdmissionReport(stdout, stderr, report, exitCode)
 }
 
