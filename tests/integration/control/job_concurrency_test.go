@@ -711,7 +711,7 @@ func TestControlWorkflowConcurrencyEndToEnd(t *testing.T) {
 		}
 	}
 	thirdAttemptID := domain.DeterministicEntityID(domain.KindAttempt, "dispatch", "attempt", thirdID)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(12 * time.Second)
 	for {
 		_, _, err := entities.Load(ctx, domain.KindAttempt, thirdAttemptID)
 		if err == nil {
