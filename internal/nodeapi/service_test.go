@@ -252,6 +252,37 @@ func TestGetAttemptJobReturnsImpactOnlyForLiveHolder(t *testing.T) {
 	}
 }
 
+func TestGetAttemptJobReportsActiveCancellation(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID, jobID := env.id(t, domain.KindAttempt), env.id(t, domain.KindJob)
+	createNodeTestJob(t, env, poolID, jobID, testJobImpact(env.clock.Now().UTC()))
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	if _, status, _, err := env.svc.ClaimLease(ctx, sysID, "claim-cancel-impact", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID); err != nil || status != 200 {
+		t.Fatalf("claim status=%d err=%v", status, err)
+	}
+	cancelCanonicalLifecycleJob(t, env, jobID)
+
+	got, err := env.svc.GetAttemptJob(ctx, sysID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CancelRequested {
+		t.Fatal("attempt job exposed cancellation before pool activation")
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptClaimed) {
+		t.Fatalf("activate cancellation state=%q err=%v, want claimed", state, err)
+	}
+	got, err = env.svc.GetAttemptJob(ctx, sysID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CancelRequested {
+		t.Fatal("attempt job cancel_requested=false, want true after pool activation")
+	}
+}
+
 func TestGetAttemptJobFailsClosedWithoutImpactEvidence(t *testing.T) {
 	env := newNodeTestEnv(t)
 	ctx := context.Background()
@@ -695,6 +726,37 @@ func TestReapExpiredLeasesFencesAcrossPoolEntities(t *testing.T) {
 	}
 	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-stale", []byte(`{"exit_code":0}`)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale completion=%v", err)
+	}
+}
+
+func TestNaturalCompletionAfterCancellationMarkerFailsClosed(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	attemptID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimed, _, _, err := env.svc.ClaimLease(ctx, sysID, "claim-cancel-race", []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptClaimed) {
+		t.Fatalf("request cancellation state=%q err=%v", state, err)
+	}
+	_, _, _, err = env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 0, "passed", "", nil, nil, nil, "complete-natural-race", []byte(`{"exit_code":0}`))
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("natural completion after cancellation marker err=%v, want conflict fail-closed", err)
+	}
+	att, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.State != domain.AttemptClaimed || att.OutcomeClass != nil || att.MeasuredUsage != nil {
+		t.Fatalf("rejected natural completion mutated attempt=%+v", att)
+	}
+	_, _, _, err = env.svc.CompleteAttemptWithOutcomeClass(ctx, sysID, attemptID, claimed.FenceToken, 125, "cancelled", "", nil, nil, nil, "complete-cancelled-race", []byte(`{"exit_code":125,"outcome_class":"cancelled"}`))
+	if err != nil {
+		t.Fatalf("cancelled completion after marker: %v", err)
 	}
 }
 

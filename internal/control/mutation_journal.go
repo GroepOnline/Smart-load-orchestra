@@ -135,9 +135,9 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 		return zero, 0, err
 	}
 	if next.State == domain.JobCancelled {
-		// See persistAdmittedJob: the cross-plane obligation must exist before
+		// See persistAdmittedJob: the pending cross-plane obligation must exist before
 		// the terminal control mutation can commit.
-		if err := s.enqueueActiveCancellationPropagation(ctx, prev); err != nil {
+		if err := s.enqueuePendingCancellationPropagation(ctx, prev); err != nil {
 			return zero, 0, err
 		}
 	}
@@ -149,6 +149,9 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 			}
 		}
 		return zero, 0, translateError(err)
+	}
+	if next.State == domain.JobCancelled {
+		s.activateCommittedCancellation(ctx, next)
 	}
 	if err := publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev}); err != nil {
 		return zero, 0, err

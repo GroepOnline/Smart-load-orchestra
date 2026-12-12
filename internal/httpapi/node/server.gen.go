@@ -555,8 +555,10 @@ type Accepted struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
-	CreatedAt      time.Time `json:"created_at"`
-	EstimatedUnits int       `json:"estimated_units"`
+	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
+	CancelRequested *bool     `json:"cancel_requested,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	EstimatedUnits  int       `json:"estimated_units"`
 
 	// ExecutorDigest SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion.
 	ExecutorDigest   *string            `json:"executor_digest,omitempty"`
@@ -597,8 +599,10 @@ type AttemptState string
 
 // AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
 type AttemptJob struct {
-	HandoffMode AttemptJobHandoffMode `json:"handoff_mode"`
-	Impact      struct {
+	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
+	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
+	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
+	Impact          struct {
 		Command           string  `json:"command"`
 		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
 		DependencyClosure []struct {

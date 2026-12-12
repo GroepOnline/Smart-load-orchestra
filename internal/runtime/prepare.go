@@ -174,6 +174,7 @@ func impactExecutionTimeout(seconds *int64) (time.Duration, error) {
 }
 
 var errImpactExecutionTimeout = errors.New("job impact execution timeout elapsed")
+var errCancellationRequested = errors.New("canonical cancellation requested")
 
 func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []domain.ToolchainBinding, env []string) error {
 	for _, binding := range bindings {
@@ -226,6 +227,9 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	if job.JobID != attempt.JobID {
 		return PreparedCommand{}, fmt.Errorf("runtime: attempt job response %q does not match claimed job %q", job.JobID, attempt.JobID)
 	}
+	if job.CancelRequested {
+		return PreparedCommand{}, errCancellationRequested
+	}
 	if err := validateImpactForLocalExecution(job.Impact); err != nil {
 		return PreparedCommand{}, err
 	}
@@ -267,6 +271,22 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 			_ = checkout.Cleanup()
 			return PreparedCommand{}, fmt.Errorf("%w before command start", errImpactExecutionTimeout)
 		}
+	}
+	cancelCheck, err := p.plane.GetAttemptJob(executionCtx, attempt.ID)
+	if err != nil {
+		_ = checkout.Cleanup()
+		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
+			return PreparedCommand{}, fmt.Errorf("%w during cancellation check", errImpactExecutionTimeout)
+		}
+		return PreparedCommand{}, fmt.Errorf("runtime: reread attempt job cancellation state: %w", err)
+	}
+	if cancelCheck.JobID != attempt.JobID {
+		_ = checkout.Cleanup()
+		return PreparedCommand{}, fmt.Errorf("runtime: cancellation check job response %q does not match claimed job %q", cancelCheck.JobID, attempt.JobID)
+	}
+	if cancelCheck.CancelRequested {
+		_ = checkout.Cleanup()
+		return PreparedCommand{}, errCancellationRequested
 	}
 	return PreparedCommand{
 		Argv:                    []string{"sh", "-c", job.Impact.Command},

@@ -44,40 +44,47 @@ func terminalPoolAttemptState(state string) bool {
 	return state == string(domain.AttemptSucceeded) || state == string(domain.AttemptFailed) || state == string(domain.AttemptCancelled)
 }
 
-func (s *Service) propagateCanonicalJobCancellation(ctx context.Context, att Attempt) (bool, error) {
+func (s *Service) propagateCanonicalJobCancellation(ctx context.Context, att Attempt) error {
 	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
-		return false, nil
+		return nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("nodeapi: load canonical job %q for cancellation propagation: %w", att.JobID, err)
+		return fmt.Errorf("nodeapi: load canonical job %q for cancellation propagation: %w", att.JobID, err)
 	}
 	var job domain.Job
 	if err := json.Unmarshal(raw, &job); err != nil {
-		return false, fmt.Errorf("nodeapi: decode canonical job %q for cancellation propagation: %w", att.JobID, err)
+		return fmt.Errorf("nodeapi: decode canonical job %q for cancellation propagation: %w", att.JobID, err)
 	}
 	if job.State != domain.JobCancelled {
-		return false, nil
+		return nil
 	}
 	if att.State != domain.AttemptOffered {
-		return false, fmt.Errorf("nodeapi: active cancellation propagation for attempt %q in state %q is not yet exact", att.ID, att.State)
+		// Claimed/running cancellation is propagated to a responsive runner
+		// through the same-slot cancellation marker exposed by lease mutation
+		// responses. Keep this obligation open until terminal runtime evidence
+		// arrives; a lost runner must not be rewritten into fabricated evidence.
+		_, err := s.deps.Store.ActivateAttemptCancellation(ctx, att.PoolID, att.ID, att.JobID, s.cfg.WritePin)
+		if err != nil {
+			return fmt.Errorf("nodeapi: activate cancellation for pool attempt %q: %w", att.ID, err)
+		}
+		return nil
 	}
 	state, err := s.deps.Store.CancelOfferedAttempt(ctx, att.PoolID, att.ID, att.JobID, s.cfg.WritePin)
 	if err != nil {
-		return false, fmt.Errorf("nodeapi: cancel offered pool attempt %q: %w", att.ID, err)
+		return fmt.Errorf("nodeapi: cancel offered pool attempt %q: %w", att.ID, err)
 	}
 	if terminalPoolAttemptState(state) {
-		return true, nil
+		return nil
 	}
-	return false, fmt.Errorf("nodeapi: cancellation lost the claim race for attempt %q now in state %q", att.ID, state)
+	return fmt.Errorf("nodeapi: cancellation lost the claim race for attempt %q now in state %q", att.ID, state)
 }
 
 func (s *Service) reconcileLifecycleAttempt(ctx context.Context, att Attempt) error {
 	if _, ok := activeAttemptLifecycleRank(att.State); !ok {
 		return fmt.Errorf("nodeapi: attempt %q has unsupported lifecycle state %q", att.ID, att.State)
 	}
-	cancelled, err := s.propagateCanonicalJobCancellation(ctx, att)
-	if err != nil || cancelled {
+	if err := s.propagateCanonicalJobCancellation(ctx, att); err != nil {
 		return err
 	}
 	projected, err := s.reconcileCanonicalAttemptLifecycle(ctx, att)

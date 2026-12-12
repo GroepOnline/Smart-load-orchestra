@@ -777,6 +777,9 @@ components:
         lease_expires_at_ms:
           type: integer
           minimum: 1
+        cancel_requested:
+          description: Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
+          type: boolean
         handoff_mode:
           type: string
           enum:
@@ -868,6 +871,9 @@ components:
             - external-ci
             - http-burst
             - cd
+        cancel_requested:
+          description: Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
+          type: boolean
         impact:
           type: object
           properties:

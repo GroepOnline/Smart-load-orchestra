@@ -116,6 +116,18 @@ func PoolBudgetActionsKey(poolID string) (string, error) {
 	return base + ":budget_actions", nil
 }
 
+// PoolCancelActionsKey holds independently durable cancellation propagation
+// obligations. It is separate from lifecycle/budget actions because active
+// cancellation can remain open long after the current runtime state and budget
+// obligation have been reconciled.
+func PoolCancelActionsKey(poolID string) (string, error) {
+	base, err := PoolBase(poolID)
+	if err != nil {
+		return "", err
+	}
+	return base + ":cancel_actions", nil
+}
+
 // BudgetSettledKey is the {bud:<bid>}:settled hash making settles idempotent.
 func BudgetSettledKey(budgetID string) (string, error) {
 	base, err := BudgetBase(budgetID)

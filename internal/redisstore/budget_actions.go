@@ -31,6 +31,46 @@ func (s *Store) PendingBudgetActions(ctx context.Context, poolID string, batch i
 	return s.pin.RangeByScore(ctx, key, s.nowMs(), batch)
 }
 
+// PendingCancellationActions returns a bounded batch of due cancellation
+// propagation obligations. These are independent from lifecycle/budget actions
+// because active cancellation can outlive the state transition that revealed it.
+func (s *Store) PendingCancellationActions(ctx context.Context, poolID string, batch int) ([]string, error) {
+	key, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return nil, err
+	}
+	return s.pin.RangeByScore(ctx, key, s.nowMs(), batch)
+}
+
+// AckCancellationAction removes cancellation propagation work after terminal
+// cancelled runtime evidence is already present. New completions normally remove
+// it atomically; this is convergence for recovery and legacy partial state.
+func (s *Store) AckCancellationAction(ctx context.Context, poolID, attemptID string, pin Pin) error {
+	key, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, ackCancellationAction, []string{key}, []any{attemptID}, pin)
+	return err
+}
+
+// DeferCancellationAction moves an open cancellation obligation out of the due
+// batch without recreating it after terminal evidence removed it.
+func (s *Store) DeferCancellationAction(ctx context.Context, poolID, attemptID string, retryAtMs int64, pin Pin) error {
+	key, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	_, err = s.pin.Run(ctx, retryCancellationAction, []string{key}, []any{attemptID, retryAtMs}, pin)
+	return err
+}
+
 // AckBudgetAction deletes an action after its budget-slot mutation has succeeded.
 func (s *Store) AckBudgetAction(ctx context.Context, poolID, attemptID string, pin Pin) error {
 	key, err := PoolBudgetActionsKey(poolID)
@@ -103,6 +143,17 @@ func (s *Store) HasPoolRuntimeState(ctx context.Context, poolID string) (bool, e
 		return false, err
 	}
 	members, err = s.pin.RangeByScore(ctx, actions, math.MaxInt64, 1)
+	if err != nil {
+		return false, err
+	}
+	if len(members) != 0 {
+		return true, nil
+	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return false, err
+	}
+	members, err = s.pin.RangeByScore(ctx, cancelActions, math.MaxInt64, 1)
 	if err != nil {
 		return false, err
 	}

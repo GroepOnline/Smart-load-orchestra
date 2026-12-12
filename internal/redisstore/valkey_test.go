@@ -157,7 +157,21 @@ func TestRealValkey(t *testing.T) {
 	if err := client.ZAdd(ctx, leasesKey, redis.Z{Score: float64(cancelLease), Member: "a-cancel"}).Err(); err != nil {
 		t.Fatal(err)
 	}
-	state, err := store.CancelOfferedAttempt(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	state, err := store.RequestAttemptCancellation(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	if err != nil || state != "offered" {
+		t.Fatalf("real cancellation request state=%q err=%v, want offered", state, err)
+	}
+	if got := client.HGet(ctx, cancelKey, "cancel_requested").Val(); got != "" {
+		t.Fatalf("pending cancellation was runner-visible before activation: %q", got)
+	}
+	state, err = store.ActivateAttemptCancellation(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	if err != nil || state != "offered" {
+		t.Fatalf("real cancellation activation state=%q err=%v, want offered", state, err)
+	}
+	if got := client.HGet(ctx, cancelKey, "cancel_requested").Val(); got != "1" {
+		t.Fatalf("real cancellation marker=%q", got)
+	}
+	state, err = store.CancelOfferedAttempt(ctx, "rv", "a-cancel", "j-cancel", Pin{})
 	if err != nil || state != "cancelled" {
 		t.Fatalf("real cancellation state=%q err=%v, want cancelled", state, err)
 	}

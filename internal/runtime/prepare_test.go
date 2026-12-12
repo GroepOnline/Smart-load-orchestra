@@ -17,10 +17,16 @@ type fakeAttemptJobPlane struct {
 	job       AttemptJob
 	err       error
 	attemptID string
+	calls     int
+	secondJob *AttemptJob
 }
 
 func (f *fakeAttemptJobPlane) GetAttemptJob(_ context.Context, attemptID string) (AttemptJob, error) {
 	f.attemptID = attemptID
+	f.calls++
+	if f.calls > 1 && f.secondJob != nil {
+		return *f.secondJob, f.err
+	}
 	return f.job, f.err
 }
 
@@ -400,5 +406,66 @@ func TestAttemptRunnerMeasuresImpactPreparationFailure(t *testing.T) {
 	}
 	if completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassInfraError) {
 		t.Fatalf("preparation failure outcome=%v, want infra_error", completed.OutcomeClass)
+	}
+}
+
+func TestJobImpactPrepareStopsBeforeStartWhenCancellationArrives(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	impact := validPrepareImpact(sha, tree, "printf started")
+	first := AttemptJob{JobID: "job_test", Impact: impact}
+	second := first
+	second.CancelRequested = true
+	plane := &fakeAttemptJobPlane{job: first, secondJob: &second}
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	materializer, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: workspaceRoot, RemoteBase: remoteBase, MaterializeTimeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare, err := NewJobImpactPrepareCommand(plane, materializer, []string{"PATH"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if !errors.Is(err, errCancellationRequested) {
+		t.Fatalf("prepare err=%v, want cancellation requested", err)
+	}
+	if len(prepared.Argv) != 0 {
+		t.Fatalf("cancelled preparation returned argv=%v", prepared.Argv)
+	}
+	if wallClockUsageStartedAtFromError(err).IsZero() {
+		t.Fatalf("cancellation error lacks preparation measurement start: %v", err)
+	}
+	entries, readErr := os.ReadDir(workspaceRoot)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("cancelled preparation leaked workspace entries=%v", entries)
+	}
+}
+
+func TestJobImpactPrepareRejectsCancellationBeforeMaterialization(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	job := AttemptJob{JobID: "job_test", Impact: validPrepareImpact(sha, tree, "printf started"), CancelRequested: true}
+	plane := &fakeAttemptJobPlane{job: job}
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	materializer, err := NewExactRepoMaterializer(ExactRepoMaterializerConfig{WorkspaceRoot: workspaceRoot, RemoteBase: remoteBase, MaterializeTimeout: 30 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare, err := NewJobImpactPrepareCommand(plane, materializer, []string{"PATH"}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if !errors.Is(err, errCancellationRequested) {
+		t.Fatalf("prepare err=%v, want cancellation requested", err)
+	}
+	entries, readErr := os.ReadDir(workspaceRoot)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		t.Fatal(readErr)
+	}
+	if readErr == nil && len(entries) != 0 {
+		t.Fatalf("pre-cancelled preparation materialized workspace entries=%v", entries)
 	}
 }

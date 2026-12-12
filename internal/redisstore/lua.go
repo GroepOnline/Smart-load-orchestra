@@ -35,6 +35,9 @@ var completeAttemptLua string
 //go:embed lua/cancel_offered_attempt.lua
 var cancelOfferedAttemptLua string
 
+//go:embed lua/request_attempt_cancellation.lua
+var requestAttemptCancellationLua string
+
 //go:embed lua/append_attempt_logs.lua
 var appendAttemptLogsLua string
 
@@ -77,6 +80,9 @@ var CompleteAttempt = newScript("complete_attempt", completeAttemptLua)
 // CancelOfferedAttempt settles a never-claimed offer after canonical cancellation.
 var CancelOfferedAttempt = newScript("cancel_offered_attempt", cancelOfferedAttemptLua)
 
+// RequestAttemptCancellation durably records pending or active cancellation evidence in the pool slot.
+var RequestAttemptCancellation = newScript("request_attempt_cancellation", requestAttemptCancellationLua)
+
 // AppendAttemptLogs validates a held lease and appends monotonic log fields atomically.
 var AppendAttemptLogs = newScript("append_attempt_logs", appendAttemptLogsLua)
 
@@ -116,10 +122,18 @@ var ackLifecycleActionLua string
 //go:embed lua/retry_budget_action.lua
 var retryBudgetActionLua string
 
+//go:embed lua/retry_cancellation_action.lua
+var retryCancellationActionLua string
+
+//go:embed lua/ack_cancellation_action.lua
+var ackCancellationActionLua string
+
 var enqueueBudgetAction = newScript("enqueue_budget_action", enqueueBudgetActionLua)
 var ackBudgetAction = newScript("ack_budget_action", ackBudgetActionLua)
 var ackLifecycleAction = newScript("ack_lifecycle_action", ackLifecycleActionLua)
 var retryBudgetAction = newScript("retry_budget_action", retryBudgetActionLua)
+var retryCancellationAction = newScript("retry_cancellation_action", retryCancellationActionLua)
+var ackCancellationAction = newScript("ack_cancellation_action", ackCancellationActionLua)
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
@@ -127,11 +141,14 @@ var Scripts = []*Script{
 	ackBudgetAction,
 	ackLifecycleAction,
 	retryBudgetAction,
+	retryCancellationAction,
+	ackCancellationAction,
 	OfferAttempt,
 	ClaimAttempt,
 	RenewLease,
 	CompleteAttempt,
 	CancelOfferedAttempt,
+	RequestAttemptCancellation,
 	AppendAttemptLogs,
 	HeartbeatSystem,
 	ReapExpiredLeases,

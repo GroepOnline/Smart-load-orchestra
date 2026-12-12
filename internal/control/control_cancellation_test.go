@@ -11,30 +11,46 @@ import (
 
 type cancellationOrderStore struct {
 	AttemptOfferStore
-	entities  domain.EntityStore
-	jobID     string
-	attemptID string
-	sawActive bool
-	actionKey string
+	entities              domain.EntityStore
+	jobID                 string
+	attemptID             string
+	sawPendingWhileActive bool
+	sawCancelled          bool
+	actionKey             string
 }
 
-func (s *cancellationOrderStore) EnqueueBudgetAction(ctx context.Context, poolID, attemptID string, dueAtMs int64, pin redisstore.Pin) error {
+func (s *cancellationOrderStore) RequestAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error) {
 	if attemptID == s.attemptID {
 		raw, _, err := s.entities.Load(ctx, domain.KindJob, s.jobID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		var job domain.Job
 		if err := json.Unmarshal(raw, &job); err != nil {
-			return err
+			return "", err
 		}
-		s.sawActive = job.State == domain.JobDispatching || job.State == domain.JobRunning || job.State == domain.JobReconciling
+		s.sawPendingWhileActive = job.State == domain.JobQueued || job.State == domain.JobDispatching || job.State == domain.JobRunning || job.State == domain.JobReconciling
 		s.actionKey = poolID + ":" + attemptID
 	}
-	return s.AttemptOfferStore.EnqueueBudgetAction(ctx, poolID, attemptID, dueAtMs, pin)
+	return s.AttemptOfferStore.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, pin)
 }
 
-func TestPutJobCancellationPreenqueuesActivePropagationBeforeMutation(t *testing.T) {
+func (s *cancellationOrderStore) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error) {
+	if attemptID == s.attemptID {
+		raw, _, err := s.entities.Load(ctx, domain.KindJob, s.jobID)
+		if err != nil {
+			return "", err
+		}
+		var job domain.Job
+		if err := json.Unmarshal(raw, &job); err != nil {
+			return "", err
+		}
+		s.sawCancelled = job.State == domain.JobCancelled
+	}
+	return s.AttemptOfferStore.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, pin)
+}
+
+func TestPutJobCancellationPreenqueuesPendingAndActivatesAfterCommit(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
 	poolID, err := h.ids.NewEntityID(domain.KindPool)
@@ -68,13 +84,16 @@ func TestPutJobCancellationPreenqueuesActivePropagationBeforeMutation(t *testing
 	if revision != 2 || updated.State != domain.JobCancelled {
 		t.Fatalf("put revision=%d state=%s, want cancelled revision 2", revision, updated.State)
 	}
-	if !probe.sawActive {
-		t.Fatal("cancellation obligation was not enqueued while the canonical job was still active")
+	if !probe.sawPendingWhileActive {
+		t.Fatal("pending cancellation obligation was not enqueued while the canonical job was still active")
 	}
 	if probe.actionKey == "" {
 		t.Fatal("cancellation propagation was not enqueued")
 	}
-	if due, ok := h.store.poolActions[probe.actionKey]; !ok || due != h.clock.Now().UnixMilli() {
-		t.Fatalf("pool action %q due=%d ok=%v, want exact enqueue evidence", probe.actionKey, due, ok)
+	if !probe.sawCancelled {
+		t.Fatal("runner-visible cancellation was not activated after the canonical cancellation committed")
+	}
+	if !h.store.poolCancelActive[probe.actionKey] {
+		t.Fatalf("pool cancellation %q is not active after commit", probe.actionKey)
 	}
 }

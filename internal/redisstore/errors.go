@@ -28,6 +28,7 @@ var (
 	ErrBadOutcome           = errors.New("redisstore: unknown attempt outcome")
 	ErrBadOutcomeClass      = errors.New("redisstore: unknown attempt outcome class")
 	ErrOutcomeClassMismatch = errors.New("redisstore: outcome class does not match terminal outcome")
+	ErrCancellationRequired = errors.New("redisstore: cancellation requires cancelled outcome evidence")
 	ErrBadEstimate          = errors.New("redisstore: estimate must be a positive integer")
 	ErrDupReservation       = errors.New("redisstore: reservation already exists")
 	ErrNoReservation        = errors.New("redisstore: reservation not found")
@@ -55,6 +56,7 @@ var scriptErrorSentinels = []struct {
 	{"ERR_BAD_OUTCOME", ErrBadOutcome},
 	{"ERR_BAD_OUTCOME_CLASS", ErrBadOutcomeClass},
 	{"ERR_OUTCOME_CLASS_MISMATCH", ErrOutcomeClassMismatch},
+	{"ERR_CANCELLATION_REQUIRED", ErrCancellationRequired},
 	{"ERR_BAD_EST", ErrBadEstimate},
 	{"ERR_DUP_RESERVATION", ErrDupReservation},
 	{"ERR_NO_RESERVATION", ErrNoReservation},

@@ -1,0 +1,102 @@
+package redisstore
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func TestRequestAttemptCancellationMarkerAndCompletionArbitration(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a1", "j1"), Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a1", "j1", Pin{})
+	if err != nil || state != string(domain.AttemptOffered) {
+		t.Fatalf("request state=%q err=%v, want offered", state, err)
+	}
+	if marker, ok := env.attemptField(t, "p1", "a1", "cancel_requested"); ok || marker == "1" {
+		t.Fatalf("pending cancel marker=%q ok=%v, must not be runner-visible before canonical commit", marker, ok)
+	}
+	if pending, ok := env.attemptField(t, "p1", "a1", "cancel_pending"); !ok || pending != "1" {
+		t.Fatalf("pending cancel marker=%q ok=%v, want exact 1", pending, ok)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != string(domain.AttemptOffered) {
+		t.Fatalf("activate state=%q err=%v, want offered", state, err)
+	}
+	if marker, ok := env.attemptField(t, "p1", "a1", "cancel_requested"); !ok || marker != "1" {
+		t.Fatalf("active cancel marker=%q ok=%v, want exact 1", marker, ok)
+	}
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "natural completion", "", 1, Pin{}); !errors.Is(err, ErrCancellationRequired) {
+		t.Fatalf("natural completion after cancellation marker err=%v, want cancellation-required fail closed", err)
+	}
+	if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "claimed" {
+		t.Fatalf("rejected natural completion state=%q, want claimed", state)
+	}
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeCancelled, domain.OutcomeClassCancelled, "cancel requested", "", 1, Pin{}); err != nil {
+		t.Fatalf("cancelled completion after marker: %v", err)
+	}
+	if class, _ := env.attemptField(t, "p1", "a1", "outcome_class"); class != "cancelled" {
+		t.Fatalf("cancelled outcome_class=%q", class)
+	}
+	if pending, err := env.store.PendingCancellationActions(ctx, "p1", 10); err != nil || len(pending) != 0 {
+		t.Fatalf("cancelled completion left cancellation obligations=%v err=%v", pending, err)
+	}
+}
+
+func TestRequestAttemptCancellationBoundaries(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("missing request state=%q err=%v", state, err)
+	}
+	pending, err := env.store.PendingCancellationActions(ctx, "p1", 10)
+	if err != nil || len(pending) != 1 || pending[0] != "a-missing" {
+		t.Fatalf("missing cancellation obligation pending=%v err=%v", pending, err)
+	}
+
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a1", "j1"), Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.RequestAttemptCancellation(ctx, "p1", "a1", "other-job", Pin{}); !errors.Is(err, ErrAttemptConflict) {
+		t.Fatalf("wrong job err=%v, want exact ownership conflict", err)
+	}
+	if marker, ok := env.attemptField(t, "p1", "a1", "cancel_requested"); ok || marker != "" {
+		t.Fatalf("wrong-job marker=%q ok=%v, want no partial write", marker, ok)
+	}
+}
+
+func TestCancellationRequestBeforeOfferSurvivesOfferCreation(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("pre-offer request state=%q err=%v", state, err)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("pre-offer activation state=%q err=%v", state, err)
+	}
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a1", "j1"), Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if marker, ok := env.attemptField(t, "p1", "a1", "cancel_requested"); !ok || marker != "1" {
+		t.Fatalf("post-offer cancel marker=%q ok=%v, want exact propagation", marker, ok)
+	}
+	conflictInput := dispatchOfferInput("p1", "s1", "a2", "other-job")
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a2", "j2", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("second pre-offer request state=%q err=%v", state, err)
+	}
+	if _, err := env.store.OfferAttempt(ctx, conflictInput, Pin{}); !errors.Is(err, ErrAttemptConflict) {
+		t.Fatalf("mismatched pre-offer cancellation ownership err=%v, want conflict", err)
+	}
+}

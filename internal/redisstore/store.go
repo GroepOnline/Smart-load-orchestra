@@ -345,16 +345,62 @@ func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, attemptID, job
 	if err != nil {
 		return "", err
 	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
 	if err := checkID("job", jobID); err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions}, []any{s.nowMs(), attemptID, jobID}, pin)
+	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions}, []any{s.nowMs(), attemptID, jobID}, pin)
 	if err != nil {
 		return "", translate(err)
 	}
 	state, ok := reply.(string)
 	if !ok || state == "" {
 		return "", fmt.Errorf("redisstore: malformed cancel reply %T %v", reply, reply)
+	}
+	return state, nil
+}
+
+// RequestAttemptCancellation records durable pending cancellation evidence
+// before the canonical Job mutation and queues reconciliation. Pending evidence
+// is deliberately invisible to runners and completion arbitration until
+// ActivateAttemptCancellation proves the canonical cancellation committed.
+func (s *Store) RequestAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "pending", pin)
+}
+
+// ActivateAttemptCancellation promotes committed canonical cancellation into
+// runner-visible same-slot evidence. A missing future offer retains the active
+// marker so offer creation cannot erase the cancellation race evidence.
+func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+}
+
+func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, jobID, mode string, pin Pin) (string, error) {
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("job", jobID); err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, RequestAttemptCancellation, []string{ctr, att, cancelActions}, []any{s.nowMs(), attemptID, jobID, mode}, pin)
+	if err != nil {
+		return "", translate(err)
+	}
+	state, ok := reply.(string)
+	if !ok || state == "" {
+		return "", fmt.Errorf("redisstore: malformed cancellation request reply %T %v", reply, reply)
 	}
 	return state, nil
 }
@@ -414,6 +460,10 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return err
+	}
 	legacyBudget := ""
 	if legacyBudgetID != nil {
 		legacyBudget = *legacyBudgetID
@@ -427,7 +477,7 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 		logCompleteRaw = strconv.FormatBool(*logComplete)
 	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys, actions},
+		[]string{ctr, att, leases, sys, actions, cancelActions},
 		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw},
 		pin)
 	return translate(err)

@@ -166,12 +166,14 @@ type AttemptJob struct {
 	ProfileID         string                    `json:"profile_id"`
 	TrustTier         string                    `json:"trust_tier"`
 	HandoffMode       domain.HandoffMode        `json:"handoff_mode"`
+	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
 type Attempt struct {
 	budgetAction       string
+	cancelRequested    bool
 	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
 	claimedAtMs        int64
 	renewedAtMs        int64
@@ -182,6 +184,7 @@ type Attempt struct {
 	PoolID             string               `json:"-"`
 	FenceToken         int64                `json:"fence_token"`
 	LeaseExpiresAtMs   int64                `json:"lease_expires_at_ms"`
+	CancelRequested    *bool                `json:"cancel_requested,omitempty"`
 	HandoffMode        domain.HandoffMode   `json:"handoff_mode"`
 	IsolationClass     string               `json:"isolation_class"`
 	EstimatedUnits     int64                `json:"estimated_units"`
@@ -265,7 +268,7 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	if err != nil {
 		return Attempt{}, fmt.Errorf("nodeapi: read attempt: %w", err)
 	}
-	if len(fields) == 0 {
+	if len(fields) == 0 || fields["state"] == "" {
 		return Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
 	}
 	out := Attempt{
@@ -292,6 +295,12 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 }
 
 func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, out *Attempt) error {
+	if value := fields["cancel_requested"]; value != "" {
+		if value != "1" {
+			return fmt.Errorf("nodeapi: attempt %q has invalid cancellation marker %q", attemptID, value)
+		}
+		out.cancelRequested = true
+	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
 	}
@@ -378,7 +387,7 @@ func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (A
 	if err != nil {
 		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %v", ErrUnprocessable, err)
 	}
-	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, Impact: *job.Impact, ToolchainBindings: bindings}, nil
+	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, CancelRequested: att.cancelRequested, Impact: *job.Impact, ToolchainBindings: bindings}, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the
@@ -678,6 +687,7 @@ func leaseValidationFailure(err error) bool {
 		errors.Is(err, redisstore.ErrSystemNotOnline) ||
 		errors.Is(err, redisstore.ErrAttemptNotClaimable) ||
 		errors.Is(err, redisstore.ErrAttemptState) ||
+		errors.Is(err, redisstore.ErrCancellationRequired) ||
 		errors.Is(err, redisstore.ErrNoLease)
 }
 
@@ -699,6 +709,7 @@ func translateLeaseErr(err error) error {
 	case errors.Is(err, redisstore.ErrSystemNotOnline),
 		errors.Is(err, redisstore.ErrAttemptNotClaimable),
 		errors.Is(err, redisstore.ErrAttemptState),
+		errors.Is(err, redisstore.ErrCancellationRequired),
 		errors.Is(err, redisstore.ErrNoLease),
 		errors.Is(err, redisstore.ErrNoReservation):
 		return fmt.Errorf("%w: %v", ErrConflict, err)
@@ -715,11 +726,6 @@ func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string
 		}
 		if err := s.releaseAttemptBudget(ctx, att); err != nil {
 			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
-		}
-		if att.budgetID != nil && !terminalAttemptState(att.State) {
-			if err := s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin); err != nil {
-				return fmt.Errorf("nodeapi: ack reaped attempt %q budget release: %w", attemptID, err)
-			}
 		}
 	}
 	return nil
@@ -896,6 +902,7 @@ func (s *Service) finishLeaseMutation(ctx context.Context, poolID, attemptID, sc
 		s.abortIdem(ctx, scope, idemKey, rawBody)
 		return Attempt{}, 0, nil, err
 	}
+	att.CancelRequested = &att.cancelRequested
 	// Only a validated lease mutation can extend the budget reservation.
 	if err := s.extendAttemptBudget(ctx, att, att.LeaseExpiresAtMs); err != nil {
 		s.abortIdem(ctx, scope, idemKey, rawBody)

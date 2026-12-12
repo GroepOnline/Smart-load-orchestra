@@ -159,27 +159,29 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev      int64
-	configRevToken string
-	poolSys        map[string]string
-	poolSysRev     map[string]int64
-	poolSysEntity  map[string]domain.System
-	poolReserved   map[string]int64
-	poolSeq        map[string]int64
-	poolOffers     map[string]memPoolOffer
-	poolActions    map[string]int64
-	poolJobMeta    map[string]bool
-	budLimits      map[string]int64
-	budLimitRev    map[string]int64
-	budAccounts    map[string]*memBudgetAccount
-	leases         map[string]memLeaseEntry
-	outbox         []domain.Event
-	idem           map[string]memIdemEntry
-	jobAdm         map[string]map[string]int64
-	lifecycles     map[string]int64
-	journals       map[domain.EntityKind]map[string]json.RawMessage
-	journalPend    map[domain.EntityKind]map[string]bool
-	journalExpiry  map[domain.EntityKind]map[string]time.Time
+	configRev         int64
+	configRevToken    string
+	poolSys           map[string]string
+	poolSysRev        map[string]int64
+	poolSysEntity     map[string]domain.System
+	poolReserved      map[string]int64
+	poolSeq           map[string]int64
+	poolOffers        map[string]memPoolOffer
+	poolActions       map[string]int64
+	poolCancelPending map[string]bool
+	poolCancelActive  map[string]bool
+	poolJobMeta       map[string]bool
+	budLimits         map[string]int64
+	budLimitRev       map[string]int64
+	budAccounts       map[string]*memBudgetAccount
+	leases            map[string]memLeaseEntry
+	outbox            []domain.Event
+	idem              map[string]memIdemEntry
+	jobAdm            map[string]map[string]int64
+	lifecycles        map[string]int64
+	journals          map[domain.EntityKind]map[string]json.RawMessage
+	journalPend       map[domain.EntityKind]map[string]bool
+	journalExpiry     map[domain.EntityKind]map[string]time.Time
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -192,24 +194,26 @@ func newMemStore(clock domain.Clock) *memStore {
 			prop domain.SyncProposal
 			rev  int64
 		}),
-		poolSys:       make(map[string]string),
-		poolSysRev:    make(map[string]int64),
-		poolSysEntity: make(map[string]domain.System),
-		poolReserved:  make(map[string]int64),
-		poolSeq:       make(map[string]int64),
-		poolOffers:    make(map[string]memPoolOffer),
-		poolActions:   make(map[string]int64),
-		poolJobMeta:   make(map[string]bool),
-		budLimits:     make(map[string]int64),
-		budLimitRev:   make(map[string]int64),
-		budAccounts:   make(map[string]*memBudgetAccount),
-		leases:        make(map[string]memLeaseEntry),
-		idem:          make(map[string]memIdemEntry),
-		jobAdm:        make(map[string]map[string]int64),
-		lifecycles:    make(map[string]int64),
-		journals:      make(map[domain.EntityKind]map[string]json.RawMessage),
-		journalPend:   make(map[domain.EntityKind]map[string]bool),
-		journalExpiry: make(map[domain.EntityKind]map[string]time.Time),
+		poolSys:           make(map[string]string),
+		poolSysRev:        make(map[string]int64),
+		poolSysEntity:     make(map[string]domain.System),
+		poolReserved:      make(map[string]int64),
+		poolSeq:           make(map[string]int64),
+		poolOffers:        make(map[string]memPoolOffer),
+		poolActions:       make(map[string]int64),
+		poolCancelPending: make(map[string]bool),
+		poolCancelActive:  make(map[string]bool),
+		poolJobMeta:       make(map[string]bool),
+		budLimits:         make(map[string]int64),
+		budLimitRev:       make(map[string]int64),
+		budAccounts:       make(map[string]*memBudgetAccount),
+		leases:            make(map[string]memLeaseEntry),
+		idem:              make(map[string]memIdemEntry),
+		jobAdm:            make(map[string]map[string]int64),
+		lifecycles:        make(map[string]int64),
+		journals:          make(map[domain.EntityKind]map[string]json.RawMessage),
+		journalPend:       make(map[domain.EntityKind]map[string]bool),
+		journalExpiry:     make(map[domain.EntityKind]map[string]time.Time),
 	}
 }
 
@@ -1073,6 +1077,33 @@ func (m *memStore) EnqueueBudgetAction(_ context.Context, poolID, attemptID stri
 	m.poolActions[poolID+":"+attemptID] = dueAtMs
 	m.writes++
 	return nil
+}
+
+func (m *memStore) RequestAttemptCancellation(_ context.Context, poolID, attemptID, jobID string, _ redisstore.Pin) (string, error) {
+	if poolID == "" || attemptID == "" || jobID == "" {
+		return "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := poolID + ":" + attemptID
+	if !m.poolCancelActive[key] {
+		m.poolCancelPending[key] = true
+	}
+	m.writes++
+	return "missing", nil
+}
+
+func (m *memStore) ActivateAttemptCancellation(_ context.Context, poolID, attemptID, jobID string, _ redisstore.Pin) (string, error) {
+	if poolID == "" || attemptID == "" || jobID == "" {
+		return "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := poolID + ":" + attemptID
+	m.poolCancelActive[key] = true
+	delete(m.poolCancelPending, key)
+	m.writes++
+	return "missing", nil
 }
 
 func (m *memStore) HasPoolRuntimeState(_ context.Context, poolID string) (bool, error) {

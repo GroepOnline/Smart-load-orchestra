@@ -11,12 +11,13 @@
 -- KEYS[2] = pool attempt hash
 -- KEYS[3] = pool leases zset
 -- KEYS[4] = pool budget_actions zset
+-- KEYS[5] = pool cancel_actions zset
 -- ARGV[1] = now_ms caller-injected deterministic clock
 -- ARGV[2] = attempt_id
 -- ARGV[3] = job_id exact ownership evidence
 -- Returns the current state after the atomic decision.
 
-if #ARGV ~= 3 then
+if #KEYS ~= 5 or #ARGV ~= 3 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -35,7 +36,7 @@ end
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or aid == '' or job_id == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
-  or KEYS[4] ~= base .. ':budget_actions' then
+  or KEYS[4] ~= base .. ':budget_actions' or KEYS[5] ~= base .. ':cancel_actions' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -75,4 +76,5 @@ if current[4] == '1' then
 end
 redis.call('ZREM', KEYS[3], aid)
 redis.call('ZADD', KEYS[4], now_ms, aid)
+redis.call('ZREM', KEYS[5], aid)
 return 'cancelled'

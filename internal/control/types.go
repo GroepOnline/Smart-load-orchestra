@@ -212,6 +212,8 @@ type SystemProber interface {
 type AttemptOfferStore interface {
 	OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error)
 	EnqueueBudgetAction(ctx context.Context, poolID, attemptID string, dueAtMs int64, pin redisstore.Pin) error
+	RequestAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error)
+	ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error)
 	HasPoolRuntimeState(ctx context.Context, poolID string) (bool, error)
 }
 

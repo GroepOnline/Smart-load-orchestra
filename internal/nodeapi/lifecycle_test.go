@@ -32,6 +32,11 @@ func createLifecyclePool(t *testing.T, env *nodeTestEnv) string {
 
 func createLifecycleCanonicalPair(t *testing.T, env *nodeTestEnv, poolID, sysID string) (string, string, redisstore.OfferedAttempt) {
 	t.Helper()
+	return createLifecycleCanonicalPairWithPreOfferHook(t, env, poolID, sysID, nil)
+}
+
+func createLifecycleCanonicalPairWithPreOfferHook(t *testing.T, env *nodeTestEnv, poolID, sysID string, beforeOffer func(jobID, attemptID string)) (string, string, redisstore.OfferedAttempt) {
+	t.Helper()
 	ctx := context.Background()
 	jobID, attemptID := env.id(t, domain.KindJob), env.id(t, domain.KindAttempt)
 	now := env.clock.Now().UTC()
@@ -54,6 +59,9 @@ func createLifecycleCanonicalPair(t *testing.T, env *nodeTestEnv, poolID, sysID 
 	}
 	if err := env.entities.Create(ctx, domain.KindJob, raw); err != nil {
 		t.Fatal(err)
+	}
+	if beforeOffer != nil {
+		beforeOffer(jobID, attemptID)
 	}
 
 	offer, err := env.store.OfferAttempt(ctx, redisstore.OfferAttemptInput{
@@ -458,7 +466,53 @@ func TestLifecycleCancellationCancelsUnclaimedOfferAndConvergesTerminal(t *testi
 	}
 }
 
-func TestLifecycleCancellationAfterClaimFailsClosedWithoutFabricatingEvidence(t *testing.T) {
+func TestLifecycleCancellationBeforeOfferSurvivesAndConverges(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	var jobID, attemptID string
+	jobID, attemptID, _ = createLifecycleCanonicalPairWithPreOfferHook(t, env, poolID, sysID, func(jobID, attemptID string) {
+		if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != "missing" {
+			t.Fatalf("pre-offer cancellation request state=%q err=%v, want missing", state, err)
+		}
+		cancelCanonicalLifecycleJob(t, env, jobID)
+		if state, err := env.store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != "missing" {
+			t.Fatalf("pre-offer cancellation activation state=%q err=%v, want missing", state, err)
+		}
+	})
+
+	processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond)
+	if err != nil {
+		t.Fatalf("pre-offer cancellation reconciliation: %v", err)
+	}
+	if processed != 2 {
+		t.Fatalf("processed=%d, want cancellation plus terminal convergence", processed)
+	}
+	runtimeAttempt, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeAttempt.State != domain.AttemptCancelled || runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
+		t.Fatalf("pre-offer runtime attempt=%+v, want exact zero-use cancellation", runtimeAttempt)
+	}
+	canonical := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
+	if canonical.State != domain.AttemptCancelled || canonical.MeasuredUsage == nil || *canonical.MeasuredUsage != 0 {
+		t.Fatalf("pre-offer canonical attempt=%+v, want exact zero-use cancellation", canonical)
+	}
+	if job := loadLifecycleEntity[domain.Job](t, env, domain.KindJob, jobID); job.State != domain.JobCancelled {
+		t.Fatalf("pre-offer canonical job state=%s, want cancelled", job.State)
+	}
+	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+		t.Fatal("fulfilled pre-offer cancellation obligation remained open")
+	}
+}
+
+func TestLifecycleCancellationAfterClaimPropagatesWithoutFabricatingEvidence(t *testing.T) {
 	env := newNodeTestEnv(t)
 	poolID := createLifecyclePool(t, env)
 	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
@@ -467,19 +521,112 @@ func TestLifecycleCancellationAfterClaimFailsClosedWithoutFabricatingEvidence(t 
 	cancelCanonicalLifecycleJob(t, env, jobID)
 
 	processed, err := env.svc.ReconcileBudgetActions(context.Background(), 10*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "active cancellation propagation") || processed != 0 {
-		t.Fatalf("processed=%d err=%v, want claimed cancellation deferred fail-closed", processed, err)
+	if err != nil || processed != 1 {
+		t.Fatalf("processed=%d err=%v, want claimed cancellation obligation retained without reconciliation error", processed, err)
+	}
+	claimed := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
+	renewed, status, _, err := env.svc.RenewLease(context.Background(), sysID, attemptID, claimed.FenceToken, "cancel-renew-"+attemptID, []byte(`{}`))
+	if err != nil || status != 200 {
+		t.Fatalf("renew after cancellation status=%d err=%v", status, err)
+	}
+	if renewed.CancelRequested == nil || !*renewed.CancelRequested {
+		t.Fatalf("renewal cancel_requested=%v, want exact true", renewed.CancelRequested)
 	}
 	runtimeAttempt, err := env.svc.readAttempt(context.Background(), poolID, attemptID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtimeAttempt.State != domain.AttemptClaimed || runtimeAttempt.MeasuredUsage != nil || runtimeAttempt.OutcomeClass != nil {
-		t.Fatalf("claimed attempt=%+v, cancellation must not fabricate terminal evidence", runtimeAttempt)
+	if runtimeAttempt.State != domain.AttemptRunning || runtimeAttempt.MeasuredUsage != nil || runtimeAttempt.OutcomeClass != nil {
+		t.Fatalf("active attempt=%+v, cancellation must not fabricate terminal evidence", runtimeAttempt)
 	}
-	env.clock.Advance(11 * time.Millisecond)
-	pending, err := env.store.PendingBudgetActions(context.Background(), poolID, 10)
-	if err != nil || len(pending) != 1 || pending[0] != attemptID {
-		t.Fatalf("pending=%v err=%v, want active cancellation obligation retained", pending, err)
+	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+		t.Fatal("renewal dropped the active cancellation obligation")
+	}
+	processed, err = env.svc.ReconcileBudgetActions(context.Background(), 10*time.Millisecond)
+	if err != nil || processed != 2 {
+		t.Fatalf("second processed=%d err=%v, want cancellation plus running lifecycle passes", processed, err)
+	}
+	if score, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok || score <= env.clock.Now().UnixMilli() {
+		t.Fatalf("cancellation obligation score=%d ok=%v, want deferred open obligation", score, ok)
+	}
+}
+
+func TestLifecycleCancellationLostRunnerStaysOpenWithoutFabricatingEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	claimLifecycleAttempt(t, env, sysID, attemptID)
+	if state, err := env.store.RequestAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptClaimed) {
+		t.Fatalf("request cancellation state=%q err=%v, want claimed", state, err)
+	}
+	cancelCanonicalLifecycleJob(t, env, jobID)
+	if processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+		t.Fatalf("activate cancellation before lease loss processed=%d: %v", processed, err)
+	}
+
+	env.clock.Advance(46 * time.Second)
+	reaped, err := env.svc.ReapExpiredLeases(ctx)
+	if err != nil || reaped != 1 {
+		t.Fatalf("reaped=%d err=%v, want one expired claimed lease", reaped, err)
+	}
+	processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond)
+	if err != nil {
+		t.Fatalf("reconcile lost-runner cancellation processed=%d: %v", processed, err)
+	}
+	if processed == 0 {
+		t.Fatal("lost-runner reconciliation processed no obligations")
+	}
+	runtimeAttempt, err := env.svc.readAttempt(ctx, poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeAttempt.State != domain.AttemptReconciling || runtimeAttempt.OutcomeClass != nil || runtimeAttempt.MeasuredUsage != nil {
+		t.Fatalf("lost-runner runtime attempt=%+v, want nonterminal reconciling without fabricated evidence", runtimeAttempt)
+	}
+	canonical := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
+	if canonical.State != domain.AttemptReconciling || canonical.OutcomeClass != nil || canonical.MeasuredUsage != nil {
+		t.Fatalf("lost-runner canonical attempt=%+v, want nonterminal reconciling without fabricated evidence", canonical)
+	}
+	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+		t.Fatal("lost-runner cancellation obligation was removed without terminal evidence")
+	}
+	budgetActionsKey, err := redisstore.PoolBudgetActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zset(budgetActionsKey)[attemptID]; ok {
+		t.Fatal("lost-runner budget release obligation was not reconciled independently")
+	}
+}
+
+func TestClaimLeaseReportsCanonicalCancellationWhenClaimWinsRace(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	if state, err := env.store.RequestAttemptCancellation(context.Background(), poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptOffered) {
+		t.Fatalf("request cancellation state=%q err=%v, want offered marker", state, err)
+	}
+	cancelCanonicalLifecycleJob(t, env, jobID)
+	if state, err := env.store.ActivateAttemptCancellation(context.Background(), poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != string(domain.AttemptOffered) {
+		t.Fatalf("activate cancellation state=%q err=%v, want offered marker", state, err)
+	}
+
+	claimed, status, _, err := env.svc.ClaimLease(context.Background(), sysID, "cancel-claim-"+attemptID, []byte(`{"attempt_id":"`+attemptID+`"}`), attemptID)
+	if err != nil || status != 200 {
+		t.Fatalf("claim status=%d err=%v", status, err)
+	}
+	if claimed.CancelRequested == nil || !*claimed.CancelRequested {
+		t.Fatalf("claim cancel_requested=%v, want exact true", claimed.CancelRequested)
 	}
 }

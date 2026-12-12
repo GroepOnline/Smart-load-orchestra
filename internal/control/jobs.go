@@ -272,19 +272,31 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID s
 	return s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision)
 }
 
-func (s *Service) enqueueActiveCancellationPropagation(ctx context.Context, job domain.Job) error {
+func (s *Service) enqueuePendingCancellationPropagation(ctx context.Context, job domain.Job) error {
 	switch job.State {
-	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 	default:
 		return nil
 	}
 	if s.deps.Attempts == nil {
 		return fmt.Errorf("control: cancellation propagation requires an attempt store")
 	}
-	if err := s.deps.Attempts.EnqueueBudgetAction(ctx, job.PoolID, dispatchAttemptID(job.ID), s.nowUTC().UnixMilli(), s.deps.AttemptPin); err != nil {
+	if _, err := s.deps.Attempts.RequestAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin); err != nil {
 		return translateError(err)
 	}
 	return nil
+}
+
+func (s *Service) activateCommittedCancellation(ctx context.Context, job domain.Job) {
+	if job.State != domain.JobCancelled || s.deps.Attempts == nil {
+		return
+	}
+	// Pending pool evidence plus the canonical terminal mutation are already
+	// durable, so lifecycle recovery can perform this promotion after a crash or
+	// transient pool failure. Activation here is a latency optimization, not the
+	// correctness-bearing write, and must not turn a committed cancellation into
+	// a false client-visible failure.
+	_, _ = s.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin)
 }
 
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
@@ -293,16 +305,21 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 		return err
 	}
 	// Pool and control entities cannot share one atomic slot. Enqueue the
-	// active-cancellation obligation before the canonical mutation: a crash or
+	// pending-cancellation obligation before the canonical mutation: a crash or
 	// admission failure can leave a harmless obligation for an uncancelled job,
 	// but a successful cancellation can never lose its propagation evidence.
 	for _, existing := range superseded {
-		if err := s.enqueueActiveCancellationPropagation(ctx, existing); err != nil {
+		if err := s.enqueuePendingCancellationPropagation(ctx, existing); err != nil {
 			return err
 		}
 	}
 	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)
+	}
+	for _, existing := range superseded {
+		committed := existing
+		committed.State = domain.JobCancelled
+		s.activateCommittedCancellation(ctx, committed)
 	}
 	if err := s.emitSupersededJobEvents(ctx, superseded); err != nil {
 		return err

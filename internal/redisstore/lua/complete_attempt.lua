@@ -9,6 +9,7 @@
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- KEYS[4] = {pool:<pid>}:sys:<sid>  hash: err_streak
 -- KEYS[5] = {pool:<pid>}:budget_actions zset: attempt_id -> due_ms for budget accounting
+-- KEYS[6] = {pool:<pid>}:cancel_actions zset: attempt_id -> cancellation propagation due_ms
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence          fence token presented by the lease holder
 -- ARGV[3] = sys_id         expected holder system
@@ -24,7 +25,7 @@
 -- terminal replay with '' is a non-mutating compatibility no-op)
 -- Returns the outcome string or redis.error_reply.
 
-if #ARGV ~= 12 then
+if #KEYS ~= 6 or #ARGV ~= 12 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -71,7 +72,8 @@ end
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
-  or KEYS[4] ~= base .. ':sys:' .. sys_id or KEYS[5] ~= base .. ':budget_actions' then
+  or KEYS[4] ~= base .. ':sys:' .. sys_id or KEYS[5] ~= base .. ':budget_actions'
+  or KEYS[6] ~= base .. ':cancel_actions' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -89,13 +91,14 @@ if (outcome_class == 'passed' and outcome ~= 'succeeded')
   return redis.error_reply('ERR_OUTCOME_CLASS_MISMATCH')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class', 'executor_digest', 'measured_duration_ms', 'log_complete')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class', 'executor_digest', 'measured_duration_ms', 'log_complete', 'cancel_requested')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
 local current_executor_digest = att[9] or ''
 local current_measured_duration = att[10] or ''
 local current_log_complete = att[11] or ''
+local cancel_requested = att[12] or ''
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
@@ -115,6 +118,9 @@ local function snapshot_legacy_budget()
 end
 
 local function queue_settlement()
+  if outcome_class == 'cancelled' then
+    redis.call('ZREM', KEYS[6], aid)
+  end
   snapshot_legacy_budget()
   redis.call('HSET', KEYS[2], 'budget_action', 'settle')
   redis.call('ZADD', KEYS[5], now_ms, aid)
@@ -131,6 +137,9 @@ if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
 end
 if state ~= 'claimed' and state ~= 'running' then
   return redis.error_reply('ERR_ATTEMPT_STATE')
+end
+if cancel_requested == '1' and outcome_class ~= 'cancelled' then
+  return redis.error_reply('ERR_CANCELLATION_REQUIRED')
 end
 if not tonumber(att[4]) then
   return redis.error_reply('ERR_NO_LEASE')

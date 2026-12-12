@@ -607,6 +607,9 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 		}
 		return []any{att["sys"], atoi(att["fence"]), exp}, nil
 	}
+	if pendingJob, exists := att["job"]; exists && pendingJob != jobID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+	}
 	if leaseExp <= now {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -813,7 +816,7 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 12 {
+	if len(keys) != 6 || len(args) != 12 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
@@ -841,8 +844,8 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_BAD_LOG_COMPLETE")
 	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if len(keys) != 5 || len(args) != 12 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
-		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" {
+	if len(keys) != 6 || len(args) != 12 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
+		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
@@ -881,10 +884,16 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		snapshotLegacyBudget()
 		att["budget_action"] = "settle"
 		f.zset(keys[4])[aid] = now
+		if outcomeClass == "cancelled" {
+			delete(f.zset(keys[5]), aid)
+		}
 		return outcome, nil
 	}
 	if state != "claimed" && state != "running" {
 		return nil, errReply("ERR_ATTEMPT_STATE")
+	}
+	if att["cancel_requested"] == "1" && outcomeClass != "cancelled" {
+		return nil, errReply("ERR_CANCELLATION_REQUIRED")
 	}
 	if _, ok := att["lease_exp"]; !ok {
 		return nil, errReply("ERR_NO_LEASE")
@@ -909,6 +918,9 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	snapshotLegacyBudget()
 	att["budget_action"] = "settle"
 	f.zset(keys[4])[aid] = now
+	if outcomeClass == "cancelled" {
+		delete(f.zset(keys[5]), aid)
+	}
 	ctr := f.hash(keys[0])
 	if att["capacity_reserved"] == "1" {
 		reservedField := "reserved:" + sysID
@@ -1157,13 +1169,68 @@ func mirrorEnqueueBudgetAction(f *fakeServer, keys, args []string) (any, *replyE
 	return int64(1), nil
 }
 
+func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now, aid, jobID, mode := atoi(args[0]), args[1], args[2], args[3]
+	if mode != "pending" && mode != "active" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":cancel_actions" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	att := f.hash(keys[1])
+	state, exists := att["state"]
+	if !exists {
+		if existingJob, hasJob := att["job"]; hasJob && existingJob != jobID {
+			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		}
+		att["job"] = jobID
+		if mode == "active" {
+			att["cancel_requested"] = "1"
+			delete(att, "cancel_pending")
+		} else {
+			att["cancel_pending"] = "1"
+		}
+		f.zset(keys[2])[aid] = now
+		return "missing", nil
+	}
+	if att["job"] != jobID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+	}
+	if state == "succeeded" || state == "failed" || state == "cancelled" {
+		return state, nil
+	}
+	if state != "offered" && state != "claimed" && state != "running" && state != "reconciling" {
+		return nil, errReply("ERR_ATTEMPT_STATE")
+	}
+	dirty := false
+	if mode == "active" {
+		if att["cancel_requested"] != "1" {
+			att["cancel_requested"] = "1"
+			delete(att, "cancel_pending")
+			att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
+			dirty = true
+		}
+	} else if att["cancel_requested"] != "1" && att["cancel_pending"] != "1" {
+		att["cancel_pending"] = "1"
+		dirty = true
+	}
+	if dirty {
+		f.zset(keys[2])[aid] = now
+	}
+	return state, nil
+}
+
 func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) != 3 {
+	if len(keys) != 5 || len(args) != 3 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, aid, jobID := atoi(args[0]), args[1], args[2]
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" {
+	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" || keys[4] != base+":cancel_actions" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[1])
@@ -1200,6 +1267,7 @@ func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *reply
 	}
 	delete(f.zset(keys[2]), aid)
 	f.zset(keys[3])[aid] = now
+	delete(f.zset(keys[4]), aid)
 	return "cancelled", nil
 }
 
@@ -1239,6 +1307,24 @@ func mirrorDeferBudgetAction(f *fakeServer, keys, args []string) (any, *replyErr
 	return int64(1), nil
 }
 
+func mirrorDeferCancellationAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 2 || !strings.HasSuffix(keys[0], ":cancel_actions") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return mirrorDeferBudgetAction(f, keys, args)
+}
+
+func mirrorAckCancellationAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 1 || !strings.HasSuffix(keys[0], ":cancel_actions") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
+		return int64(0), nil
+	}
+	delete(f.zsets[keys[0]], args[0])
+	return int64(1), nil
+}
+
 func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 	now := atoi(args[0])
 	expired := []string{}
@@ -1273,24 +1359,27 @@ func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 }
 
 var scriptImpls = map[string]scriptImpl{
-	"offer_attempt":              mirrorOffer,
-	"claim_attempt":              mirrorClaim,
-	"renew_lease":                mirrorRenew,
-	"complete_attempt":           mirrorComplete,
-	"cancel_offered_attempt":     mirrorCancelOfferedAttempt,
-	"heartbeat_system":           mirrorHeartbeatSystem,
-	"append_attempt_logs":        mirrorAppendAttemptLogs,
-	"reap_expired_leases":        mirrorReapLeases,
-	"budget_reserve":             mirrorReserve,
-	"budget_extend_reservation":  mirrorExtendReservation,
-	"budget_protect_reservation": mirrorProtectReservation,
-	"budget_release":             mirrorRelease,
-	"budget_settle":              mirrorSettle,
-	"enqueue_budget_action":      mirrorEnqueueBudgetAction,
-	"ack_budget_action":          mirrorAckBudgetAction,
-	"ack_lifecycle_action":       mirrorAckLifecycleAction,
-	"retry_budget_action":        mirrorDeferBudgetAction,
-	"reap_expired_reservations":  mirrorReapResv,
+	"offer_attempt":                mirrorOffer,
+	"claim_attempt":                mirrorClaim,
+	"renew_lease":                  mirrorRenew,
+	"complete_attempt":             mirrorComplete,
+	"cancel_offered_attempt":       mirrorCancelOfferedAttempt,
+	"request_attempt_cancellation": mirrorRequestAttemptCancellation,
+	"heartbeat_system":             mirrorHeartbeatSystem,
+	"append_attempt_logs":          mirrorAppendAttemptLogs,
+	"reap_expired_leases":          mirrorReapLeases,
+	"budget_reserve":               mirrorReserve,
+	"budget_extend_reservation":    mirrorExtendReservation,
+	"budget_protect_reservation":   mirrorProtectReservation,
+	"budget_release":               mirrorRelease,
+	"budget_settle":                mirrorSettle,
+	"enqueue_budget_action":        mirrorEnqueueBudgetAction,
+	"ack_budget_action":            mirrorAckBudgetAction,
+	"ack_lifecycle_action":         mirrorAckLifecycleAction,
+	"retry_budget_action":          mirrorDeferBudgetAction,
+	"retry_cancellation_action":    mirrorDeferCancellationAction,
+	"ack_cancellation_action":      mirrorAckCancellationAction,
+	"reap_expired_reservations":    mirrorReapResv,
 }
 
 // --- shared test helpers ---

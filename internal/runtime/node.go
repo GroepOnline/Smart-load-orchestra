@@ -194,6 +194,7 @@ type Attempt struct {
 	SystemID           string  `json:"system_id"`
 	FenceToken         int64   `json:"fence_token"`
 	LeaseExpiresAtMs   int64   `json:"lease_expires_at_ms"`
+	CancelRequested    bool    `json:"cancel_requested,omitempty"`
 	HandoffMode        string  `json:"handoff_mode"`
 	IsolationClass     string  `json:"isolation_class"`
 	EstimatedUnits     int64   `json:"estimated_units"`
@@ -213,6 +214,7 @@ type AttemptJob struct {
 	ProfileID         string                    `json:"profile_id"`
 	TrustTier         string                    `json:"trust_tier"`
 	HandoffMode       string                    `json:"handoff_mode"`
+	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
 	Impact            domain.JobImpact          `json:"impact"`
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }

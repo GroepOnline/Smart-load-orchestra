@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,16 +20,17 @@ import (
 )
 
 type fakeNodePlane struct {
-	mu           sync.Mutex
-	attempt      Attempt
-	heartbeats   int
-	renews       int
-	logs         []string
-	completed    *Completion
-	claimErr     error
-	appendErr    error
-	renewErr     error
-	disableRenew bool
+	mu               sync.Mutex
+	attempt          Attempt
+	heartbeats       int
+	renews           int
+	logs             []string
+	completed        *Completion
+	claimErr         error
+	appendErr        error
+	renewErr         error
+	disableRenew     bool
+	cancelAfterRenew int
 }
 
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
@@ -54,6 +57,9 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	}
 	f.attempt.FenceToken = fence
 	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
+	if f.cancelAfterRenew > 0 && f.renews >= f.cancelAfterRenew {
+		f.attempt.CancelRequested = true
+	}
 	return f.attempt, nil
 }
 func (f *fakeNodePlane) AppendLogs(_ context.Context, _ string, _ int64, offset int64, messages []string) error {
@@ -632,6 +638,84 @@ func TestAttemptRunnerRenewConflictFencesAndStopsMutations(t *testing.T) {
 	}
 }
 
+func TestAttemptRunnerCompletesCancellationBeforeStart(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), CancelRequested: true}}
+	runner := newTestAttemptRunner(t, node, []string{"sh", "-c", `printf started > "$1"`, "sh", marker})
+	code, err := runner.Run(context.Background(), "att-cancel-before-start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit=%d, want cancellation 125", code)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("cancelled command started, stat err=%v", err)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	node.mu.Unlock()
+	if completed == nil || completed.ExitCode != 125 || completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassCancelled) {
+		t.Fatalf("completion=%+v, want cancelled exit 125", completed)
+	}
+	if completed.MeasuredUsage == nil || *completed.MeasuredUsage != 0 || completed.MeasuredDurationMS == nil || *completed.MeasuredDurationMS != 0 {
+		t.Fatalf("pre-start cancellation measurements=%v/%v, want exact zero", completed.MeasuredUsage, completed.MeasuredDurationMS)
+	}
+	if completed.LogComplete == nil || !*completed.LogComplete {
+		t.Fatalf("pre-start cancellation log_complete=%v, want exact true", completed.LogComplete)
+	}
+}
+
+func TestAttemptRunnerCancelsRunningCommandFromLeaseResponse(t *testing.T) {
+	node := &fakeNodePlane{cancelAfterRenew: 1, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{Argv: []string{"sh", "-c", "printf 'before-cancel\n'; sleep 5; printf 'after-cancel\n'"}, WallClockUsageStartedAt: time.Now()}, nil
+	}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{Policy: policy, Capacity: Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20}, AvailableSlots: 1, Prepare: prepare}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useSchedulerTolerantDrainMargin(runner)
+	started := time.Now()
+	code, err := runner.Run(context.Background(), "att-cancel-running")
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit=%d, want cancellation 125", code)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("cooperative cancellation took %s, want prompt process-group kill", elapsed)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	logs := append([]string(nil), node.logs...)
+	node.mu.Unlock()
+	if completed == nil || completed.ExitCode != 125 || completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassCancelled) {
+		t.Fatalf("completion=%+v, want cancelled exit 125", completed)
+	}
+	if completed.MeasuredUsage == nil || *completed.MeasuredUsage < 1 || completed.MeasuredDurationMS == nil || *completed.MeasuredDurationMS < 1 {
+		t.Fatalf("running cancellation measurements=%v/%v, want positive measured evidence", completed.MeasuredUsage, completed.MeasuredDurationMS)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "before-cancel") || strings.Contains(joined, "after-cancel") {
+		t.Fatalf("logs=%q, want pre-cancel output without post-cancel output", joined)
+	}
+	if completed.LogComplete == nil || !*completed.LogComplete {
+		t.Fatalf("running cancellation log_complete=%v, want exact true", completed.LogComplete)
+	}
+}
+
 type blockingHeartbeatNode struct {
 	fakeNodePlane
 	started chan struct{}
@@ -658,7 +742,7 @@ func TestTickLeaseUnblocksHeartbeatAtSelfFence(t *testing.T) {
 	go func() {
 		start := time.Now()
 		hb := Heartbeat{Capacity: runner.cfg.Capacity, AvailableSlots: runner.cfg.AvailableSlots}
-		_, _, fenced := runner.tickLease(context.Background(), "att-hang", 7, hb, fenceEpoch, 0)
+		_, _, fenced, _ := runner.tickLease(context.Background(), "att-hang", 7, hb, fenceEpoch, 0)
 		resultCh <- tickResult{fenced: fenced, elapsed: time.Since(start)}
 	}()
 
