@@ -627,6 +627,15 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			wantF:   "",
 		},
 		{
+			name:    "unknown mapping field",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"preemption": false`, `"preemption": false, "route_dispacth": {}`, 1)),
+			at:      importTime,
+			wantIn:  "unknown field",
+			wantF:   "",
+		},
+		{
 			name:    "malformed mapping",
 			routing: routing,
 			policy:  policy,

@@ -68,6 +68,7 @@ type ProfileBinding struct {
 func LoadMappingConfig(data []byte) (MappingConfig, error) {
 	var cfg MappingConfig
 	dec := json.NewDecoder(bytesReader(data))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return MappingConfig{}, importErr(fileMapping, "$", "", "invalid JSON: %v", err)
 	}
