@@ -77,6 +77,85 @@ func TestGetRefHeadContract(t *testing.T) {
 	}
 }
 
+func TestGetRefHeadPullMergeContract(t *testing.T) {
+	commitSHA := "1111111111111111111111111111111111111111"
+	ref := "refs/pull/7/merge"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/org/repo/git/ref/pull/7/merge" {
+			t.Fatalf("path=%q", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ref":"` + ref + `","object":{"sha":"` + commitSHA + `","type":"commit"}}`))
+	}))
+	defer server.Close()
+	client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := client.GetRefHead(context.Background(), "org", "repo", ref)
+	if err != nil || head != commitSHA {
+		t.Fatalf("merge head=%q err=%v", head, err)
+	}
+}
+
+func TestGetCommitParentsContract(t *testing.T) {
+	commitSHA := "1111111111111111111111111111111111111111"
+	baseSHA := "2222222222222222222222222222222222222222"
+	headSHA := "3333333333333333333333333333333333333333"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/org/repo/commits/"+commitSHA {
+			t.Fatalf("path=%q", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"sha":"` + commitSHA + `","parents":[{"sha":"` + baseSHA + `"},{"sha":"` + headSHA + `"}]}`))
+	}))
+	defer server.Close()
+	client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parents, err := client.GetCommitParents(context.Background(), "org", "repo", commitSHA)
+	if err != nil || len(parents) != 2 || parents[0] != baseSHA || parents[1] != headSHA {
+		t.Fatalf("parents=%v err=%v", parents, err)
+	}
+}
+
+func TestGetCommitParentsValidation(t *testing.T) {
+	commitSHA := "1111111111111111111111111111111111111111"
+	for _, tt := range []struct {
+		name    string
+		commit  string
+		body    string
+		wantErr bool
+	}{
+		{name: "zero commit rejected before request", commit: strings.Repeat("0", 40), wantErr: true},
+		{name: "malformed parent rejected", commit: commitSHA, body: `{"parents":[{"sha":"bad"}]}`, wantErr: true},
+		{name: "zero parent rejected", commit: commitSHA, body: `{"parents":[{"sha":"` + strings.Repeat("0", 40) + `"}]}`, wantErr: true},
+		{name: "empty parents accepted as exact empty evidence", commit: commitSHA, body: `{"parents":[]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+			client, err := NewChecksClient(server.URL, "token", "test", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parents, err := client.GetCommitParents(context.Background(), "org", "repo", tt.commit)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parents=%v err=%v wantErr=%v", parents, err, tt.wantErr)
+			}
+			if tt.commit == strings.Repeat("0", 40) && requests != 0 {
+				t.Fatal("invalid zero commit reached the API")
+			}
+		})
+	}
+}
+
 func TestGetRefHeadValidation(t *testing.T) {
 	commitSHA := "1111111111111111111111111111111111111111"
 	for _, tt := range []struct {

@@ -210,6 +210,35 @@ func ValidFreshnessRef(ref string) bool {
 	return validFreshnessRefShape(ref) && validFreshnessRefChars(ref) && validFreshnessRefComponents(ref)
 }
 
+// ValidPullMergeRef reports whether ref is exactly the GitHub pull_request
+// merge ref shape refs/pull/<positive-number>/merge. This pseudo-ref is not a
+// branch or tag and is accepted only as execution freshness evidence for a
+// pull_request impact whose merge commit parentage was authenticated during
+// admission.
+func ValidPullMergeRef(ref string) bool {
+	parts := strings.Split(ref, "/")
+	if len(parts) != 4 || parts[0] != "refs" || parts[1] != "pull" || parts[3] != "merge" || len(ref) > 256 {
+		return false
+	}
+	number := parts[2]
+	if number == "" || len(number) > 19 || number[0] == '0' {
+		return false
+	}
+	for _, r := range number {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidExecutionFreshnessRef reports whether ref can be rechecked immediately
+// before execution. Ordinary source events use branch/tag refs; exact
+// pull_request merge semantics use the bounded GitHub merge pseudo-ref.
+func ValidExecutionFreshnessRef(ref string) bool {
+	return ValidFreshnessRef(ref) || ValidPullMergeRef(ref)
+}
+
 func validFreshnessRefShape(ref string) bool {
 	if len(ref) == 0 || len(ref) > 256 {
 		return false

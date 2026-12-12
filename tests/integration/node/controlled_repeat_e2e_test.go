@@ -122,8 +122,9 @@ func TestControlledRepeatShadowMeasurementEndToEnd(t *testing.T) {
 	controlOperator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
 	const gitToken = "controlled-repeat-git-token"
-	remoteBase, repo, headSHA, treeSHA, workflowBlobSHA, gitCAFile := createLocalEvidenceGitRemote(t, scenario, gitToken)
-	impact := controlledRepeatIntegrationImpact(scenario, repo, headSHA, treeSHA, workflowBlobSHA)
+	fixture := createLocalEvidenceGitRemote(t, scenario, gitToken)
+	remoteBase, repo, gitCAFile := fixture.remoteBase, fixture.repo, fixture.caFile
+	impact := controlledRepeatIntegrationImpact(scenario, repo, fixture.headSHA, fixture.treeSHA, fixture.workflowBlobSHA)
 	if err := domain.ValidateJobImpact(impact); err != nil {
 		t.Fatalf("controlled-repeat fixture impact invalid: %v", err)
 	}
@@ -232,7 +233,7 @@ func TestControlledRepeatShadowMeasurementEndToEnd(t *testing.T) {
 		"required_checks_evidence": map[string]any{
 			"type":                   "documented-required-checks",
 			"source_repository":      repo,
-			"source_sha":             headSHA,
+			"source_sha":             fixture.headSHA,
 			"path":                   "docs/evidence.md",
 			"live_branch_protection": "not-verified",
 		},
@@ -281,7 +282,7 @@ func TestControlledRepeatShadowMeasurementEndToEnd(t *testing.T) {
 	if record["stability"] != "stable" || record["outcome"] != "success" || record["outcome_class"] != string(domain.OutcomeClassPassed) || record["log_complete"] != true {
 		t.Fatalf("controlled-repeat parity record=%v", record)
 	}
-	if record["event_id"] != "direct-src-v1:push:"+repo+":"+scenario.sourceEventRef+":"+headSHA || record["artifact_mode"] != "logs-only" || record["cache_state"] != "disabled" || record["injection"] != "none" {
+	if record["event_id"] != "direct-src-v1:push:"+repo+":"+scenario.sourceEventRef+":"+fixture.headSHA || record["artifact_mode"] != "logs-only" || record["cache_state"] != "disabled" || record["injection"] != "none" {
 		t.Fatalf("controlled-repeat parity identity/mode=%v", record)
 	}
 	if got := int64(record["cost_micros"].(float64)); got <= 0 {

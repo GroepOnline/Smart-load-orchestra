@@ -18,10 +18,13 @@ import (
 )
 
 const (
-	testDirectBeforeSHA = "4444444444444444444444444444444444444444"
-	testDirectHeadSHA   = "1111111111111111111111111111111111111111"
-	testDirectTreeSHA   = "2222222222222222222222222222222222222222"
-	testLockDigest      = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	testDirectBeforeSHA    = "4444444444444444444444444444444444444444"
+	testDirectHeadSHA      = "1111111111111111111111111111111111111111"
+	testDirectTreeSHA      = "2222222222222222222222222222222222222222"
+	testDirectBaseSHA      = "3333333333333333333333333333333333333333"
+	testDirectMergeSHA     = "5555555555555555555555555555555555555555"
+	testDirectMergeTreeSHA = "6666666666666666666666666666666666666666"
+	testLockDigest         = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
 )
 
 func directWorkflowBlobForTests() []byte {
@@ -57,6 +60,9 @@ type fakeTreeResolver struct {
 	head            string
 	err             error
 	headErr         error
+	mergeRefErr     error
+	mergeParents    []string
+	mergeParentsErr error
 	fileContent     []byte
 	fileSHA         string
 	fileErr         error
@@ -77,7 +83,23 @@ func (f *fakeTreeResolver) GetCommitTree(_ context.Context, owner, repo, commitS
 	if f.err != nil {
 		return "", f.err
 	}
+	if commitSHA == testDirectMergeSHA {
+		return testDirectMergeTreeSHA, nil
+	}
 	return f.tree, nil
+}
+
+func (f *fakeTreeResolver) GetCommitParents(_ context.Context, _, _, commitSHA string) ([]string, error) {
+	if f.mergeParentsErr != nil {
+		return nil, f.mergeParentsErr
+	}
+	if commitSHA != testDirectMergeSHA {
+		return nil, fmt.Errorf("unknown merge commit %s", commitSHA)
+	}
+	if f.mergeParents != nil {
+		return append([]string(nil), f.mergeParents...), nil
+	}
+	return []string{testDirectBaseSHA, testDirectHeadSHA}, nil
 }
 
 func (f *fakeTreeResolver) GetRefHead(_ context.Context, owner, repo, ref string) (string, error) {
@@ -85,8 +107,14 @@ func (f *fakeTreeResolver) GetRefHead(_ context.Context, owner, repo, ref string
 	if f.headErr != nil {
 		return "", f.headErr
 	}
+	if ref == "refs/pull/7/merge" && f.mergeRefErr != nil {
+		return "", f.mergeRefErr
+	}
 	if f.head != "" {
 		return f.head, nil
+	}
+	if ref == "refs/pull/7/merge" {
+		return testDirectMergeSHA, nil
 	}
 	return testDirectHeadSHA, nil
 }
@@ -138,7 +166,13 @@ func (f *fakeWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, headS
 	if f.err != nil {
 		return nil, f.err
 	}
-	return f.report, nil
+	if f.report == nil {
+		return nil, nil
+	}
+	report := *f.report
+	report.HeadSHA = headSHA
+	report.TreeSHA = treeSHA
+	return &report, nil
 }
 
 func cleanWorkflowSelectorsForTests() []workflowClassificationSelector {
@@ -486,6 +520,39 @@ func TestDirectPolicyValidation(t *testing.T) {
 	}
 }
 
+func TestResolvePullRequestMergeTreeFailClosedBoundaries(t *testing.T) {
+	baseEvent := func() directTriggerEvent {
+		return directTriggerEvent{Repo: "org/repo", Event: "pull_request", PullNumber: 7, BaseSHA: testDirectBaseSHA, HeadSHA: testDirectHeadSHA}
+	}
+	tests := []struct {
+		name      string
+		resolver  *fakeTreeResolver
+		wantMerge bool
+		wantStale bool
+	}{
+		{name: "missing merge ref", resolver: &fakeTreeResolver{mergeRefErr: errors.New("not found")}, wantMerge: true},
+		{name: "parent readback failure", resolver: &fakeTreeResolver{mergeParentsErr: errors.New("parents unavailable")}},
+		{name: "wrong parent order", resolver: &fakeTreeResolver{mergeParents: []string{testDirectHeadSHA, testDirectBaseSHA}}, wantStale: true},
+		{name: "single parent", resolver: &fakeTreeResolver{mergeParents: []string{testDirectBaseSHA}}, wantStale: true},
+		{name: "moved candidate parent", resolver: &fakeTreeResolver{mergeParents: []string{testDirectBaseSHA, strings.Repeat("9", 40)}}, wantStale: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			event := baseEvent()
+			err := resolvePullRequestMergeTree(context.Background(), &event, tt.resolver)
+			if err == nil {
+				t.Fatal("invalid merge evidence unexpectedly accepted")
+			}
+			if errors.Is(err, errMergeRefMissing) != tt.wantMerge || errors.Is(err, errStaleSourceHead) != tt.wantStale {
+				t.Fatalf("err=%v merge=%v stale=%v", err, errors.Is(err, errMergeRefMissing), errors.Is(err, errStaleSourceHead))
+			}
+			if event.MergeSHA != "" || event.MergeTreeSHA != "" || event.MergeRef != "" || event.FreshnessRef != "" {
+				t.Fatalf("invalid merge evidence mutated event: %+v", event)
+			}
+		})
+	}
+}
+
 func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
 	control := newDispatchServer(t, rec)
@@ -516,8 +583,14 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 			t.Fatalf("response=%+v", response)
 		}
 	}
-	if len(resolver.calls) != 2 || resolver.calls[0] != "org/repo:"+testDirectHeadSHA {
+	if len(resolver.calls) != 2 || resolver.calls[0] != "org/repo:"+testDirectMergeSHA {
 		t.Fatalf("resolver calls=%v", resolver.calls)
+	}
+	if len(resolver.refCalls) != 2 || resolver.refCalls[0] != "org/repo:refs/pull/7/merge" || resolver.refCalls[1] != "org/repo:refs/pull/7/merge" {
+		t.Fatalf("merge ref calls=%v", resolver.refCalls)
+	}
+	if len(resolver.fileCalls) != 2 || resolver.fileCalls[0] != "org/repo:.github/workflows/ci.yml:"+testDirectMergeSHA || resolver.fileCalls[1] != "org/repo:.github/workflows/ci.yml:"+testDirectMergeSHA {
+		t.Fatalf("workflow file calls=%v", resolver.fileCalls)
 	}
 	if len(rec.requests) != 2 {
 		t.Fatalf("control posts=%d, want 2 idempotent retries", len(rec.requests))
@@ -542,13 +615,13 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 		t.Fatal("direct admission did not submit canonical impact evidence")
 	}
 	impact := body.Impact
-	if impact.Repo != "org/repo" || impact.HeadSHA != testDirectHeadSHA || impact.TreeSHA != testDirectTreeSHA {
+	if impact.Repo != "org/repo" || impact.HeadSHA != testDirectMergeSHA || impact.TreeSHA != testDirectMergeTreeSHA {
 		t.Fatalf("impact provenance=%+v", impact)
 	}
 	if impact.CurrentHeadSHA != "" {
 		t.Fatalf("direct admission falsely asserted current branch freshness: %+v", impact)
 	}
-	if impact.FreshnessRef != "refs/heads/feature" {
+	if impact.FreshnessRef != "refs/pull/7/merge" {
 		t.Fatalf("impact freshness ref=%+v", impact)
 	}
 	if impact.Command != portableWorkflowShellSequence([]portableWorkflowRunScript{{script: "go test ./..."}}) || impact.Platform != "linux/amd64" || impact.LockfileDigest != testLockDigest {

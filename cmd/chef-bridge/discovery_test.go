@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	testDiscoveryPRHeadSHA  = "3333333333333333333333333333333333333333"
-	testDiscoveryPRTreeSHA  = "4444444444444444444444444444444444444444"
-	testDiscoveryForkSHA    = "5555555555555555555555555555555555555555"
-	testDiscoveryObservedAt = "2026-12-10T22:00:00Z"
+	testDiscoveryPRHeadSHA      = "3333333333333333333333333333333333333333"
+	testDiscoveryPRTreeSHA      = "4444444444444444444444444444444444444444"
+	testDiscoveryForkSHA        = "5555555555555555555555555555555555555555"
+	testDiscoveryPRMergeSHA     = "7878787878787878787878787878787878787878"
+	testDiscoveryPRMergeTreeSHA = "8989898989898989898989898989898989898989"
+	testDiscoveryObservedAt     = "2026-12-10T22:00:00Z"
 )
 
 func discoveryReportJSON() string {
@@ -112,7 +114,7 @@ func (discoveryWorkflowClassifier) ClassifyWorkflow(_ context.Context, repo, hea
 	switch headSHA {
 	case testDirectHeadSHA:
 		triggerEvent = "push"
-	case testDiscoveryPRHeadSHA:
+	case testDiscoveryPRMergeSHA:
 	default:
 		return nil, fmt.Errorf("unexpected head %s", headSHA)
 	}
@@ -132,6 +134,13 @@ func (m discoveryTreeResolver) GetCommitTree(_ context.Context, owner, repo, com
 	return tree, nil
 }
 
+func (m discoveryTreeResolver) GetCommitParents(_ context.Context, owner, repo, commitSHA string) ([]string, error) {
+	if owner+"/"+repo != "org/repo" || commitSHA != testDiscoveryPRMergeSHA {
+		return nil, fmt.Errorf("unknown merge commit %s", commitSHA)
+	}
+	return []string{testDirectBeforeSHA, testDiscoveryPRHeadSHA}, nil
+}
+
 func (m discoveryTreeResolver) GetRefHead(_ context.Context, owner, repo, ref string) (string, error) {
 	if owner+"/"+repo != "org/repo" {
 		return "", fmt.Errorf("unknown repository %s/%s", owner, repo)
@@ -141,6 +150,8 @@ func (m discoveryTreeResolver) GetRefHead(_ context.Context, owner, repo, ref st
 		return testDirectHeadSHA, nil
 	case "refs/heads/feature":
 		return testDiscoveryPRHeadSHA, nil
+	case "refs/pull/7/merge":
+		return testDiscoveryPRMergeSHA, nil
 	default:
 		return "", fmt.Errorf("unknown ref %s", ref)
 	}
@@ -153,7 +164,7 @@ func (m discoveryTreeResolver) GetFileContent(_ context.Context, owner, repo, fi
 	if filePath != ".github/workflows/ci.yml" {
 		return nil, "", fmt.Errorf("unknown workflow file %s", filePath)
 	}
-	if commitSHA != testDirectHeadSHA && commitSHA != testDiscoveryPRHeadSHA {
+	if commitSHA != testDirectHeadSHA && commitSHA != testDiscoveryPRMergeSHA {
 		return nil, "", fmt.Errorf("unknown file commit %s", commitSHA)
 	}
 	content := directWorkflowBlobForTests()
@@ -242,9 +253,10 @@ func TestExecuteDiscoveryAdmissionsConsumesExactCandidatesAndBlocksForks(t *test
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	resolver := discoveryTreeResolver{
-		"org/repo:" + testDirectHeadSHA:      testDirectTreeSHA,
-		"org/repo:" + testDiscoveryPRHeadSHA: testDiscoveryPRTreeSHA,
-		"org/repo:" + testDiscoveryForkSHA:   "",
+		"org/repo:" + testDirectHeadSHA:       testDirectTreeSHA,
+		"org/repo:" + testDiscoveryPRHeadSHA:  testDiscoveryPRTreeSHA,
+		"org/repo:" + testDiscoveryPRMergeSHA: testDiscoveryPRMergeTreeSHA,
+		"org/repo:" + testDiscoveryForkSHA:    "",
 	}
 	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, time.Second), io.Discard)
 	if code != 0 {
@@ -271,7 +283,7 @@ func TestExecuteDiscoveryAdmissionsConsumesExactCandidatesAndBlocksForks(t *test
 		}
 		seenFreshness[body.Impact.FreshnessRef] = true
 	}
-	if !seenFreshness["refs/heads/main"] || !seenFreshness["refs/heads/feature"] {
+	if !seenFreshness["refs/heads/main"] || !seenFreshness["refs/pull/7/merge"] {
 		t.Fatalf("freshness refs=%v", seenFreshness)
 	}
 	fork := out.Items[2]
@@ -290,8 +302,9 @@ func TestExecuteDiscoveryAdmissionsDeduplicatesRepeatedCandidateIdentity(t *test
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	resolver := discoveryTreeResolver{
-		"org/repo:" + testDirectHeadSHA:      testDirectTreeSHA,
-		"org/repo:" + testDiscoveryPRHeadSHA: testDiscoveryPRTreeSHA,
+		"org/repo:" + testDirectHeadSHA:       testDirectTreeSHA,
+		"org/repo:" + testDiscoveryPRHeadSHA:  testDiscoveryPRTreeSHA,
+		"org/repo:" + testDiscoveryPRMergeSHA: testDiscoveryPRMergeTreeSHA,
 	}
 	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, time.Second), io.Discard)
 	if code != 0 {
@@ -318,11 +331,14 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 		case "/repos/org/repo/git/ref/heads/feature":
 			_, _ = fmt.Fprintf(w, `{"ref":"refs/heads/feature","object":{"sha":"%s","type":"commit"}}`, testDiscoveryPRHeadSHA)
 			return
+		case "/repos/org/repo/git/ref/pull/7/merge":
+			_, _ = fmt.Fprintf(w, `{"ref":"refs/pull/7/merge","object":{"sha":"%s","type":"commit"}}`, testDiscoveryPRMergeSHA)
+			return
 		}
 		if r.URL.Path == "/repos/org/repo/contents/.github/workflows/ci.yml" {
 			content := directWorkflowBlobForTests()
 			reference := r.URL.Query().Get("ref")
-			if reference != testDirectHeadSHA && reference != testDiscoveryPRHeadSHA {
+			if reference != testDirectHeadSHA && reference != testDiscoveryPRMergeSHA {
 				http.NotFound(w, r)
 				return
 			}
@@ -338,11 +354,18 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 			tree = testDirectTreeSHA
 		case strings.HasSuffix(r.URL.Path, "/commits/"+testDiscoveryPRHeadSHA):
 			tree = testDiscoveryPRTreeSHA
+		case strings.HasSuffix(r.URL.Path, "/commits/"+testDiscoveryPRMergeSHA):
+			tree = testDiscoveryPRMergeTreeSHA
 		default:
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"sha":"%s","commit":{"tree":{"sha":"%s"}}}`, strings.TrimPrefix(r.URL.Path, "/repos/org/repo/commits/"), tree)
+		sha := strings.TrimPrefix(r.URL.Path, "/repos/org/repo/commits/")
+		parents := "[]"
+		if sha == testDiscoveryPRMergeSHA {
+			parents = fmt.Sprintf(`[{"sha":"%s"},{"sha":"%s"}]`, testDirectBeforeSHA, testDiscoveryPRHeadSHA)
+		}
+		_, _ = fmt.Fprintf(w, `{"sha":"%s","commit":{"tree":{"sha":"%s"}},"parents":%s}`, sha, tree, parents)
 	}))
 	defer githubAPI.Close()
 	inventoryRaw, err := json.Marshal(directRouteInventoryForTests(t))
@@ -358,14 +381,14 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	pullReport := directWorkflowClassificationReportForTests("pull_request")
-	pullReport.HeadSHA = testDiscoveryPRHeadSHA
-	pullReport.TreeSHA = testDiscoveryPRTreeSHA
+	pullReport.HeadSHA = testDiscoveryPRMergeSHA
+	pullReport.TreeSHA = testDiscoveryPRMergeTreeSHA
 	pullJSON, err := json.Marshal(pullReport)
 	if err != nil {
 		t.Fatal(err)
 	}
 	classifierPath := filepath.Join(t.TempDir(), "classifier-wrapper")
-	classifierBody := fmt.Sprintf("#!/usr/bin/env python3\nimport sys\nif sys.argv[4] == %q:\n    print(%q)\nelif sys.argv[4] == %q:\n    print(%q)\nelse:\n    raise SystemExit(9)\n", testDirectHeadSHA, string(pushJSON), testDiscoveryPRHeadSHA, string(pullJSON))
+	classifierBody := fmt.Sprintf("#!/usr/bin/env python3\nimport sys\nif sys.argv[4] == %q:\n    print(%q)\nelif sys.argv[4] == %q:\n    print(%q)\nelse:\n    raise SystemExit(9)\n", testDirectHeadSHA, string(pushJSON), testDiscoveryPRMergeSHA, string(pullJSON))
 	if err := os.WriteFile(classifierPath, []byte(classifierBody), 0o700); err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,8 @@ var (
 
 // validateDirectWorkflowCommandBinding binds the selector command and all
 // portable run steps to the exact workflow file content at the admitted
-// immutable head. It deliberately supports only the portable subset Smart can
+// immutable execution commit (the push head or verified pull_request merge
+// commit). It deliberately supports only the portable subset Smart can
 // execute exactly: pinned checkout materialization plus ordered, isolated
 // shell run steps. Unsupported workflow semantics fail closed instead of being
 // approximated.
@@ -46,7 +47,7 @@ func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTr
 	if !domain.ValidImpactWorkflowPath(trigger.WorkflowPath) {
 		return nil, errors.New("direct trigger workflow path is not a canonical workflow file path")
 	}
-	content, blobSHA, err := resolver.GetFileContent(ctx, owner, repo, trigger.WorkflowPath, event.HeadSHA)
+	content, blobSHA, err := resolver.GetFileContent(ctx, owner, repo, trigger.WorkflowPath, event.executionHeadSHA())
 	if err != nil {
 		return nil, fmt.Errorf("%w: resolve exact workflow file content: %v", errWorkflowCommandBindingUnverified, err)
 	}

@@ -891,7 +891,7 @@ components:
               type: string
               minLength: 1
               maxLength: 256
-              pattern: ^refs/(heads|tags)/
+              pattern: ^refs/(heads/|tags/|pull/[1-9][0-9]{0,18}/merge$)
             tree_sha:
               type: string
               pattern: ^[0-9a-f]{40}$

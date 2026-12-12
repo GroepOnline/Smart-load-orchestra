@@ -312,15 +312,23 @@ func parityProjectionOutcome(outcome domain.OutcomeClass) (string, error) {
 
 func directParityIdentity(impact *domain.JobImpact) (string, string, string) {
 	source := impact.SourceEvent
-	if source.EventType != "push" {
-		return "", "", "pull_request_merge_semantics_unproven"
-	}
 	// The event id is a deterministic logical input identity, not the transport
 	// delivery id: duplicate signed deliveries for the same exact source input
 	// must converge to the same parity input while distinct heads/refs do not.
 	sourceIdentity := source.Ref
+	if source.EventType == "pull_request" {
+		if source.PullNumber <= 0 {
+			return "", "", "pull_request_merge_semantics_unproven"
+		}
+		sourceIdentity = fmt.Sprintf("refs/pull/%d/merge", source.PullNumber)
+		if impact.FreshnessRef != sourceIdentity {
+			return "", "", "pull_request_merge_semantics_unproven"
+		}
+	} else if source.EventType != "push" {
+		return "", "", "source_event_semantics_unproven"
+	}
 	eventID := strings.Join([]string{parityProjectionEventIDV1, source.EventType, impact.Repo, sourceIdentity, impact.HeadSHA}, ":")
-	return eventID, source.Ref, ""
+	return eventID, sourceIdentity, ""
 }
 
 func cohortGateForJob(job domain.Job, cohort parityCohort, gates map[string]string) (string, bool, bool) {

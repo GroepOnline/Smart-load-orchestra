@@ -53,13 +53,43 @@ func (c *ChecksClient) GetCommitTree(ctx context.Context, owner, repo, commitSHA
 	return out.Commit.Tree.SHA, nil
 }
 
+// GetCommitParents resolves the immutable parent commit SHA list for one
+// commit through the authenticated GitHub REST API. The list is authoritative
+// commit-object evidence; callers use it to bind a pull_request merge commit
+// to exact base and candidate parents instead of trusting payload metadata.
+func (c *ChecksClient) GetCommitParents(ctx context.Context, owner, repo, commitSHA string) ([]string, error) {
+	if !validNonZeroCommitSHA(commitSHA) {
+		return nil, errors.New("github commit resolver requires a non-zero lowercase 40-character commit SHA")
+	}
+	path, err := repoPath(owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	if err := c.do(ctx, http.MethodGet, path+"/commits/"+url.PathEscape(commitSHA), nil, &out); err != nil {
+		return nil, err
+	}
+	parents := make([]string, 0, len(out.Parents))
+	for _, parent := range out.Parents {
+		if !validNonZeroCommitSHA(parent.SHA) {
+			return nil, fmt.Errorf("github commit resolver returned malformed parent SHA for %s", commitSHA)
+		}
+		parents = append(parents, parent.SHA)
+	}
+	return parents, nil
+}
+
 // GetRefHead resolves the current exact commit SHA for one conservative
-// refs/heads or refs/tags ref through the authenticated GitHub REST API. It is
-// used as admission-time freshness evidence only; execution repeats the check
+// execution ref through the authenticated GitHub REST API. It is used as
+// admission-time freshness evidence only; execution repeats the check
 // immediately before materialization because the ref can move after admission.
 func (c *ChecksClient) GetRefHead(ctx context.Context, owner, repo, ref string) (string, error) {
-	if !domain.ValidFreshnessRef(ref) {
-		return "", errors.New("github ref resolver requires a conservative exact refs/heads or refs/tags ref")
+	if !domain.ValidExecutionFreshnessRef(ref) {
+		return "", errors.New("github ref resolver requires a conservative exact branch, tag or pull merge ref")
 	}
 	path, err := repoPath(owner, repo)
 	if err != nil {

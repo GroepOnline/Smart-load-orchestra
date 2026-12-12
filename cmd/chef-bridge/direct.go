@@ -35,6 +35,9 @@ type directTriggerEvent struct {
 	Before               string
 	HeadSHA              string
 	TreeSHA              string
+	MergeSHA             string
+	MergeTreeSHA         string
+	MergeRef             string
 	FreshnessRef         string
 	PullNumber           int
 	Draft                *bool
@@ -69,6 +72,7 @@ type directTriggerProbe struct {
 
 type commitTreeResolver interface {
 	GetCommitTree(ctx context.Context, owner, repo, commitSHA string) (string, error)
+	GetCommitParents(ctx context.Context, owner, repo, commitSHA string) ([]string, error)
 	GetRefHead(ctx context.Context, owner, repo, ref string) (string, error)
 	GetFileContent(ctx context.Context, owner, repo, filePath, commitSHA string) ([]byte, string, error)
 }
@@ -76,7 +80,22 @@ type commitTreeResolver interface {
 var (
 	errTreeResolverMissing = errors.New("direct source admission requires a configured GitHub source resolver")
 	errStaleSourceHead     = errors.New("direct source event head is not the current ref head")
+	errMergeRefMissing     = errors.New("direct pull_request merge ref is missing or unreadable")
 )
+
+func (event directTriggerEvent) executionHeadSHA() string {
+	if event.Event == "pull_request" {
+		return event.MergeSHA
+	}
+	return event.HeadSHA
+}
+
+func (event directTriggerEvent) executionTreeSHA() string {
+	if event.Event == "pull_request" {
+		return event.MergeTreeSHA
+	}
+	return event.TreeSHA
+}
 
 func exactNonEmptyContractString(value string) bool {
 	return value != "" && strings.TrimSpace(value) == value
@@ -377,9 +396,9 @@ func directJobImpact(event directTriggerEvent, trigger *directTrigger, mapping *
 		WorkloadID:            trigger.WorkloadID,
 		WorkloadVersion:       trigger.WorkloadVersion,
 		Repo:                  event.Repo,
-		HeadSHA:               event.HeadSHA,
+		HeadSHA:               event.executionHeadSHA(),
 		FreshnessRef:          event.FreshnessRef,
-		TreeSHA:               event.TreeSHA,
+		TreeSHA:               event.executionTreeSHA(),
 		Command:               executionBinding.Command,
 		LockfileDigest:        trigger.LockfileDigest,
 		Platform:              trigger.Platform,
@@ -488,6 +507,13 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	if resolver == nil {
 		return errTreeResolverMissing
 	}
+	if event.Event == "pull_request" {
+		return resolvePullRequestMergeTree(ctx, event, resolver)
+	}
+	return resolvePushDirectTree(ctx, event, resolver)
+}
+
+func resolvePushDirectTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
 	owner, repo, err := splitGitHubRepo(event.Repo)
 	if err != nil {
 		return err
@@ -513,12 +539,54 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 	return nil
 }
 
+// resolvePullRequestMergeTree binds the signed candidate/base provenance to
+// the exact immutable merge commit GitHub exposes for pull_request execution.
+// GitHub uses the workflow file and checkout at refs/pull/<n>/merge, not the
+// candidate branch head. The merge commit is accepted only when its immutable
+// parents are exactly [base SHA, candidate head SHA]; a moved or missing merge
+// ref therefore fails closed instead of approximating candidate execution.
+func resolvePullRequestMergeTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
+	owner, repo, err := splitGitHubRepo(event.Repo)
+	if err != nil {
+		return err
+	}
+	if event.PullNumber <= 0 || !validNonZeroBridgeGitSHA(event.HeadSHA) || !validNonZeroBridgeGitSHA(event.BaseSHA) {
+		return errors.New("pull_request merge resolution requires exact positive pull number and non-zero base/head provenance")
+	}
+	mergeRef := "refs/pull/" + fmt.Sprintf("%d", event.PullNumber) + "/merge"
+	if !domain.ValidPullMergeRef(mergeRef) {
+		return errors.New("pull_request merge resolution produced an invalid merge ref")
+	}
+	mergeSHA, err := resolver.GetRefHead(ctx, owner, repo, mergeRef)
+	if err != nil {
+		return fmt.Errorf("%w: resolve %s: %v", errMergeRefMissing, mergeRef, err)
+	}
+	parents, err := resolver.GetCommitParents(ctx, owner, repo, mergeSHA)
+	if err != nil {
+		return fmt.Errorf("resolve exact pull_request merge commit parents: %w", err)
+	}
+	if len(parents) != 2 || parents[0] != event.BaseSHA || parents[1] != event.HeadSHA {
+		return fmt.Errorf("%w: %s commit %s parents do not exactly bind base %s and candidate head %s", errStaleSourceHead, mergeRef, mergeSHA, event.BaseSHA, event.HeadSHA)
+	}
+	tree, err := resolver.GetCommitTree(ctx, owner, repo, mergeSHA)
+	if err != nil {
+		return fmt.Errorf("resolve exact pull_request merge commit tree: %w", err)
+	}
+	event.MergeSHA = mergeSHA
+	event.MergeTreeSHA = tree
+	event.MergeRef = mergeRef
+	event.FreshnessRef = mergeRef
+	return nil
+}
+
 func directProvenanceFailureReason(err error) string {
 	switch {
 	case errors.Is(err, errTreeResolverMissing):
 		return "tree_resolver_missing"
 	case errors.Is(err, errStaleSourceHead):
 		return "stale_source_head"
+	case errors.Is(err, errMergeRefMissing):
+		return "merge_ref_missing"
 	default:
 		return "source_provenance_missing"
 	}
@@ -599,7 +667,7 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 		out.exitCode = 1
 		return out
 	}
-	classification, err := classifier.ClassifyWorkflow(ctx, out.event.Repo, out.event.HeadSHA, out.event.TreeSHA)
+	classification, err := classifier.ClassifyWorkflow(ctx, out.event.Repo, out.event.executionHeadSHA(), out.event.executionTreeSHA())
 	if err != nil {
 		warn(stderr, "chef-bridge %s: workflow classification unverified: %v\n", component, err)
 		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_unverified"}}

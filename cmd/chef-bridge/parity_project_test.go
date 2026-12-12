@@ -118,8 +118,12 @@ func startParityProjectAPIs(t *testing.T, events []domain.Event, jobs map[string
 	return control.URL, telemetry.URL
 }
 
-func writeParityProjectCohort(t *testing.T) string {
+func writeParityProjectCohort(t *testing.T, eventTypes ...string) string {
 	t.Helper()
+	eventType := "push"
+	if len(eventTypes) != 0 {
+		eventType = eventTypes[0]
+	}
 	return writeFile(t, "cohort.json", `{
   "schema_version": "ci03-shadow-cohort/v2",
   "repo": "GroepOnline/chefgroep-status",
@@ -128,7 +132,7 @@ func writeParityProjectCohort(t *testing.T) string {
   "runner_labels": ["chefgroep-ci-oci"],
   "minimum_events": 1,
   "minimum_comparisons": 1,
-  "required_event_types": ["push"],
+  "required_event_types": ["`+eventType+`"],
   "required_injections": ["none"],
   "required_gates": [{"job":"test-build","gate":"test-build","fixture_duration_scale":100}],
   "required_checks_evidence": {"type":"documented-required-checks","source_repository":"chefgroep-status","source_sha":"`+strings.Repeat("4", 40)+`","path":"docs/evidence.md","live_branch_protection":"not-verified"}
@@ -205,6 +209,33 @@ func TestProjectParityEvidenceMeasurementWindowExcludesOutsideEvidence(t *testin
 	code, report, stderr := invokeParityProjection(t, controlURL, telemetryURL, writeParityProjectCohort(t), output)
 	if code != 0 || report.OutsideWindowEvents != 1 || report.ProjectedRecords != 1 {
 		t.Fatalf("code=%d stderr=%q report=%+v", code, stderr, report)
+	}
+}
+
+func TestProjectParityEvidenceProjectsExactPullRequestMergeRecord(t *testing.T) {
+	now := time.Date(2026, 12, 12, 1, 2, 3, 0, time.UTC)
+	mergeSHA := strings.Repeat("5", 40)
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	attemptID := "att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	event := parityProjectEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", jobID, attemptID, domain.OutcomeClassPassed, 2123, now)
+	job := parityProjectJob(jobID, mergeSHA, "pull_request", now)
+	job.Impact.FreshnessRef = "refs/pull/7/merge"
+	controlURL, telemetryURL := startParityProjectAPIs(t, []domain.Event{event}, map[string]domain.Job{jobID: job})
+	output := filepath.Join(t.TempDir(), "orchestrator.jsonl")
+
+	code, report, stderr := invokeParityProjection(t, controlURL, telemetryURL, writeParityProjectCohort(t, "pull_request"), output)
+	if code != 0 || report.ProjectedRecords != 1 || report.SkippedCompletions != 0 {
+		t.Fatalf("code=%d stderr=%q report=%+v", code, stderr, report)
+	}
+	records, err := loadParityJSONL(output)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("load output len=%d err=%v", len(records), err)
+	}
+	wantEventID := "direct-src-v1:pull_request:GroepOnline/chefgroep-status:refs/pull/7/merge:" + mergeSHA
+	for _, record := range records {
+		if record.EventID != wantEventID || record.Ref != "refs/pull/7/merge" || record.HeadSHA != mergeSHA || record.EventType != "pull_request" {
+			t.Fatalf("exact merge parity identity=%+v", record)
+		}
 	}
 }
 

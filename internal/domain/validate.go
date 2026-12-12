@@ -603,8 +603,8 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return invalid(kind, field+".repo", "must use owner/repo")
 	}
-	if impact.FreshnessRef != "" && !ValidFreshnessRef(impact.FreshnessRef) {
-		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads or refs/tags git ref")
+	if impact.FreshnessRef != "" && !ValidExecutionFreshnessRef(impact.FreshnessRef) {
+		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads, refs/tags or refs/pull/<number>/merge git ref")
 	}
 	if err := checkNonNeg(kind, field+".scan_freshness_sec", impact.ScanFreshnessSec); err != nil {
 		return err

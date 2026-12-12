@@ -249,8 +249,8 @@ func validateClassificationEnvelope(report *workflowClassificationReport, event 
 	if !strings.EqualFold(report.Repository, event.Repo) {
 		return errors.New("classification repository does not match the source event")
 	}
-	if report.HeadSHA != event.HeadSHA || report.TreeSHA != event.TreeSHA {
-		return errors.New("classification exact head/tree does not match the authenticated source readback")
+	if report.HeadSHA != event.executionHeadSHA() || report.TreeSHA != event.executionTreeSHA() {
+		return errors.New("classification exact execution head/tree does not match the authenticated source readback")
 	}
 	if report.AdmissionReady {
 		return errors.New("classification admission_ready must remain false")

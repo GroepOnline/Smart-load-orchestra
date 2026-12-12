@@ -131,6 +131,30 @@ func TestValidFreshnessRefBoundary(t *testing.T) {
 	}
 }
 
+func TestValidPullMergeRefBoundary(t *testing.T) {
+	for _, ref := range []string{"refs/pull/1/merge", "refs/pull/123456789/merge"} {
+		if !ValidPullMergeRef(ref) || !ValidExecutionFreshnessRef(ref) {
+			t.Fatalf("valid pull merge ref %q rejected", ref)
+		}
+	}
+	for name, ref := range map[string]string{
+		"head pseudo ref":  "refs/pull/1/head",
+		"zero number":      "refs/pull/0/merge",
+		"leading zero":     "refs/pull/01/merge",
+		"missing number":   "refs/pull//merge",
+		"non numeric":      "refs/pull/x/merge",
+		"extra component":  "refs/pull/1/merge/extra",
+		"oversized number": "refs/pull/12345678901234567890/merge",
+	} {
+		if ValidPullMergeRef(ref) || ValidExecutionFreshnessRef(ref) {
+			t.Fatalf("invalid pull merge ref %s %q accepted", name, ref)
+		}
+	}
+	if ValidPullMergeRef("refs/heads/pull/1/merge") {
+		t.Fatal("ordinary branch shape accepted as pull merge pseudo-ref")
+	}
+}
+
 func TestJobImpactValidationRejectsMalformedFreshnessRef(t *testing.T) {
 	impact := testJobImpact()
 	impact.FreshnessRef = "refs/pull/1/head"
@@ -140,6 +164,10 @@ func TestJobImpactValidationRejectsMalformedFreshnessRef(t *testing.T) {
 	impact.FreshnessRef = "refs/heads/main"
 	if err := ValidateJobImpact(impact); err != nil {
 		t.Fatalf("exact branch freshness ref rejected: %v", err)
+	}
+	impact.FreshnessRef = "refs/pull/7/merge"
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("exact pull merge freshness ref rejected: %v", err)
 	}
 }
 
