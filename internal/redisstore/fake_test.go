@@ -1187,14 +1187,22 @@ func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, 
 		if existingJob, hasJob := att["job"]; hasJob && existingJob != jobID {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
 		}
-		att["job"] = jobID
+		dirty := false
 		if mode == "active" {
-			att["cancel_requested"] = "1"
-			delete(att, "cancel_pending")
-		} else {
+			if att["cancel_requested"] != "1" {
+				att["job"] = jobID
+				att["cancel_requested"] = "1"
+				delete(att, "cancel_pending")
+				dirty = true
+			}
+		} else if att["cancel_requested"] != "1" && att["cancel_pending"] != "1" {
+			att["job"] = jobID
 			att["cancel_pending"] = "1"
+			dirty = true
 		}
-		f.zset(keys[2])[aid] = now
+		if dirty {
+			f.zset(keys[2])[aid] = now
+		}
 		return "missing", nil
 	}
 	if att["job"] != jobID {

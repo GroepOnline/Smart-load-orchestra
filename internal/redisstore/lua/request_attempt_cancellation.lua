@@ -47,13 +47,20 @@ if state == false then
   if att[2] ~= false and att[2] ~= job_id then
     return redis.error_reply('ERR_ATTEMPT_CONFLICT')
   end
+  local dirty = false
   if mode == 'active' then
-    redis.call('HSET', KEYS[2], 'job', job_id, 'cancel_requested', '1')
-    redis.call('HDEL', KEYS[2], 'cancel_pending')
-  else
+    if att[3] ~= '1' then
+      redis.call('HSET', KEYS[2], 'job', job_id, 'cancel_requested', '1')
+      redis.call('HDEL', KEYS[2], 'cancel_pending')
+      dirty = true
+    end
+  elseif att[3] ~= '1' and att[4] ~= '1' then
     redis.call('HSET', KEYS[2], 'job', job_id, 'cancel_pending', '1')
+    dirty = true
   end
-  redis.call('ZADD', KEYS[3], now_ms, aid)
+  if dirty then
+    redis.call('ZADD', KEYS[3], now_ms, aid)
+  end
   return 'missing'
 end
 if att[2] ~= job_id then

@@ -76,6 +76,54 @@ func TestRequestAttemptCancellationBoundaries(t *testing.T) {
 	}
 }
 
+func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("missing request state=%q err=%v", state, err)
+	}
+	retryAt := env.store.NowMs() + 60_000
+	if err := env.store.DeferCancellationAction(ctx, "p1", "a-missing", retryAt, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("missing activation state=%q err=%v", state, err)
+	}
+	key, err := PoolCancelActionsKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if score := env.fake.zset(key)["a-missing"]; score >= retryAt {
+		t.Fatalf("first missing activation score=%d, want immediate reconciliation evidence before deferred retry %d", score, retryAt)
+	}
+	if err := env.store.DeferCancellationAction(ctx, "p1", "a-missing", retryAt, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("repeated missing activation state=%q err=%v", state, err)
+	}
+	if score := env.fake.zset(key)["a-missing"]; score != retryAt {
+		t.Fatalf("repeated missing activation overwrote deferred score=%d, want %d", score, retryAt)
+	}
+
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 1)
+	if _, err := env.store.OfferAttempt(ctx, dispatchOfferInput("p1", "s1", "a1", "j1"), Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != string(domain.AttemptOffered) {
+		t.Fatalf("offered activation state=%q err=%v", state, err)
+	}
+	if err := env.store.DeferCancellationAction(ctx, "p1", "a1", retryAt, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != string(domain.AttemptOffered) {
+		t.Fatalf("repeated offered activation state=%q err=%v", state, err)
+	}
+	if score := env.fake.zset(key)["a1"]; score != retryAt {
+		t.Fatalf("repeated offered activation overwrote deferred score=%d, want %d", score, retryAt)
+	}
+}
+
 func TestCancellationRequestBeforeOfferSurvivesOfferCreation(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()
