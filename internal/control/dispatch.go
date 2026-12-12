@@ -29,16 +29,30 @@ type dispatchPlan struct {
 // work, because external-ci/http-burst/cd can have effects outside an ephemeral
 // shadow sandbox. Unknown or future modes fail closed without dispatch.
 func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {
+	_, err := s.dispatchAcceptedJobNewly(ctx, job, dispatchMode, impactDecision)
+	return err
+}
+
+// dispatchAcceptedJobNewly reports whether this invocation created the first
+// dispatch plan. Idempotent recovery still repairs evidence but is not new
+// workflow-concurrency dispatch work.
+func (s *Service) dispatchAcceptedJobNewly(ctx context.Context, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) (bool, error) {
 	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
 		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
 	if !allowed {
-		return nil
+		return false, nil
 	}
 	plan, err := s.prepareDispatch(ctx, job, impactDecision)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.persistDispatch(ctx, job, plan)
+	if err := s.persistDispatch(ctx, job, plan); err != nil {
+		return false, err
+	}
+	if err := s.activateCancellationAfterDispatch(ctx, job.ID); err != nil {
+		return false, err
+	}
+	return !plan.recovered, nil
 }
 
 func dispatchTraceID(jobID string) string {

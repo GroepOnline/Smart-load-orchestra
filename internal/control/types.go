@@ -187,6 +187,8 @@ type AuxStore interface {
 	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
 	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
 	RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error
+	LoadJobConcurrencyState(ctx context.Context, repo, group string) (redisstore.JobConcurrencyState, error)
+	PromoteJobConcurrency(ctx context.Context, repo, group string) (string, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

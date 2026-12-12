@@ -173,33 +173,48 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 
 func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, dispatchMode domain.DispatchMode, dedupePolicy domain.DedupePolicy) (idemOutcome[domain.Job], error) {
 	var out idemOutcome[domain.Job]
-	existing, drop, superseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, dedupePolicy)
-	if err != nil {
-		return out, err
-	}
-	if drop {
-		return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
-	}
 	maxQueued, maxActive, err := s.jobAdmissionLimits(ctx, job)
 	if err != nil {
 		return out, err
 	}
-	if opts.DryRun {
-		if err := s.checkJobAdmissionDryRun(ctx, job, int64(len(superseded)), maxQueued, maxActive); err != nil {
+	const maxConcurrencyAdmissionAttempts = 3
+	for attempt := 0; attempt < maxConcurrencyAdmissionAttempts; attempt++ {
+		existing, drop, dedupeSuperseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, dedupePolicy)
+		if err != nil {
+			return out, err
+		}
+		if drop {
+			return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+		}
+		superseded, err := s.prepareWorkflowConcurrencySuperseded(ctx, job, dedupeSuperseded)
+		if err != nil {
+			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+				continue
+			}
+			return out, err
+		}
+		markWorkflowConcurrencySuperseded(impactDecision, superseded)
+		if opts.DryRun {
+			if err := s.checkJobAdmissionDryRun(ctx, job, superseded, maxQueued, maxActive); err != nil {
+				return out, err
+			}
+			return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+		}
+		if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
+			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+				continue
+			}
+			return out, err
+		}
+		if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
+			return out, err
+		}
+		if err := s.finalizeAcceptedJob(ctx, eventID, job.ID, job, dispatchMode, impactDecision); err != nil {
 			return out, err
 		}
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 	}
-	if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
-		return out, err
-	}
-	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
-		return out, err
-	}
-	if err := s.finalizeAcceptedJob(ctx, eventID, job.ID, job, dispatchMode, impactDecision); err != nil {
-		return out, err
-	}
-	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+	return out, workflowConcurrencyStateConflict("workflow concurrency admission did not converge")
 }
 
 func prepareJobCreateState(job *domain.Job) error {
@@ -267,6 +282,10 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID s
 		"pool_id":       job.PoolID,
 		"dispatch_mode": string(dispatchMode),
 	}); err != nil {
+		return err
+	}
+	allowed, err := s.workflowConcurrencyDispatchAllowed(ctx, job)
+	if err != nil || !allowed {
 		return err
 	}
 	return s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision)
@@ -349,8 +368,20 @@ func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID,
 	if err := s.persistImpactAdmissionTrace(ctx, recovered, impactDecision); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
-	if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode, impactDecision); err != nil {
-		return idemOutcome[domain.Job]{}, false, err
+	// A committed create can be recovered after a later cancellation or terminal
+	// mutation. That terminal mutation already released workflow-concurrency
+	// occupancy atomically, so requiring current occupancy here would turn a
+	// successful idempotent create into a permanent conflict.
+	if workflowConcurrencyNonterminal(recovered.State) {
+		allowed, err := s.workflowConcurrencyDispatchAllowed(ctx, recovered)
+		if err != nil {
+			return idemOutcome[domain.Job]{}, false, err
+		}
+		if allowed {
+			if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode, impactDecision); err != nil {
+				return idemOutcome[domain.Job]{}, false, err
+			}
+		}
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
 }
@@ -530,19 +561,32 @@ func (s *Service) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQu
 	return quota.MaxQueuedJobs, quota.MaxConcurrentJobs, nil
 }
 
-func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, supersededQueued, maxQueued, maxActive int64) error {
+func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
 	queued, running, err := s.countTenantJobs(ctx, job.TenantID)
 	if err != nil {
 		return err
+	}
+	var supersededQueued, supersededActive int64
+	for _, existing := range superseded {
+		switch jobAdmissionClass(existing.State) {
+		case "queued":
+			supersededQueued++
+		case "active":
+			supersededActive++
+		}
 	}
 	effectiveQueued := queued - supersededQueued
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
+	effectiveActive := running - supersededActive
+	if effectiveActive < 0 {
+		effectiveActive = 0
+	}
 	if maxQueued > 0 && effectiveQueued >= maxQueued {
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, maxQueued), nil)
 	}
-	if maxActive > 0 && running >= maxActive {
+	if maxActive > 0 && effectiveActive >= maxActive {
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_concurrent_jobs (%d) exceeded", job.TenantID, maxActive), nil)
 	}
 	return nil

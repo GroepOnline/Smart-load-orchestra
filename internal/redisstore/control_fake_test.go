@@ -33,6 +33,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_remove":              mirrorControlJobRemove,
 	"control_job_save_journal":        mirrorControlJobSaveJournal,
 	"control_job_remove_journal":      mirrorControlJobRemoveJournal,
+	"control_job_concurrency_promote": mirrorControlJobConcurrencyPromote,
 	"control_rule_version_put":        mirrorControlRuleVersionPut,
 	"control_exl_acquire":             mirrorControlExlAcquire,
 	"control_exl_acquire_next":        mirrorControlExlAcquireNext,
@@ -310,6 +311,112 @@ func validControlJobConcurrencyKey(base, key string, enabled bool) bool {
 	return key != base+":conc:none" && strings.HasPrefix(key, base+":conc:")
 }
 
+func fakeDecodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, bool) {
+	if raw == "" {
+		return []JobConcurrencyPendingEntry{}, true
+	}
+	var pending []JobConcurrencyPendingEntry
+	if err := json.Unmarshal([]byte(raw), &pending); err != nil {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(pending))
+	for _, entry := range pending {
+		if entry.ID == "" || entry.SinceMS < 0 || entry.SinceMS > 9007199254740991 {
+			return nil, false
+		}
+		if _, duplicate := seen[entry.ID]; duplicate {
+			return nil, false
+		}
+		seen[entry.ID] = struct{}{}
+	}
+	return pending, true
+}
+
+func fakeConcurrencyState(f *fakeServer, key string) (string, bool, []JobConcurrencyPendingEntry, bool) {
+	fields, exists := f.db[key]
+	if !exists {
+		return "", false, []JobConcurrencyPendingEntry{}, true
+	}
+	pending, ok := fakeDecodeJobConcurrencyPending(fields["pending"])
+	if !ok {
+		return "", false, nil, false
+	}
+	holder, holderExists := fields["holder"]
+	if holderExists && holder == "" {
+		return "", false, nil, false
+	}
+	return holder, holderExists, pending, true
+}
+
+func fakeWriteConcurrencyState(f *fakeServer, key string, holder string, holderExists bool, pending []JobConcurrencyPendingEntry) {
+	fields := f.hash(key)
+	if holderExists {
+		fields["holder"] = holder
+	} else {
+		delete(fields, "holder")
+	}
+	if len(pending) == 0 {
+		delete(fields, "pending")
+		return
+	}
+	raw, err := json.Marshal(pending)
+	if err != nil {
+		panic(err)
+	}
+	fields["pending"] = string(raw)
+}
+
+func fakeRemovePendingJob(pending []JobConcurrencyPendingEntry, id string) []JobConcurrencyPendingEntry {
+	for i, entry := range pending {
+		if entry.ID == id {
+			return append(pending[:i], pending[i+1:]...)
+		}
+	}
+	return pending
+}
+
+func fakeReleaseConcurrencyJob(f *fakeServer, key, id string) bool {
+	holder, holderExists, pending, ok := fakeConcurrencyState(f, key)
+	if !ok {
+		return false
+	}
+	pending = fakeRemovePendingJob(pending, id)
+	if holderExists && holder == id {
+		if len(pending) > 0 {
+			holder = pending[0].ID
+			pending = pending[1:]
+		} else {
+			holderExists = false
+			holder = ""
+		}
+	}
+	fakeWriteConcurrencyState(f, key, holder, holderExists, pending)
+	return true
+}
+
+func fakeInsertPendingJob(pending []JobConcurrencyPendingEntry, entry JobConcurrencyPendingEntry) []JobConcurrencyPendingEntry {
+	return append(pending, entry)
+}
+
+func fakeJobAdmissionClass(state string) string {
+	if state == "queued" {
+		return "queued"
+	}
+	if state == "dispatching" || state == "running" || state == "reconciling" {
+		return "active"
+	}
+	return "none"
+}
+
+func fakePendingHas(pending []JobConcurrencyPendingEntry, id string) bool {
+	for _, entry := range pending {
+		if entry.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
 	if len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
@@ -371,12 +478,31 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		concurrency := job.Impact.SourceEvent.Concurrency
 		return job.Impact.Repo, concurrency.Group, concurrency.CancelInProgress
 	}
+	var admitted jobPayload
+	if err := json.Unmarshal([]byte(payload), &admitted); err != nil {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	_, _, newCancel := identity(admitted)
+	initialHolder := ""
+	initialHolderExists := false
+	initialPending := []JobConcurrencyPendingEntry{}
+	if concurrencyEnabled {
+		var valid bool
+		initialHolder, initialHolderExists, initialPending, valid = fakeConcurrencyState(f, keys[5])
+		if !valid {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+	}
 	type validatedMutation struct {
 		mutation supersedeMutation
 		entKey   string
 		concKey  string
+		oldClass string
 	}
 	mutations := make([]validatedMutation, 0, len(superseded))
+	mutationByID := map[string]validatedMutation{}
+	supersededQueued := int64(0)
+	supersededActive := int64(0)
 	seen := map[string]struct{}{}
 	for i, mutation := range superseded {
 		if mutation.ID == "" || mutation.ID == id || mutation.TenantID != tenant || mutation.IfMatch < 1 || mutation.Payload == "" {
@@ -405,57 +531,83 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		if err := json.Unmarshal([]byte(mutation.Payload), &newJob); err != nil {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
-		if oldJob.ID != mutation.ID || oldJob.TenantID != tenant || oldJob.State != "queued" ||
+		if oldJob.ID != mutation.ID || oldJob.TenantID != tenant ||
+			(oldJob.State != "queued" && oldJob.State != "dispatching" && oldJob.State != "running" && oldJob.State != "reconciling") ||
 			newJob.ID != mutation.ID || newJob.TenantID != tenant || newJob.State != "cancelled" || newJob.Revision != mutation.IfMatch+1 {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
 		oldRepo, oldGroup, oldCancel := identity(oldJob)
-		newRepo, newGroup, newCancel := identity(newJob)
-		if oldRepo != newRepo || oldGroup != newGroup || oldCancel != newCancel {
+		mutationRepo, mutationGroup, mutationCancel := identity(newJob)
+		if oldRepo != mutationRepo || oldGroup != mutationGroup || oldCancel != mutationCancel {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
-		mutations = append(mutations, validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey})
+		oldClass := fakeJobAdmissionClass(oldJob.State)
+		switch oldClass {
+		case "queued":
+			supersededQueued++
+		case "active":
+			supersededActive++
+		}
+		item := validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey, oldClass: oldClass}
+		if concKey != base+":conc:none" {
+			mutationHolder, mutationHolderExists, mutationPending, valid := fakeConcurrencyState(f, concKey)
+			if !valid {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+			isHolder := mutationHolderExists && mutationHolder == mutation.ID
+			isPending := fakePendingHas(mutationPending, mutation.ID)
+			if !isHolder && !isPending {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+			if concKey == keys[5] && isHolder && !newCancel {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+		}
+		mutations = append(mutations, item)
+		mutationByID[mutation.ID] = item
+	}
+	if concurrencyEnabled {
+		for _, entry := range initialPending {
+			if _, ok := mutationByID[entry.ID]; !ok {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+		}
+		if initialHolderExists && newCancel {
+			if _, ok := mutationByID[initialHolder]; !ok {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+		}
 	}
 	queued, _ := fakeGet(f, keys[2], tenantKey+":queued")
 	active, _ := fakeGet(f, keys[2], tenantKey+":active")
-	effectiveQueued := atoi(queued) - int64(len(superseded))
+	effectiveQueued := atoi(queued) - supersededQueued
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
-	if maxActive > 0 && atoi(active) >= maxActive {
+	effectiveActive := atoi(active) - supersededActive
+	if effectiveActive < 0 {
+		effectiveActive = 0
+	}
+	if maxActive > 0 && effectiveActive >= maxActive {
 		return nil, errReply("ERR_QUOTA_EXCEEDED")
 	}
 	if class == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
 		return nil, errReply("ERR_QUOTA_EXCEEDED")
-	}
-	if concurrencyEnabled {
-		if holder, exists := f.hash(keys[5])["holder"]; exists && holder != id {
-			released := false
-			for _, item := range mutations {
-				if item.concKey == keys[5] && item.mutation.ID == holder {
-					released = true
-					break
-				}
-			}
-			if !released {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
-			}
-		}
 	}
 	for _, item := range mutations {
 		h := f.hash(item.entKey)
 		h["rev"] = strconv.FormatInt(item.mutation.IfMatch+1, 10)
 		h["payload"] = item.mutation.Payload
 		h["updated_ms"] = strconv.FormatInt(nowMs, 10)
-		field := tenantKey + ":queued"
-		if n := atoi(f.hash(keys[2])[field]); n > 0 {
-			f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+		if item.oldClass != "none" {
+			field := tenantKey + ":" + item.oldClass
+			if n := atoi(f.hash(keys[2])[field]); n > 0 {
+				f.hash(keys[2])[field] = strconv.FormatInt(n-1, 10)
+			}
 		}
 		delete(f.hash(keys[3]), tenantKey+":"+item.mutation.ID)
-		if item.concKey != base+":conc:none" {
-			if holder, exists := f.db[item.concKey]; exists && holder["holder"] == item.mutation.ID {
-				delete(f.db, item.concKey)
-			}
+		if item.concKey != base+":conc:none" && !fakeReleaseConcurrencyJob(f, item.concKey, item.mutation.ID) {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 		}
 	}
 	generation := atoi(f.hash(keys[4])["value"]) + 1
@@ -471,7 +623,18 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	f.hash(keys[2])[tenantKey+":"+class] = strconv.FormatInt(atoi(f.hash(keys[2])[tenantKey+":"+class])+1, 10)
 	f.hash(keys[3])[tenantKey+":"+id] = class
 	if concurrencyEnabled {
-		f.hash(keys[5])["holder"] = id
+		initialWaiting := initialHolderExists || len(initialPending) > 0
+		holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[5])
+		if !valid {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		if initialWaiting {
+			pending = fakeInsertPendingJob(pending, JobConcurrencyPendingEntry{ID: id, SinceMS: nowMs})
+		} else {
+			holder = id
+			holderExists = true
+		}
+		fakeWriteConcurrencyState(f, keys[5], holder, holderExists, pending)
 	}
 	return int64(1), nil
 }
@@ -519,10 +682,8 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	}
 	if newClass == "none" {
 		delete(f.hash(keys[3]), memberKey)
-		if concurrencyEnabled {
-			if holder, exists := f.db[keys[4]]; exists && holder["holder"] == id {
-				delete(f.db, keys[4])
-			}
+		if concurrencyEnabled && !fakeReleaseConcurrencyJob(f, keys[4], id) {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 		}
 	} else {
 		f.hash(keys[3])[memberKey] = newClass
@@ -551,10 +712,8 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
-	if concurrencyEnabled {
-		if holder, exists := f.db[keys[4]]; exists && holder["holder"] == id {
-			delete(f.db, keys[4])
-		}
+	if concurrencyEnabled && !fakeReleaseConcurrencyJob(f, keys[4], id) {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 	}
 	if oldClass != "none" {
 		tenantKey, ok := controlTenantField(tenant)
@@ -611,6 +770,27 @@ func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *re
 		innerArgs := append(append([]string{}, args[:4]...), args[9])
 		return mirrorControlJobRemove(f, innerKeys, innerArgs)
 	})
+}
+
+func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":idx")
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	_, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
+	if !valid {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	if holderExists || len(pending) == 0 {
+		return "", nil
+	}
+	promoted := pending[0].ID
+	pending = pending[1:]
+	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
+	return promoted, nil
 }
 
 func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *replyError) {

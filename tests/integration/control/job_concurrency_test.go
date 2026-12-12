@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,6 +84,228 @@ func TestRedisJobAdmissionConcurrencyGuard(t *testing.T) {
 	}
 	if err := entities.CreateJobAdmission(ctx, payload(newJobID(), "GroepOnline/cloudflare", "REMOVE-GROUP", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatalf("create after journal delete release: %v", err)
+	}
+}
+
+func TestRedisJobAdmissionWorkflowConcurrencyQueuePolicy(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := jobConcurrencyClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newJobID := func() string {
+		id, err := ids.NewEntityID(domain.KindJob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	payload := func(id, repo, group string, revision int, state string, cancel bool) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":%t}}}}`, id, revision, state, repo, group, cancel))
+	}
+	mutation := func(id, repo, group string, cancel bool) redisstore.JobSupersedeMutation {
+		return redisstore.JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled", cancel))}
+	}
+
+	ctx := context.Background()
+	repo, group := "GroepOnline/cloudflare", "workflow queue policy"
+	firstID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(firstID, repo, group, 1, "queued", false), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	state, err := entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil || state.Holder != firstID || len(state.Pending) != 0 {
+		t.Fatalf("initial state=%+v err=%v, want first holder", state, err)
+	}
+
+	secondID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(secondID, repo, group, 1, "queued", false), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatalf("cancel-in-progress=false admission behind holder: %v", err)
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil || state.Holder != firstID || len(state.Pending) != 1 || state.Pending[0].ID != secondID {
+		t.Fatalf("queued state=%+v err=%v, want holder first and pending second", state, err)
+	}
+
+	missingDefaultID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(missingDefaultID, repo, group, 1, "queued", false), "t1", "queued", 10, 10, nil); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
+		t.Fatalf("default admission without pending cancellation err=%v, want ErrConcurrencyConflict", err)
+	}
+	if _, _, err := entities.Load(ctx, domain.KindJob, missingDefaultID); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("partial default admission exists err=%v", err)
+	}
+
+	thirdID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(thirdID, repo, group, 1, "queued", true), "t1", "queued", 10, 10, nil); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
+		t.Fatalf("cancel-in-progress without occupancy mutations err=%v, want ErrConcurrencyConflict", err)
+	}
+	if _, _, err := entities.Load(ctx, domain.KindJob, thirdID); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("partial cancel-in-progress admission exists err=%v", err)
+	}
+
+	mutations := []redisstore.JobSupersedeMutation{
+		mutation(firstID, repo, group, false),
+		mutation(secondID, repo, group, false),
+	}
+	if err := entities.CreateJobAdmission(ctx, payload(thirdID, repo, group, 1, "queued", true), "t1", "queued", 10, 10, mutations); err != nil {
+		t.Fatalf("atomic cancel-in-progress admission: %v", err)
+	}
+	for _, id := range []string{firstID, secondID} {
+		raw, rev, err := entities.Load(ctx, domain.KindJob, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rev != 2 || !strings.Contains(string(raw), `"state":"cancelled"`) {
+			t.Fatalf("occupant %s rev=%d payload=%s, want cancelled revision 2", id, rev, raw)
+		}
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil || state.Holder != "" || len(state.Pending) != 1 || state.Pending[0].ID != thirdID {
+		t.Fatalf("post-cancel state=%+v err=%v, want replacement pending without jumping queue", state, err)
+	}
+
+	promoted, err := entities.PromoteJobConcurrency(ctx, repo, group)
+	if err != nil || promoted != thirdID {
+		t.Fatalf("promoted=%q err=%v, want replacement %s", promoted, err, thirdID)
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil || state.Holder != thirdID || len(state.Pending) != 0 {
+		t.Fatalf("post-promote state=%+v err=%v, want replacement holder", state, err)
+	}
+
+	fourthID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(fourthID, repo, group, 1, "queued", false), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatalf("admission behind promoted holder: %v", err)
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil || state.Holder != thirdID || len(state.Pending) != 1 || state.Pending[0].ID != fourthID {
+		t.Fatalf("pre-terminal state=%+v err=%v, want third holder and fourth pending", state, err)
+	}
+	if rev, err := entities.SaveJobAdmission(ctx, payload(thirdID, repo, group, 2, "succeeded", true), 1, "t1", "queued", "none"); err != nil || rev != 2 {
+		t.Fatalf("terminal save rev=%d err=%v", rev, err)
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil || state.Holder != fourthID || len(state.Pending) != 0 {
+		t.Fatalf("post-terminal state=%+v err=%v, want pending FIFO occupant promoted", state, err)
+	}
+}
+
+func TestRedisJobAdmissionWorkflowConcurrencyUnpromotedReplacementCannotBeJumped(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := jobConcurrencyClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newJobID := func() string {
+		id, err := ids.NewEntityID(domain.KindJob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	payload := func(id string, revision int, state string, cancel bool) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"unpromoted replacement order","cancel_in_progress":%t}}}}`, id, revision, state, cancel))
+	}
+	mutation := func(id string, cancel bool) redisstore.JobSupersedeMutation {
+		return redisstore.JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, 2, "cancelled", cancel))}
+	}
+
+	ctx := context.Background()
+	firstID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(firstID, 1, "queued", true), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	replacementID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(replacementID, 1, "queued", true), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{mutation(firstID, true)}); err != nil {
+		t.Fatalf("cancel-in-progress replacement: %v", err)
+	}
+	nextID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(nextID, 1, "queued", false), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{mutation(replacementID, true)}); err != nil {
+		t.Fatalf("interleaved replacement: %v", err)
+	}
+	state, err := entities.LoadJobConcurrencyState(ctx, "GroepOnline/cloudflare", "unpromoted replacement order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Holder != "" || len(state.Pending) != 1 || state.Pending[0].ID != nextID {
+		t.Fatalf("interleaved occupancy=%+v, want newest replacement waiting rather than jumping the queue", state)
+	}
+	promoted, err := entities.PromoteJobConcurrency(ctx, "GroepOnline/cloudflare", "unpromoted replacement order")
+	if err != nil || promoted != nextID {
+		t.Fatalf("promoted=%q err=%v, want interleaved replacement %s", promoted, err, nextID)
+	}
+}
+
+func TestRedisJobAdmissionWorkflowConcurrencyConcurrentAdmission(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := jobConcurrencyClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, group := "GroepOnline/cloudflare", "concurrent workflow admission"
+	payload := func(id string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1,"tenant_id":"t1","state":"queued","impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, id, repo, group))
+	}
+
+	ctx := context.Background()
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for _, id := range []string{firstID, secondID} {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			errs <- entities.CreateJobAdmission(ctx, payload(id), "t1", "queued", 10, 10, nil)
+		}(id)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent admission: %v", err)
+		}
+	}
+	state, err := entities.LoadJobConcurrencyState(ctx, repo, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Holder != firstID && state.Holder != secondID {
+		t.Fatalf("holder=%q, want one concurrent admission", state.Holder)
+	}
+	wantPending := firstID
+	if state.Holder == firstID {
+		wantPending = secondID
+	}
+	if len(state.Pending) != 1 || state.Pending[0].ID != wantPending {
+		t.Fatalf("pending=%+v, want the other concurrent admission %s", state.Pending, wantPending)
 	}
 }
 
@@ -238,5 +462,214 @@ func TestRedisJobAdmissionAtomicSupersedeMultiple(t *testing.T) {
 	queuedCount, err := client.HGet(ctx, redisstore.JobAdmissionCountersKey(), `"t1":queued`).Result()
 	if err != nil || queuedCount != "1" {
 		t.Fatalf("queued count after multiple supersede=%q err=%v, want exactly one replacement", queuedCount, err)
+	}
+}
+
+func seedJobConcurrencyRuntimeEntities(t *testing.T, valkeyAddr string) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	clock := jobConcurrencyClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID := func(kind domain.EntityKind) string {
+		id, err := ids.NewEntityID(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	poolID, systemID, profileID, sourceID = newID(domain.KindPool), newID(domain.KindSystem), newID(domain.KindExecutionProfile), newID(domain.KindSource)
+	adapterID, rateCardID, secretID := newID(domain.KindAdapterType), newID(domain.KindRateCard), newID(domain.KindSecretRef)
+	now := clock.Now()
+	env := func(id string) domain.Envelope {
+		return domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	}
+	disk := int64(1 << 30)
+	docs := []struct {
+		kind domain.EntityKind
+		v    any
+	}{
+		{domain.KindPlatformPolicy, domain.PlatformPolicy{
+			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: 5000,
+			RunningLeaseTTLMs: 1000, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
+			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
+			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
+			DispatchMode: domain.DispatchLive, DedupePolicy: domain.DedupeNone,
+		}},
+		{domain.KindAdapterType, domain.AdapterType{Envelope: env(adapterID), Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}}},
+		{domain.KindRateCard, domain.RateCard{Envelope: env(rateCardID), Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now}},
+		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"}}},
+		{domain.KindPool, domain.Pool{Envelope: env(poolID), Name: "workflow-concurrency-integration", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}},
+		{domain.KindExecutionProfile, domain.ExecutionProfile{
+			Envelope: env(profileID), PreferredIsolationOrder: []string{"moby-rootless"},
+			SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
+			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{},
+		}},
+		{domain.KindSystem, domain.System{
+			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,
+			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
+			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
+			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 4, Status: domain.SystemOnline,
+		}},
+		{domain.KindRule, domain.Rule{
+			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,
+			AllowedIsolation: []string{"moby-rootless"}, Weights: map[string]float64{"fit": 1, "load": 1, "pressure": 1, "latency": 1, "health": 1, "cost": 1},
+			PsiThresholds: map[string]float64{"cpu_avg10_micro_pct": 0, "memory_avg10_micro_pct": 0, "io_avg10_micro_pct": 0, "max_age_ms": 0}, TierHysteresis: 0, Preemption: false,
+		}},
+		{domain.KindSource, domain.Source{Envelope: env(sourceID), TrustTier: "trusted", SecretRef: secretID, CronPriorityCap: 100, LabelMapping: map[string]string{}}},
+		{domain.KindTenantQuota, domain.TenantQuota{Envelope: env(newID(domain.KindTenantQuota)), TenantID: "m4-integration", MaxConcurrentJobs: 4, MaxQueuedJobs: 4, MaxBurstSpendUSD24h: 0, MaxAPIRPS: 100, MaxActiveWSStreams: 4}},
+	}
+	for _, doc := range docs {
+		raw, err := json.Marshal(doc.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := entities.Create(context.Background(), doc.kind, raw); err != nil {
+			t.Fatalf("seed %s: %v", doc.kind, err)
+		}
+	}
+	sysRaw, _, err := entities.Load(context.Background(), domain.KindSystem, systemID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var system domain.System
+	if err := json.Unmarshal(sysRaw, &system); err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.SyncPoolSystem(context.Background(), system, system.Revision); err != nil {
+		t.Fatalf("project system: %v", err)
+	}
+	return poolID, systemID, profileID, sourceID
+}
+
+func workflowConcurrencyJobPayload(t *testing.T, poolID, sourceID, profileID, key, group string, cancelInProgress bool) string {
+	t.Helper()
+	now := time.Now().UTC()
+	sha := strings.Repeat("a", 40)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	job := domain.Job{
+		TenantID: "m4-integration", PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: key,
+		Impact: &domain.JobImpact{
+			WorkloadID: "workflow-concurrency:test", WorkloadVersion: "1", Repo: "GroepOnline/cloudflare",
+			HeadSHA: sha, TreeSHA: sha, Command: "npm test", LockfileDigest: digest,
+			Platform: "linux/amd64", PolicyDigest: digest, ScanFreshnessSec: 300, ScannedAt: now,
+			DependencyClosure: []domain.ImpactDependency{{Name: "node", Digest: digest}},
+			SourceEvent: &domain.ImpactSourceEvent{
+				EventType: "push", Ref: "refs/heads/main", WorkflowPath: ".github/workflows/ci.yml", WorkflowJobID: "test",
+				WorkflowBlobSHA: sha, TriggerEvents: []string{"push"}, ExecutionSemantics: "EXACT_SOURCE_EVENT",
+				SelectorState: "STATIC", Selectors: []domain.ImpactWorkflowSelector{{Labels: []string{"m4"}}}, TargetUntrustedEphemeral: true,
+				Concurrency:  &domain.ImpactWorkflowConcurrency{Group: group, CancelInProgress: cancelInProgress},
+				Capabilities: &domain.ImpactWorkflowCapabilities{WritePermissions: []string{}, SecretReferences: []string{}},
+				FindingCodes: []string{}, ClassificationMode: domain.ImpactWorkflowClassificationMode,
+				ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion, ClassificationObservedAt: now,
+			},
+		},
+	}
+	admission := map[string]any{
+		"tenant_id": job.TenantID, "pool_id": job.PoolID, "source_id": job.SourceID, "profile_id": job.ProfileID,
+		"priority": job.Priority, "trust_tier": job.TrustTier, "handoff_mode": job.HandoffMode,
+		"estimated_units": job.EstimatedUnits, "idempotency_key": job.IdempotencyKey, "impact": job.Impact,
+	}
+	raw, err := json.Marshal(admission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestControlWorkflowConcurrencyEndToEnd(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	jwks, key, _ := startJWKS(t)
+	poolID, _, profileID, sourceID := seedJobConcurrencyRuntimeEntities(t, valkeyAddr)
+	base := startControl(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "")
+	operator := controlToken(t, key, jwks.URL, "control:read control:write")
+	group := "end-to-end workflow concurrency"
+	createJob := func(name string, cancel bool) string {
+		t.Helper()
+		payload := workflowConcurrencyJobPayload(t, poolID, sourceID, profileID, "job-"+name, group, cancel)
+		status, body, _ := request(t, http.MethodPost, base+"/v1/control/jobs", operator, payload, http.Header{"Idempotency-Key": {"create-" + name}})
+		if status != http.StatusCreated {
+			t.Fatalf("create %s status=%d body=%s", name, status, body)
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(body, &created); err != nil || created.ID == "" {
+			t.Fatalf("decode %s err=%v body=%s", name, err, body)
+		}
+		return created.ID
+	}
+
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	firstID := createJob("first", false)
+	firstAttemptID := domain.DeterministicEntityID(domain.KindAttempt, "dispatch", "attempt", firstID)
+	if _, _, err := entities.Load(ctx, domain.KindAttempt, firstAttemptID); err != nil {
+		t.Fatalf("first holder did not dispatch exact attempt: %v", err)
+	}
+	state, err := entities.LoadJobConcurrencyState(ctx, "GroepOnline/cloudflare", group)
+	if err != nil || state.Holder != firstID || len(state.Pending) != 0 {
+		t.Fatalf("first occupancy=%+v err=%v", state, err)
+	}
+
+	secondID := createJob("second", false)
+	secondAttemptID := domain.DeterministicEntityID(domain.KindAttempt, "dispatch", "attempt", secondID)
+	if _, _, err := entities.Load(ctx, domain.KindAttempt, secondAttemptID); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("pending second attempt err=%v, want not found", err)
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, "GroepOnline/cloudflare", group)
+	if err != nil || state.Holder != firstID || len(state.Pending) != 1 || state.Pending[0].ID != secondID {
+		t.Fatalf("second occupancy=%+v err=%v", state, err)
+	}
+
+	thirdID := createJob("third", true)
+	for _, id := range []string{firstID, secondID} {
+		raw, _, err := entities.Load(ctx, domain.KindJob, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var job struct {
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal(raw, &job); err != nil {
+			t.Fatal(err)
+		}
+		if job.State != string(domain.JobCancelled) {
+			t.Fatalf("occupant %s state=%q, want cancelled", id, job.State)
+		}
+	}
+	thirdAttemptID := domain.DeterministicEntityID(domain.KindAttempt, "dispatch", "attempt", thirdID)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, _, err := entities.Load(ctx, domain.KindAttempt, thirdAttemptID)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, redisstore.ErrNotFound) {
+			t.Fatalf("third attempt load: %v", err)
+		}
+		if time.Now().After(deadline) {
+			state, stateErr := entities.LoadJobConcurrencyState(ctx, "GroepOnline/cloudflare", group)
+			t.Fatalf("replacement was not promoted and dispatched; state=%+v stateErr=%v attemptErr=%v", state, stateErr, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	state, err = entities.LoadJobConcurrencyState(ctx, "GroepOnline/cloudflare", group)
+	if err != nil || state.Holder != thirdID || len(state.Pending) != 0 {
+		t.Fatalf("post-reconcile occupancy=%+v err=%v, want replacement holder", state, err)
 	}
 }

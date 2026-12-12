@@ -32,6 +32,45 @@ local function strip_suffix(key, suffix)
   return string.sub(key, 1, #key - #suffix)
 end
 
+local function decode_pending(raw)
+  if raw == false or raw == '' then
+    return {}
+  end
+  if string.sub(raw, 1, 1) ~= '[' or string.sub(raw, -1) ~= ']' then
+    return nil
+  end
+  local ok, decoded = pcall(cjson.decode, raw)
+  if not ok or type(decoded) ~= 'table' then
+    return nil
+  end
+  local out = {}
+  local seen = {}
+  for i = 1, #decoded do
+    local entry = decoded[i]
+    if type(entry) ~= 'table' or type(entry.id) ~= 'string' or entry.id == '' or
+      type(entry.since_ms) ~= 'number' or entry.since_ms < 0 or entry.since_ms % 1 ~= 0 or
+      entry.since_ms > 9007199254740991 then
+      return nil
+    end
+    if seen[entry.id] then
+      return nil
+    end
+    seen[entry.id] = true
+    out[i] = { id = entry.id, since_ms = entry.since_ms }
+  end
+  return out
+end
+
+local function remove_pending(pending, job_id)
+  for i = 1, #pending do
+    if pending[i].id == job_id then
+      table.remove(pending, i)
+      return true
+    end
+  end
+  return false
+end
+
 local base = strip_suffix(KEYS[2], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
   KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
@@ -47,10 +86,41 @@ if tonumber(cur) ~= if_match then
   return redis.error_reply('ERR_REVISION_MISMATCH')
 end
 
+local holder = false
+local pending = {}
+if concurrency_enabled == '1' then
+  holder = redis.call('HGET', KEYS[5], 'holder')
+  if holder == '' then
+    return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+  end
+  pending = decode_pending(redis.call('HGET', KEYS[5], 'pending'))
+  if pending == nil then
+    return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+  end
+end
+
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], id)
-if concurrency_enabled == '1' and redis.call('HGET', KEYS[5], 'holder') == id then
-  redis.call('DEL', KEYS[5])
+if concurrency_enabled == '1' then
+  remove_pending(pending, id)
+  if holder == id then
+    if #pending > 0 then
+      holder = pending[1].id
+      table.remove(pending, 1)
+    else
+      holder = false
+    end
+  end
+  if holder == false then
+    redis.call('HDEL', KEYS[5], 'holder')
+  else
+    redis.call('HSET', KEYS[5], 'holder', holder)
+  end
+  if #pending == 0 then
+    redis.call('HDEL', KEYS[5], 'pending')
+  else
+    redis.call('HSET', KEYS[5], 'pending', cjson.encode(pending))
+  end
 end
 if old_class ~= 'none' then
   local tenant_key = cjson.encode(tenant)

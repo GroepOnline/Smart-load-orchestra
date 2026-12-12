@@ -47,6 +47,9 @@ var controlJobSaveJournalLua string
 //go:embed lua/control_job_remove_journal.lua
 var controlJobRemoveJournalLua string
 
+//go:embed lua/control_job_concurrency_promote.lua
+var controlJobConcurrencyPromoteLua string
+
 //go:embed lua/control_rule_version_put.lua
 var controlRuleVersionPutLua string
 
@@ -118,6 +121,8 @@ var (
 	ControlJobSaveJournal = newScript("control_job_save_journal", controlJobSaveJournalLua)
 	// ControlJobRemoveJournal atomically deletes a Job, releases admission, and writes its mutation journal.
 	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
+	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
+	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
 	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
@@ -164,6 +169,7 @@ var ControlScripts = []*Script{
 	ControlJobRemove,
 	ControlJobSaveJournal,
 	ControlJobRemoveJournal,
+	ControlJobConcurrencyPromote,
 	ControlRuleVersionPut,
 	ControlExlAcquire,
 	ControlExlAcquireNext,

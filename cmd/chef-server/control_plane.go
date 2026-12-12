@@ -285,6 +285,9 @@ func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, h
 		if _, err := svc.ReapMutationJournals(ctx, batch); err != nil {
 			logger.Warn("mutation journal reap pass failed", "error", err)
 		}
+		if _, err := svc.ReconcileWorkflowConcurrency(ctx, batch); err != nil {
+			logger.Warn("workflow concurrency reconciliation pass failed", "error", err)
+		}
 	}
 	go func() {
 		runOnce()

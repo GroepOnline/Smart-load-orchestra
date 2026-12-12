@@ -2,7 +2,7 @@
 --
 -- Single slot: every key shares the {tenant:ctl-job} hash tag. Job entities
 -- already live in this slot, so quota counters, queued supersession and
--- concurrency-holder release can move in the same Lua transition without
+-- workflow-concurrency occupancy can move in the same Lua transition without
 -- scanning or crossing slots.
 -- KEYS[1] = {tenant:ctl-job}:ent:<id>
 -- KEYS[2] = {tenant:ctl-job}:idx
@@ -88,6 +88,84 @@ local function concurrency_identity(decoded)
   return impact.repo, concurrency.group, concurrency.cancel_in_progress
 end
 
+local function admission_class_for_state(state)
+  if state == 'queued' then
+    return 'queued'
+  end
+  if state == 'dispatching' or state == 'running' or state == 'reconciling' then
+    return 'active'
+  end
+  return 'none'
+end
+
+local function decode_pending(raw)
+  if raw == false or raw == '' then
+    return {}
+  end
+  if string.sub(raw, 1, 1) ~= '[' or string.sub(raw, -1) ~= ']' then
+    return nil
+  end
+  local ok, decoded = pcall(cjson.decode, raw)
+  if not ok or type(decoded) ~= 'table' then
+    return nil
+  end
+  local out = {}
+  local seen = {}
+  for i = 1, #decoded do
+    local entry = decoded[i]
+    if type(entry) ~= 'table' or type(entry.id) ~= 'string' or entry.id == '' or
+      type(entry.since_ms) ~= 'number' or entry.since_ms < 0 or entry.since_ms % 1 ~= 0 or
+      entry.since_ms > 9007199254740991 then
+      return nil
+    end
+    if seen[entry.id] then
+      return nil
+    end
+    seen[entry.id] = true
+    out[i] = { id = entry.id, since_ms = entry.since_ms }
+  end
+  return out
+end
+
+local function pending_has(state, job_id)
+  for i = 1, #state.pending do
+    if state.pending[i].id == job_id then
+      return true
+    end
+  end
+  return false
+end
+
+local function remove_pending(state, job_id)
+  for i = 1, #state.pending do
+    if state.pending[i].id == job_id then
+      table.remove(state.pending, i)
+      return true
+    end
+  end
+  return false
+end
+
+local function insert_pending(state, job_id, since_ms)
+  -- The list itself is the FIFO wait order. Redis linearizes each admission
+  -- script, so appending preserves the exact order in which jobs started
+  -- waiting even when wall-clock milliseconds tie or move backwards.
+  table.insert(state.pending, { id = job_id, since_ms = since_ms })
+end
+
+local function release_concurrency_membership(state, job_id)
+  remove_pending(state, job_id)
+  if state.holder == job_id then
+    if #state.pending > 0 then
+      state.holder = state.pending[1].id
+      table.remove(state.pending, 1)
+    else
+      state.holder = false
+    end
+  end
+  state.touched = true
+end
+
 local base = strip_suffix(KEYS[2], ':idx')
 local conc_prefix = base and (base .. ':conc:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
@@ -100,8 +178,50 @@ if redis.call('EXISTS', KEYS[1]) == 1 then
   return redis.error_reply('ERR_ALREADY_EXISTS')
 end
 
+local new_decoded = decode_payload(payload)
+if not new_decoded then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+local _, _, new_cancel = concurrency_identity(new_decoded)
+
+local conc_states = {}
+local function make_conc_state(key, holder, raw_pending)
+  if conc_states[key] ~= nil then
+    return conc_states[key]
+  end
+  if key == base .. ':conc:none' then
+    return { noop = true, holder = false, pending = {}, touched = false }
+  end
+  local pending = decode_pending(raw_pending)
+  if pending == nil or holder == '' then
+    return nil
+  end
+  local state = { noop = false, holder = holder, pending = pending, touched = false }
+  conc_states[key] = state
+  return state
+end
+
+local new_conc_state = nil
+local initial_holder = false
+local initial_pending = {}
+local initial_waiting = false
+if concurrency_enabled == '1' then
+  new_conc_state = make_conc_state(KEYS[6], redis.call('HGET', KEYS[6], 'holder'), redis.call('HGET', KEYS[6], 'pending'))
+  if new_conc_state == nil then
+    return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+  end
+  initial_holder = new_conc_state.holder
+  initial_waiting = initial_holder ~= false or #new_conc_state.pending > 0
+  for i = 1, #new_conc_state.pending do
+    initial_pending[new_conc_state.pending[i].id] = true
+  end
+end
+
 local mutations = {}
+local mutation_by_id = {}
 local seen_superseded = {}
+local superseded_queued = 0
+local superseded_active = 0
 for i = 1, superseded_count do
   local mutation = superseded[i]
   if type(mutation) ~= 'table' then
@@ -135,74 +255,112 @@ for i = 1, superseded_count do
   end
   local old_payload = redis.call('HGET', KEYS[5 + i * 2], 'payload')
   local old_decoded = decode_payload(old_payload)
-  local new_decoded = decode_payload(sup_payload)
-  if not old_decoded or not new_decoded or
-    old_decoded.id ~= sup_id or old_decoded.tenant_id ~= tenant or old_decoded.state ~= 'queued' or
-    new_decoded.id ~= sup_id or new_decoded.tenant_id ~= tenant or new_decoded.state ~= 'cancelled' or
-    new_decoded.revision ~= sup_if_match + 1 then
+  local new_mutation_decoded = decode_payload(sup_payload)
+  if not old_decoded or not new_mutation_decoded or
+    old_decoded.id ~= sup_id or old_decoded.tenant_id ~= tenant or
+    (old_decoded.state ~= 'queued' and old_decoded.state ~= 'dispatching' and old_decoded.state ~= 'running' and old_decoded.state ~= 'reconciling') or
+    new_mutation_decoded.id ~= sup_id or new_mutation_decoded.tenant_id ~= tenant or new_mutation_decoded.state ~= 'cancelled' or
+    new_mutation_decoded.revision ~= sup_if_match + 1 then
     return redis.error_reply('ERR_REVISION_MISMATCH')
   end
   local old_repo, old_group, old_cancel = concurrency_identity(old_decoded)
-  local new_repo, new_group, new_cancel = concurrency_identity(new_decoded)
-  if old_repo ~= new_repo or old_group ~= new_group or old_cancel ~= new_cancel then
+  local mutation_repo, mutation_group, mutation_cancel = concurrency_identity(new_mutation_decoded)
+  if old_repo ~= mutation_repo or old_group ~= mutation_group or old_cancel ~= mutation_cancel then
     return redis.error_reply('ERR_REVISION_MISMATCH')
   end
+
+  local old_class = admission_class_for_state(old_decoded.state)
+  if old_class == 'queued' then
+    superseded_queued = superseded_queued + 1
+  elseif old_class == 'active' then
+    superseded_active = superseded_active + 1
+  end
+
+  if conc_key ~= base .. ':conc:none' then
+    local mutation_conc_state = make_conc_state(conc_key, redis.call('HGET', KEYS[6 + i * 2], 'holder'), redis.call('HGET', KEYS[6 + i * 2], 'pending'))
+    if mutation_conc_state == nil then
+      return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+    end
+    local is_holder = mutation_conc_state.holder == sup_id
+    local is_pending = pending_has(mutation_conc_state, sup_id)
+    if not is_holder and not is_pending then
+      return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+    end
+    if conc_key == KEYS[6] and is_holder and new_cancel ~= true then
+      return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+    end
+  end
+
   mutations[i] = {
     id = sup_id,
     if_match = sup_if_match,
     payload = sup_payload,
     ent_key = ent_key,
     conc_key = conc_key,
+    old_class = old_class,
   }
+  mutation_by_id[sup_id] = mutations[i]
+end
+
+if concurrency_enabled == '1' then
+  for pending_id, _ in pairs(initial_pending) do
+    if mutation_by_id[pending_id] == nil then
+      return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+    end
+  end
+  if initial_holder ~= false and new_cancel == true and mutation_by_id[initial_holder] == nil then
+    return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
+  end
 end
 
 local tenant_key = cjson.encode(tenant)
 local member_key = tenant_key .. ':' .. id
 local queued = tonumber(redis.call('HGET', KEYS[3], tenant_key .. ':queued')) or 0
 local active = tonumber(redis.call('HGET', KEYS[3], tenant_key .. ':active')) or 0
-local effective_queued = queued - superseded_count
+local effective_queued = queued - superseded_queued
 if effective_queued < 0 then
   effective_queued = 0
 end
-if max_active > 0 and active >= max_active then
+local effective_active = active - superseded_active
+if effective_active < 0 then
+  effective_active = 0
+end
+if max_active > 0 and effective_active >= max_active then
   return redis.error_reply('ERR_QUOTA_EXCEEDED')
 end
 if class == 'queued' and max_queued > 0 and effective_queued + 1 > max_queued then
   return redis.error_reply('ERR_QUOTA_EXCEEDED')
 end
 
-if concurrency_enabled == '1' then
-  local holder = redis.call('HGET', KEYS[6], 'holder')
-  if holder and holder ~= id then
-    local holder_released = false
-    for i = 1, superseded_count do
-      local mutation = mutations[i]
-      if mutation.conc_key == KEYS[6] and mutation.id == holder then
-        holder_released = true
-        break
-      end
-    end
-    if not holder_released then
-      return redis.error_reply('ERR_CONCURRENCY_CONFLICT')
-    end
-  end
-end
-
 for i = 1, superseded_count do
   local mutation = mutations[i]
-  local sup_tenant_key = tenant_key
-  local sup_member_key = sup_tenant_key .. ':' .. mutation.id
   redis.call('HSET', KEYS[5 + i * 2],
     'rev', mutation.if_match + 1,
     'payload', mutation.payload,
     'updated_ms', now_ms)
-  local queued_count = tonumber(redis.call('HGET', KEYS[3], sup_tenant_key .. ':queued')) or 0
-  if queued_count > 0 then
-    redis.call('HSET', KEYS[3], sup_tenant_key .. ':queued', string.format('%.0f', queued_count - 1))
+  if mutation.old_class ~= 'none' then
+    local count_field = tenant_key .. ':' .. mutation.old_class
+    local count = tonumber(redis.call('HGET', KEYS[3], count_field)) or 0
+    if count > 0 then
+      redis.call('HSET', KEYS[3], count_field, string.format('%.0f', count - 1))
+    end
   end
-  redis.call('HDEL', KEYS[4], sup_member_key)
-  if mutation.conc_key ~= base .. ':conc:none' and redis.call('HGET', KEYS[6 + i * 2], 'holder') == mutation.id then
-    redis.call('DEL', KEYS[6 + i * 2])
+  redis.call('HDEL', KEYS[4], tenant_key .. ':' .. mutation.id)
+  if mutation.conc_key ~= base .. ':conc:none' then
+    local state = conc_states[mutation.conc_key]
+    release_concurrency_membership(state, mutation.id)
+    if mutation.conc_key ~= KEYS[6] then
+      if state.holder == false then
+        redis.call('HDEL', KEYS[6 + i * 2], 'holder')
+      else
+        redis.call('HSET', KEYS[6 + i * 2], 'holder', state.holder)
+      end
+      if #state.pending == 0 then
+        redis.call('HDEL', KEYS[6 + i * 2], 'pending')
+      else
+        redis.call('HSET', KEYS[6 + i * 2], 'pending', cjson.encode(state.pending))
+      end
+    end
   end
 end
 
@@ -218,6 +376,27 @@ redis.call('ZADD', KEYS[2], 0, id)
 redis.call('HINCRBY', KEYS[3], tenant_key .. ':' .. class, 1)
 redis.call('HSET', KEYS[4], member_key, class)
 if concurrency_enabled == '1' then
-  redis.call('HSET', KEYS[6], 'holder', id)
+  -- Occupancy is decided from the state as it existed when this admission was
+  -- linearized. A job that had any active or waiting occupant starts as
+  -- pending even when this same transition also cancels those occupants; the
+  -- reconciliation worker then promotes it atomically instead of letting it
+  -- jump the queue. This also covers the transient no-holder/pending state of
+  -- a cancel-in-progress replacement that reconciliation has not promoted yet.
+  if initial_waiting then
+    insert_pending(new_conc_state, id, now_ms)
+  else
+    new_conc_state.holder = id
+  end
+  new_conc_state.touched = true
+  if new_conc_state.holder == false then
+    redis.call('HDEL', KEYS[6], 'holder')
+  else
+    redis.call('HSET', KEYS[6], 'holder', new_conc_state.holder)
+  end
+  if #new_conc_state.pending == 0 then
+    redis.call('HDEL', KEYS[6], 'pending')
+  else
+    redis.call('HSET', KEYS[6], 'pending', cjson.encode(new_conc_state.pending))
+  end
 end
 return 1
