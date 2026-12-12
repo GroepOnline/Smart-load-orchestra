@@ -103,7 +103,7 @@ type controlledRepeatServer struct {
 	mutateResponse func(*domain.Job)
 	keys           []string
 	queries        []string
-	bodies         []controlledRepeatJobBody
+	bodies         []controlJobBody
 }
 
 func newControlledRepeatServer(t *testing.T, state *controlledRepeatServer) *httptest.Server {
@@ -123,7 +123,7 @@ func newControlledRepeatServer(t *testing.T, state *controlledRepeatServer) *htt
 			return
 		}
 		if r.Method == http.MethodPost && r.URL.Path == "/v1/control/jobs" {
-			var body controlledRepeatJobBody
+			var body controlJobBody
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

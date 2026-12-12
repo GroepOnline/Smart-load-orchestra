@@ -19,17 +19,18 @@ import (
 // admission. The control plane assigns the canonical envelope (id, schema
 // version, revision, timestamps) before validation and persistence.
 type controlJobBody struct {
-	TenantID       string            `json:"tenant_id"`
-	PoolID         string            `json:"pool_id"`
-	SourceID       string            `json:"source_id"`
-	ProfileID      string            `json:"profile_id"`
-	Priority       int64             `json:"priority"`
-	TrustTier      string            `json:"trust_tier"`
-	HandoffMode    string            `json:"handoff_mode"`
-	EstimatedUnits int64             `json:"estimated_units"`
-	BudgetID       *string           `json:"budget_id,omitempty"`
-	IdempotencyKey string            `json:"idempotency_key"`
-	Impact         *domain.JobImpact `json:"impact,omitempty"`
+	TenantID          string            `json:"tenant_id"`
+	PoolID            string            `json:"pool_id"`
+	SourceID          string            `json:"source_id"`
+	ProfileID         string            `json:"profile_id"`
+	Priority          int64             `json:"priority"`
+	TrustTier         string            `json:"trust_tier"`
+	HandoffMode       string            `json:"handoff_mode"`
+	EstimatedUnits    int64             `json:"estimated_units"`
+	ResourcesOverride *domain.Resources `json:"resources_override,omitempty"`
+	BudgetID          *string           `json:"budget_id,omitempty"`
+	IdempotencyKey    string            `json:"idempotency_key"`
+	Impact            *domain.JobImpact `json:"impact,omitempty"`
 }
 
 // admissionReport is the machine-readable result of dispatch-admission.

@@ -53,21 +53,6 @@ type controlledRepeatReport struct {
 	ResponseTruncated bool                     `json:"response_truncated,omitempty"`
 }
 
-type controlledRepeatJobBody struct {
-	TenantID          string            `json:"tenant_id"`
-	PoolID            string            `json:"pool_id"`
-	SourceID          string            `json:"source_id"`
-	ProfileID         string            `json:"profile_id"`
-	Priority          int64             `json:"priority"`
-	TrustTier         string            `json:"trust_tier"`
-	HandoffMode       string            `json:"handoff_mode"`
-	EstimatedUnits    int64             `json:"estimated_units"`
-	ResourcesOverride *domain.Resources `json:"resources_override,omitempty"`
-	BudgetID          *string           `json:"budget_id,omitempty"`
-	IdempotencyKey    string            `json:"idempotency_key"`
-	Impact            *domain.JobImpact `json:"impact"`
-}
-
 func parseControlledRepeatOptions(args []string, stderr io.Writer) (controlledRepeatOptions, int) {
 	fs := newFlagSet("repeat-shadow-measurement", stderr)
 	controlURL := fs.String("control-url", "", "control-plane base URL or canonical jobs endpoint")
@@ -132,8 +117,8 @@ func controlledRepeatJobEndpoint(jobsEndpoint, jobID string) (string, error) {
 	return u.String(), nil
 }
 
-func controlledRepeatBody(job domain.Job, key string) controlledRepeatJobBody {
-	return controlledRepeatJobBody{
+func controlledRepeatBody(job domain.Job, key string) controlJobBody {
+	return controlJobBody{
 		TenantID:          job.TenantID,
 		PoolID:            job.PoolID,
 		SourceID:          job.SourceID,
