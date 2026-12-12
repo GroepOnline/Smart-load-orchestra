@@ -163,6 +163,12 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	return cfg, nil
 }
 
+type controlPlaneBootstrapOptions struct {
+	write    bool
+	dir      string
+	contract offlineContract
+}
+
 type controlPlaneRuntime struct {
 	handler             http.Handler
 	service             *controlsvc.Service
@@ -177,7 +183,24 @@ type nodePlaneRuntime struct {
 	reaperBatchSize int
 }
 
-func buildControlPlaneRuntime(configPath, schemaDir string, pin redisstore.SlotClientProvider) (*controlPlaneRuntime, error) {
+func writeInitialBootstrapConfig(ctx context.Context, entities *redisstore.EntityStore, validator *bootstrap.Validator, options controlPlaneBootstrapOptions, scanLimit int) error {
+	if !options.write {
+		return nil
+	}
+	if options.dir == "" {
+		options.dir = "configs/bootstrap"
+	}
+	records, err := loadEffectiveBootstrapRecords(validator, options.dir, options.contract)
+	if err != nil {
+		return fmt.Errorf("bootstrap first boot: %w", err)
+	}
+	if err := bootstrap.WriteInitialConfig(ctx, entities, records, scanLimit); err != nil {
+		return fmt.Errorf("bootstrap first boot: %w", err)
+	}
+	return nil
+}
+
+func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions) (*controlPlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -205,6 +228,9 @@ func buildControlPlaneRuntime(configPath, schemaDir string, pin redisstore.SlotC
 	}
 	validator, err := bootstrap.CompileSchemas(schemaDir)
 	if err != nil {
+		return nil, err
+	}
+	if err := writeInitialBootstrapConfig(ctx, entities, validator, bootstrapWrite, cfg.MaxPageLimit); err != nil {
 		return nil, err
 	}
 	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
@@ -586,6 +612,10 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 }
 
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
+	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
+}
+
+func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
 	var handlers planeHandlers
 	if controlConfig == "" {
 		controlConfig = "configs/control-plane.json"
@@ -596,7 +626,7 @@ func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin re
 	for _, plane := range planes {
 		switch plane {
 		case domain.Control:
-			runtime, err := buildControlPlaneRuntime(controlConfig, schemaDir, pin)
+			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite)
 			if err != nil {
 				return planeHandlers{}, err
 			}

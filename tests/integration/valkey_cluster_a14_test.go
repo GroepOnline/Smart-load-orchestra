@@ -550,11 +550,11 @@ func fixtureBootstrapKey(parts ...string) string {
 // write/readback through the acl_control role byte-equal, and the imported
 // System ID plus its PoolID drive a real lease claim and completion.
 //
-// Remaining gap: the repository has no production bootstrap writer yet. This
-// test now uses the production `{cfg}` key builder, so it proves import
-// correctness, canonical key layout, control-role write permission, byte-equal
-// persistence and the runtime flow on imported IDs; it still does not prove an
-// automated production writer.
+// This test intentionally bypasses the production first-boot writer: it uses
+// the production `{cfg}` key builder directly to prove import correctness,
+// canonical key layout, control-role write permission, byte-equal persistence
+// and the runtime flow on imported IDs. The writer and its recovery semantics
+// are proven separately in the control-plane bootstrap activation tests.
 func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 	cluster := startSharedValkeyCluster(t)
 	ctx := t.Context()
@@ -631,7 +631,7 @@ func TestA14BootstrapImportFixtureRoundTrip(t *testing.T) {
 			t.Fatalf("bootstrap config %s readback = %v/different", name, err)
 		}
 	}
-	for _, name := range []string{"platform-policy.json", "pool.json", "rule.json", "system.json"} {
+	for _, name := range []string{"platform-policy.json", "adapter-type.json", "pool.json", "system.json", "execution-profile.json", "rule.json"} {
 		writeConfig(name)
 	}
 	system := result.Systems[0]

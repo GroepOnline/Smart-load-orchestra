@@ -3,7 +3,6 @@
 package control
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
@@ -19,6 +18,65 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/tests/integration/harness"
 	"github.com/redis/go-redis/v9"
 )
+
+// TestBootstrapWriterRecoversByteEqualPartialState proves the explicit
+// first-boot writer resumes a deterministic partial write against the real
+// Valkey store instead of treating recovery as a foreign-state conflict.
+func TestBootstrapWriterRecoversByteEqualPartialState(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	seedByteEqualBootstrapPrefix(t, valkeyAddr)
+	jwks, key, _ := startJWKS(t)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control", map[string]string{"CHEF_BOOTSTRAP_WRITE": "true"})
+	operator := controlToken(t, key, jwks.URL, "control:read control:write")
+
+	bundleBytes, err := os.ReadFile("../testdata/ci-runners-config-bundle.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body, _ := request(t, http.MethodPut, base+"/v1/control/config/import?dry_run=true", operator, string(bundleBytes), http.Header{"If-Match": {`"rev-1"`}})
+	if status != http.StatusAccepted {
+		t.Fatalf("dry-run import after byte-equal recovery status=%d body=%s", status, body)
+	}
+}
+
+type bootstrapWriterClock struct{}
+
+func (bootstrapWriterClock) Now() time.Time { return time.Now().UTC() }
+
+func seedByteEqualBootstrapPrefix(t *testing.T, valkeyAddr string) {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), bootstrapWriterClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seed := range []struct {
+		name string
+		kind domain.EntityKind
+	}{
+		{"platform-policy.json", domain.KindPlatformPolicy},
+		{"adapter-type.json", domain.KindAdapterType},
+	} {
+		raw, err := os.ReadFile("../../../configs/bootstrap/" + seed.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seed.kind == domain.KindPlatformPolicy {
+			var policy domain.PlatformPolicy
+			if err := json.Unmarshal(raw, &policy); err != nil {
+				t.Fatal(err)
+			}
+			raw, err = json.Marshal(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := entities.Create(t.Context(), seed.kind, raw); err != nil {
+			t.Fatalf("seed byte-equal %s: %v", seed.name, err)
+		}
+	}
+}
 
 type bootstrapBoundaryResource struct {
 	ID            string   `json:"id"`
@@ -43,15 +101,13 @@ type bootstrapBoundaryFixture struct {
 // control plane while every generated System remains pending until exact
 // approval evidence. The only mutations are against the test-local Valkey
 // instance; this is not a production import, deployment, host activation, or
-// cutover. Initial platform-policy seeding is test harness setup through the
-// production entity store; a production first-boot writer remains a separate
-// bootstrap contract gap and is not claimed here.
+// cutover. The server runs its explicit first-boot writer against the same
+// disposable Valkey; no direct test-harness entity seeding is involved.
 func TestCIRunnersBootstrapActivationBoundary(t *testing.T) {
 	fixture := loadBootstrapBoundaryFixture(t)
 	valkeyAddr := startValkey(t)
-	seedBootstrapBoundaryPlatformPolicy(t, valkeyAddr)
 	jwks, key, _ := startJWKS(t)
-	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node", nil)
+	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node", map[string]string{"CHEF_BOOTSTRAP_WRITE": "true"})
 	operator := controlToken(t, key, jwks.URL, "control:read control:write")
 	approver := controlToken(t, key, jwks.URL, "control:read control:write control:approve")
 
@@ -263,27 +319,6 @@ func assertBootstrapBoundaryEnrollmentApproved(t *testing.T, base, nodeToken, en
 	}
 	if enrollmentStatus.Status != "approved" || enrollmentStatus.SystemID == nil || *enrollmentStatus.SystemID != systemID {
 		t.Fatalf("approved registration binding evidence=%+v want approved system_id=%s", enrollmentStatus, systemID)
-	}
-}
-
-type bootstrapBoundaryClock struct{}
-
-func (bootstrapBoundaryClock) Now() time.Time { return time.Now().UTC() }
-
-func seedBootstrapBoundaryPlatformPolicy(t *testing.T, valkeyAddr string) {
-	t.Helper()
-	raw, err := os.ReadFile("../../../configs/bootstrap/platform-policy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
-	defer func() { _ = client.Close() }()
-	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), bootstrapBoundaryClock{}, redisstore.Pin{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := entities.Create(context.Background(), domain.KindPlatformPolicy, raw); err != nil {
-		t.Fatalf("seed bootstrap platform policy: %v", err)
 	}
 }
 
