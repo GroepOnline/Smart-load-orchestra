@@ -52,46 +52,13 @@ jobs:
           version="${tag#v}"
           printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
           # actions/checkout with fetch-depth: 0 already fetched all branch and tag
-          # history. Do not run git fetch here: persist-credentials=false means ad-hoc
-          # fetches in this private repo would be unauthenticated.
+          # history. The checkout does not persist credentials for later fetches.
           git rev-parse --verify --quiet "$tag^{commit}" >/dev/null
           git rev-parse --verify --quiet origin/main >/dev/null
           target="$(git rev-parse "$tag^{commit}")"
           git merge-base --is-ancestor "$target" origin/main
-          checks_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json')"
-          CHECK_RUNS_JSONL="$checks_jsonl" python3 <<'PYEOF'
-          import json
-          import os
-          import sys
-
-          required = [
-              "verify",
-              "verify (amd64)",
-              "verify (arm64)",
-              "verify-cluster",
-              "Structural hygiene",
-          ]
-          runs = [json.loads(line) for line in os.environ["CHECK_RUNS_JSONL"].splitlines() if line.strip()]
-          latest = {}
-          for run in runs:
-              name = run.get("name")
-              stamp = run.get("completed_at") or run.get("started_at") or run.get("created_at") or ""
-              if name and (name not in latest or stamp > (latest[name].get("completed_at") or latest[name].get("started_at") or latest[name].get("created_at") or "")):
-                  latest[name] = run
-          problems = []
-          for name in required:
-              run = latest.get(name)
-              if run is None:
-                  problems.append(f"{name}: missing")
-              elif run.get("status") != "completed" or run.get("conclusion") != "success":
-                  problems.append(f"{name}: status={run.get('status')} conclusion={run.get('conclusion')}")
-          if problems:
-              print("release target does not have green exact-head required checks:", file=sys.stderr)
-              for problem in problems:
-                  print(f"- {problem}", file=sys.stderr)
-              sys.exit(1)
-          print("release target required checks are green")
-          PYEOF
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
+            python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs
 
           expected_profile=""
           if [[ "$version" =~ -m([0-9]+)([.+-]|$) ]]; then

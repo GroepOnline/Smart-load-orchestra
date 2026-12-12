@@ -212,7 +212,9 @@ jobs:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
     timeout-minutes: 5
-    if: ${{ always() }}
+    # A superseded PR must release its concurrency slot even while this job
+    # awaits a runner. Failed dependencies still reach the assertions below.
+    if: ${{ !cancelled() || failure() || github.event_name != 'pull_request' }}
     needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64]
     steps:
       - name: Require both architectures and both cluster lanes
