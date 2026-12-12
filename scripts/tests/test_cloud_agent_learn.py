@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -218,6 +219,36 @@ class AddLearningTests(TempRepoCase):
         self.assertIn("## History", result.stderr)
         self.assertEqual(original, path.read_text(encoding="utf-8"))
 
+    def test_parallel_retries_preserve_each_lesson_once(self) -> None:
+        path = self.seed(learned_text(learning(1)))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(self.add, [f"parallel {n}" for n in range(6)] * 2))
+        for result in results:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        text = path.read_text()
+        self.assertIn(learning(1), text)
+        for n in range(6):
+            self.assertEqual(text.count(f"parallel {n} —"), 1)
+        self.assertEqual(list(self.learn_dir.iterdir()), [path])
+
+    def test_change_retry_does_not_duplicate_evidence(self) -> None:
+        for _ in range(2):
+            result = self.run_cli("add-change", "--layer", "repo", "--summary", "Replay",
+                                  "--why", "Retry", "--evidence", "commit abc1234")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        log = (self.learn_dir / "CHANGELOG.md").read_text()
+        self.assertEqual(log.count("Evidence: commit abc1234"), 1)
+
+    def test_replace_failure_preserves_original_and_removes_temporary_file(self) -> None:
+        path = self.seed(learned_text(learning(1)))
+        before = path.read_bytes()
+        module = load_module()
+        with mock.patch.object(Path, "replace", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                module.write(path, "replacement")
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(self.learn_dir.iterdir()), [path])
+
     def test_sha256_source_is_accepted(self) -> None:
         self.seed(learned_text(learning(1)))
         result = self.add(source=f"sha256:{'a' * 64}")
@@ -272,6 +303,15 @@ class PruneTests(TempRepoCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("## History", result.stderr)
         self.assertEqual(original, path.read_text(encoding="utf-8"))
+
+    def test_prune_does_not_drop_unrecognised_notes(self) -> None:
+        path = self.seed(learned_text())
+        for original in (learned_text("keep this note"), learned_text().replace(V1_HEADER, ""),
+                         learned_text().replace("## Active", "## History\n## Active")):
+            path.write_text(original)
+            self.assertEqual(self.run_cli("lint", "--layer", "repo").returncode, 2)
+            self.assertNotEqual(self.prune().returncode, 0)
+            self.assertEqual(path.read_text(), original)
 
     def test_moves_superseded_and_overflow_to_history(self) -> None:
         entries = [learning(index, superseded=(index == 3)) for index in range(1, 18)]
