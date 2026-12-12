@@ -52,6 +52,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdPublishLocalEvidence(args[1:], stdout, stderr)
 	case "project-parity-evidence":
 		return cmdProjectParityEvidence(args[1:], stdout, stderr)
+	case "repeat-shadow-measurement":
+		return cmdControlledRepeatMeasurement(args[1:], stdout, stderr)
 	case "parity-report":
 		return cmdParityReport(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -77,6 +79,7 @@ Usage:
   chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT) [--direct-trigger --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path>]
   chef-bridge publish-local-evidence --control-url <url> --telemetry-url <url> --github-token-file <path> --cursor-file <path> --lease-key <key> --lease-holder-id <id> --lease-ttl <dur> --lease-renew-interval <dur> [--github-api-url <url>] [--max-events <n>] [--http-timeout <dur>]
   chef-bridge project-parity-evidence --control-url <url> --telemetry-url <url> --cohort <json> --output <jsonl> [--max-events <n>] [--stability-min-runs <n>] --window-start <rfc3339> --window-end <rfc3339> [--http-timeout <dur>]
+  chef-bridge repeat-shadow-measurement --control-url <url> --job-id <job> --measurement-id <id> --repeats <n> [--http-timeout <dur>]
   chef-bridge parity-report --incumbent <jsonl> --orchestrator <jsonl> --max-duration-increase-percent <n> --max-cost-increase-percent <n> --orchestrator-release <id>
 `)
 }

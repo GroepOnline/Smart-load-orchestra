@@ -5,6 +5,7 @@ wrong thing → correct thing. Evidence mandatory.
 
 ## Active
 
+- [2026-12-12] (high) Bij scripted multi-file documentatie-edits nooit een write van een vorige bestandsvariabele hergebruiken of een lege write laten staan: controleer direct wc/diff na de scriptedit, want één foutieve trailing write kan een bestaand contractbestand volledig legen — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-11] (high) When changing a pool Lua script input shape or terminal evidence, update both the redisstore fake mirror and the nodeapi copy in the same shard; otherwise service tests fail before mirrorComplete with ERR_BAD_INPUT even when direct store tests pass — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-11] (high) When adding optional terminal evidence to completion replay, distinguish absent legacy replay from conflicting evidence: omission must be a non-mutating no-op or old clients can no longer replay new-runner completions, while conflicting non-empty/post-terminal evidence still fails closed — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-11] (high) When making event provenance required fail-closed, update webhook, queue, discovery, unit fixtures and end-to-end signed payload builders in the same shard; otherwise integration admission fails before the new semantic path is exercised — source: transcript:https://app.devin.ai/sessions/578cb3e7d3fb4a1daa38f459f7c36618

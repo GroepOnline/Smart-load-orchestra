@@ -43,9 +43,14 @@ func seedRuntimeEntitiesWithTiming(t *testing.T, valkeyAddr string, acceptMS, ru
 
 func seedRuntimeEntitiesWithTimingAndNode(t *testing.T, valkeyAddr string, acceptMS, runningMS int64, nodeVersion string) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
+	return seedRuntimeEntitiesWithTimingAndNodeMode(t, valkeyAddr, acceptMS, runningMS, nodeVersion, domain.DispatchLive)
+}
+
+func seedRuntimeEntitiesWithTimingAndNodeMode(t *testing.T, valkeyAddr string, acceptMS, runningMS int64, nodeVersion string, dispatchMode domain.DispatchMode) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
 	defer func() { _ = client.Close() }()
-	return seedRuntimeEntitiesWithSlotsAndTimingAndNode(t, redisstore.NewStandalonePin(client), acceptMS, runningMS, nodeVersion)
+	return seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t, redisstore.NewStandalonePin(client), acceptMS, runningMS, nodeVersion, dispatchMode)
 }
 
 func seedRuntimeEntitiesWithSlots(t *testing.T, slots redisstore.SlotClientProvider) (poolID, systemID, profileID, sourceID string) {
@@ -59,6 +64,11 @@ func seedRuntimeEntitiesWithSlotsAndTiming(t *testing.T, slots redisstore.SlotCl
 }
 
 func seedRuntimeEntitiesWithSlotsAndTimingAndNode(t *testing.T, slots redisstore.SlotClientProvider, acceptMS, runningMS int64, nodeVersion string) (poolID, systemID, profileID, sourceID string) {
+	t.Helper()
+	return seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t, slots, acceptMS, runningMS, nodeVersion, domain.DispatchLive)
+}
+
+func seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t *testing.T, slots redisstore.SlotClientProvider, acceptMS, runningMS int64, nodeVersion string, dispatchMode domain.DispatchMode) (poolID, systemID, profileID, sourceID string) {
 	t.Helper()
 	clock := runtimeClock{}
 	entities, err := redisstore.NewEntityStore(slots, clock, redisstore.Pin{})
@@ -92,7 +102,7 @@ func seedRuntimeEntitiesWithSlotsAndTimingAndNode(t *testing.T, slots redisstore
 			RunningLeaseTTLMs: runningMS, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
 			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
 			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
-			DispatchMode: domain.DispatchLive, DedupePolicy: domain.DedupeNone,
+			DispatchMode: dispatchMode, DedupePolicy: domain.DedupeNone,
 		}},
 		{domain.KindAdapterType, domain.AdapterType{Envelope: env(adapterID), Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}}},
 		{domain.KindRateCard, domain.RateCard{Envelope: env(rateCardID), Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now}},
