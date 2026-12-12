@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 const directEvidenceScopeArtifactCacheFreeLocal = "artifact_cache_free_local"
@@ -300,7 +300,7 @@ func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver 
 // before a direct source fanout performs repository or workflow reads. The
 // returned POST target carries expected_dispatch_mode so a later policy change
 // still fails closed at the authoritative control-plane admission boundary.
-func prepareDirectControlAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, selectors []*canarySelector, target string, client *http.Client, stderr io.Writer) (string, *directAdmissionReport) {
+func prepareDirectControlAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, selectors []*canarySelector, target string, client *httpclient.Client, stderr io.Writer) (string, *directAdmissionReport) {
 	var preflightSelector *canarySelector
 	for _, selector := range selectors {
 		if selector.Admission == nil || !policy.decideDirect(event, selector).Selected {
@@ -343,7 +343,7 @@ func prepareDirectControlAdmission(ctx context.Context, component string, policy
 // for one direct source event. POSTs use stable idempotency and canonical
 // impact input; a webhook retry after partial fanout therefore converges
 // instead of duplicating successful admissions.
-func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, target string, client *http.Client, stderr io.Writer) ([]directAdmissionReport, int) {
+func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, target string, client *httpclient.Client, stderr io.Writer) ([]directAdmissionReport, int) {
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
 		return nil, 0
 	}
