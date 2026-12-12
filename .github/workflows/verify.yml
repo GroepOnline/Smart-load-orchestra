@@ -235,9 +235,12 @@ jobs:
     # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
     # lane hit the 25-minute cancellation boundary while tests were passing.
     # The 12-instance lanes fleet can run this in parallel and still proves
-    # the same cluster phase on the native architecture.
+    # the same cluster phase on the native architecture. Keep the original
+    # 25-minute bound here too: a cold/contended lane can spend several
+    # minutes compiling the race-instrumented integration binaries before the
+    # first test starts, so 15 minutes can cancel a passing suite mid-run.
     runs-on: [self-hosted, Linux, ARM64, slo-arm64, lanes-arm64]
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

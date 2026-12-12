@@ -204,10 +204,22 @@ type controlResponse struct {
 	truncated bool
 }
 
+func newControlClient(timeout time.Duration) (*httpclient.Client, error) {
+	client, err := httpclient.New("bridge", version)
+	if err != nil {
+		return nil, err
+	}
+	client.Timeout = timeout
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client, nil
+}
+
 // getControlJSON reads one bounded JSON document from a control-plane endpoint
 // with the same bridge identity and auth boundary as admission POSTs. Redirects
 // are never followed, so a 3xx cannot carry the bearer token to another origin.
-func getControlJSON(ctx context.Context, command, target string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
+func getControlJSON(ctx context.Context, command, target string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
@@ -216,15 +228,6 @@ func getControlJSON(ctx context.Context, command, target string, timeout time.Du
 	token := os.Getenv(envAuthToken)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client, err := httpclient.New("bridge", version)
-	if err != nil {
-		warn(stderr, "chef-bridge %s: %v\n", command, err)
-		return controlResponse{}, err
-	}
-	client.Timeout = timeout
-	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -249,7 +252,7 @@ func getControlJSON(ctx context.Context, command, target string, timeout time.Du
 // postControlJSON posts one JSON payload to a control-plane endpoint with the
 // shared bridge HTTP identity, auth header and bounded/redacted response
 // handling. Errors written to stderr are redacted before they leave the process.
-func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, timeout time.Duration, stderr io.Writer) (controlResponse, error) {
+func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
 		warn(stderr, "chef-bridge %s: encode control request body: %v\n", command, err)
@@ -265,15 +268,6 @@ func postControlJSON(ctx context.Context, command, target string, payload any, i
 	token := os.Getenv(envAuthToken)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client, err := httpclient.New("bridge", version)
-	if err != nil {
-		warn(stderr, "chef-bridge %s: %v\n", command, err)
-		return controlResponse{}, err
-	}
-	client.Timeout = timeout
-	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -315,7 +309,12 @@ func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, 
 		idempotencyKey = admissionIdempotencyKey(job)
 		report.IdempotencyKey = idempotencyKey
 	}
-	resp, err := postControlJSON(context.Background(), "dispatch-dryrun", opts.target, payload, idempotencyKey, opts.timeout, stderr)
+	client, err := newControlClient(opts.timeout)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-dryrun: %v\n", err)
+		return 0, err
+	}
+	resp, err := postControlJSON(context.Background(), "dispatch-dryrun", opts.target, payload, idempotencyKey, client, stderr)
 	report.HTTPStatus = resp.status
 	report.ResponseBody = resp.body
 	report.ResponseTruncated = resp.truncated
