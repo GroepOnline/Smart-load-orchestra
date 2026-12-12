@@ -57,20 +57,8 @@ func validateDirectWorkflowEventFiltersBound(ctx context.Context, resolver commi
 	if err != nil {
 		return err
 	}
-	// GitHub does not evaluate path filters for tag pushes. The branches and
-	// tags filter families are independent: when only one family is declared,
-	// refs of the other kind do not trigger the workflow at all.
-	if event.Event == "push" && strings.HasPrefix(event.Ref, "refs/tags/") {
-		if len(filter.tags) == 0 && len(filter.tagsIgnore) == 0 {
-			if len(filter.branches) == 0 && len(filter.branchesIgnore) == 0 {
-				return nil
-			}
-			return errors.New("push tag ref has no exact tags filter family")
-		}
-		return validateWorkflowTagFilter(filter, event)
-	}
-	if event.Event == "push" && len(filter.branches) == 0 && len(filter.branchesIgnore) == 0 && (len(filter.tags) != 0 || len(filter.tagsIgnore) != 0) {
-		return errors.New("push branch ref has no exact branches filter family")
+	if handled, err := validateWorkflowPushRefFilter(filter, event); handled || err != nil {
+		return err
 	}
 	if err := validateWorkflowBranchFilter(filter, event); err != nil {
 		return err
@@ -78,6 +66,35 @@ func validateDirectWorkflowEventFiltersBound(ctx context.Context, resolver commi
 	if err := validateWorkflowTypesFilter(filter, event); err != nil {
 		return err
 	}
+	return validateWorkflowPathFilterBinding(ctx, resolver, event, filter)
+}
+
+// validateWorkflowPushRefFilter binds GitHub's independent branch/tag ref
+// families for push events. It reports handled=true when the ref family itself
+// decides admission, including tag pushes, for which GitHub never evaluates
+// path filters.
+func validateWorkflowPushRefFilter(filter *workflowTriggerFilter, event directTriggerEvent) (bool, error) {
+	if event.Event != "push" {
+		return false, nil
+	}
+	branchFamily := len(filter.branches) != 0 || len(filter.branchesIgnore) != 0
+	tagFamily := len(filter.tags) != 0 || len(filter.tagsIgnore) != 0
+	if strings.HasPrefix(event.Ref, "refs/tags/") {
+		if !tagFamily {
+			if !branchFamily {
+				return true, nil
+			}
+			return true, errors.New("push tag ref has no exact tags filter family")
+		}
+		return true, validateWorkflowTagFilter(filter, event)
+	}
+	if !branchFamily && tagFamily {
+		return true, errors.New("push branch ref has no exact branches filter family")
+	}
+	return false, nil
+}
+
+func validateWorkflowPathFilterBinding(ctx context.Context, resolver commitTreeResolver, event directTriggerEvent, filter *workflowTriggerFilter) error {
 	if len(filter.paths) == 0 && len(filter.pathsIgnore) == 0 {
 		return nil
 	}
@@ -131,38 +148,47 @@ func parseWorkflowEventMappingFilter(on *yaml.Node, eventType string) (*workflow
 	if err := validateWorkflowEventSpecificMapping(node, eventType); err != nil {
 		return nil, err
 	}
+	if err := parseWorkflowBranchTriggerConfig(node, filter); err != nil {
+		return nil, err
+	}
+	if err := parseWorkflowEventSpecificFilters(node, eventType, filter); err != nil {
+		return nil, err
+	}
+	return filter, validateWorkflowTriggerConfigKeys(node, eventType)
+}
+
+func parseWorkflowBranchTriggerConfig(node *yaml.Node, filter *workflowTriggerFilter) error {
 	var err error
 	if filter.branches, err = workflowTriggerStringList(node, "branches"); err != nil {
-		return nil, err
+		return err
 	}
 	if filter.branchesIgnore, err = workflowTriggerStringList(node, "branches-ignore"); err != nil {
-		return nil, err
+		return err
 	}
 	if len(filter.branches) != 0 && len(filter.branchesIgnore) != 0 {
-		return nil, errors.New("workflow trigger uses branches and branches-ignore together")
+		return errors.New("workflow trigger uses branches and branches-ignore together")
 	}
 	if err := validateExactBranchPatterns(filter.branches, "branches"); err != nil {
-		return nil, err
+		return err
 	}
-	if err := validateExactBranchPatterns(filter.branchesIgnore, "branches-ignore"); err != nil {
-		return nil, err
-	}
-	if eventType == "push" {
+	return validateExactBranchPatterns(filter.branchesIgnore, "branches-ignore")
+}
+
+func parseWorkflowEventSpecificFilters(node *yaml.Node, eventType string, filter *workflowTriggerFilter) error {
+	switch eventType {
+	case "push":
 		if err := parseWorkflowPushTagFilter(node, filter); err != nil {
-			return nil, err
+			return err
 		}
-	}
-	if eventType == "pull_request" {
+	case "pull_request":
 		if err := parseWorkflowPullRequestTypesFilter(node, filter); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if eventType != "merge_group" {
-		if err := parseWorkflowPathsFilter(node, filter); err != nil {
-			return nil, err
-		}
+		return parseWorkflowPathsFilter(node, filter)
 	}
-	return filter, validateWorkflowTriggerConfigKeys(node, eventType)
+	return nil
 }
 
 func parseWorkflowPushTagFilter(node *yaml.Node, filter *workflowTriggerFilter) error {
