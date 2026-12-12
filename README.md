@@ -13,7 +13,7 @@ Binaries:
 | --- | --- |
 | `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry`, serves the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) and wired Plane 1 (`/v1/control/*`) handlers; M4 runtime, telemetry, recovery evidence (`#93`, `#105`) and atomic live dispatch placement (`#106`) are wired; unconfigured planes remain fail-closed `503` |
 | `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (with M4 runtime, telemetry, and atomic dispatch placement wired via `#93`/`#106`) |
-| `cmd/chef-bridge` | Bridge adapter with dry-run/canary inspection plus explicit `dispatch-admission`; the control plane remains the authoritative dispatcher |
+| `cmd/chef-bridge` | Bridge adapter with dry-run/canary inspection, explicit `dispatch-admission` and HMAC-verified `serve-webhook` ingress; the control plane remains the authoritative dispatcher |
 | `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `health`, `ready`, `job`, `system`, `attempt`, `logs`, `enrollment`, `export-config`, `import-config`, `migrate-config`, `import-ci-runners` and `insight` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —

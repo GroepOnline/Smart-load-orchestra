@@ -261,6 +261,18 @@ func decodeLabels(raw json.RawMessage) ([]string, error) {
 	return []string{single}, nil
 }
 
+// decodeWebhookJob normalizes one raw JSON payload. Unknown GitHub fields
+// remain accepted; conflicting duplicate identity already failed inside
+// UnmarshalJSON. Callers validate required routing identity after merging any
+// transport- or flag-supplied fields.
+func decodeWebhookJob(data []byte) (webhookJob, error) {
+	var job webhookJob
+	if err := json.Unmarshal(data, &job); err != nil {
+		return job, fmt.Errorf("parse webhook payload: %w", err)
+	}
+	return job, nil
+}
+
 // resolveJob merges --payload input (a file path, or "-" for stdin) with
 // explicit flag overrides, then enforces the fields routing requires.
 // fs.Visit detects which override flags were actually set.
@@ -279,8 +291,9 @@ func resolveJob(fs *flag.FlagSet, payloadPath string, repoFlag, labelsFlag, deli
 		if err != nil {
 			return job, fmt.Errorf("read webhook payload: %w", err)
 		}
-		if err := json.Unmarshal(data, &job); err != nil {
-			return job, fmt.Errorf("parse webhook payload: %w", err)
+		job, err = decodeWebhookJob(data)
+		if err != nil {
+			return job, err
 		}
 	}
 	set := make(map[string]bool)

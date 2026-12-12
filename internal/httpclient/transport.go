@@ -93,6 +93,11 @@ func (t breakerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.breaker.roundTrip(t.base, req, t.inconclusive)
 }
 
+// Client is the standard-library outbound HTTP client with the mandatory
+// ChefGroep User-Agent transport installed by New. Exposing the alias keeps
+// callers typed without constructing or wrapping net/http clients themselves.
+type Client = http.Client
+
 // Option customizes a client built by New.
 type Option func(*clientConfig) error
 

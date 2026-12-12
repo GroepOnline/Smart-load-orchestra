@@ -162,8 +162,12 @@ jobs:
 
   verify-cluster-arm64:
     name: verify-cluster (arm64)
+    # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
+    # lane hit the 25-minute cancellation boundary while tests were passing.
+    # Keep the fork-isolated runner expression and the 25-minute bound: cold
+    # lanes can spend several minutes compiling race-instrumented binaries.
     runs-on: *arm64
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       EXPECTED_ARCH: arm64
       GOMAXPROCS: "2"
