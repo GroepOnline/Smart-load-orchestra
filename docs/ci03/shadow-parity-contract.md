@@ -40,7 +40,7 @@ Een artifacthash hoort over de canonieke artifactinhoud, niet over een log met t
 
 ## Orchestrator evidenceprojectie
 
-`chef-bridge project-parity-evidence` is de enige orchestratorprojector naar deze JSONL; hij voert zelf geen workload uit en verandert geen GitHub-status. Hij leest de bounded telemetryhistory vanaf het begin, leest elke canonical Job terug via de control-plane en projecteert alleen terminal direct-source evidence die binnen het expliciete cohortmanifest valt. Het commando faalt closed bij een afgekapte history, ontbrekende duration/log/executor/source-event evidence voor een identificeerbare cohortjob, ontbrekende gate-mapping, incomplete per-input cohortcoverage of duplicaat-terminalbewijs; legacy/non-cohort evidence wordt alleen geteld als skip en mag cohortcoverage nooit maskeren. De JSONL wordt atomisch met mode `0600` geschreven en een bestaand outputbestand wordt nooit vervangen; gebruik voor elke projectorrun een nieuw evidencepad. stdout is alleen het projectierapport. De huidige telemetry-API leest gepagineerd en niet als atomair clustersnapshot; een parityrun mag deze projector daarom alleen gebruiken binnen een extern gecontroleerd stil measurement-window waarin geen nieuwe completions worden geschreven. Die windowgrens is bewust operationeel en geen verborgen correctnessaanname van de comparator; een atomic telemetry-snapshot blijft een aparte control-plane root-gap voordat online/onbeperkt draaiende history als exacte stabiliteitsinput mag gelden.
+`chef-bridge project-parity-evidence` is de enige orchestratorprojector naar deze JSONL; hij voert zelf geen workload uit en verandert geen GitHub-status. Hij leest de bounded telemetryhistory vanaf het begin, filtert die verplicht op het exacte halfopen measurement-window `[--window-start,--window-end)`, leest alleen Jobs binnen dat window terug via de control-plane en projecteert alleen terminal direct-source evidence die binnen het expliciete cohortmanifest valt. Het commando faalt closed bij een afgekapte history, ontbrekende duration/log/executor/source-event evidence voor een identificeerbare cohortjob, ontbrekende gate-mapping, incomplete per-input cohortcoverage of duplicaat-terminalbewijs; legacy/non-cohort evidence wordt alleen geteld als skip en mag cohortcoverage nooit maskeren. De JSONL wordt atomisch met mode `0600` geschreven en een bestaand outputbestand wordt nooit vervangen; gebruik voor elke projectorrun een nieuw evidencepad. stdout is alleen het projectierapport. De huidige telemetry-API leest gepagineerd en niet als atomair clustersnapshot; een parityrun moet daarom een afgesloten of extern stilgezet measurement-window gebruiken. Die atomiciteitgrens is bewust operationeel en geen verborgen correctnessaanname van de comparator; een atomic telemetry-snapshot blijft een aparte control-plane root-gap voordat online/onbeperkt draaiende history als exacte stabiliteitsinput mag gelden.
 
 Voor deze artifact/cache-vrije direct-source lane gelden de afgeleide velden als exact contract, niet als operatorinvulling:
 
@@ -61,7 +61,9 @@ chef-bridge project-parity-evidence \
   --telemetry-url <telemetry-url> \
   --cohort <measurement-cohort.json> \
   --output orchestrator.jsonl \
-  --stability-min-runs 2
+  --stability-min-runs 2 \
+  --window-start 2026-01-01T00:00:00Z \
+  --window-end 2026-01-02T00:00:00Z
 ```
 
 ## Vergelijking

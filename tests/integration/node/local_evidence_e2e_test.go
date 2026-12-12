@@ -2076,6 +2076,8 @@ func proveLocalParityProjection(t *testing.T, in localEvidenceExecutionInput, co
 		"--cohort", cohortPath,
 		"--output", outputPath,
 		"--stability-min-runs", "2",
+		"--window-start", completion.CreatedAt.Add(-time.Minute).UTC().Format(time.RFC3339Nano),
+		"--window-end", completion.CreatedAt.Add(time.Minute).UTC().Format(time.RFC3339Nano),
 	)
 	cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+in.controlEvidence)
 	var stdout, stderr bytes.Buffer
@@ -2089,13 +2091,15 @@ func proveLocalParityProjection(t *testing.T, in localEvidenceExecutionInput, co
 		SkippedCompletions int            `json:"skipped_completions"`
 		SkipReasons        map[string]int `json:"skip_reasons"`
 		CostModel          string         `json:"cost_model"`
+		WindowStart        string         `json:"window_start"`
+		WindowEnd          string         `json:"window_end"`
 		ArtifactMode       string         `json:"artifact_mode"`
 		CacheState         string         `json:"cache_state"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 		t.Fatalf("decode parity projection report %q: %v stderr=%s", stdout.String(), err, stderr.String())
 	}
-	if report.ScannedEvents == 0 || report.CompletionEvents == 0 || report.CostModel != "runner_budget_seconds_microunits_v1" || report.ArtifactMode != "logs-only" || report.CacheState != "disabled" {
+	if report.ScannedEvents == 0 || report.CompletionEvents == 0 || report.WindowStart == "" || report.WindowEnd == "" || report.CostModel != "runner_budget_seconds_microunits_v1" || report.ArtifactMode != "logs-only" || report.CacheState != "disabled" {
 		t.Fatalf("parity projection report=%+v stderr=%s", report, stderr.String())
 	}
 	if in.scenario.eventType == "pull_request" {

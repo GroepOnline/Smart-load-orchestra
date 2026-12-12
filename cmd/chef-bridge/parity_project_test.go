@@ -140,6 +140,7 @@ func invokeParityProjection(t *testing.T, controlURL, telemetryURL, cohortPath, 
 	code, stdout, stderr := invoke(t, []string{
 		"project-parity-evidence", "--control-url", controlURL, "--telemetry-url", telemetryURL,
 		"--cohort", cohortPath, "--output", outputPath, "--stability-min-runs", "2",
+		"--window-start", "2026-12-12T01:02:02Z", "--window-end", "2026-12-12T01:02:05Z",
 	}, nil)
 	var report parityProjectionReport
 	if strings.TrimSpace(stdout) != "" {
@@ -164,7 +165,7 @@ func TestProjectParityEvidencePushRecord(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%q report=%+v", code, stderr, report)
 	}
-	if report.ScannedEvents != 2 || report.CompletionEvents != 1 || report.IgnoredEvents != 1 || report.ProjectedRecords != 1 || report.CostModel != parityProjectionCostModel || report.HistoryScanMode != "paginated_non_atomic_controlled_quiet_window" {
+	if report.ScannedEvents != 2 || report.CompletionEvents != 1 || report.IgnoredEvents != 1 || report.ProjectedRecords != 1 || report.CostModel != parityProjectionCostModel || report.HistoryScanMode != "paginated_non_atomic_controlled_quiet_window" || report.WindowStart.IsZero() || report.WindowEnd.IsZero() {
 		t.Fatalf("report=%+v", report)
 	}
 	records, err := loadParityJSONL(output)
@@ -188,6 +189,22 @@ func TestProjectParityEvidencePushRecord(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("output mode=%o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestProjectParityEvidenceMeasurementWindowExcludesOutsideEvidence(t *testing.T) {
+	now := time.Date(2026, 12, 12, 1, 2, 3, 0, time.UTC)
+	headSHA := strings.Repeat("1", 40)
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	attemptID := "att_01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	inside := parityProjectEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FAV", jobID, attemptID, domain.OutcomeClassPassed, 2123, now)
+	outside := parityProjectEvent("evt_01ARZ3NDEKTSV4RRFFQ69G5FAW", "job_01ARZ3NDEKTSV4RRFFQ69G5FAW", "att_01ARZ3NDEKTSV4RRFFQ69G5FAW", domain.OutcomeClassPassed, 2123, now.Add(10*time.Second))
+	controlURL, telemetryURL := startParityProjectAPIs(t, []domain.Event{outside, inside}, map[string]domain.Job{jobID: parityProjectJob(jobID, headSHA, "push", now)})
+	output := filepath.Join(t.TempDir(), "orchestrator.jsonl")
+
+	code, report, stderr := invokeParityProjection(t, controlURL, telemetryURL, writeParityProjectCohort(t), output)
+	if code != 0 || report.OutsideWindowEvents != 1 || report.ProjectedRecords != 1 {
+		t.Fatalf("code=%d stderr=%q report=%+v", code, stderr, report)
 	}
 }
 

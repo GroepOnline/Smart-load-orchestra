@@ -174,6 +174,8 @@ type parityProjectionOptions struct {
 	maxEvents        int
 	stabilityMinRuns int
 	httpTimeout      time.Duration
+	windowStart      time.Time
+	windowEnd        time.Time
 }
 
 func parseProjectParityEvidenceOptions(args []string, stderr io.Writer) (parityProjectionOptions, int) {
@@ -185,6 +187,8 @@ func parseProjectParityEvidenceOptions(args []string, stderr io.Writer) (parityP
 	maxEvents := fs.Int("max-events", 10000, "bounded complete telemetry history scan")
 	stabilityMinRuns := fs.Int("stability-min-runs", 2, "minimum identical substantive outcomes before stable classification")
 	httpTimeout := fs.Duration("http-timeout", 10*time.Second, "bounded outbound HTTP timeout")
+	windowStartRaw := fs.String("window-start", "", "inclusive measurement-window start (RFC3339)")
+	windowEndRaw := fs.String("window-end", "", "exclusive measurement-window end (RFC3339)")
 	if code := parseFlags(fs, args); code >= 0 {
 		return parityProjectionOptions{}, code
 	}
@@ -205,6 +209,8 @@ func parseProjectParityEvidenceOptions(args []string, stderr io.Writer) (parityP
 		{"telemetry-url", opts.telemetryURL},
 		{"cohort", opts.cohortPath},
 		{"output", opts.outputPath},
+		{"window-start", *windowStartRaw},
+		{"window-end", *windowEndRaw},
 	} {
 		if strings.TrimSpace(item.value) == "" {
 			warn(stderr, "chef-bridge project-parity-evidence: --%s is required\n", item.name)
@@ -223,6 +229,22 @@ func parseProjectParityEvidenceOptions(args []string, stderr io.Writer) (parityP
 		warn(stderr, "chef-bridge project-parity-evidence: --http-timeout must be positive\n")
 		return parityProjectionOptions{}, 1
 	}
+	windowStart, err := time.Parse(time.RFC3339Nano, *windowStartRaw)
+	if err != nil {
+		warn(stderr, "chef-bridge project-parity-evidence: --window-start must be RFC3339: %v\n", err)
+		return parityProjectionOptions{}, 1
+	}
+	windowEnd, err := time.Parse(time.RFC3339Nano, *windowEndRaw)
+	if err != nil {
+		warn(stderr, "chef-bridge project-parity-evidence: --window-end must be RFC3339: %v\n", err)
+		return parityProjectionOptions{}, 1
+	}
+	opts.windowStart = windowStart.UTC()
+	opts.windowEnd = windowEnd.UTC()
+	if !opts.windowStart.Before(opts.windowEnd) {
+		warn(stderr, "chef-bridge project-parity-evidence: --window-start must be before --window-end\n")
+		return parityProjectionOptions{}, 1
+	}
 	return opts, -1
 }
 
@@ -239,6 +261,9 @@ type parityProjectionReport struct {
 	ArtifactMode        string         `json:"artifact_mode"`
 	CacheState          string         `json:"cache_state"`
 	OutputPath          string         `json:"output_path"`
+	WindowStart         time.Time      `json:"window_start"`
+	WindowEnd           time.Time      `json:"window_end"`
+	OutsideWindowEvents int            `json:"outside_window_events"`
 	StabilityClassified int            `json:"stability_classified"`
 }
 
@@ -251,6 +276,8 @@ func newParityProjectionReport(opts parityProjectionOptions) parityProjectionRep
 		ArtifactMode:     parityArtifactModeLogsOnly,
 		CacheState:       "disabled",
 		OutputPath:       opts.outputPath,
+		WindowStart:      opts.windowStart,
+		WindowEnd:        opts.windowEnd,
 	}
 }
 
@@ -472,6 +499,10 @@ func completionEvidenceAttemptID(event domain.Event) string {
 	return value
 }
 
+func inParityMeasurementWindow(createdAt, start, end time.Time) bool {
+	return !createdAt.Before(start) && createdAt.Before(end)
+}
+
 func collectParityCandidateGroups(ctx context.Context, source evidencepublish.EventSource, control evidencepublish.ControlPlane, cohort parityCohort, opts parityProjectionOptions, report *parityProjectionReport) (map[parityKey][]parityProjectionCandidate, error) {
 	events, err := listCompleteTelemetryHistory(ctx, source, opts.maxEvents)
 	if err != nil {
@@ -487,6 +518,10 @@ func collectParityCandidateGroups(ctx context.Context, source evidencepublish.Ev
 			return nil, fmt.Errorf("telemetry event %s is duplicated", event.ID)
 		}
 		seenCanonicalEvents[event.ID] = true
+		if !inParityMeasurementWindow(event.CreatedAt, opts.windowStart, opts.windowEnd) {
+			report.OutsideWindowEvents++
+			continue
+		}
 		if event.Type != "attempt.completed" {
 			report.IgnoredEvents++
 			continue
