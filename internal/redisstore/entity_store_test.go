@@ -866,3 +866,60 @@ func TestEntityStoreJobAdmissionAtomicSupersede(t *testing.T) {
 		t.Fatalf("partial replacement exists after stale supersede err=%v", err)
 	}
 }
+
+func TestValidateJobSupersedeMutationsBoundaries(t *testing.T) {
+	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FD0"
+	supersededID := "job_01ARZ3NDEKTSV4RRFFQ69G5FD1"
+	validPayload := fmt.Sprintf(`{"id":%q,"revision":2,"tenant_id":"t1","state":"cancelled"}`, supersededID)
+	valid := JobSupersedeMutation{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: validPayload}
+	if err := validateJobSupersedeMutations("t1", id, []JobSupersedeMutation{valid}); err != nil {
+		t.Fatalf("valid mutation: %v", err)
+	}
+	for name, mutations := range map[string][]JobSupersedeMutation{
+		"empty id":            {{ID: "", IfMatch: 1, TenantID: "t1", Payload: validPayload}},
+		"admitted id":         {{ID: id, IfMatch: 1, TenantID: "t1", Payload: validPayload}},
+		"tenant mismatch":     {{ID: supersededID, IfMatch: 1, TenantID: "other", Payload: validPayload}},
+		"zero revision":       {{ID: supersededID, IfMatch: 0, TenantID: "t1", Payload: validPayload}},
+		"overflow revision":   {{ID: supersededID, IfMatch: math.MaxInt64, TenantID: "t1", Payload: validPayload}},
+		"empty payload":       {{ID: supersededID, IfMatch: 1, TenantID: "t1"}},
+		"invalid payload":     {{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: `{`}},
+		"payload id mismatch": {{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: fmt.Sprintf(`{"id":%q}`, id)}},
+		"duplicate":           {valid, valid},
+	} {
+		if err := validateJobSupersedeMutations("t1", id, mutations); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("%s err=%v, want ErrBadInput", name, err)
+		}
+	}
+	if err := validateJobSupersedeMutations("", id, []JobSupersedeMutation{valid}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty tenant err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
+	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FD2"
+	supersededID := "job_01ARZ3NDEKTSV4RRFFQ69G5FD3"
+	payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, id))
+	mutationPayload := fmt.Sprintf(`{"id":%q,"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, supersededID)
+	keys, enabled, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enabled || len(keys) != 8 {
+		t.Fatalf("keys len=%d enabled=%v", len(keys), enabled)
+	}
+	if err := AssertSameSlot(keys); err != nil {
+		t.Fatalf("admission keys cross slots: %v", err)
+	}
+	if keys[0] == keys[6] {
+		t.Fatalf("distinct job entity keys unexpectedly equal: %q", keys[0])
+	}
+	if _, _, err := jobAdmissionScriptKeys("", payload, nil); err == nil {
+		t.Fatal("invalid admitted entity id accepted")
+	}
+	if _, _, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
+		t.Fatal("invalid superseded entity id accepted")
+	}
+	if _, _, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: supersededID, Payload: `{`}}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("invalid superseded concurrency payload err=%v, want ErrBadInput", err)
+	}
+}
