@@ -91,7 +91,7 @@ func admissionIngressStatus(report admissionReport, exitCode int) int {
 		return http.StatusAccepted
 	}
 	switch report.AdmissionReason {
-	case "lifecycle_missing", "lifecycle_conflict", "run_identity_missing":
+	case "lifecycle_missing", "lifecycle_conflict", "lifecycle_invalid", "run_identity_missing":
 		return http.StatusBadRequest
 	case "admission_mapping_missing", "shadow_handoff_blocked", "admission_endpoint_invalid", "control_policy_endpoint_unverified", "control_policy_invalid", "control_policy_dispatch_mismatch":
 		return http.StatusInternalServerError
