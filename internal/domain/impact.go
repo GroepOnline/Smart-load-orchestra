@@ -180,13 +180,10 @@ func (j Job) ImpactIdentitySHA256() string {
 		}
 		return requirements[i].Toolchain < requirements[k].Toolchain
 	})
+	// Secondary checkout order is execution semantics: materialization happens in
+	// workflow order inside one shared workspace, so it must remain part of the
+	// canonical identity instead of being normalized away.
 	secondaryCheckouts := append([]ImpactSecondaryCheckout(nil), j.Impact.SecondaryCheckouts...)
-	sort.Slice(secondaryCheckouts, func(i, k int) bool {
-		if secondaryCheckouts[i].Path == secondaryCheckouts[k].Path {
-			return secondaryCheckouts[i].Repository < secondaryCheckouts[k].Repository
-		}
-		return secondaryCheckouts[i].Path < secondaryCheckouts[k].Path
-	})
 	var checkoutFetchDepth *int64
 	if j.Impact.CheckoutFetchDepth != nil && *j.Impact.CheckoutFetchDepth != 1 {
 		depth := *j.Impact.CheckoutFetchDepth

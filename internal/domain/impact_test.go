@@ -549,6 +549,26 @@ func TestSecondaryCheckoutValidationAndIdentity(t *testing.T) {
 	}
 }
 
+func TestSecondaryCheckoutOrderChangesIdentity(t *testing.T) {
+	first := testSecondaryCheckout()
+	second := testSecondaryCheckout()
+	second.Repository = "GroepOnline/other-validator"
+	second.RepositoryID = 1322419726
+	second.HeadSHA = strings.Repeat("b", 40)
+	second.TreeSHA = strings.Repeat("c", 40)
+	second.Path = ".other-validator"
+	impact := testJobImpact()
+	impact.SecondaryCheckouts = []ImpactSecondaryCheckout{first, second}
+	forward := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: impact}
+	reversedImpact := *impact
+	reversedImpact.SecondaryCheckouts = []ImpactSecondaryCheckout{second, first}
+	reversed := forward
+	reversed.Impact = &reversedImpact
+	if forward.ImpactIdentitySHA256() == reversed.ImpactIdentitySHA256() {
+		t.Fatal("secondary checkout materialization order did not change canonical workload identity")
+	}
+}
+
 func TestSecondaryCheckoutValidationFailClosed(t *testing.T) {
 	for name, mutate := range map[string]func(*ImpactSecondaryCheckout){
 		"bad repository":     func(c *ImpactSecondaryCheckout) { c.Repository = "design-system" },
