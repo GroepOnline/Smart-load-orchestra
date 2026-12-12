@@ -66,6 +66,7 @@ func TestWebhookIngressQueuedAdmissionPostsCanonicalJob(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         testIngressPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -115,6 +116,7 @@ func TestWebhookIngressControlPolicyMismatchBlocksPost(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         testIngressPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -141,6 +143,7 @@ func TestWebhookIngressPropagatesRequestContextToAdmissionPost(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         testIngressPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -167,6 +170,7 @@ func TestWebhookIngressAuthenticationAndTransportHeadersFailClosed(t *testing.T)
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         testIngressPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -211,6 +215,7 @@ func TestWebhookIngressSkipsNonWorkflowAndNonQueuedWithoutPost(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         testIngressPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -250,6 +255,7 @@ func TestWebhookIngressFailClosedInputAndConfig(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policy:         testIngressPolicy(t),
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -317,6 +323,7 @@ func TestWebhookIngressUpstreamFailureIsFailClosedAndBounded(t *testing.T) {
 			control := newDispatchServer(t, rec)
 			defer control.Close()
 			handler := &webhookIngressHandler{
+				client:         testControlClient(t, 5*time.Second),
 				policy:         testIngressPolicy(t),
 				secret:         []byte(testWebhookSecret),
 				target:         control.URL + "/v1/control/jobs",
@@ -351,7 +358,7 @@ func TestPostControlJSONHonorsContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := postControlJSON(ctx, "test-admission", server.URL, map[string]string{"probe": "context"}, "idem-context", 5*time.Second, io.Discard)
+	_, err := postControlJSON(ctx, "test-admission", server.URL, map[string]string{"probe": "context"}, "idem-context", testControlClient(t, 5*time.Second), io.Discard)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err=%v, want context.Canceled", err)
 	}
@@ -372,6 +379,7 @@ func TestWebhookIngressReloadsPolicyPerRequest(t *testing.T) {
 	control := newDispatchServer(t, rec)
 	defer control.Close()
 	handler := &webhookIngressHandler{
+		client:         testControlClient(t, 5*time.Second),
 		policyPath:     policyPath,
 		secret:         []byte(testWebhookSecret),
 		target:         control.URL + "/v1/control/jobs",
@@ -553,5 +561,54 @@ func TestRunWebhookHTTPServerServeFailure(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := runWebhookHTTPServer(server, listener, time.Second, &stderr); code == 0 {
 		t.Fatal("closed listener unexpectedly succeeded")
+	}
+}
+
+func testControlClient(t *testing.T, timeout time.Duration) *http.Client {
+	t.Helper()
+	client, err := newControlClient(timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+type failingIngressResponse struct{ *httptest.ResponseRecorder }
+
+func (f failingIngressResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestIngressResponseWriteErrorLogged(t *testing.T) {
+	var stderr bytes.Buffer
+	h := webhookIngressHandler{stderr: &stderr}
+	h.writeIngressJSON(failingIngressResponse{httptest.NewRecorder()}, http.StatusAccepted, webhookIngressResponse{})
+	if !strings.Contains(stderr.String(), io.ErrClosedPipe.Error()) {
+		t.Fatalf("missing write diagnostic: %q", stderr.String())
+	}
+}
+
+func TestIngressInvalidControlPolicyStatus(t *testing.T) {
+	for reason, want := range map[string]int{"control_policy_invalid": http.StatusInternalServerError, "control_policy_unverified": http.StatusBadGateway} {
+		if got := admissionIngressStatus(admissionReport{AdmissionReason: reason}, 1); got != want {
+			t.Errorf("%s: got %d, want %d", reason, got, want)
+		}
+	}
+}
+
+func TestControlConnectionReusedAcrossGetAndPost(t *testing.T) {
+	peers := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peers <- r.RemoteAddr
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client := testControlClient(t, time.Second)
+	if _, err := getControlJSON(context.Background(), "test", server.URL, client, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := postControlJSON(context.Background(), "test", server.URL, struct{}{}, "test", client, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if first, second := <-peers, <-peers; first != second {
+		t.Fatalf("GET and POST used different connections: %s %s", first, second)
 	}
 }

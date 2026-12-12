@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -358,7 +359,7 @@ func discoveryCandidateDedupeKey(repo string, candidate sourceDiscoveryCandidate
 	return strings.ToLower(repo) + "|" + candidate.SourceType + "|" + sourceIdentity + "|" + candidate.HeadSHA
 }
 
-func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, report *sourceDiscoveryReport, resolver commitTreeResolver, classifier workflowClassifier, inventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) (dispatchDiscoveryReport, int) {
+func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, report *sourceDiscoveryReport, resolver commitTreeResolver, classifier workflowClassifier, inventory *directRouteInventory, target string, client *http.Client, stderr io.Writer) (dispatchDiscoveryReport, int) {
 	out := dispatchDiscoveryReport{
 		Kind:                "chef.bridge.discovery_admission",
 		SchemaVersion:       "1.0",
@@ -394,7 +395,7 @@ func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, repor
 				continue
 			}
 			out.CandidatesEligible++
-			reports, code := executeDirectAdmissions(ctx, "dispatch-discovery", policy, event, resolver, classifier, inventory, target, timeout, stderr)
+			reports, code := executeDirectAdmissions(ctx, "dispatch-discovery", policy, event, resolver, classifier, inventory, target, client, stderr)
 			item.Admissions = reports
 			if code != 0 {
 				exitCode = 1
@@ -518,9 +519,14 @@ func cmdDispatchDiscovery(args []string, stdin io.Reader, stdout, stderr io.Writ
 		warn(stderr, "chef-bridge dispatch-discovery: configure workflow classifier: %v\n", err)
 		return 1
 	}
+	client, err := newControlClient(opts.timeout)
+	if err != nil {
+		warn(stderr, "chef-bridge dispatch-discovery: configure control client: %v\n", err)
+		return 1
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
 	defer cancel()
-	out, exitCode := executeDiscoveryAdmissions(ctx, policy, report, resolver, classifier, inventory, opts.target, opts.timeout, stderr)
+	out, exitCode := executeDiscoveryAdmissions(ctx, policy, report, resolver, classifier, inventory, opts.target, client, stderr)
 	data, err := json.Marshal(out)
 	if err != nil {
 		warn(stderr, "chef-bridge dispatch-discovery: encode report: %v\n", err)

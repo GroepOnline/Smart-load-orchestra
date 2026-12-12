@@ -45,6 +45,7 @@ type webhookIngressHandler struct {
 	routeInventoryPath string
 
 	controlTimeout time.Duration
+	client         *http.Client
 	stderr         io.Writer
 }
 
@@ -68,14 +69,20 @@ func (h *webhookIngressHandler) admissionRouteInventory() (*directRouteInventory
 	return h.routeInventory, nil
 }
 
-func writeIngressJSON(w http.ResponseWriter, status int, body webhookIngressResponse) {
+func (h *webhookIngressHandler) writeIngressJSON(w http.ResponseWriter, status int, body webhookIngressResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = printJSON(w, body)
+	if err := printJSON(w, body); err != nil {
+		log := h.stderr
+		if log == nil {
+			log = os.Stderr
+		}
+		warn(log, "chef-bridge serve-webhook: write response: %v\n", err)
+	}
 }
 
-func writeIngressError(w http.ResponseWriter, status int, code string) {
-	writeIngressJSON(w, status, webhookIngressResponse{Result: "error", Error: code})
+func (h *webhookIngressHandler) writeIngressError(w http.ResponseWriter, status int, code string) {
+	h.writeIngressJSON(w, status, webhookIngressResponse{Result: "error", Error: code})
 }
 
 func webhookVerificationStatus(err error) int {
@@ -103,7 +110,7 @@ func admissionIngressStatus(report admissionReport, exitCode int) int {
 	switch report.AdmissionReason {
 	case "lifecycle_missing", "lifecycle_conflict", "run_identity_missing":
 		return http.StatusBadRequest
-	case "admission_mapping_missing", "shadow_handoff_blocked", "admission_endpoint_invalid", "control_policy_endpoint_unverified", "control_policy_dispatch_mismatch":
+	case "admission_mapping_missing", "shadow_handoff_blocked", "admission_endpoint_invalid", "control_policy_endpoint_unverified", "control_policy_invalid", "control_policy_dispatch_mismatch":
 		return http.StatusInternalServerError
 	default:
 		return http.StatusBadGateway
@@ -118,17 +125,17 @@ func admissionIngressStatus(report admissionReport, exitCode int) int {
 func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		writeIngressError(w, http.StatusMethodNotAllowed, "method_not_allowed")
+		h.writeIngressError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
 	payload, err := githubbridge.VerifyRequest(r, h.secret)
 	if err != nil {
-		writeIngressError(w, webhookVerificationStatus(err), "webhook_verification_failed")
+		h.writeIngressError(w, webhookVerificationStatus(err), "webhook_verification_failed")
 		return
 	}
 	deliveryID := strings.TrimSpace(githubbridge.DeliveryID(r))
 	if deliveryID == "" {
-		writeIngressError(w, http.StatusBadRequest, "delivery_id_missing")
+		h.writeIngressError(w, http.StatusBadRequest, "delivery_id_missing")
 		return
 	}
 	stderr := h.stderr
@@ -142,7 +149,7 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	case h.directTrigger && (eventType == "push" || eventType == "pull_request"):
 		h.serveDirectTrigger(w, r, eventType, payload, deliveryID, stderr)
 	default:
-		writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
+		h.writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
 			Result:          "skipped",
 			AdmissionReason: "event_ignored",
 		})
@@ -152,23 +159,23 @@ func (h *webhookIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 func (h *webhookIngressHandler) serveWorkflowJob(ctx context.Context, w http.ResponseWriter, payload []byte, deliveryID string, stderr io.Writer) {
 	job, err := decodeWebhookJob(payload)
 	if err != nil {
-		writeIngressError(w, http.StatusBadRequest, "payload_invalid")
+		h.writeIngressError(w, http.StatusBadRequest, "payload_invalid")
 		return
 	}
 	if job.Repo == "" {
-		writeIngressError(w, http.StatusBadRequest, "repo_missing")
+		h.writeIngressError(w, http.StatusBadRequest, "repo_missing")
 		return
 	}
 	job.DeliveryID = deliveryID
 	policy, err := h.admissionPolicy()
 	if err != nil {
 		warn(stderr, "chef-bridge serve-webhook: invalid selector policy: %v\n", err)
-		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
+		h.writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
 		return
 	}
 	admissionCtx, cancelAdmission := context.WithTimeout(ctx, h.controlTimeout)
 	defer cancelAdmission()
-	report, exitCode := executeAdmission(admissionCtx, "serve-webhook", policy, job, h.target, h.controlTimeout, stderr)
+	report, exitCode := executeAdmission(admissionCtx, "serve-webhook", policy, job, h.target, h.client, stderr)
 	result := "error"
 	if exitCode == 0 {
 		result = "skipped"
@@ -176,7 +183,7 @@ func (h *webhookIngressHandler) serveWorkflowJob(ctx context.Context, w http.Res
 			result = "admitted"
 		}
 	}
-	writeIngressJSON(w, admissionIngressStatus(report, exitCode), webhookIngressResponse{
+	h.writeIngressJSON(w, admissionIngressStatus(report, exitCode), webhookIngressResponse{
 		Result:          result,
 		AdmissionReason: report.AdmissionReason,
 		JobID:           report.JobID,
@@ -227,11 +234,11 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 	event, err := decodeDirectTriggerEvent(eventType, payload, deliveryID)
 	if err != nil {
 		warn(stderr, "chef-bridge serve-webhook: invalid direct trigger payload: %v\n", err)
-		writeIngressError(w, http.StatusBadRequest, "direct_payload_invalid")
+		h.writeIngressError(w, http.StatusBadRequest, "direct_payload_invalid")
 		return
 	}
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) {
-		writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
+		h.writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
 			Result:          "skipped",
 			AdmissionReason: "lifecycle_not_triggered",
 		})
@@ -240,7 +247,7 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 	policy, err := h.admissionPolicy()
 	if err != nil {
 		warn(stderr, "chef-bridge serve-webhook: invalid selector policy: %v\n", err)
-		writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
+		h.writeIngressError(w, http.StatusInternalServerError, "policy_invalid")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), h.controlTimeout)
@@ -248,12 +255,12 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 	routeInventory, err := h.admissionRouteInventory()
 	if err != nil {
 		warn(stderr, "chef-bridge serve-webhook: invalid ci-runners route inventory: %v\n", err)
-		writeIngressError(w, http.StatusInternalServerError, "route_inventory_invalid")
+		h.writeIngressError(w, http.StatusInternalServerError, "route_inventory_invalid")
 		return
 	}
-	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, h.workflowClassifier, routeInventory, h.target, h.controlTimeout, stderr)
+	reports, exitCode := executeDirectAdmissions(ctx, "serve-webhook", policy, event, h.treeResolver, h.workflowClassifier, routeInventory, h.target, h.client, stderr)
 	result, reason := directIngressResult(reports, exitCode)
-	writeIngressJSON(w, directIngressStatus(reports, exitCode), webhookIngressResponse{
+	h.writeIngressJSON(w, directIngressStatus(reports, exitCode), webhookIngressResponse{
 		Result:          result,
 		AdmissionReason: reason,
 		Results:         reports,
@@ -492,7 +499,13 @@ func cmdServeWebhook(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	client, err := newControlClient(opts.controlTimeout)
+	if err != nil {
+		warn(stderr, "chef-bridge serve-webhook: %v\n", err)
+		return 1
+	}
 	handler := &webhookIngressHandler{
+		client:             client,
 		policyPath:         opts.policyPath,
 		secret:             secret,
 		target:             opts.target,

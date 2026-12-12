@@ -91,6 +91,7 @@ func directIngressWithInventory(t *testing.T, inventory *directRouteInventory) (
 	t.Cleanup(control.Close)
 	resolver := &fakeTreeResolver{tree: testDirectTreeSHA}
 	handler := &webhookIngressHandler{
+		client:             testControlClient(t, 5*time.Second),
 		policy:             directPolicy(t),
 		secret:             []byte(testWebhookSecret),
 		target:             control.URL + "/v1/control/jobs",

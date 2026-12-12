@@ -246,7 +246,7 @@ func TestExecuteDiscoveryAdmissionsConsumesExactCandidatesAndBlocksForks(t *test
 		"org/repo:" + testDiscoveryPRHeadSHA: testDiscoveryPRTreeSHA,
 		"org/repo:" + testDiscoveryForkSHA:   "",
 	}
-	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", time.Second, io.Discard)
+	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, time.Second), io.Discard)
 	if code != 0 {
 		t.Fatalf("code=%d out=%+v", code, out)
 	}
@@ -293,7 +293,7 @@ func TestExecuteDiscoveryAdmissionsDeduplicatesRepeatedCandidateIdentity(t *test
 		"org/repo:" + testDirectHeadSHA:      testDirectTreeSHA,
 		"org/repo:" + testDiscoveryPRHeadSHA: testDiscoveryPRTreeSHA,
 	}
-	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", time.Second, io.Discard)
+	out, code := executeDiscoveryAdmissions(context.Background(), directPolicy(t), report, resolver, discoveryWorkflowClassifier{}, directRouteInventoryForTests(t), control.URL+"/v1/control/jobs", testControlClient(t, time.Second), io.Discard)
 	if code != 0 {
 		t.Fatalf("code=%d", code)
 	}

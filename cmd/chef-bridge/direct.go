@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -548,7 +549,7 @@ func directRepositoryScopeDecision(event directTriggerEvent) (string, bool) {
 	return "", false
 }
 
-func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) directAdmissionPreflight {
+func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *http.Client, stderr io.Writer) directAdmissionPreflight {
 	out := directAdmissionPreflight{event: event}
 	if event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action) && event.Action != discoveryObservedAction {
 		return out
@@ -577,7 +578,7 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 		out.reports = []directAdmissionReport{{AdmissionReason: routeReason}}
 		return out
 	}
-	postTarget, controlFailure := prepareDirectControlAdmission(ctx, component, policy, event, out.selectors, target, timeout, stderr)
+	postTarget, controlFailure := prepareDirectControlAdmission(ctx, component, policy, event, out.selectors, target, client, stderr)
 	if controlFailure != nil {
 		controlFailure.RouteID = route.ID
 		controlFailure.RouteTrustClass = route.TrustClass
@@ -640,7 +641,7 @@ func directWorkflowBindingFailure(err error) (string, bool) {
 // before a direct source fanout performs repository or workflow reads. The
 // returned POST target carries expected_dispatch_mode so a later policy change
 // still fails closed at the authoritative control-plane admission boundary.
-func prepareDirectControlAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, selectors []*canarySelector, target string, timeout time.Duration, stderr io.Writer) (string, *directAdmissionReport) {
+func prepareDirectControlAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, selectors []*canarySelector, target string, client *http.Client, stderr io.Writer) (string, *directAdmissionReport) {
 	var preflightSelector *canarySelector
 	for _, selector := range selectors {
 		if selector.Admission == nil || !policy.decideDirect(event, selector).Selected {
@@ -673,7 +674,7 @@ func prepareDirectControlAdmission(ctx context.Context, component string, policy
 		return "", failure("admission_endpoint_invalid", admissionReport{})
 	}
 	probe := admissionReport{}
-	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, timeout, &probe, stderr) {
+	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, client, &probe, stderr) {
 		return "", failure(probe.AdmissionReason, probe)
 	}
 	return postTarget, nil
@@ -683,8 +684,8 @@ func prepareDirectControlAdmission(ctx context.Context, component string, policy
 // for one direct source event. POSTs use stable idempotency and canonical
 // impact input; a webhook retry after partial fanout therefore converges
 // instead of duplicating successful admissions.
-func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, timeout time.Duration, stderr io.Writer) ([]directAdmissionReport, int) {
-	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, classifier, routeInventory, target, timeout, stderr)
+func executeDirectAdmissions(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *http.Client, stderr io.Writer) ([]directAdmissionReport, int) {
+	preflight := preflightDirectAdmission(ctx, component, policy, event, resolver, classifier, routeInventory, target, client, stderr)
 	if !preflight.proceed {
 		return preflight.reports, preflight.exitCode
 	}
@@ -756,7 +757,7 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 			reports = append(reports, report)
 			continue
 		}
-		resp, err := postControlJSON(ctx, component, preflight.postTarget, body, key, timeout, stderr)
+		resp, err := postControlJSON(ctx, component, preflight.postTarget, body, key, client, stderr)
 		report.HTTPStatus = resp.status
 		if err != nil {
 			report.AdmissionReason = "admission_post_unverified"
