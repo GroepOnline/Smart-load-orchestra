@@ -12,6 +12,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 // controlJobBody is the canonical subset the bridge submits for server-side
@@ -150,7 +151,7 @@ func controlPolicyEndpoint(jobsEndpoint string) (string, error) {
 	return u.String(), nil
 }
 
-func verifyControlDispatchMode(ctx context.Context, component, target string, want dispatchMode, client *http.Client, report *admissionReport, stderr io.Writer) bool {
+func verifyControlDispatchMode(ctx context.Context, component, target string, want dispatchMode, client *httpclient.Client, report *admissionReport, stderr io.Writer) bool {
 	policyEndpoint, err := controlPolicyEndpoint(target)
 	if err != nil {
 		report.AdmissionReason = "control_policy_endpoint_unverified"
@@ -238,7 +239,7 @@ func admissionPostResult(status int, body string) (reason, jobID string, exitCod
 // executeAdmission performs the shared policy gate and canonical control-plane
 // POST for one normalized workflow_job delivery. The CLI prints the full
 // report; the webhook ingress maps the same report to fail-closed HTTP status.
-func executeAdmission(ctx context.Context, component string, policy *canaryPolicy, job webhookJob, target string, client *http.Client, stderr io.Writer) (admissionReport, int) {
+func executeAdmission(ctx context.Context, component string, policy *canaryPolicy, job webhookJob, target string, client *httpclient.Client, stderr io.Writer) (admissionReport, int) {
 	report := admissionReport{Decision: policy.decide(job)}
 	selector, proceed, exitCode := precheckAdmission(component, policy, job, &report, stderr)
 	if !proceed {
