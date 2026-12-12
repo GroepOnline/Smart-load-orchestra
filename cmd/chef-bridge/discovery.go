@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 const (
@@ -359,7 +359,7 @@ func discoveryCandidateDedupeKey(repo string, candidate sourceDiscoveryCandidate
 	return strings.ToLower(repo) + "|" + candidate.SourceType + "|" + sourceIdentity + "|" + candidate.HeadSHA
 }
 
-func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, report *sourceDiscoveryReport, resolver commitTreeResolver, classifier workflowClassifier, inventory *directRouteInventory, target string, client *http.Client, stderr io.Writer) (dispatchDiscoveryReport, int) {
+func executeDiscoveryAdmissions(ctx context.Context, policy *canaryPolicy, report *sourceDiscoveryReport, resolver commitTreeResolver, classifier workflowClassifier, inventory *directRouteInventory, target string, client *httpclient.Client, stderr io.Writer) (dispatchDiscoveryReport, int) {
 	out := dispatchDiscoveryReport{
 		Kind:                "chef.bridge.discovery_admission",
 		SchemaVersion:       "1.0",

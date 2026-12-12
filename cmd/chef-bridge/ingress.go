@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 // webhookIngressResponse is the bounded response the ingress returns to the
@@ -45,7 +46,7 @@ type webhookIngressHandler struct {
 	routeInventoryPath string
 
 	controlTimeout time.Duration
-	client         *http.Client
+	client         *httpclient.Client
 	stderr         io.Writer
 }
 
