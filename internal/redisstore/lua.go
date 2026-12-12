@@ -32,6 +32,9 @@ var renewLeaseLua string
 //go:embed lua/complete_attempt.lua
 var completeAttemptLua string
 
+//go:embed lua/cancel_offered_attempt.lua
+var cancelOfferedAttemptLua string
+
 //go:embed lua/append_attempt_logs.lua
 var appendAttemptLogsLua string
 
@@ -70,6 +73,9 @@ var RenewLease = newScript("renew_lease", renewLeaseLua)
 
 // CompleteAttempt settles a held lease into a terminal state.
 var CompleteAttempt = newScript("complete_attempt", completeAttemptLua)
+
+// CancelOfferedAttempt settles a never-claimed offer after canonical cancellation.
+var CancelOfferedAttempt = newScript("cancel_offered_attempt", cancelOfferedAttemptLua)
 
 // AppendAttemptLogs validates a held lease and appends monotonic log fields atomically.
 var AppendAttemptLogs = newScript("append_attempt_logs", appendAttemptLogsLua)
@@ -125,6 +131,7 @@ var Scripts = []*Script{
 	ClaimAttempt,
 	RenewLease,
 	CompleteAttempt,
+	CancelOfferedAttempt,
 	AppendAttemptLogs,
 	HeartbeatSystem,
 	ReapExpiredLeases,

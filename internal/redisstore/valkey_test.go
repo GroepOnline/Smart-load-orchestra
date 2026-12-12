@@ -144,6 +144,33 @@ func TestRealValkey(t *testing.T) {
 		t.Fatalf("err_streak=%q", got)
 	}
 
+	cancelKey, _ := PoolAttemptKey("rv", "a-cancel")
+	cancelLease := clock.Now().Add(time.Minute).UnixMilli()
+	if err := client.HSet(ctx, cancelKey, "state", "offered", "kind", "cd", "job", "j-cancel", "sys", "s1", "capacity_reserved", "1", "lease_exp", cancelLease).Err(); err != nil {
+		t.Fatal(err)
+	}
+	ctrKey, _ := PoolCtrKey("rv")
+	if err := client.HSet(ctx, ctrKey, "reserved:s1", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	leasesKey, _ := PoolLeasesKey("rv")
+	if err := client.ZAdd(ctx, leasesKey, redis.Z{Score: float64(cancelLease), Member: "a-cancel"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.CancelOfferedAttempt(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	if err != nil || state != "cancelled" {
+		t.Fatalf("real cancellation state=%q err=%v, want cancelled", state, err)
+	}
+	if got := client.HGet(ctx, cancelKey, "outcome_reason").Val(); got != "canonical_job_cancelled" {
+		t.Fatalf("real cancellation reason=%q", got)
+	}
+	if got := client.HGet(ctx, ctrKey, "reserved:s1").Val(); got != "0" {
+		t.Fatalf("real cancellation reserved capacity=%q", got)
+	}
+	if err := client.ZScore(ctx, actionsKey, "a-cancel").Err(); err != nil {
+		t.Fatalf("real cancellation did not queue reconciliation: %v", err)
+	}
+
 	if _, _, err := store.BudgetReserve(ctx, "rb", "r1", 30, time.Minute, Pin{}); err != nil {
 		t.Fatalf("real reserve: %v", err)
 	}

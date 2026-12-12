@@ -1173,6 +1173,52 @@ func mirrorEnqueueBudgetAction(f *fakeServer, keys, args []string) (any, *replyE
 	return int64(1), nil
 }
 
+func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) != 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now, aid, jobID := atoi(args[0]), args[1], args[2]
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	att := f.hash(keys[1])
+	state, exists := att["state"]
+	if !exists {
+		return nil, errReply("ERR_NO_ATTEMPT")
+	}
+	if att["job"] != jobID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+	}
+	if state == "succeeded" || state == "failed" || state == "cancelled" {
+		return state, nil
+	}
+	if state != "offered" {
+		return state, nil
+	}
+	att["state"] = "cancelled"
+	att["completed_ms"] = strconv.FormatInt(now, 10)
+	att["outcome_reason"] = "canonical_job_cancelled"
+	att["outcome_class"] = "cancelled"
+	att["measured_usage"] = "0"
+	att["budget_action"] = "release"
+	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
+	delete(att, "lease_exp")
+	if att["capacity_reserved"] == "1" {
+		if holder := att["sys"]; holder != "" {
+			ctr := f.hash(keys[0])
+			key := "reserved:" + holder
+			if reserved := atoi(ctr[key]); reserved > 0 {
+				ctr[key] = strconv.FormatInt(reserved-1, 10)
+			}
+		}
+		delete(att, "capacity_reserved")
+	}
+	delete(f.zset(keys[2]), aid)
+	f.zset(keys[3])[aid] = now
+	return "cancelled", nil
+}
+
 func mirrorAckLifecycleAction(f *fakeServer, keys, args []string) (any, *replyError) {
 	if len(keys) != 2 || len(args) != 2 {
 		return nil, errReply("ERR_BAD_INPUT")
@@ -1247,6 +1293,7 @@ var scriptImpls = map[string]scriptImpl{
 	"claim_attempt":              mirrorClaim,
 	"renew_lease":                mirrorRenew,
 	"complete_attempt":           mirrorComplete,
+	"cancel_offered_attempt":     mirrorCancelOfferedAttempt,
 	"heartbeat_system":           mirrorHeartbeatSystem,
 	"append_attempt_logs":        mirrorAppendAttemptLogs,
 	"reap_expired_leases":        mirrorReapLeases,

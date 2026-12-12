@@ -126,6 +126,85 @@ func hashFieldOrZero(fields map[string]string, name string) string {
 	return "0"
 }
 
+func waitForClusterJobSnapshot(t *testing.T, base, operator, jobID, wantState string) (map[string]any, string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var lastBody []byte
+	var lastStatus int
+	for {
+		status, body, headers := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+jobID, operator, "", nil)
+		lastStatus, lastBody = status, body
+		if status == http.StatusOK {
+			var payload map[string]any
+			if err := json.Unmarshal(body, &payload); err == nil && payload["state"] == wantState {
+				etag := headers.Get("ETag")
+				if etag == "" {
+					t.Fatalf("job %q state %q has no ETag", jobID, wantState)
+				}
+				return payload, etag
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("job %q did not reach state %q; last status=%d body=%s", jobID, wantState, lastStatus, lastBody)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func cancelClusterJob(t *testing.T, base, operator, jobID string) {
+	t.Helper()
+	for attempts := 0; attempts < 5; attempts++ {
+		payload, etag := waitForClusterJobSnapshot(t, base, operator, jobID, "dispatching")
+		payload["state"] = "cancelled"
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, body, _ := harness.Request(t, http.MethodPut, base+"/v1/control/jobs/"+jobID, operator, string(raw), http.Header{"If-Match": {etag}})
+		if status == http.StatusOK {
+			return
+		}
+		if status != http.StatusPreconditionFailed {
+			t.Fatalf("cancel job %q status=%d body=%s", jobID, status, body)
+		}
+	}
+	t.Fatalf("cancel job %q remained revision-contended", jobID)
+}
+
+func waitForCompletedCancellation(t *testing.T, base, operator, attemptID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var lastStatus int
+	var lastBody []byte
+	for {
+		status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
+		lastStatus, lastBody = status, body
+		if status == http.StatusOK {
+			var events struct {
+				Items []struct {
+					Type string         `json:"type"`
+					Data map[string]any `json:"data"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(body, &events); err == nil {
+				for _, ev := range events.Items {
+					if ev.Type != "attempt.completed" || ev.Data["attempt_id"] != attemptID {
+						continue
+					}
+					if ev.Data["state"] == "cancelled" && ev.Data["outcome_class"] == "cancelled" && ev.Data["measured_usage"] == float64(0) {
+						return
+					}
+					t.Fatalf("cancellation completion event for %q has wrong evidence: %#v", attemptID, ev.Data)
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("attempt.completed cancellation for %q missing; last status=%d body=%s", attemptID, lastStatus, lastBody)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func countOfferedAttempts(t *testing.T, base, operator, jobID string) int {
 	t.Helper()
 	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
@@ -406,5 +485,45 @@ func TestM44ClusteredRuntimeEvidence(t *testing.T) {
 	}
 	if hashFieldOrZero(budgetFields, "spent") != "1" || hashFieldOrZero(budgetFields, "reserved") != "0" {
 		t.Fatalf("interrupted attempt left an orphan reservation or extra spend: %+v", budgetFields)
+	}
+
+	// Cancelling an active canonical Job propagates through the durable pool
+	// obligation. While the offer is still unclaimed, exact zero measured usage
+	// is safe because no runner accepted the lease or started preparation.
+	readReservedCapacity := func() string {
+		reserved, err := observer.HGet(t.Context(), fmt.Sprintf("{pool:%s}:ctr", poolID), "reserved:"+systemID).Result()
+		if err == redis.Nil {
+			return "0"
+		}
+		if err != nil {
+			t.Fatalf("read reserved capacity: %v", err)
+		}
+		return reserved
+	}
+	reservedBeforeCancel := readReservedCapacity()
+	cancelJobID := createClusterJob(t, base, operator, poolID, sourceID, profileID, budget.ID, "m44-job-cancel")
+	cancelAttemptID := offeredAttemptForJob(t, base, operator, cancelJobID)
+	cancelClusterJob(t, base, operator, cancelJobID)
+	cancelAttemptKey := fmt.Sprintf("{pool:%s}:att:%s", poolID, cancelAttemptID)
+	cancelDeadline := time.Now().Add(10 * time.Second)
+	for {
+		cancelFields, err := observer.HGetAll(t.Context(), cancelAttemptKey).Result()
+		if err != nil {
+			t.Fatalf("read cancellation attempt projection: %v", err)
+		}
+		if cancelFields["state"] == "cancelled" {
+			if cancelFields["measured_usage"] != "0" || cancelFields["outcome_class"] != "cancelled" || cancelFields["lease_exp"] != "" {
+				t.Fatalf("unclaimed cancellation did not produce exact zero-usage evidence: %+v", cancelFields)
+			}
+			break
+		}
+		if time.Now().After(cancelDeadline) {
+			t.Fatalf("canonical cancellation did not reach the offered pool attempt: %+v", cancelFields)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	waitForCompletedCancellation(t, base, operator, cancelAttemptID)
+	if reservedCancel := readReservedCapacity(); reservedCancel != reservedBeforeCancel {
+		t.Fatalf("cancelled unclaimed offer left reserved capacity %q, want pre-offer baseline %q", reservedCancel, reservedBeforeCancel)
 	}
 }

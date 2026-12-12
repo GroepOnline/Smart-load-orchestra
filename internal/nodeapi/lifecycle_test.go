@@ -388,3 +388,98 @@ func TestCanonicalAttemptLifecycleMutationBoundaries(t *testing.T) {
 		t.Fatalf("missing reconciliation timestamp err=%v, want fail-closed evidence error", err)
 	}
 }
+
+func cancelCanonicalLifecycleJob(t *testing.T, env *nodeTestEnv, jobID string) {
+	t.Helper()
+	raw, revision, err := env.entities.Load(context.Background(), domain.KindJob, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		t.Fatal(err)
+	}
+	if err := job.Apply(domain.JobCancel); err != nil {
+		t.Fatal(err)
+	}
+	job.Revision = revision + 1
+	job.UpdatedAt = env.clock.Now().UTC()
+	mutated, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.Save(context.Background(), domain.KindJob, mutated, revision); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLifecycleCancellationCancelsUnclaimedOfferAndConvergesTerminal(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	cancelCanonicalLifecycleJob(t, env, jobID)
+
+	if processed := reconcileLifecycleOnce(t, env); processed != 1 {
+		t.Fatalf("processed=%d, want one cancellation propagation pass", processed)
+	}
+	runtimeAttempt, err := env.svc.readAttempt(context.Background(), poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeAttempt.State != domain.AttemptCancelled || runtimeAttempt.OutcomeClass == nil || *runtimeAttempt.OutcomeClass != domain.OutcomeClassCancelled {
+		t.Fatalf("runtime attempt=%+v, want cancelled terminal outcome", runtimeAttempt)
+	}
+	if runtimeAttempt.MeasuredUsage == nil || *runtimeAttempt.MeasuredUsage != 0 {
+		t.Fatalf("unclaimed cancellation measured usage=%v, want exact zero", runtimeAttempt.MeasuredUsage)
+	}
+	if runtimeAttempt.LeaseExpiresAtMs != 0 {
+		t.Fatalf("cancelled offer kept lease deadline %d", runtimeAttempt.LeaseExpiresAtMs)
+	}
+	pending, err := env.store.PendingBudgetActions(context.Background(), poolID, 10)
+	if err != nil || len(pending) != 1 || pending[0] != attemptID {
+		t.Fatalf("pending=%v err=%v, want terminal obligation retained after stale active ack compare", pending, err)
+	}
+
+	if processed := reconcileLifecycleOnce(t, env); processed != 1 {
+		t.Fatalf("processed=%d, want one terminal convergence pass", processed)
+	}
+	attempt := loadLifecycleEntity[domain.Attempt](t, env, domain.KindAttempt, attemptID)
+	job := loadLifecycleEntity[domain.Job](t, env, domain.KindJob, jobID)
+	if attempt.State != domain.AttemptCancelled || attempt.MeasuredUsage == nil || *attempt.MeasuredUsage != 0 {
+		t.Fatalf("canonical attempt=%+v, want zero-usage cancellation", attempt)
+	}
+	if job.State != domain.JobCancelled {
+		t.Fatalf("canonical job state=%s, want cancelled", job.State)
+	}
+	pending, err = env.store.PendingBudgetActions(context.Background(), poolID, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending=%v err=%v, want cancellation obligation acknowledged", pending, err)
+	}
+}
+
+func TestLifecycleCancellationAfterClaimFailsClosedWithoutFabricatingEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	claimLifecycleAttempt(t, env, sysID, attemptID)
+	cancelCanonicalLifecycleJob(t, env, jobID)
+
+	processed, err := env.svc.ReconcileBudgetActions(context.Background(), 10*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "active cancellation propagation") || processed != 0 {
+		t.Fatalf("processed=%d err=%v, want claimed cancellation deferred fail-closed", processed, err)
+	}
+	runtimeAttempt, err := env.svc.readAttempt(context.Background(), poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeAttempt.State != domain.AttemptClaimed || runtimeAttempt.MeasuredUsage != nil || runtimeAttempt.OutcomeClass != nil {
+		t.Fatalf("claimed attempt=%+v, cancellation must not fabricate terminal evidence", runtimeAttempt)
+	}
+	env.clock.Advance(11 * time.Millisecond)
+	pending, err := env.store.PendingBudgetActions(context.Background(), poolID, 10)
+	if err != nil || len(pending) != 1 || pending[0] != attemptID {
+		t.Fatalf("pending=%v err=%v, want active cancellation obligation retained", pending, err)
+	}
+}

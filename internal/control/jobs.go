@@ -272,10 +272,34 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID s
 	return s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision)
 }
 
+func (s *Service) enqueueActiveCancellationPropagation(ctx context.Context, job domain.Job) error {
+	switch job.State {
+	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+	default:
+		return nil
+	}
+	if s.deps.Attempts == nil {
+		return fmt.Errorf("control: cancellation propagation requires an attempt store")
+	}
+	if err := s.deps.Attempts.EnqueueBudgetAction(ctx, job.PoolID, dispatchAttemptID(job.ID), s.nowUTC().UnixMilli(), s.deps.AttemptPin); err != nil {
+		return translateError(err)
+	}
+	return nil
+}
+
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
 	mutations, err := jobSupersedeMutations(superseded, s.nowUTC())
 	if err != nil {
 		return err
+	}
+	// Pool and control entities cannot share one atomic slot. Enqueue the
+	// active-cancellation obligation before the canonical mutation: a crash or
+	// admission failure can leave a harmless obligation for an uncancelled job,
+	// but a successful cancellation can never lose its propagation evidence.
+	for _, existing := range superseded {
+		if err := s.enqueueActiveCancellationPropagation(ctx, existing); err != nil {
+			return err
+		}
 	}
 	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)

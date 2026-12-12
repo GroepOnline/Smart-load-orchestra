@@ -324,6 +324,41 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 	return translate(err)
 }
 
+// CancelOfferedAttempt atomically cancels a never-claimed offer owned by the
+// exact job. It returns the state after the atomic decision: terminal states
+// are convergent facts, while claimed/running/reconciling are returned
+// unchanged so the caller can fail closed instead of fabricating usage.
+func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	leases, err := PoolLeasesKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("job", jobID); err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions}, []any{s.nowMs(), attemptID, jobID}, pin)
+	if err != nil {
+		return "", translate(err)
+	}
+	state, ok := reply.(string)
+	if !ok || state == "" {
+		return "", fmt.Errorf("redisstore: malformed cancel reply %T %v", reply, reply)
+	}
+	return state, nil
+}
+
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
 // and atomically records measured usage plus the same-slot settlement intent.
 func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, pin Pin) error {
