@@ -8,7 +8,7 @@
 -- inventing a cross-plane transaction.
 -- KEYS[1] = pool ctr hash, used for exact slot/key-shape validation
 -- KEYS[2] = pool attempt hash
--- KEYS[3] = pool budget_actions zset
+-- KEYS[3] = pool cancel_actions zset
 -- ARGV[1] = now_ms caller-injected deterministic clock
 -- ARGV[2] = attempt_id
 -- ARGV[3] = job_id exact ownership evidence
