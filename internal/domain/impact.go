@@ -161,7 +161,9 @@ func canonicalImpactSourceEvent(source *ImpactSourceEvent) *impactSourceEventIde
 
 // ImpactIdentitySHA256 is the canonical queued-work identity for impact-aware
 // jobs. ScannedAt is intentionally excluded: it is evidence freshness, not an
-// input that changes what the workload is.
+// input that changes what the workload is. Checkout depth one is the legacy
+// default and therefore canonicalizes to the pre-field representation; only
+// non-default depth evidence changes workload identity.
 func (j Job) ImpactIdentitySHA256() string {
 	if j.Impact == nil {
 		return ""
@@ -173,9 +175,10 @@ func (j Job) ImpactIdentitySHA256() string {
 		}
 		return requirements[i].Toolchain < requirements[k].Toolchain
 	})
-	checkoutFetchDepth := int64(1)
-	if j.Impact.CheckoutFetchDepth != nil {
-		checkoutFetchDepth = *j.Impact.CheckoutFetchDepth
+	var checkoutFetchDepth *int64
+	if j.Impact.CheckoutFetchDepth != nil && *j.Impact.CheckoutFetchDepth != 1 {
+		depth := *j.Impact.CheckoutFetchDepth
+		checkoutFetchDepth = &depth
 	}
 	closure := append([]ImpactDependency(nil), j.Impact.DependencyClosure...)
 	sort.Slice(closure, func(i, k int) bool {
@@ -200,7 +203,7 @@ func (j Job) ImpactIdentitySHA256() string {
 		PolicyDigest:          j.Impact.PolicyDigest,
 		ScanFreshnessSec:      j.Impact.ScanFreshnessSec,
 		ExecutionTimeoutSec:   j.Impact.ExecutionTimeoutSec,
-		CheckoutFetchDepth:    &checkoutFetchDepth,
+		CheckoutFetchDepth:    checkoutFetchDepth,
 		ToolchainRequirements: requirements,
 		DependencyClosure:     closure,
 		UnknownChanges:        j.Impact.UnknownChanges,
