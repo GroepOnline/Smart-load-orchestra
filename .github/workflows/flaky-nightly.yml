@@ -28,6 +28,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - uses: ./.github/actions/test-python
       - name: Flaky detection sweep (5 runs, shuffled)
         id: sweep
         run: CGO_ENABLED=1 go test -race -count=5 -shuffle=on ./...
