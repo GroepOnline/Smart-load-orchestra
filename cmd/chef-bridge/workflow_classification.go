@@ -117,23 +117,27 @@ type commandWorkflowClassifier struct {
 	token   string
 }
 
-func validateClassifierCommandPath(path string) error {
+func validateExactExecutableCommandPath(kind, path string) error {
 	if path == "" || strings.TrimSpace(path) != path || !filepath.IsAbs(path) {
-		return errors.New("classifier command must be an exact absolute path")
+		return fmt.Errorf("%s must be an exact absolute path", kind)
 	}
 	for _, r := range path {
 		if unicode.IsControl(r) {
-			return errors.New("classifier command must not contain control characters")
+			return fmt.Errorf("%s must not contain control characters", kind)
 		}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("classifier command is not readable: %w", err)
+		return fmt.Errorf("%s is not readable: %w", kind, err)
 	}
 	if info.IsDir() || info.Mode().Perm()&0o111 == 0 {
-		return errors.New("classifier command must be an executable file")
+		return fmt.Errorf("%s must be an executable file", kind)
 	}
 	return nil
+}
+
+func validateClassifierCommandPath(path string) error {
+	return validateExactExecutableCommandPath("classifier command", path)
 }
 
 func newCommandWorkflowClassifier(command, token string) (*commandWorkflowClassifier, error) {
@@ -159,13 +163,7 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 
 func (c *commandWorkflowClassifier) ClassifyWorkflow(ctx context.Context, repo, headSHA, treeSHA string) (*workflowClassificationReport, error) {
 	cmd := exec.CommandContext(ctx, c.command, "--repository", repo, "--head-sha", headSHA, "--tree-sha", treeSHA)
-	env := make([]string, 0, len(os.Environ())+1)
-	for _, item := range os.Environ() {
-		if strings.HasPrefix(item, "GH_TOKEN=") || strings.HasPrefix(item, "GITHUB_TOKEN=") {
-			continue
-		}
-		env = append(env, item)
-	}
+	env := append([]string(nil), credentialScrubbedEnv(os.Environ())...)
 	if c.token != "" {
 		env = append(env, "GH_TOKEN="+c.token)
 	}

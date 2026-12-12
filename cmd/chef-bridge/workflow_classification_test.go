@@ -236,10 +236,11 @@ func TestCommandWorkflowClassifierExecutesBoundedContractCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(dir, "classifier")
-	scriptBody := fmt.Sprintf("#!/bin/sh\ntest \"$1\" = --repository || exit 9\ntest \"$2\" = org/repo || exit 9\ntest \"$3\" = --head-sha || exit 9\ntest \"$4\" = %s || exit 9\ntest \"$5\" = --tree-sha || exit 9\ntest \"$6\" = %s || exit 9\ntest \"$GH_TOKEN\" = classifier-token || exit 8\ncat %s\n", testDirectHeadSHA, testDirectTreeSHA, output)
+	scriptBody := fmt.Sprintf("#!/bin/sh\ntest \"$1\" = --repository || exit 9\ntest \"$2\" = org/repo || exit 9\ntest \"$3\" = --head-sha || exit 9\ntest \"$4\" = %s || exit 9\ntest \"$5\" = --tree-sha || exit 9\ntest \"$6\" = %s || exit 9\ntest \"$GH_TOKEN\" = classifier-token || exit 8\ntest \"${CHEF_AUTH_TOKEN+x}\" != x || exit 7\ncat %s\n", testDirectHeadSHA, testDirectTreeSHA, output)
 	if err := os.WriteFile(script, []byte(scriptBody), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("CHEF_AUTH_TOKEN", "control-write")
 	classifier, err := newCommandWorkflowClassifier(script, "classifier-token")
 	if err != nil {
 		t.Fatal(err)

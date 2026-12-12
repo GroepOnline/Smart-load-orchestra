@@ -106,6 +106,10 @@ func loadSourceDiscoveryReport(path string, stdin io.Reader) (*sourceDiscoveryRe
 	if err != nil {
 		return nil, err
 	}
+	return parseSourceDiscoveryReport(data)
+}
+
+func parseSourceDiscoveryReport(data []byte) (*sourceDiscoveryReport, error) {
 	if len(data) == 0 || len(data) > maxDiscoveryReportBytes {
 		return nil, errors.New("discovery report is empty or exceeds the bounded input size")
 	}

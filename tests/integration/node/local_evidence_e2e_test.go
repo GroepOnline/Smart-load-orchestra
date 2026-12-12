@@ -1732,6 +1732,137 @@ func TestLocalDiscoveryPullRequestWorkflowFilterUsesCurrentFileEvidence(t *testi
 	}
 }
 
+func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
+	scenario := localEvidencePushScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	content := localEvidenceWorkflowYAML(scenario)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	const resolverToken = "poll-discovery-resolver-token"
+	const checksToken = "poll-discovery-checks-token"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA)
+	discoveryCommand := filepath.Join(t.TempDir(), "discovery-command")
+	if err := os.WriteFile(discoveryCommand, []byte("#!/bin/sh\ntest \"${CHEF_AUTH_TOKEN+x}\" != x || exit 23\ncat "+discoveryPath+"\nprintf 'hidden-discovery-stderr\\n' >&2\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	runPoll := func(maxCycles string) (string, string, error) {
+		cmd := exec.CommandContext(t.Context(), bridgeBin,
+			"poll-discovery",
+			"--policy", policyPath,
+			"--discovery-command", discoveryCommand,
+			"--github-api-url", github.URL,
+			"--github-token-file", resolverTokenFile,
+			"--route-inventory", routeInventoryPath,
+			"--classifier-command", classifierPath,
+			"--endpoint", base,
+			"--interval", "1ms",
+			"--discovery-timeout", "2s",
+			"--control-timeout", scenario.discoveryControlTimeout(),
+			"--max-cycles", maxCycles,
+			"--max-consecutive-failures", "1",
+		)
+		cmd.Env = append(os.Environ(), "CHEF_AUTH_TOKEN="+controlWriter)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		combined := stdout.String() + stderr.String()
+		if strings.Contains(combined, resolverToken) || strings.Contains(combined, "hidden-discovery-stderr") {
+			t.Fatalf("poll-discovery output leaks credential or command stderr stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		return stdout.String(), stderr.String(), runErr
+	}
+	stdout, _, err := runPoll("2")
+	if err != nil {
+		t.Fatalf("poll-discovery failed: %v\nstdout=%s", err, stdout)
+	}
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("poll-discovery lines=%d stdout=%s", len(lines), stdout)
+	}
+	type pollCycle struct {
+		Cycle     int                          `json:"cycle"`
+		Result    string                       `json:"result"`
+		Admission localEvidenceDiscoveryReport `json:"admission"`
+	}
+	cycles := make([]pollCycle, 0, len(lines))
+	for _, line := range lines {
+		var cycle pollCycle
+		if err := json.Unmarshal([]byte(line), &cycle); err != nil {
+			t.Fatalf("decode poll cycle %q: %v", line, err)
+		}
+		if cycle.Result != "completed" || len(cycle.Admission.Items) != 1 || len(cycle.Admission.Items[0].Admissions) != 1 {
+			t.Fatalf("poll cycle=%+v", cycle)
+		}
+		cycles = append(cycles, cycle)
+	}
+	first := cycles[0].Admission.Items[0].Admissions[0]
+	second := cycles[1].Admission.Items[0].Admissions[0]
+	if first.ControlJobID == "" || second.ControlJobID != first.ControlJobID || first.IdempotencyKey != second.IdempotencyKey {
+		t.Fatalf("polling cycles did not converge: first=%+v second=%+v", first, second)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+		t.Fatalf("polling loop created %d control-plane jobs", count)
+	}
+
+	changedHeadSHA := strings.Repeat("a", 40)
+	changedTreeSHA := strings.Repeat("b", 40)
+	githubState.mu.Lock()
+	githubState.refs["refs/heads/"+scenario.branch] = changedHeadSHA
+	githubState.commits[changedHeadSHA] = fakeGitHubCommit{treeSHA: changedTreeSHA}
+	githubState.mu.Unlock()
+	githubState.setFileAtCommit(changedHeadSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content})
+	changedDiscoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, changedHeadSHA, changedTreeSHA)
+	changedDiscovery, err := os.ReadFile(changedDiscoveryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(discoveryPath, changedDiscovery, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changedStdout, _, changedErr := runPoll("1")
+	if changedErr == nil {
+		t.Fatalf("changed-head poll-discovery unexpectedly succeeded stdout=%s", changedStdout)
+	}
+	changedLines := strings.Split(strings.TrimSpace(changedStdout), "\n")
+	if len(changedLines) != 1 {
+		t.Fatalf("changed-head poll-discovery lines=%d stdout=%s", len(changedLines), changedStdout)
+	}
+	var changedCycle pollCycle
+	if err := json.Unmarshal([]byte(changedLines[0]), &changedCycle); err != nil {
+		t.Fatalf("decode changed-head poll cycle: %v", err)
+	}
+	if changedCycle.Result != "admission_error" || len(changedCycle.Admission.Items) != 1 || len(changedCycle.Admission.Items[0].Admissions) != 1 {
+		t.Fatalf("changed-head poll cycle=%+v", changedCycle)
+	}
+	changed := changedCycle.Admission.Items[0].Admissions[0]
+	if changed.ControlJobID != "" || changed.HTTPStatus != http.StatusConflict || changed.AdmissionReason != "admission_rejected" || changed.IdempotencyKey == first.IdempotencyKey {
+		t.Fatalf("changed head was not fail-closed under the non-terminal concurrency holder: first=%+v changed=%+v", first, changed)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+		t.Fatalf("changed-head polling loop created %d control-plane jobs", count)
+	}
+}
+
 func TestLocalDiscoveryWorkflowFilterNeedsExactDiffEvidence(t *testing.T) {
 	scenario := localEvidencePushScenario()
 	bridgeBin := harness.BuildBridge(t)

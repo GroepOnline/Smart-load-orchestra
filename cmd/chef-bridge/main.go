@@ -44,8 +44,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdDispatchDryRun(args[1:], stdin, stdout, stderr)
 	case "dispatch-admission":
 		return cmdDispatchAdmission(args[1:], stdin, stdout, stderr)
-	case "dispatch-discovery":
-		return cmdDispatchDiscovery(args[1:], stdin, stdout, stderr)
+	case "dispatch-discovery", "poll-discovery":
+		return cmdDiscovery(args[0], args[1:], stdin, stdout, stderr)
 	case "serve-webhook":
 		return cmdServeWebhook(args[1:], stdout, stderr)
 	case "publish-local-evidence":
@@ -66,6 +66,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
+func cmdDiscovery(command string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if command == "poll-discovery" {
+		return cmdPollDiscovery(args, stdout, stderr)
+	}
+	return cmdDispatchDiscovery(args, stdin, stdout, stderr)
+}
+
 func usage(w io.Writer) {
 	warn(w, `chef-bridge — headless GitHub canary bridge
 
@@ -76,6 +83,7 @@ Usage:
   chef-bridge dispatch-dryrun --policy <path> (--payload <path|-> | --repo <name> --labels <csv> --delivery-id <id> --head-sha <sha> --current-head-sha <sha> [--workflow <name> --job <name>]) (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge dispatch-admission --policy <path> --payload <path|-> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge dispatch-discovery --policy <path> --discovery <path|-> --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path> (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
+  chef-bridge poll-discovery --policy <path> --discovery-command <path> --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path> --interval <dur> --discovery-timeout <dur> --max-consecutive-failures <n> [--max-cycles <n>] (--endpoint <url> | CHEF_CONTROL_ENDPOINT)
   chef-bridge serve-webhook --policy <path> --listen <addr> --path <path> --webhook-secret-file <path> --read-timeout <dur> --write-timeout <dur> --idle-timeout <dur> --control-timeout <dur> --shutdown-timeout <dur> (--endpoint <url> | CHEF_CONTROL_ENDPOINT) [--direct-trigger --github-api-url <url> --github-token-file <path> --route-inventory <path> --classifier-command <path>]
   chef-bridge publish-local-evidence --control-url <url> --telemetry-url <url> --github-token-file <path> --cursor-file <path> --lease-key <key> --lease-holder-id <id> --lease-ttl <dur> --lease-renew-interval <dur> [--github-api-url <url>] [--max-events <n>] [--http-timeout <dur>]
   chef-bridge project-parity-evidence --control-url <url> --telemetry-url <url> --cohort <json> --output <jsonl> [--max-events <n>] [--stability-min-runs <n>] --window-start <rfc3339> --window-end <rfc3339> [--http-timeout <dur>]
