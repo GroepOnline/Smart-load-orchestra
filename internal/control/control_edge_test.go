@@ -1162,7 +1162,7 @@ func TestLiveDispatchAtomicAdmissionFailureReleasesBudgetReservation(t *testing.
 func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
-	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	policy := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, sys, prf, src, _ := seedBasicInfra(t, h)
 	budget, _, err := h.svc.CreateBudget(ctx, MutateOptions{IdempotencyKey: "budget-dispatch-recovery"}, domain.Budget{Unit: domain.UnitCredits, Window: domain.WindowTotal, Limit: 10})
 	if err != nil {
@@ -1197,7 +1197,7 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	}
 	eventID := sagaEventID(MutateOptions{IdempotencyKey: "http-recovery", TenantID: job.TenantID}, "create:job", "")
 	for i := 0; i < 2; i++ {
-		out, ok, err := h.svc.recoverCreatedJobOutcome(ctx, eventID, pool.ID, jobID, true, domain.DispatchLive, domain.DedupeNone)
+		out, ok, err := h.svc.recoverCreatedJobOutcome(ctx, eventID, pool.ID, jobID, true, policy)
 		if err != nil || !ok || out.Value.ID != jobID {
 			t.Fatalf("recovery pass %d: out=%+v ok=%v err=%v", i+1, out, ok, err)
 		}
@@ -1249,35 +1249,64 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 	}
 }
 
-type requireAcceptDeadlineStore struct {
+type dispatchProbe struct {
 	*memStore
-	deadline int64
+	offer              redisstore.OfferAttemptInput
+	profiles, policies int
 }
 
-func (m *requireAcceptDeadlineStore) OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
-	m.deadline = in.AcceptDeadlineMs
+func (m *dispatchProbe) Load(ctx context.Context, kind domain.EntityKind, id string) (json.RawMessage, int64, error) {
+	if kind == domain.KindExecutionProfile {
+		m.profiles++
+	}
+	return m.memStore.Load(ctx, kind, id)
+}
+
+func (m *dispatchProbe) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
+	if kind == domain.KindPlatformPolicy {
+		m.policies++
+	}
+	return m.memStore.Scan(ctx, kind, cursor, limit)
+}
+
+func (m *dispatchProbe) OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error) {
+	m.offer = in
 	return m.memStore.OfferAttempt(ctx, in, pin)
 }
 
 func TestLiveDispatchPassesSharedAcceptDeadlineToPoolOffer(t *testing.T) {
-	var store *requireAcceptDeadlineStore
+	var store *dispatchProbe
 	h := newTestControlHarness(t, func(_ *Config, deps *Dependencies) {
-		store = &requireAcceptDeadlineStore{memStore: deps.Attempts.(*memStore)}
+		store = &dispatchProbe{memStore: deps.Attempts.(*memStore)}
 		deps.Attempts = store
 	})
 	ctx := context.Background()
 	policy := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	wantDeadline := h.clock.Now().UnixMilli() + policy.AcceptTTLMs
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	_, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-shared-deadline", TenantID: "t-shared-deadline"}, domain.Job{
+	h.svc.deps.Entities = store
+	override := domain.Resources{CPUMillis: 250, MemoryBytes: 256}
+	job, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "job-shared-deadline", TenantID: "t-shared-deadline"}, domain.Job{
 		TenantID: "t-shared-deadline", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-shared-deadline",
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "logical-shared-deadline", ResourcesOverride: &override,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if store.deadline != wantDeadline {
-		t.Fatalf("pool offer deadline = %d, want %d", store.deadline, wantDeadline)
+	if store.profiles != 1 || store.policies != 1 {
+		t.Fatalf("profile reads=%d policy reads=%d, want one each", store.profiles, store.policies)
+	}
+	if store.offer.Resources != override || store.offer.Isolation != prf.PreferredIsolationOrder[0] {
+		t.Fatalf("unexpected offer %+v", store.offer)
+	}
+	if err := h.svc.dispatchAcceptedJob(ctx, job, policy, nil); err != nil {
+		t.Fatal(err)
+	}
+	if store.profiles != 1 {
+		t.Fatal("durable replay consulted a mutable profile")
+	}
+	if store.offer.AcceptDeadlineMs != wantDeadline {
+		t.Fatalf("pool offer deadline = %d, want %d", store.offer.AcceptDeadlineMs, wantDeadline)
 	}
 }
 
