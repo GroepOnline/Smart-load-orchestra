@@ -196,8 +196,9 @@ func (s *Service) dispatchIsolation(ctx context.Context, profileID string) (stri
 func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan dispatchPlan) error {
 	if plan.recovered {
 		// The attempt entity is created after the pool offer and reservation.
-		// Recovery only needs to publish the final event, even after expiry.
-		return s.emitAttemptOffered(ctx, job.ID, plan)
+		// Recovery republishes the deterministic evidence and restores the
+		// durable lifecycle obligation even after expiry.
+		return s.emitDispatchLifecycle(ctx, job, plan)
 	}
 	// Persist the trace first: it is the durable explanation for every later
 	// runtime mutation and lets recovery reconstruct the original placement.
@@ -235,10 +236,32 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	if err := s.validateRawAndDomain(ctx, domain.KindAttempt, plan.attemptRaw, plan.attempt.Validate); err != nil {
 		return err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+	if err := s.createDispatchAttempt(ctx, plan); err != nil {
+		return err
+	}
+	return s.emitDispatchLifecycle(ctx, job, plan)
+}
+
+func (s *Service) createDispatchAttempt(ctx context.Context, plan dispatchPlan) error {
+	err := s.deps.Entities.Create(ctx, domain.KindAttempt, plan.attemptRaw)
+	if err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
-	return s.emitAttemptOffered(ctx, job.ID, plan)
+	return nil
+}
+
+func (s *Service) emitDispatchLifecycle(ctx context.Context, job domain.Job, plan dispatchPlan) error {
+	if err := s.emitAttemptOffered(ctx, job.ID, plan); err != nil {
+		return err
+	}
+	return s.enqueueDispatchLifecycle(ctx, job, plan)
+}
+
+func (s *Service) enqueueDispatchLifecycle(ctx context.Context, job domain.Job, plan dispatchPlan) error {
+	if err := s.deps.Attempts.EnqueueBudgetAction(ctx, job.PoolID, plan.attempt.ID, s.nowUTC().UnixMilli(), s.deps.AttemptPin); err != nil {
+		return translateError(err)
+	}
+	return nil
 }
 
 func (s *Service) emitAttemptOffered(ctx context.Context, jobID string, plan dispatchPlan) error {

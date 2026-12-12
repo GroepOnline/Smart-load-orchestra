@@ -108,8 +108,8 @@ for i = 1, n do
       local budget_id = redis.call('HGET', KEYS[i + 3], 'budget_id')
       if budget_id and budget_id ~= '' then
         redis.call('HSET', KEYS[i + 3], 'budget_action', 'release')
-        redis.call('ZADD', KEYS[3], now_ms, aid)
       end
+      redis.call('ZADD', KEYS[3], now_ms, aid)
     end
     redis.call('ZREM', KEYS[2], aid)
   end

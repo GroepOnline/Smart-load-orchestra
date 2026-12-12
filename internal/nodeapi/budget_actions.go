@@ -10,9 +10,10 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-// ReconcileBudgetActions replays a bounded page of durable accounting
-// obligations. The original pool transaction selects release or settlement;
-// neither an expired budget deadline nor a changed Job may change that decision.
+// ReconcileBudgetActions replays a bounded page of durable lifecycle and
+// accounting obligations. The original pool transaction selects release or
+// settlement; neither an expired budget deadline nor a changed Job may change
+// that decision.
 func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time.Duration) (int, error) {
 	if retryInterval < time.Millisecond {
 		return 0, fmt.Errorf("nodeapi: budget action retry interval must be positive")
@@ -53,15 +54,23 @@ func (s *Service) ReconcileBudgetActions(ctx context.Context, retryInterval time
 	return processed, passErr
 }
 
+func (s *Service) reconcileAttemptProjection(ctx context.Context, att Attempt) error {
+	if terminalAttemptState(att.State) {
+		return s.reconcileTerminalAttempt(ctx, att)
+	}
+	return s.reconcileLifecycleAttempt(ctx, att)
+}
+
 func (s *Service) applyBudgetAction(ctx context.Context, poolID, attemptID string) error {
 	att, err := s.readAttempt(ctx, poolID, attemptID)
 	if err != nil {
 		return err
 	}
-	if terminalAttemptState(att.State) {
-		if err := s.reconcileTerminalAttempt(ctx, att); err != nil {
-			return err
-		}
+	if err := s.reconcileAttemptProjection(ctx, att); err != nil {
+		return err
+	}
+	if att.budgetAction == "" && !terminalAttemptState(att.State) {
+		return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)
 	}
 	if att.budgetID != nil && *att.budgetID == "" {
 		return s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin)

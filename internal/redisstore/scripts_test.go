@@ -41,6 +41,10 @@ func TestClaimAttemptLifecycle(t *testing.T) {
 	if got := env.hashField(t, ctr, "inflight"); got != "1" {
 		t.Fatalf("inflight=%q, want 1", got)
 	}
+	actions, _ := PoolBudgetActionsKey("p1")
+	if got := env.fake.zsets[actions]["a1"]; got != env.clock.Now().UnixMilli() {
+		t.Fatalf("claim lifecycle action due=%d, want %d", got, env.clock.Now().UnixMilli())
+	}
 }
 
 func TestClaimAttemptRejects(t *testing.T) {
@@ -104,6 +108,20 @@ func TestRenewLeaseFencing(t *testing.T) {
 		}
 		if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "running" {
 			t.Fatalf("state=%q, want running", state)
+		}
+		actions, _ := PoolBudgetActionsKey("p1")
+		if got := env.fake.zsets[actions]["a1"]; got != env.clock.Now().UnixMilli() {
+			t.Fatalf("first renew lifecycle action due=%d, want %d", got, env.clock.Now().UnixMilli())
+		}
+		if err := env.store.AckBudgetAction(ctx, "p1", "a1", Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		env.clock.Advance(time.Second)
+		if _, err := env.store.RenewLease(ctx, "p1", "s1", "a1", fence, 45*time.Second, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := env.fake.zsets[actions]["a1"]; ok {
+			t.Fatal("steady-state heartbeat renewal requeued lifecycle reconciliation")
 		}
 	})
 
@@ -532,11 +550,13 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases}, []any{now, 1000, "s1", "a2"}},
-		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases}, []any{now, 1000, "s2", "a1"}},
-		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
-		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
-		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
+		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases, actions}, []any{now, 1000, "s1", "a2"}},
+		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases, actions}, []any{now, 1000, "s2", "a1"}},
+		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr, actions}, []any{now, 1000, "s1", "a1"}},
+		{"renew aid", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s1", "a2"}},
+		{"renew sys", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s2", "a1"}},
+		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr}, []any{now, 1000, "s1", "a1"}},
+		{"renew actions key", RenewLease, []string{sys, att, leases, ctr}, []any{now, 1000, 1, "s1", "a1"}},
 		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", "", "", ""}},
 		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", "", "", ""}},
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a2"}},

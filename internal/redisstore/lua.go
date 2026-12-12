@@ -98,17 +98,22 @@ var BudgetSettle = newScript("budget_settle", budgetSettleLua)
 // ReapExpiredReservations releases reservations past their expiry.
 var ReapExpiredReservations = newScript("reap_expired_reservations", reapExpiredReservationsLua)
 
+//go:embed lua/enqueue_budget_action.lua
+var enqueueBudgetActionLua string
+
 //go:embed lua/ack_budget_action.lua
 var ackBudgetActionLua string
 
 //go:embed lua/retry_budget_action.lua
 var retryBudgetActionLua string
 
+var enqueueBudgetAction = newScript("enqueue_budget_action", enqueueBudgetActionLua)
 var ackBudgetAction = newScript("ack_budget_action", ackBudgetActionLua)
 var retryBudgetAction = newScript("retry_budget_action", retryBudgetActionLua)
 
 // Scripts lists every embedded script in a stable order.
 var Scripts = []*Script{
+	enqueueBudgetAction,
 	ackBudgetAction,
 	retryBudgetAction,
 	OfferAttempt,

@@ -112,8 +112,18 @@ func TestRealValkey(t *testing.T) {
 	if fence != 1 || exp != clock.Now().UnixMilli()+20_000 {
 		t.Fatalf("fence=%d exp=%d", fence, exp)
 	}
+	actionsKey := mustPoolBudgetActionsKey(t, "rv")
+	if got, err := client.ZScore(ctx, actionsKey, "a1").Result(); err != nil || int64(got) != clock.Now().UnixMilli() {
+		t.Fatalf("claim lifecycle action score=%v err=%v, want %d", got, err, clock.Now().UnixMilli())
+	}
+	if err := store.AckBudgetAction(ctx, "rv", "a1", Pin{}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence, 45*time.Second, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 		t.Fatalf("real renew: %v", err)
+	}
+	if got, err := client.ZScore(ctx, actionsKey, "a1").Result(); err != nil || int64(got) != clock.Now().UnixMilli() {
+		t.Fatalf("first renew lifecycle action score=%v err=%v, want %d", got, err, clock.Now().UnixMilli())
 	}
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
@@ -198,8 +208,8 @@ func TestRealValkey(t *testing.T) {
 	}{
 		"reap":     {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a9"}},
 		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
-		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
-		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
+		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases, actionsKey}, []any{now, 1000, "s1", "a9"}},
+		"renew":    {RenewLease, []string{sys, att3, leases, actionsKey}, []any{now, 1000, 1, "s9", "a3"}},
 		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, "failed", "", "", "", ""}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {

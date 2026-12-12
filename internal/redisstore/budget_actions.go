@@ -5,7 +5,24 @@ import (
 	"math"
 )
 
-// PendingBudgetActions returns a bounded batch of due pool accounting actions.
+// EnqueueBudgetAction publishes a durable reconciliation obligation. The due
+// time is caller-injected so tests and recovery remain deterministic.
+func (s *Store) EnqueueBudgetAction(ctx context.Context, poolID, attemptID string, dueAtMs int64, pin Pin) error {
+	key, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return err
+	}
+	if err := checkID("attempt", attemptID); err != nil {
+		return err
+	}
+	if dueAtMs < 0 {
+		return ErrBadInput
+	}
+	_, err = s.pin.Run(ctx, enqueueBudgetAction, []string{key}, []any{attemptID, dueAtMs}, pin)
+	return err
+}
+
+// PendingBudgetActions returns a bounded batch of due pool reconciliation actions.
 func (s *Store) PendingBudgetActions(ctx context.Context, poolID string, batch int) ([]string, error) {
 	key, err := PoolBudgetActionsKey(poolID)
 	if err != nil {

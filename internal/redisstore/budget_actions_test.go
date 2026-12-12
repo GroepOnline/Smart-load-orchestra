@@ -74,6 +74,41 @@ func TestBudgetActionQueueAckDefer(t *testing.T) {
 	}
 }
 
+func TestEnqueueBudgetActionIsDurableAndOnlyMovesEarlier(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	now := env.clock.Now().UnixMilli()
+	if err := env.store.EnqueueBudgetAction(ctx, "p1", "a1", now+1000, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.EnqueueBudgetAction(ctx, "p1", "a1", now+2000, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	key, err := PoolBudgetActionsKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := env.fake.zsets[key]["a1"]; got != now+1000 {
+		t.Fatalf("later enqueue moved due time to %d, want %d", got, now+1000)
+	}
+	if err := env.store.EnqueueBudgetAction(ctx, "p1", "a1", now-1, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.fake.zsets[key]["a1"]; got != now-1 {
+		t.Fatalf("earlier enqueue due=%d, want %d", got, now-1)
+	}
+	pending, err := env.store.PendingBudgetActions(ctx, "p1", 10)
+	if err != nil || len(pending) != 1 || pending[0] != "a1" {
+		t.Fatalf("pending=%v err=%v, want [a1]", pending, err)
+	}
+	if err := env.store.EnqueueBudgetAction(ctx, "p1", "", now, Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty attempt err=%v, want ErrKey", err)
+	}
+	if err := env.store.EnqueueBudgetAction(ctx, "p1", "a1", -1, Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("negative due err=%v, want ErrBadInput", err)
+	}
+}
+
 func TestExpiredOwnedReservationCanBePromotedBeforeReaper(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := t.Context()

@@ -227,8 +227,12 @@ func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, a
 	if err != nil {
 		return 0, 0, err
 	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return 0, 0, err
+	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
-		[]string{ctr, sys, att, leases},
+		[]string{ctr, sys, att, leases, actions},
 		[]any{s.nowMs(), leaseExpiresAt, sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
@@ -264,8 +268,12 @@ func (s *Store) RenewLeaseAt(ctx context.Context, poolID, sysID, attemptID strin
 	if err != nil {
 		return 0, err
 	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return 0, err
+	}
 	reply, err := s.pin.Run(ctx, RenewLease,
-		[]string{sys, att, leases},
+		[]string{sys, att, leases, actions},
 		[]any{s.nowMs(), leaseExpiresAt, fence, sysID, attemptID},
 		pin)
 	if err != nil {

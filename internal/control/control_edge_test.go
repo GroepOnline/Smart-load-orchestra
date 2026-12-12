@@ -1225,6 +1225,13 @@ func TestCreateJobRecoveryDispatchesExactlyOnce(t *testing.T) {
 		t.Fatalf("attempt.offered events=%d, want exactly 1", got)
 	}
 	h.store.mu.Lock()
+	actionCount := len(h.store.poolActions)
+	actionDue := h.store.poolActions[pool.ID+":"+attemptID]
+	h.store.mu.Unlock()
+	if actionCount != 1 || actionDue < 0 {
+		t.Fatalf("lifecycle actions=%d due=%d, want one durable obligation", actionCount, actionDue)
+	}
+	h.store.mu.Lock()
 	reservedSlots := h.store.poolReserved[pool.ID+":"+sys.ID]
 	offerCount := len(h.store.poolOffers)
 	h.store.mu.Unlock()
@@ -1349,5 +1356,11 @@ func TestCreateJobRecoversReapedPoolOfferAfterAcceptExpiry(t *testing.T) {
 	}
 	if offerCount != 1 {
 		t.Fatalf("recovery duplicated pool offers: %d", offerCount)
+	}
+	h.store.mu.Lock()
+	actionDue, actionOK := h.store.poolActions[pool.ID+":"+attempt.ID]
+	h.store.mu.Unlock()
+	if !actionOK || actionDue < 0 {
+		t.Fatalf("lifecycle action due=%d ok=%v, want recovery obligation", actionDue, actionOK)
 	}
 }

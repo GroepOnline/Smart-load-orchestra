@@ -172,7 +172,10 @@ type AttemptJob struct {
 
 type Attempt struct {
 	budgetAction       string
-	budgetID           *string              // Nil denotes a legacy attempt without reservation ownership.
+	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
+	claimedAtMs        int64
+	renewedAtMs        int64
+	reconciledAtMs     int64
 	ID                 string               `json:"id"`
 	JobID              string               `json:"job_id"`
 	SystemID           string               `json:"system_id"`
@@ -269,6 +272,9 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		SchemaVersion:    string(domain.SchemaV1),
 		ID:               attemptID,
 		budgetAction:     fields["budget_action"],
+		claimedAtMs:      parseInt(fields["claimed_ms"]),
+		renewedAtMs:      parseInt(fields["renewed_ms"]),
+		reconciledAtMs:   parseInt(fields["reconciled_ms"]),
 		PoolID:           poolID,
 		JobID:            fields["job"],
 		SystemID:         fields["sys"],

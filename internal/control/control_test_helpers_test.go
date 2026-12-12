@@ -167,6 +167,7 @@ type memStore struct {
 	poolReserved   map[string]int64
 	poolSeq        map[string]int64
 	poolOffers     map[string]memPoolOffer
+	poolActions    map[string]int64
 	poolJobMeta    map[string]bool
 	budLimits      map[string]int64
 	budLimitRev    map[string]int64
@@ -197,6 +198,7 @@ func newMemStore(clock domain.Clock) *memStore {
 		poolReserved:  make(map[string]int64),
 		poolSeq:       make(map[string]int64),
 		poolOffers:    make(map[string]memPoolOffer),
+		poolActions:   make(map[string]int64),
 		poolJobMeta:   make(map[string]bool),
 		budLimits:     make(map[string]int64),
 		budLimitRev:   make(map[string]int64),
@@ -1060,6 +1062,17 @@ func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID strin
 	account.settled[reservationID] = actualUnits
 	m.writes++
 	return true, account.spent, nil
+}
+
+func (m *memStore) EnqueueBudgetAction(_ context.Context, poolID, attemptID string, dueAtMs int64, _ redisstore.Pin) error {
+	if poolID == "" || attemptID == "" || dueAtMs < 0 {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.poolActions[poolID+":"+attemptID] = dueAtMs
+	m.writes++
+	return nil
 }
 
 func (m *memStore) HasPoolRuntimeState(_ context.Context, poolID string) (bool, error) {

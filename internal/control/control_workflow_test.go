@@ -346,6 +346,9 @@ func TestShadowAndCanaryDispatchOfferAttempts(t *testing.T) {
 			if events := h.store.outboxEvents("attempt.offered"); len(events) != 1 {
 				t.Fatalf("attempt.offered events=%+v want exactly one dispatch event", events)
 			}
+			if due, ok := h.store.poolActions[pool.ID+":"+attempt.ID]; !ok || due < 0 {
+				t.Fatalf("pool lifecycle action due=%d ok=%v, want durable reconciliation obligation", due, ok)
+			}
 		})
 	}
 }

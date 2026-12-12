@@ -211,6 +211,7 @@ type SystemProber interface {
 // dispatch. *redisstore.Store implements it; tests can substitute a fake.
 type AttemptOfferStore interface {
 	OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error)
+	EnqueueBudgetAction(ctx context.Context, poolID, attemptID string, dueAtMs int64, pin redisstore.Pin) error
 	HasPoolRuntimeState(ctx context.Context, poolID string) (bool, error)
 }
 

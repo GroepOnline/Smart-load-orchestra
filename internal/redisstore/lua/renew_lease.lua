@@ -5,6 +5,7 @@
 -- KEYS[1] = {pool:<pid>}:sys:<sid>  hash: status
 -- KEYS[2] = {pool:<pid>}:att:<aid>  hash: state, sys, fence, lease_exp, ...
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
+-- KEYS[4] = {pool:<pid>}:budget_actions zset: attempt_id -> reconciliation due_ms
 -- ARGV[1] = now_ms
 -- ARGV[2] = lease_exp_ms   exact running-lease deadline protected in the budget slot
 -- ARGV[3] = fence          fence token presented by the lease holder
@@ -31,7 +32,8 @@ local function strip_suffix(key, suffix)
 end
 local base = strip_suffix(KEYS[3], ':leases')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
-  or KEYS[1] ~= base .. ':sys:' .. sys_id or KEYS[2] ~= base .. ':att:' .. aid then
+  or KEYS[1] ~= base .. ':sys:' .. sys_id or KEYS[2] ~= base .. ':att:' .. aid
+  or KEYS[4] ~= base .. ':budget_actions' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -64,4 +66,7 @@ end
 redis.call('HSET', KEYS[2], 'state', 'running', 'lease_exp', lease_exp, 'renewed_ms', now_ms)
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('ZADD', KEYS[3], lease_exp, aid)
+if state == 'claimed' then
+  redis.call('ZADD', KEYS[4], now_ms, aid)
+end
 return { lease_exp }

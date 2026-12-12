@@ -85,6 +85,9 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 	if err := json.Unmarshal(raw, &canonical); err != nil {
 		return fmt.Errorf("nodeapi: decode canonical attempt %q: %w", att.ID, err)
 	}
+	if err := validateLifecycleAttemptIdentity(canonical, att); err != nil {
+		return err
+	}
 	if terminalAttemptState(canonical.State) {
 		if !sameTerminalAttemptEvidence(canonical, att) {
 			return fmt.Errorf("nodeapi: canonical attempt %q already has conflicting terminal evidence", att.ID)
@@ -135,6 +138,45 @@ func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
 	}
 }
 
+func terminalJobEvent(state domain.AttemptState) (domain.JobEvent, error) {
+	switch state {
+	case domain.AttemptSucceeded:
+		return domain.JobSucceed, nil
+	case domain.AttemptFailed:
+		return domain.JobFail, nil
+	case domain.AttemptCancelled:
+		return domain.JobCancel, nil
+	default:
+		return "", fmt.Errorf("nodeapi: attempt state %q is not terminal", state)
+	}
+}
+
+func advanceJobTerminalLifecycle(job *domain.Job, att Attempt) error {
+	event, err := terminalJobEvent(att.State)
+	if err != nil {
+		return err
+	}
+	if att.State == domain.AttemptCancelled && att.claimedAtMs == 0 {
+		// Accept-lease expiry cancels an offered attempt before runner acceptance.
+		// Cancellation is legal directly from every nonterminal Job state.
+		return job.Apply(event)
+	}
+	if att.claimedAtMs == 0 {
+		return fmt.Errorf("nodeapi: terminal pool attempt %q lacks exact claim evidence", att.ID)
+	}
+	if job.State == domain.JobQueued {
+		if err := job.Apply(domain.JobDispatch); err != nil {
+			return err
+		}
+	}
+	if job.State == domain.JobDispatching {
+		if err := job.Apply(domain.JobAccept); err != nil {
+			return err
+		}
+	}
+	return job.Apply(event)
+}
+
 func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
 	raw, revision, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
 	if errors.Is(err, redisstore.ErrNotFound) {
@@ -155,7 +197,13 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 		return nil
 	}
 	oldAdmissionClass := nodeJobAdmissionClass(job.State)
-	job.State = expected
+	if err := advanceJobTerminalLifecycle(&job, att); err != nil {
+		return fmt.Errorf("nodeapi: replay canonical job %q terminal lifecycle to %q: %w", job.ID, expected, err)
+	}
+	if job.State != expected {
+		return fmt.Errorf("nodeapi: canonical job %q terminal lifecycle reached %q, want %q", job.ID, job.State, expected)
+	}
+	job.Revision = revision + 1
 	job.UpdatedAt = s.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical job %q reconciliation is invalid: %w", job.ID, err)
