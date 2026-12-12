@@ -926,8 +926,15 @@ func startLocalEvidenceWebhook(t *testing.T, bridgeBin, controlBase, policyPath,
 	}
 }
 
+func localEvidenceDeliveryID(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	hexsum := hex.EncodeToString(sum[:])
+	return fmt.Sprintf("%s-%s-%s-%s-%s", hexsum[0:8], hexsum[8:12], hexsum[12:16], hexsum[16:20], hexsum[20:32])
+}
+
 func postLocalEvidenceSignedEvent(t *testing.T, url, secret, eventType, deliveryID string, payload []byte) (int, []byte) {
 	t.Helper()
+	deliveryID = localEvidenceDeliveryID(deliveryID)
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(payload)
 	headers := http.Header{}
