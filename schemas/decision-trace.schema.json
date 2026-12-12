@@ -188,6 +188,7 @@
                   },
                   "repository_id": {
                     "type": "integer",
+                    "format": "int64",
                     "minimum": 1
                   },
                   "head_sha": {
@@ -205,6 +206,7 @@
                   },
                   "fetch_depth": {
                     "type": "integer",
+                    "format": "int64",
                     "minimum": 0
                   }
                 },
