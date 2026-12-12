@@ -1,0 +1,171 @@
+{
+  "pool_tiers": {
+    "external": [
+      {
+        "tier": 1,
+        "placement": "spread"
+      }
+    ],
+    "gcp_repo_x64": [
+      {
+        "tier": 1,
+        "placement": "spread"
+      }
+    ],
+    "github_hosted": [
+      {
+        "tier": 1,
+        "placement": "spread"
+      }
+    ],
+    "oci_arc_commander": [
+      {
+        "tier": 1,
+        "placement": "spread"
+      }
+    ],
+    "oci_arc_generic": [
+      {
+        "tier": 1,
+        "placement": "spread"
+      }
+    ],
+    "oci_arc_native": [
+      {
+        "tier": 1,
+        "placement": "binpack"
+      }
+    ],
+    "oci_arm_repo": [
+      {
+        "tier": 1,
+        "placement": "spread"
+      }
+    ]
+  },
+  "profile_bindings": {
+    "experiment": {
+      "pool": "oci_arc_generic",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "http-ci-trigger",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "supported_isolation": [
+        "oci_arc_partial_pod"
+      ],
+      "labels": [
+        "gh-aw-label"
+      ],
+      "timeout_sec": 3600,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    "light": {
+      "pool": "github_hosted",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "node-daemon",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "supported_isolation": [
+        "github_hosted_shared"
+      ],
+      "labels": [
+        "ubuntu-24.04",
+        "ubuntu-latest"
+      ],
+      "timeout_sec": 1800,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    "medium": {
+      "pool": "oci_arc_generic",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "node-daemon",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "supported_isolation": [
+        "oci_arc_partial_pod"
+      ],
+      "labels": [
+        "chefgroep-ci-oci"
+      ],
+      "timeout_sec": 3600,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    "rust-heavy": {
+      "pool": "oci_arc_native",
+      "tier": 1,
+      "status": "pending",
+      "adapter": "moby-rootless",
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "supported_isolation": [
+        "oci_arc_partial_pod"
+      ],
+      "labels": [
+        "chefgroep-ci-native"
+      ],
+      "timeout_sec": 7200,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    }
+  },
+  "route_profiles": {
+    "commander-general-ci": "medium",
+    "commander-general-ci-fallback": "medium",
+    "generic-private-ci": "medium",
+    "commander-release-publish": "rust-heavy",
+    "cheffactory-full-publisher": "rust-heavy",
+    "company-deploy": "light",
+    "vault-docker-ci": "medium"
+  },
+  "route_pools": {
+    "commander-release-publish": "external",
+    "cheffactory-full-publisher": "external",
+    "company-deploy": "external",
+    "vault-docker-ci": "external",
+    "commander-general-ci": "external"
+  },
+  "status_dispatch": {
+    "active_proven": "live",
+    "admitted_unproven": "canary",
+    "blocked_subscription_warned": "shadow",
+    "configured_unproven": "shadow",
+    "planned_not_live": "shadow"
+  },
+  "route_dispatch": {
+    "commander-general-ci": "shadow"
+  },
+  "weights": {
+    "fit": 0.35,
+    "load": 0.2,
+    "pressure": 0.2,
+    "latency": 0.1,
+    "health": 0.1,
+    "cost": 0.05
+  },
+  "psi_thresholds": {
+    "cpu_avg10_micro_pct": 50000000,
+    "memory_avg10_micro_pct": 50000000,
+    "io_avg10_micro_pct": 50000000,
+    "max_age_ms": 30000
+  },
+  "tier_hysteresis": 0.1,
+  "preemption": false,
+  "allowed_isolation": [
+    "oci_arc_partial_pod",
+    "github_hosted_shared"
+  ]
+}

@@ -68,6 +68,9 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	if err := validateMappingCoverage(routing, policy, cfg); err != nil {
+		return Result{}, err
+	}
 
 	adapters, err := buildAdapterTypes(cfg, ms)
 	if err != nil {
@@ -98,6 +101,47 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 		Routing:           routing,
 		Policy:            policy,
 	}, nil
+}
+
+// validateMappingCoverage rejects stale or accidental mapping entries that do
+// not refer to the exact source inventory being imported. Missing entries are
+// checked where entities are built; this check closes the opposite direction so
+// an old route/profile/pool name cannot hide silently in a hand-maintained file.
+func validateMappingCoverage(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfig) error {
+	routeIDs := map[string]bool{}
+	for _, route := range routing.Routes {
+		routeIDs[route.ID] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.RouteProfiles)) {
+		if !routeIDs[id] {
+			return importErr(fileMapping, fmt.Sprintf("route_profiles.%s", id), "", "unknown route id in workflow routing")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.RoutePools)) {
+		if !routeIDs[id] {
+			return importErr(fileMapping, fmt.Sprintf("route_pools.%s", id), "", "unknown route id in workflow routing")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.RouteDispatch)) {
+		if !routeIDs[id] {
+			return importErr(fileMapping, fmt.Sprintf("route_dispatch.%s", id), "", "unknown route id in workflow routing")
+		}
+	}
+	routeKinds := map[string]bool{}
+	for _, def := range policy.RouteDefinitions {
+		routeKinds[def.Kind] = true
+	}
+	for _, kind := range slices.Sorted(maps.Keys(cfg.PoolTiers)) {
+		if !routeKinds[kind] {
+			return importErr(fileMapping, fmt.Sprintf("pool_tiers.%s", kind), "", "unknown route kind in capacity policy")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.ProfileBindings)) {
+		if _, ok := policy.Profiles[name]; !ok {
+			return importErr(fileMapping, fmt.Sprintf("profile_bindings.%s", name), "", "unknown capacity profile")
+		}
+	}
+	return nil
 }
 
 // ConfigBundle is the canonical control-plane configuration transfer shape
@@ -360,7 +404,14 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 			return nil, importErr(fileRouting, path, "id",
 				"mapping config has no route_profiles entry for route %q", route.ID)
 		}
-		mode, ok := cfg.StatusDispatch[route.Status]
+		if _, ok := policy.Profiles[profileName]; !ok {
+			return nil, importErr(fileRouting, path, "id",
+				"mapping config route_profiles.%s references unknown capacity profile %q", route.ID, profileName)
+		}
+		mode, ok := cfg.RouteDispatch[route.ID]
+		if !ok {
+			mode, ok = cfg.StatusDispatch[route.Status]
+		}
 		if !ok {
 			return nil, importErr(fileRouting, path, "status",
 				"mapping config has no status_dispatch entry for status %q", route.Status)

@@ -55,6 +55,7 @@ func TestBuildRulesDefensiveUnknownPoolCheck(t *testing.T) {
 	}
 	policy := CapacityPolicy{
 		SchemaVersion: 1,
+		Profiles:      map[string]Profile{"prof": {}},
 		RouteDefinitions: []RouteDefinition{
 			{Kind: "pool_a", Group: "grp", Labels: []string{"lbl"}},
 		},
