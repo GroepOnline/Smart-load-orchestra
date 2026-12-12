@@ -204,7 +204,7 @@ type controlResponse struct {
 	truncated bool
 }
 
-func newControlClient(timeout time.Duration) (*http.Client, error) {
+func newControlClient(timeout time.Duration) (*httpclient.Client, error) {
 	client, err := httpclient.New("bridge", version)
 	if err != nil {
 		return nil, err
@@ -219,7 +219,7 @@ func newControlClient(timeout time.Duration) (*http.Client, error) {
 // getControlJSON reads one bounded JSON document from a control-plane endpoint
 // with the same bridge identity and auth boundary as admission POSTs. Redirects
 // are never followed, so a 3xx cannot carry the bearer token to another origin.
-func getControlJSON(ctx context.Context, command, target string, client *http.Client, stderr io.Writer) (controlResponse, error) {
+func getControlJSON(ctx context.Context, command, target string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
@@ -252,7 +252,7 @@ func getControlJSON(ctx context.Context, command, target string, client *http.Cl
 // postControlJSON posts one JSON payload to a control-plane endpoint with the
 // shared bridge HTTP identity, auth header and bounded/redacted response
 // handling. Errors written to stderr are redacted before they leave the process.
-func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, client *http.Client, stderr io.Writer) (controlResponse, error) {
+func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
 		warn(stderr, "chef-bridge %s: encode control request body: %v\n", command, err)
