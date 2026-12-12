@@ -1124,6 +1124,52 @@ func TestLiveDispatchFallsBackWhenAtomicCapacityRejectsWinner(t *testing.T) {
 	}
 }
 
+func TestConcurrentDispatchUsesStoredTraceBeforeOffering(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := t.Context()
+	policy := seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, sys, profile, source, _ := seedBasicInfra(t, h)
+	job := persistJobFixture(t, h, pool.ID, source.ID, profile.ID, "trace-race")
+	first, err := h.svc.prepareDispatch(ctx, job, policy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(time.Millisecond)
+	retry, err := h.svc.prepareDispatch(ctx, job, policy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The overlapping request saw a different system. The first request
+	// stores its trace before the retry can persist the competing plan.
+	other, err := h.ids.NewEntityID(domain.KindSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry.trace.ToSystemID = &other
+	retry.trace.Candidates[0].SystemID = other
+	retry.attempt.SystemID = other
+	retry.traceRaw, err = json.Marshal(retry.trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindDecisionTrace, first.traceRaw); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.persistDispatch(ctx, job, retry); err != nil {
+		t.Fatal(err)
+	}
+	attempt, _, err := getEntity[domain.Attempt](ctx, h.svc, domain.KindAttempt, first.attempt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.SystemID != sys.ID || attempt.LeaseExpiresAtMs != first.attempt.LeaseExpiresAtMs {
+		t.Fatalf("offer did not follow durable trace: %+v", attempt)
+	}
+	if err := h.svc.dispatchAcceptedJob(ctx, job, policy, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLiveDispatchAtomicAdmissionFailureReleasesBudgetReservation(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()

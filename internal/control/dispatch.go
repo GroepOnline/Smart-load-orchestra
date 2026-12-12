@@ -36,8 +36,8 @@ func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, polic
 	if policy.ID == "" {
 		return notFound("platform policy not configured", redisstore.ErrNotFound)
 	}
-	traceID, attemptID := dispatchTraceID(job.ID), dispatchAttemptID(job.ID)
-	if recovered, ok, err := s.recoverDispatchPlan(ctx, job.ID, traceID, attemptID); err != nil {
+	attemptID := dispatchAttemptID(job.ID)
+	if recovered, ok, err := s.recoverDispatchPlan(ctx, job.ID, attemptID); err != nil {
 		return err
 	} else if ok {
 		// A durable attempt already owns an offer. Replay only the final event.
@@ -85,7 +85,7 @@ func (s *Service) prepareDispatch(ctx context.Context, job domain.Job, policy do
 	return plan, err
 }
 
-func (s *Service) recoverDispatchPlan(ctx context.Context, jobID, traceID, attemptID string) (dispatchPlan, bool, error) {
+func (s *Service) recoverDispatchPlan(ctx context.Context, jobID, attemptID string) (dispatchPlan, bool, error) {
 	var zero dispatchPlan
 	attemptRaw, _, err := s.deps.Entities.Load(ctx, domain.KindAttempt, attemptID)
 	if err != nil {
@@ -101,33 +101,34 @@ func (s *Service) recoverDispatchPlan(ctx context.Context, jobID, traceID, attem
 	if attempt.ID != attemptID || attempt.JobID != jobID {
 		return zero, false, conflict(ErrCodeStateConflict, "deterministic dispatch attempt belongs to another job", nil)
 	}
-	traceRaw, _, err := s.deps.Entities.Load(ctx, domain.KindDecisionTrace, traceID)
+	trace, err := s.loadDispatchTrace(ctx, jobID)
 	if err != nil {
-		return zero, false, translateError(err)
+		return zero, false, err
 	}
-	var trace domain.DecisionTrace
-	if err := json.Unmarshal(traceRaw, &trace); err != nil {
-		return zero, false, fmt.Errorf("control: decode recovered dispatch trace %q: %w", traceID, err)
-	}
-	if trace.ID != traceID || trace.JobID != jobID || trace.ToSystemID == nil || *trace.ToSystemID != attempt.SystemID {
+	if *trace.ToSystemID != attempt.SystemID {
 		return zero, false, conflict(ErrCodeStateConflict, "dispatch trace does not match the stored attempt", nil)
 	}
 	return dispatchPlan{trace: trace, attempt: attempt}, true, nil
 }
 
+func (s *Service) loadDispatchTrace(ctx context.Context, jobID string) (domain.DecisionTrace, error) {
+	id := dispatchTraceID(jobID)
+	trace, _, err := getEntity[domain.DecisionTrace](ctx, s, domain.KindDecisionTrace, id)
+	if err != nil {
+		return domain.DecisionTrace{}, err
+	}
+	if trace.ID != id || trace.JobID != jobID || trace.ToSystemID == nil || *trace.ToSystemID == "" {
+		return domain.DecisionTrace{}, conflict(ErrCodeStateConflict, "recovered dispatch trace has no matching target system", nil)
+	}
+	return trace, nil
+}
+
 func (s *Service) prepareDispatchTrace(ctx context.Context, job domain.Job, profile domain.ExecutionProfile, impactDecision *impactDedupeDecision) (domain.DecisionTrace, json.RawMessage, string, error) {
 	traceID := dispatchTraceID(job.ID)
-	if raw, _, err := s.deps.Entities.Load(ctx, domain.KindDecisionTrace, traceID); err == nil {
-		var trace domain.DecisionTrace
-		if err := json.Unmarshal(raw, &trace); err != nil {
-			return domain.DecisionTrace{}, nil, "", fmt.Errorf("control: decode dispatch trace %q: %w", traceID, err)
-		}
-		if trace.ID != traceID || trace.JobID != job.ID || trace.ToSystemID == nil || *trace.ToSystemID == "" {
-			return domain.DecisionTrace{}, nil, "", conflict(ErrCodeStateConflict, "recovered dispatch trace has no matching target system", nil)
-		}
-		return trace, raw, *trace.ToSystemID, nil
-	} else if !errors.Is(err, redisstore.ErrNotFound) {
-		return domain.DecisionTrace{}, nil, "", translateError(err)
+	if trace, err := s.loadDispatchTrace(ctx, job.ID); err == nil {
+		return trace, nil, *trace.ToSystemID, nil
+	} else if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeNotFound {
+		return domain.DecisionTrace{}, nil, "", err
 	}
 	dec, err := s.placeJob(ctx, job, profile)
 	if err != nil {
@@ -189,10 +190,30 @@ func (s *Service) placeJob(ctx context.Context, job domain.Job, profile domain.E
 	return dec, nil
 }
 
+// A concurrent retry may have won the create after placement. Only the
+// durable trace can supply the candidate order, CAS revision and deadline.
+func (s *Service) persistDispatchTrace(ctx context.Context, plan *dispatchPlan) error {
+	if plan.traceRaw == nil {
+		return nil
+	}
+	err := s.deps.Entities.Create(ctx, domain.KindDecisionTrace, plan.traceRaw)
+	if !errors.Is(err, redisstore.ErrAlreadyExists) {
+		return translateError(err)
+	}
+	trace, err := s.loadDispatchTrace(ctx, plan.attempt.JobID)
+	if err != nil {
+		return err
+	}
+	plan.trace = trace
+	plan.attempt.SystemID = *trace.ToSystemID
+	plan.attempt.LeaseExpiresAtMs = trace.CreatedAt.Add(plan.acceptTTL).UnixMilli()
+	return nil
+}
+
 func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan dispatchPlan) error {
 	// Persist the trace first: it is the durable explanation for every later
 	// runtime mutation and lets recovery reconstruct the original placement.
-	if err := s.createDecisionTrace(ctx, plan.traceRaw); err != nil {
+	if err := s.persistDispatchTrace(ctx, &plan); err != nil {
 		return err
 	}
 	if err := s.reserveDispatchBudget(ctx, job, plan); err != nil {
