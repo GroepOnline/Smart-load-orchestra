@@ -815,12 +815,22 @@ components:
                         enum:
                           - node
                           - python
+                          - rust
                       version_spec:
                         type: string
                         pattern: ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$
                       action:
                         type: string
-                        pattern: ^actions/setup-(node|python)@[0-9a-f]{40}$
+                        pattern: ^(actions/setup-(node|python)|dtolnay/rust-toolchain)@[0-9a-f]{40}$
+                      components:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - clippy
+                            - rustfmt
+                        uniqueItems: true
+                        description: Exact optional Rust component requirements. Only valid for the rust toolchain.
                     required:
                     - toolchain
                     - version_spec

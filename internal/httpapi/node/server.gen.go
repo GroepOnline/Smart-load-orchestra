@@ -289,10 +289,29 @@ func (e AttemptJobImpactSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for AttemptJobImpactToolchainRequirementsComponents.
+const (
+	AttemptJobImpactToolchainRequirementsComponentsClippy  AttemptJobImpactToolchainRequirementsComponents = "clippy"
+	AttemptJobImpactToolchainRequirementsComponentsRustfmt AttemptJobImpactToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactToolchainRequirementsComponents enum.
+func (e AttemptJobImpactToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case AttemptJobImpactToolchainRequirementsComponentsClippy:
+		return true
+	case AttemptJobImpactToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttemptJobImpactToolchainRequirementsToolchain.
 const (
 	AttemptJobImpactToolchainRequirementsToolchainNode   AttemptJobImpactToolchainRequirementsToolchain = "node"
 	AttemptJobImpactToolchainRequirementsToolchainPython AttemptJobImpactToolchainRequirementsToolchain = "python"
+	AttemptJobImpactToolchainRequirementsToolchainRust   AttemptJobImpactToolchainRequirementsToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the AttemptJobImpactToolchainRequirementsToolchain enum.
@@ -301,6 +320,26 @@ func (e AttemptJobImpactToolchainRequirementsToolchain) Valid() bool {
 	case AttemptJobImpactToolchainRequirementsToolchainNode:
 		return true
 	case AttemptJobImpactToolchainRequirementsToolchainPython:
+		return true
+	case AttemptJobImpactToolchainRequirementsToolchainRust:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobToolchainBindingsComponentProbesComponent.
+const (
+	AttemptJobToolchainBindingsComponentProbesComponentClippy  AttemptJobToolchainBindingsComponentProbesComponent = "clippy"
+	AttemptJobToolchainBindingsComponentProbesComponentRustfmt AttemptJobToolchainBindingsComponentProbesComponent = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobToolchainBindingsComponentProbesComponent enum.
+func (e AttemptJobToolchainBindingsComponentProbesComponent) Valid() bool {
+	switch e {
+	case AttemptJobToolchainBindingsComponentProbesComponentClippy:
+		return true
+	case AttemptJobToolchainBindingsComponentProbesComponentRustfmt:
 		return true
 	default:
 		return false
@@ -311,6 +350,7 @@ func (e AttemptJobImpactToolchainRequirementsToolchain) Valid() bool {
 const (
 	AttemptJobToolchainBindingsToolchainNode   AttemptJobToolchainBindingsToolchain = "node"
 	AttemptJobToolchainBindingsToolchainPython AttemptJobToolchainBindingsToolchain = "python"
+	AttemptJobToolchainBindingsToolchainRust   AttemptJobToolchainBindingsToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the AttemptJobToolchainBindingsToolchain enum.
@@ -319,6 +359,8 @@ func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
 	case AttemptJobToolchainBindingsToolchainNode:
 		return true
 	case AttemptJobToolchainBindingsToolchainPython:
+		return true
+	case AttemptJobToolchainBindingsToolchainRust:
 		return true
 	default:
 		return false
@@ -690,9 +732,12 @@ type AttemptJob struct {
 			WorkflowPath             string   `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
 		ToolchainRequirements *[]struct {
-			Action      string                                         `json:"action"`
-			Toolchain   AttemptJobImpactToolchainRequirementsToolchain `json:"toolchain"`
-			VersionSpec string                                         `json:"version_spec"`
+			Action string `json:"action"`
+
+			// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+			Components  *[]AttemptJobImpactToolchainRequirementsComponents `json:"components,omitempty"`
+			Toolchain   AttemptJobImpactToolchainRequirementsToolchain     `json:"toolchain"`
+			VersionSpec string                                             `json:"version_spec"`
 		} `json:"toolchain_requirements,omitempty"`
 		TreeSha         string `json:"tree_sha"`
 		UnknownChanges  bool   `json:"unknown_changes"`
@@ -703,6 +748,10 @@ type AttemptJob struct {
 	ProfileId         string `json:"profile_id"`
 	SourceId          string `json:"source_id"`
 	ToolchainBindings *[]struct {
+		ComponentProbes *[]struct {
+			Component   AttemptJobToolchainBindingsComponentProbesComponent `json:"component"`
+			ProbeOutput string                                              `json:"probe_output"`
+		} `json:"component_probes,omitempty"`
 		ProbeOutput string                               `json:"probe_output"`
 		ProbedAt    time.Time                            `json:"probed_at"`
 		Toolchain   AttemptJobToolchainBindingsToolchain `json:"toolchain"`
@@ -733,8 +782,14 @@ type AttemptJobImpactSourceEventExecutionSemantics string
 // AttemptJobImpactSourceEventSelectorState defines model for AttemptJob.Impact.SourceEvent.SelectorState.
 type AttemptJobImpactSourceEventSelectorState string
 
+// AttemptJobImpactToolchainRequirementsComponents defines model for AttemptJob.Impact.ToolchainRequirements.Components.
+type AttemptJobImpactToolchainRequirementsComponents string
+
 // AttemptJobImpactToolchainRequirementsToolchain defines model for AttemptJob.Impact.ToolchainRequirements.Toolchain.
 type AttemptJobImpactToolchainRequirementsToolchain string
+
+// AttemptJobToolchainBindingsComponentProbesComponent defines model for AttemptJob.ToolchainBindings.ComponentProbes.Component.
+type AttemptJobToolchainBindingsComponentProbesComponent string
 
 // AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
 type AttemptJobToolchainBindingsToolchain string

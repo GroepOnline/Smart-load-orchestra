@@ -116,7 +116,21 @@ func fitReasons(sys SystemInput, job JobInput) []string {
 
 func systemSatisfiesToolchain(sys SystemInput, requirement ToolchainRequirementInput) bool {
 	for _, capability := range sys.ToolchainCapabilities {
-		if capability.Toolchain == requirement.Toolchain && ToolchainVersionSatisfies(requirement.VersionSpec, capability.Version) {
+		if capability.Toolchain != requirement.Toolchain || !ToolchainVersionSatisfies(requirement.VersionSpec, capability.Version) {
+			continue
+		}
+		present := map[string]bool{}
+		for _, component := range capability.Components {
+			present[component] = true
+		}
+		missing := false
+		for _, component := range requirement.Components {
+			if !present[component] {
+				missing = true
+				break
+			}
+		}
+		if !missing {
 			return true
 		}
 	}

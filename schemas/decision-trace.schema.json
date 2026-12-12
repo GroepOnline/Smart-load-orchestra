@@ -185,7 +185,8 @@
                     "type": "string",
                     "enum": [
                       "node",
-                      "python"
+                      "python",
+                      "rust"
                     ]
                   },
                   "version_spec": {
@@ -194,7 +195,19 @@
                   },
                   "action": {
                     "type": "string",
-                    "pattern": "^actions/setup-(node|python)@[0-9a-f]{40}$"
+                    "pattern": "^(actions/setup-(node|python)|dtolnay/rust-toolchain)@[0-9a-f]{40}$"
+                  },
+                  "components": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "clippy",
+                        "rustfmt"
+                      ]
+                    },
+                    "uniqueItems": true,
+                    "description": "Exact optional Rust component requirements. Only valid for the rust toolchain."
                   }
                 },
                 "required": [

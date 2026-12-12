@@ -118,7 +118,13 @@ func seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t *testing.T, slots rediss
 			Resources:          domain.Resources{CPUMillis: 1000, MemoryBytes: 512 << 20, DiskBytes: &disk},
 			SupportedIsolation: []string{"moby-rootless"}, HandoffModes: []domain.HandoffMode{domain.HandoffJITEphemeral},
 			Capabilities: []string{"linux"}, Labels: []string{"m4"}, TrustPolicy: "trusted", RateCardRef: &rateCardID, MaxConcurrency: 4, Status: domain.SystemOnline,
-			ToolchainCapabilities: []domain.ToolchainCapability{{Toolchain: domain.ToolchainNode, Version: nodeVersion, ProbeOutput: "v" + nodeVersion, ProbedAt: now}},
+			ToolchainCapabilities: []domain.ToolchainCapability{
+				{Toolchain: domain.ToolchainNode, Version: nodeVersion, ProbeOutput: "v" + nodeVersion, ProbedAt: now},
+				{Toolchain: domain.ToolchainRust, Version: "1.98.0", ProbeOutput: "rustc 1.98.0 (012345678 2026-01-01)", ProbedAt: now, ComponentProbes: []domain.ToolchainComponentProbe{
+					{Component: domain.ToolchainComponentClippy, ProbeOutput: "clippy 0.1.98 (0123456789 2026-01-01)"},
+					{Component: domain.ToolchainComponentRustfmt, ProbeOutput: "rustfmt 1.8.0-stable (0123456789 2026-01-01)"},
+				}},
+			},
 		}},
 		{domain.KindRule, domain.Rule{
 			Envelope: env(newID(domain.KindRule)), When: map[string]any{}, Then: map[string]any{}, PoolID: poolID, ApplyProfile: profileID,

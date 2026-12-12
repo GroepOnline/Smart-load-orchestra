@@ -335,10 +335,29 @@ func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsComponents.
+const (
+	DecisionTraceImpactInputsToolchainRequirementsComponentsClippy  DecisionTraceImpactInputsToolchainRequirementsComponents = "clippy"
+	DecisionTraceImpactInputsToolchainRequirementsComponentsRustfmt DecisionTraceImpactInputsToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsComponents enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsToolchainRequirementsComponentsClippy:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
 const (
 	DecisionTraceImpactInputsToolchainRequirementsToolchainNode   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
 	DecisionTraceImpactInputsToolchainRequirementsToolchainPython DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainRust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
@@ -347,6 +366,8 @@ func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
 	case DecisionTraceImpactInputsToolchainRequirementsToolchainNode:
 		return true
 	case DecisionTraceImpactInputsToolchainRequirementsToolchainPython:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainRust:
 		return true
 	default:
 		return false
@@ -584,10 +605,29 @@ func (e JobImpactSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactToolchainRequirementsComponents.
+const (
+	JobImpactToolchainRequirementsComponentsClippy  JobImpactToolchainRequirementsComponents = "clippy"
+	JobImpactToolchainRequirementsComponentsRustfmt JobImpactToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsComponents enum.
+func (e JobImpactToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case JobImpactToolchainRequirementsComponentsClippy:
+		return true
+	case JobImpactToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobImpactToolchainRequirementsToolchain.
 const (
 	JobImpactToolchainRequirementsToolchainNode   JobImpactToolchainRequirementsToolchain = "node"
 	JobImpactToolchainRequirementsToolchainPython JobImpactToolchainRequirementsToolchain = "python"
+	JobImpactToolchainRequirementsToolchainRust   JobImpactToolchainRequirementsToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsToolchain enum.
@@ -596,6 +636,8 @@ func (e JobImpactToolchainRequirementsToolchain) Valid() bool {
 	case JobImpactToolchainRequirementsToolchainNode:
 		return true
 	case JobImpactToolchainRequirementsToolchainPython:
+		return true
+	case JobImpactToolchainRequirementsToolchainRust:
 		return true
 	default:
 		return false
@@ -815,10 +857,29 @@ func (e JobAdmissionImpactSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for JobAdmissionImpactToolchainRequirementsComponents.
+const (
+	JobAdmissionImpactToolchainRequirementsComponentsClippy  JobAdmissionImpactToolchainRequirementsComponents = "clippy"
+	JobAdmissionImpactToolchainRequirementsComponentsRustfmt JobAdmissionImpactToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsComponents enum.
+func (e JobAdmissionImpactToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case JobAdmissionImpactToolchainRequirementsComponentsClippy:
+		return true
+	case JobAdmissionImpactToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobAdmissionImpactToolchainRequirementsToolchain.
 const (
 	JobAdmissionImpactToolchainRequirementsToolchainNode   JobAdmissionImpactToolchainRequirementsToolchain = "node"
 	JobAdmissionImpactToolchainRequirementsToolchainPython JobAdmissionImpactToolchainRequirementsToolchain = "python"
+	JobAdmissionImpactToolchainRequirementsToolchainRust   JobAdmissionImpactToolchainRequirementsToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsToolchain enum.
@@ -827,6 +888,8 @@ func (e JobAdmissionImpactToolchainRequirementsToolchain) Valid() bool {
 	case JobAdmissionImpactToolchainRequirementsToolchainNode:
 		return true
 	case JobAdmissionImpactToolchainRequirementsToolchainPython:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainRust:
 		return true
 	default:
 		return false
@@ -1301,10 +1364,29 @@ func (e SystemStatus) Valid() bool {
 	}
 }
 
+// Defines values for SystemToolchainCapabilitiesComponentProbesComponent.
+const (
+	SystemToolchainCapabilitiesComponentProbesComponentClippy  SystemToolchainCapabilitiesComponentProbesComponent = "clippy"
+	SystemToolchainCapabilitiesComponentProbesComponentRustfmt SystemToolchainCapabilitiesComponentProbesComponent = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesComponentProbesComponent enum.
+func (e SystemToolchainCapabilitiesComponentProbesComponent) Valid() bool {
+	switch e {
+	case SystemToolchainCapabilitiesComponentProbesComponentClippy:
+		return true
+	case SystemToolchainCapabilitiesComponentProbesComponentRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SystemToolchainCapabilitiesToolchain.
 const (
 	SystemToolchainCapabilitiesToolchainNode   SystemToolchainCapabilitiesToolchain = "node"
 	SystemToolchainCapabilitiesToolchainPython SystemToolchainCapabilitiesToolchain = "python"
+	SystemToolchainCapabilitiesToolchainRust   SystemToolchainCapabilitiesToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesToolchain enum.
@@ -1313,6 +1395,8 @@ func (e SystemToolchainCapabilitiesToolchain) Valid() bool {
 	case SystemToolchainCapabilitiesToolchainNode:
 		return true
 	case SystemToolchainCapabilitiesToolchainPython:
+		return true
+	case SystemToolchainCapabilitiesToolchainRust:
 		return true
 	default:
 		return false
@@ -1563,9 +1647,12 @@ type DecisionTrace struct {
 				WorkflowPath             string   `json:"workflow_path"`
 			} `json:"source_event,omitempty"`
 			ToolchainRequirements *[]struct {
-				Action      string                                                  `json:"action"`
-				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain `json:"toolchain"`
-				VersionSpec string                                                  `json:"version_spec"`
+				Action string `json:"action"`
+
+				// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+				Components  *[]DecisionTraceImpactInputsToolchainRequirementsComponents `json:"components,omitempty"`
+				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain     `json:"toolchain"`
+				VersionSpec string                                                      `json:"version_spec"`
 			} `json:"toolchain_requirements,omitempty"`
 			TreeSha         string `json:"tree_sha"`
 			UnknownChanges  bool   `json:"unknown_changes"`
@@ -1603,6 +1690,9 @@ type DecisionTraceImpactInputsSourceEventExecutionSemantics string
 
 // DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
 type DecisionTraceImpactInputsSourceEventSelectorState string
+
+// DecisionTraceImpactInputsToolchainRequirementsComponents defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Components.
+type DecisionTraceImpactInputsToolchainRequirementsComponents string
 
 // DecisionTraceImpactInputsToolchainRequirementsToolchain defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Toolchain.
 type DecisionTraceImpactInputsToolchainRequirementsToolchain string
@@ -1738,9 +1828,12 @@ type Job struct {
 			WorkflowPath             string   `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
 		ToolchainRequirements *[]struct {
-			Action      string                                  `json:"action"`
-			Toolchain   JobImpactToolchainRequirementsToolchain `json:"toolchain"`
-			VersionSpec string                                  `json:"version_spec"`
+			Action string `json:"action"`
+
+			// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+			Components  *[]JobImpactToolchainRequirementsComponents `json:"components,omitempty"`
+			Toolchain   JobImpactToolchainRequirementsToolchain     `json:"toolchain"`
+			VersionSpec string                                      `json:"version_spec"`
 		} `json:"toolchain_requirements,omitempty"`
 		TreeSha         string `json:"tree_sha"`
 		UnknownChanges  bool   `json:"unknown_changes"`
@@ -1784,6 +1877,9 @@ type JobImpactSourceEventExecutionSemantics string
 
 // JobImpactSourceEventSelectorState defines model for Job.Impact.SourceEvent.SelectorState.
 type JobImpactSourceEventSelectorState string
+
+// JobImpactToolchainRequirementsComponents defines model for Job.Impact.ToolchainRequirements.Components.
+type JobImpactToolchainRequirementsComponents string
 
 // JobImpactToolchainRequirementsToolchain defines model for Job.Impact.ToolchainRequirements.Toolchain.
 type JobImpactToolchainRequirementsToolchain string
@@ -1861,9 +1957,12 @@ type JobAdmission struct {
 			WorkflowPath             string   `json:"workflow_path"`
 		} `json:"source_event,omitempty"`
 		ToolchainRequirements *[]struct {
-			Action      string                                           `json:"action"`
-			Toolchain   JobAdmissionImpactToolchainRequirementsToolchain `json:"toolchain"`
-			VersionSpec string                                           `json:"version_spec"`
+			Action string `json:"action"`
+
+			// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+			Components  *[]JobAdmissionImpactToolchainRequirementsComponents `json:"components,omitempty"`
+			Toolchain   JobAdmissionImpactToolchainRequirementsToolchain     `json:"toolchain"`
+			VersionSpec string                                               `json:"version_spec"`
 		} `json:"toolchain_requirements,omitempty"`
 		TreeSha         string `json:"tree_sha"`
 		UnknownChanges  bool   `json:"unknown_changes"`
@@ -1906,6 +2005,9 @@ type JobAdmissionImpactSourceEventExecutionSemantics string
 
 // JobAdmissionImpactSourceEventSelectorState defines model for JobAdmission.Impact.SourceEvent.SelectorState.
 type JobAdmissionImpactSourceEventSelectorState string
+
+// JobAdmissionImpactToolchainRequirementsComponents defines model for JobAdmission.Impact.ToolchainRequirements.Components.
+type JobAdmissionImpactToolchainRequirementsComponents string
 
 // JobAdmissionImpactToolchainRequirementsToolchain defines model for JobAdmission.Impact.ToolchainRequirements.Toolchain.
 type JobAdmissionImpactToolchainRequirementsToolchain string
@@ -2122,6 +2224,11 @@ type System struct {
 	SupportedIsolation    []string            `json:"supported_isolation"`
 	Tier                  int                 `json:"tier"`
 	ToolchainCapabilities *[]struct {
+		// ComponentProbes Exact optional Rust component version-probe readbacks.
+		ComponentProbes *[]struct {
+			Component   SystemToolchainCapabilitiesComponentProbesComponent `json:"component"`
+			ProbeOutput string                                              `json:"probe_output"`
+		} `json:"component_probes,omitempty"`
 		ProbeOutput string                               `json:"probe_output"`
 		ProbedAt    time.Time                            `json:"probed_at"`
 		Toolchain   SystemToolchainCapabilitiesToolchain `json:"toolchain"`
@@ -2139,6 +2246,9 @@ type SystemSchemaVersion string
 
 // SystemStatus defines model for System.Status.
 type SystemStatus string
+
+// SystemToolchainCapabilitiesComponentProbesComponent defines model for System.ToolchainCapabilities.ComponentProbes.Component.
+type SystemToolchainCapabilitiesComponentProbesComponent string
 
 // SystemToolchainCapabilitiesToolchain defines model for System.ToolchainCapabilities.Toolchain.
 type SystemToolchainCapabilitiesToolchain string

@@ -233,8 +233,9 @@ func (st LearnState) hasOutcome() bool { return st.HasOutcome || st.LastOutcomeM
 // toolchain. Probe output remains system admission evidence; scheduling only
 // needs the exact semantic version.
 type ToolchainCapabilityInput struct {
-	Toolchain string
-	Version   string
+	Toolchain  string
+	Version    string
+	Components []string
 }
 
 // ToolchainRequirementInput is the scheduling view of one portable setup
@@ -243,6 +244,7 @@ type ToolchainCapabilityInput struct {
 type ToolchainRequirementInput struct {
 	Toolchain   string
 	VersionSpec string
+	Components  []string
 }
 
 func validToolchainVersionPart(part string) bool {

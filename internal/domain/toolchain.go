@@ -9,10 +9,14 @@ import (
 const (
 	ToolchainNode   = "node"
 	ToolchainPython = "python"
+	ToolchainRust   = "rust"
+
+	ToolchainComponentClippy  = "clippy"
+	ToolchainComponentRustfmt = "rustfmt"
 )
 
 func validToolchainName(name string) bool {
-	return name == ToolchainNode || name == ToolchainPython
+	return name == ToolchainNode || name == ToolchainPython || name == ToolchainRust
 }
 
 // ToolchainProbeCommand is the exact version probe shape shared by system
@@ -23,6 +27,8 @@ func ToolchainProbeCommand(toolchain string) ([]string, error) {
 		return []string{"node", "--version"}, nil
 	case ToolchainPython:
 		return []string{"python", "--version"}, nil
+	case ToolchainRust:
+		return []string{"rustc", "--version"}, nil
 	default:
 		return nil, fmt.Errorf("unsupported toolchain %q", toolchain)
 	}
@@ -106,8 +112,87 @@ func toolchainProbeOutput(toolchain, version string) string {
 	}
 }
 
+func validSingleLineProbeOutput(output string) bool {
+	return output != "" && !strings.ContainsAny(output, "\r\n\x00")
+}
+
 func validToolchainProbeOutput(toolchain, version, output string) bool {
-	return output != "" && output == toolchainProbeOutput(toolchain, version)
+	if !validSingleLineProbeOutput(output) {
+		return false
+	}
+	if toolchain == ToolchainRust {
+		prefix := "rustc " + version
+		return output == prefix || strings.HasPrefix(output, prefix+" ")
+	}
+	return output == toolchainProbeOutput(toolchain, version)
+}
+
+func validToolchainComponent(component string) bool {
+	return component == ToolchainComponentClippy || component == ToolchainComponentRustfmt
+}
+
+// ToolchainComponentProbeCommand is the exact probe shape for one supported
+// optional Rust component.
+func ToolchainComponentProbeCommand(component string) ([]string, error) {
+	switch component {
+	case ToolchainComponentRustfmt:
+		return []string{"rustfmt", "--version"}, nil
+	case ToolchainComponentClippy:
+		return []string{"cargo", "clippy", "--version"}, nil
+	default:
+		return nil, fmt.Errorf("unsupported toolchain component %q", component)
+	}
+}
+
+func validToolchainComponentProbeOutput(component, output string) bool {
+	if !validToolchainComponent(component) || !validSingleLineProbeOutput(output) {
+		return false
+	}
+	return strings.HasPrefix(output, component+" ")
+}
+
+func validateToolchainComponentNames(kind EntityKind, field, toolchain string, components []string) error {
+	if len(components) == 0 {
+		return nil
+	}
+	if toolchain != ToolchainRust {
+		return invalid(kind, field, "components are only defined for rust")
+	}
+	seen := map[string]bool{}
+	for index, component := range components {
+		if !validToolchainComponent(component) {
+			return invalid(kind, fmt.Sprintf("%s[%d]", field, index), "must be clippy or rustfmt")
+		}
+		if seen[component] {
+			return invalid(kind, fmt.Sprintf("%s[%d]", field, index), "must be unique")
+		}
+		seen[component] = true
+	}
+	return nil
+}
+
+func validateToolchainComponentProbes(kind EntityKind, field, toolchain string, probes []ToolchainComponentProbe) error {
+	if len(probes) == 0 {
+		return nil
+	}
+	if toolchain != ToolchainRust {
+		return invalid(kind, field, "component probes are only defined for rust")
+	}
+	seen := map[string]bool{}
+	for index, probe := range probes {
+		itemField := fmt.Sprintf("%s[%d]", field, index)
+		if !validToolchainComponent(probe.Component) {
+			return invalid(kind, itemField+".component", "must be clippy or rustfmt")
+		}
+		if seen[probe.Component] {
+			return invalid(kind, itemField+".component", "must be unique")
+		}
+		seen[probe.Component] = true
+		if !validToolchainComponentProbeOutput(probe.Component, probe.ProbeOutput) {
+			return invalid(kind, itemField+".probe_output", "must be the exact first-line component probe readback")
+		}
+	}
+	return nil
 }
 
 func validPinnedToolchainAction(toolchain, action string) bool {
@@ -115,6 +200,9 @@ func validPinnedToolchainAction(toolchain, action string) bool {
 		return false
 	}
 	prefix := "actions/setup-" + toolchain + "@"
+	if toolchain == ToolchainRust {
+		prefix = "dtolnay/rust-toolchain@"
+	}
 	if !strings.HasPrefix(action, prefix) {
 		return false
 	}
@@ -124,7 +212,7 @@ func validPinnedToolchainAction(toolchain, action string) bool {
 
 func validateToolchainCapability(kind EntityKind, field string, capability ToolchainCapability, seen map[string]bool) error {
 	if !validToolchainName(capability.Toolchain) {
-		return invalid(kind, field+".toolchain", "must be node or python")
+		return invalid(kind, field+".toolchain", "must be node, python or rust")
 	}
 	if seen[capability.Toolchain] {
 		return invalid(kind, field+".toolchain", "must be unique per system")
@@ -135,6 +223,9 @@ func validateToolchainCapability(kind EntityKind, field string, capability Toolc
 	}
 	if !validToolchainProbeOutput(capability.Toolchain, capability.Version, capability.ProbeOutput) {
 		return invalid(kind, field+".probe_output", "must be the exact first-line version probe readback for the declared exact version")
+	}
+	if err := validateToolchainComponentProbes(kind, field+".component_probes", capability.Toolchain, capability.ComponentProbes); err != nil {
+		return err
 	}
 	if err := checkUTC(capability.ProbedAt); err != nil {
 		return invalid(kind, field+".probed_at", err.Error())
@@ -157,7 +248,7 @@ func validateToolchainRequirements(kind EntityKind, field string, requirements [
 	for index, requirement := range requirements {
 		itemField := fmt.Sprintf("%s[%d]", field, index)
 		if !validToolchainName(requirement.Toolchain) {
-			return invalid(kind, itemField+".toolchain", "must be node or python")
+			return invalid(kind, itemField+".toolchain", "must be node, python or rust")
 		}
 		if seen[requirement.Toolchain] {
 			return invalid(kind, itemField+".toolchain", "must be unique per job")
@@ -168,6 +259,9 @@ func validateToolchainRequirements(kind EntityKind, field string, requirements [
 		}
 		if !validPinnedToolchainAction(requirement.Toolchain, requirement.Action) {
 			return invalid(kind, itemField+".action", "must be the matching setup action pinned to a full lowercase commit SHA")
+		}
+		if err := validateToolchainComponentNames(kind, itemField+".components", requirement.Toolchain, requirement.Components); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -180,7 +274,7 @@ func ValidateToolchainBindings(bindings []ToolchainBinding) error {
 	for index, binding := range bindings {
 		field := fmt.Sprintf("toolchain_bindings[%d]", index)
 		if !validToolchainName(binding.Toolchain) || seen[binding.Toolchain] {
-			return fmt.Errorf("%s.toolchain must be unique node or python", field)
+			return fmt.Errorf("%s.toolchain must be unique node, python or rust", field)
 		}
 		seen[binding.Toolchain] = true
 		if !validToolchainVersionSpec(binding.VersionSpec) || !ToolchainVersionSatisfies(binding.VersionSpec, binding.Version) {
@@ -188,6 +282,9 @@ func ValidateToolchainBindings(bindings []ToolchainBinding) error {
 		}
 		if !validToolchainProbeOutput(binding.Toolchain, binding.Version, binding.ProbeOutput) {
 			return fmt.Errorf("%s.probe_output is not the exact version probe readback", field)
+		}
+		if err := validateToolchainComponentProbes(KindSystem, field+".component_probes", binding.Toolchain, binding.ComponentProbes); err != nil {
+			return err
 		}
 		if err := checkUTC(binding.ProbedAt); err != nil {
 			return fmt.Errorf("%s.probed_at: %v", field, err)
@@ -213,12 +310,16 @@ func BindToolchainCapabilities(requirements []ImpactToolchainRequirement, capabi
 			if !ToolchainVersionSatisfies(requirement.VersionSpec, capability.Version) {
 				return nil, fmt.Errorf("system %s toolchain version %q does not satisfy required spec %q", requirement.Toolchain, capability.Version, requirement.VersionSpec)
 			}
+			if err := requiredComponentsPresent(requirement.Components, capability.ComponentProbes); err != nil {
+				return nil, err
+			}
 			bindings = append(bindings, ToolchainBinding{
-				Toolchain:   requirement.Toolchain,
-				VersionSpec: requirement.VersionSpec,
-				Version:     capability.Version,
-				ProbeOutput: capability.ProbeOutput,
-				ProbedAt:    capability.ProbedAt.UTC(),
+				Toolchain:       requirement.Toolchain,
+				VersionSpec:     requirement.VersionSpec,
+				Version:         capability.Version,
+				ProbeOutput:     capability.ProbeOutput,
+				ProbedAt:        capability.ProbedAt.UTC(),
+				ComponentProbes: append([]ToolchainComponentProbe(nil), capability.ComponentProbes...),
 			})
 			matched = true
 			break
@@ -231,6 +332,23 @@ func BindToolchainCapabilities(requirements []ImpactToolchainRequirement, capabi
 		return nil, err
 	}
 	return bindings, nil
+}
+
+func requiredComponentsPresent(required []string, probes []ToolchainComponentProbe) error {
+	present := map[string]bool{}
+	for _, probe := range probes {
+		present[probe.Component] = true
+	}
+	for _, component := range required {
+		if !present[component] {
+			return fmt.Errorf("system misses required rust component %q probe evidence", component)
+		}
+	}
+	return nil
+}
+
+func bindingComponentsPresent(required []string, binding ToolchainBinding) error {
+	return requiredComponentsPresent(required, binding.ComponentProbes)
 }
 
 // ToolchainBindingsMatchRequirements verifies that the bindings exposed for an
@@ -254,6 +372,9 @@ func ToolchainBindingsMatchRequirements(requirements []ImpactToolchainRequiremen
 		}
 		if binding.VersionSpec != requirement.VersionSpec || !ToolchainVersionSatisfies(requirement.VersionSpec, binding.Version) {
 			return fmt.Errorf("%s toolchain binding does not exactly satisfy required spec %q", requirement.Toolchain, requirement.VersionSpec)
+		}
+		if err := bindingComponentsPresent(requirement.Components, binding); err != nil {
+			return err
 		}
 	}
 	return ValidateToolchainBindings(bindings)

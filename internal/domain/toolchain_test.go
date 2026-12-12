@@ -12,6 +12,7 @@ func TestToolchainProbeCommandAndExactOutput(t *testing.T) {
 	}{
 		{ToolchainNode, []string{"node", "--version"}},
 		{ToolchainPython, []string{"python", "--version"}},
+		{ToolchainRust, []string{"rustc", "--version"}},
 	} {
 		got, err := ToolchainProbeCommand(tc.toolchain)
 		if err != nil {
@@ -29,6 +30,32 @@ func TestToolchainProbeCommandAndExactOutput(t *testing.T) {
 	}
 	if got := ExactToolchainProbeOutput([]byte("v22.23.5\nextra")); got != "v22.23.5\nextra" {
 		t.Errorf("ExactToolchainProbeOutput hid nonterminal output: %q", got)
+	}
+}
+
+func TestToolchainComponentProbeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		component string
+		want      []string
+	}{
+		{ToolchainComponentRustfmt, []string{"rustfmt", "--version"}},
+		{ToolchainComponentClippy, []string{"cargo", "clippy", "--version"}},
+	} {
+		got, err := ToolchainComponentProbeCommand(tc.component)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("ToolchainComponentProbeCommand(%q)=%q; want %q", tc.component, got, tc.want)
+		}
+		for index := range got {
+			if got[index] != tc.want[index] {
+				t.Fatalf("ToolchainComponentProbeCommand(%q)=%q; want %q", tc.component, got, tc.want)
+			}
+		}
+	}
+	if _, err := ToolchainComponentProbeCommand("miri"); err == nil {
+		t.Fatal("unsupported toolchain component probe command accepted")
 	}
 }
 
@@ -75,5 +102,62 @@ func TestImpactToolchainRequirementRejectsMismatchedSetupAction(t *testing.T) {
 	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: ToolchainNode, VersionSpec: "22", Action: "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"}}
 	if err := ValidateJobImpact(impact); err == nil {
 		t.Fatal("mismatched setup action accepted as node toolchain evidence")
+	}
+}
+
+func TestRustToolchainComponentsBindExactProbeEvidence(t *testing.T) {
+	probedAt := time.Unix(1700000000, 0).UTC()
+	requirements := []ImpactToolchainRequirement{{
+		Toolchain:   ToolchainRust,
+		VersionSpec: "1.98.0",
+		Action:      "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca",
+		Components:  []string{ToolchainComponentClippy, ToolchainComponentRustfmt},
+	}}
+	capabilities := []ToolchainCapability{{
+		Toolchain:   ToolchainRust,
+		Version:     "1.98.0",
+		ProbeOutput: "rustc 1.98.0 (012345678 2026-01-01)",
+		ProbedAt:    probedAt,
+		ComponentProbes: []ToolchainComponentProbe{
+			{Component: ToolchainComponentClippy, ProbeOutput: "clippy 0.1.98 (0123456789 2026-01-01)"},
+			{Component: ToolchainComponentRustfmt, ProbeOutput: "rustfmt 1.8.0-stable (0123456789 2026-01-01)"},
+		},
+	}}
+	bindings, err := BindToolchainCapabilities(requirements, capabilities)
+	if err != nil {
+		t.Fatalf("exact rust capability rejected: %v", err)
+	}
+	if len(bindings) != 1 || len(bindings[0].ComponentProbes) != 2 {
+		t.Fatalf("bindings=%+v", bindings)
+	}
+	if err := ToolchainBindingsMatchRequirements(requirements, bindings); err != nil {
+		t.Fatalf("exact rust bindings do not match requirements: %v", err)
+	}
+	capabilities[0].ComponentProbes = capabilities[0].ComponentProbes[:1]
+	if _, err := BindToolchainCapabilities(requirements, capabilities); err == nil {
+		t.Fatal("missing required rustfmt component probe accepted")
+	}
+}
+
+func TestRustToolchainValidationFailClosed(t *testing.T) {
+	impact := testJobImpact()
+	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: ToolchainRust, VersionSpec: "1.98.0", Action: "actions/setup-rust@39008827e6b4319a349e9a42dfc90579dd25f1ca"}}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("non-dtolnay rust setup action accepted")
+	}
+	impact.ToolchainRequirements[0].Action = "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+	impact.ToolchainRequirements[0].Components = []string{"miri"}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("unknown rust component accepted")
+	}
+	impact.ToolchainRequirements[0].Components = []string{ToolchainComponentRustfmt, ToolchainComponentRustfmt}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("duplicate rust component accepted")
+	}
+	impact.ToolchainRequirements[0].Toolchain = ToolchainNode
+	impact.ToolchainRequirements[0].Action = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+	impact.ToolchainRequirements[0].Components = []string{ToolchainComponentRustfmt}
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("component evidence accepted for non-rust toolchain")
 	}
 }

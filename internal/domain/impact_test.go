@@ -485,3 +485,26 @@ func TestJobImpactValidationRejectsNegativeCheckoutFetchDepth(t *testing.T) {
 		}
 	}
 }
+
+func TestImpactIdentityCanonicalizesRustComponentOrder(t *testing.T) {
+	base := Job{SourceID: "src_01H8X6R5H6NGQP4WY3D0KZ4S05", TrustTier: "trusted", Impact: testJobImpact()}
+	requirement := ImpactToolchainRequirement{Toolchain: ToolchainRust, VersionSpec: "1.98.0", Action: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca", Components: []string{ToolchainComponentRustfmt, ToolchainComponentClippy}}
+	impact := *base.Impact
+	impact.ToolchainRequirements = []ImpactToolchainRequirement{requirement}
+	base.Impact = &impact
+	first := base.ImpactIdentitySHA256()
+	reordered := *base.Impact
+	reorderedRequirement := requirement
+	reorderedRequirement.Components = []string{ToolchainComponentClippy, ToolchainComponentRustfmt}
+	reordered.ToolchainRequirements = []ImpactToolchainRequirement{reorderedRequirement}
+	base.Impact = &reordered
+	if base.ImpactIdentitySHA256() != first {
+		t.Fatal("rust component input order changed canonical workload identity")
+	}
+	reorderedRequirement.Components = []string{ToolchainComponentClippy}
+	reordered.ToolchainRequirements = []ImpactToolchainRequirement{reorderedRequirement}
+	base.Impact = &reordered
+	if base.ImpactIdentitySHA256() == first {
+		t.Fatal("dropping a rust component did not change canonical workload identity")
+	}
+}

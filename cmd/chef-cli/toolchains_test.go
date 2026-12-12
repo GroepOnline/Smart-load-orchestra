@@ -68,7 +68,7 @@ func TestParseToolchainSelection(t *testing.T) {
 
 func TestProbeToolchainCapabilitiesExact(t *testing.T) {
 	installToolchainProbes(t, "v22.23.5", "Python 3.12.3")
-	capabilities, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainNode, domain.ToolchainPython}, 2*time.Second)
+	capabilities, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainNode, domain.ToolchainPython}, 2*time.Second, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,10 +100,24 @@ func TestProbeToolchainCapabilitiesFailClosed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			installToolchainProbes(t, tc.output, "Python 3.12.3")
-			if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainNode}, 2*time.Second); err == nil {
+			if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainNode}, 2*time.Second, nil); err == nil {
 				t.Fatalf("probe output %q succeeded; want fail-closed error", tc.output)
 			}
 		})
+	}
+}
+
+func TestParseRegisterToolchainsInvocationRustComponents(t *testing.T) {
+	invocation, err := parseRegisterToolchainsInvocation([]string{"sys_01KE5Q8600V6EZPEFVZ0YEB8F0", "--toolchains", "rust", "--rust-components", "rustfmt,clippy", "--probe-timeout", "2s"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(invocation.rustComponents) != 2 || invocation.rustComponents[0] != domain.ToolchainComponentRustfmt || invocation.rustComponents[1] != domain.ToolchainComponentClippy {
+		t.Fatalf("rust components=%#v", invocation.rustComponents)
+	}
+	_, err = parseRegisterToolchainsInvocation([]string{"sys_01KE5Q8600V6EZPEFVZ0YEB8F0", "--toolchains", "node", "--rust-components", "rustfmt", "--probe-timeout", "2s"}, io.Discard)
+	if err == nil {
+		t.Fatal("rust components without rust selection accepted")
 	}
 }
 
@@ -268,5 +282,35 @@ func TestRegisterToolchainsPUTConflict(t *testing.T) {
 	}, "")
 	if err == nil || !strings.Contains(err.Error(), "412") {
 		t.Fatalf("err = %v; want 412 diagnostic", err)
+	}
+}
+
+func TestParseRustComponentSelection(t *testing.T) {
+	components, err := parseRustComponentSelection("rustfmt, clippy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(components) != 2 || components[0] != domain.ToolchainComponentRustfmt || components[1] != domain.ToolchainComponentClippy {
+		t.Fatalf("components=%#v", components)
+	}
+	for _, raw := range []string{" ", "miri", "rustfmt,rustfmt"} {
+		if _, err := parseRustComponentSelection(raw); err == nil {
+			t.Fatalf("parseRustComponentSelection(%q) succeeded; want fail-closed error", raw)
+		}
+	}
+}
+
+func TestProbeRustToolchainComponentsExact(t *testing.T) {
+	dir := t.TempDir()
+	writeProbeExecutable(t, dir, "rustc", "rustc 1.98.0 (012345678 2026-01-01)")
+	writeProbeExecutable(t, dir, "rustfmt", "rustfmt 1.8.0-stable (0123456789 2026-01-01)")
+	writeProbeExecutable(t, dir, "cargo", "clippy 0.1.98 (0123456789 2026-01-01)")
+	t.Setenv("PATH", dir)
+	capabilities, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainRust}, 2*time.Second, []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capabilities) != 1 || capabilities[0].Version != "1.98.0" || len(capabilities[0].ComponentProbes) != 2 {
+		t.Fatalf("capabilities=%+v", capabilities)
 	}
 }

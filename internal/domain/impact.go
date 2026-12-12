@@ -169,6 +169,10 @@ func (j Job) ImpactIdentitySHA256() string {
 		return ""
 	}
 	requirements := append([]ImpactToolchainRequirement(nil), j.Impact.ToolchainRequirements...)
+	for index := range requirements {
+		requirements[index].Components = append([]string(nil), requirements[index].Components...)
+		sort.Strings(requirements[index].Components)
+	}
 	sort.Slice(requirements, func(i, k int) bool {
 		if requirements[i].Toolchain == requirements[k].Toolchain {
 			return requirements[i].VersionSpec < requirements[k].VersionSpec

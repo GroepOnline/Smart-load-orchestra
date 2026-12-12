@@ -469,3 +469,40 @@ func TestJobImpactPrepareRejectsCancellationBeforeMaterialization(t *testing.T) 
 		t.Fatalf("pre-cancelled preparation materialized workspace entries=%v", entries)
 	}
 }
+
+func TestJobImpactPrepareProbesExactRustComponentReadback(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	bin := t.TempDir()
+	probes := map[string]string{
+		"rustc":   "#!/bin/sh\nprintf 'rustc 1.98.0 (012345678 2026-01-01)\\n'\n",
+		"rustfmt": "#!/bin/sh\nprintf 'rustfmt 1.8.0-stable (0123456789 2026-01-01)\\n'\n",
+		"cargo":   "#!/bin/sh\nif [ \"$1 $2\" = 'clippy --version' ]; then printf 'clippy 0.1.98 (0123456789 2026-01-01)\\n'; else exit 64; fi\n",
+	}
+	for name, probe := range probes {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(probe), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	impact := validPrepareImpact(sha, tree, "true")
+	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainRust, VersionSpec: "1.98.0", Action: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca", Components: []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}}}
+	job := AttemptJob{JobID: "job_test", Impact: impact, ToolchainBindings: []domain.ToolchainBinding{{
+		Toolchain: domain.ToolchainRust, VersionSpec: "1.98.0", Version: "1.98.0", ProbeOutput: "rustc 1.98.0 (012345678 2026-01-01)", ProbedAt: time.Unix(1700000000, 0).UTC(),
+		ComponentProbes: []domain.ToolchainComponentProbe{{Component: domain.ToolchainComponentClippy, ProbeOutput: "clippy 0.1.98 (0123456789 2026-01-01)"}, {Component: domain.ToolchainComponentRustfmt, ProbeOutput: "rustfmt 1.8.0-stable (0123456789 2026-01-01)"}},
+	}}}
+	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepared.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+
+	job.ToolchainBindings[0].ComponentProbes[1].ProbeOutput = "rustfmt 1.9.0-stable (0123456789 2026-01-01)"
+	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+		t.Fatal("mismatched rustfmt component probe readback accepted")
+	}
+}

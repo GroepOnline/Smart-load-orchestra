@@ -159,10 +159,29 @@ func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsComponents.
+const (
+	Clippy  DecisionTraceImpactInputsToolchainRequirementsComponents = "clippy"
+	Rustfmt DecisionTraceImpactInputsToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsComponents enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case Clippy:
+		return true
+	case Rustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
 const (
 	Node   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
 	Python DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
+	Rust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
 )
 
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
@@ -171,6 +190,8 @@ func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
 	case Node:
 		return true
 	case Python:
+		return true
+	case Rust:
 		return true
 	default:
 		return false
@@ -547,9 +568,12 @@ type DecisionTrace struct {
 				WorkflowPath             string   `json:"workflow_path"`
 			} `json:"source_event,omitempty"`
 			ToolchainRequirements *[]struct {
-				Action      string                                                  `json:"action"`
-				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain `json:"toolchain"`
-				VersionSpec string                                                  `json:"version_spec"`
+				Action string `json:"action"`
+
+				// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+				Components  *[]DecisionTraceImpactInputsToolchainRequirementsComponents `json:"components,omitempty"`
+				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain     `json:"toolchain"`
+				VersionSpec string                                                      `json:"version_spec"`
 			} `json:"toolchain_requirements,omitempty"`
 			TreeSha         string `json:"tree_sha"`
 			UnknownChanges  bool   `json:"unknown_changes"`
@@ -587,6 +611,9 @@ type DecisionTraceImpactInputsSourceEventExecutionSemantics string
 
 // DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
 type DecisionTraceImpactInputsSourceEventSelectorState string
+
+// DecisionTraceImpactInputsToolchainRequirementsComponents defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Components.
+type DecisionTraceImpactInputsToolchainRequirementsComponents string
 
 // DecisionTraceImpactInputsToolchainRequirementsToolchain defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Toolchain.
 type DecisionTraceImpactInputsToolchainRequirementsToolchain string

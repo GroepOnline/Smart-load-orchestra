@@ -53,6 +53,7 @@ type localEvidenceScenario struct {
 	controlTimeout       string
 	executionTimeoutSec  int64
 	toolchainNode        bool
+	toolchainRust        bool
 	checkoutFullHistory  bool
 	expectIncompleteLogs bool
 }
@@ -205,6 +206,9 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	toolchain := ""
 	if scenario.toolchainNode {
 		toolchain = "      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version: 22\n"
+	}
+	if scenario.toolchainRust {
+		toolchain += "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: rustfmt, clippy\n"
 	}
 	checkoutDepth := ""
 	if scenario.checkoutFullHistory {
@@ -1541,6 +1545,30 @@ func TestLocalDirectSourceIncompleteLogEvidenceEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, scenario)
 }
 
+func installLocalEvidenceRustProbes(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	probes := map[string]string{
+		"rustc":   "#!/bin/sh\nprintf 'rustc 1.98.0 (012345678 2026-01-01)\n'\n",
+		"rustfmt": "#!/bin/sh\nprintf 'rustfmt 1.8.0-stable (0123456789 2026-01-01)\n'\n",
+		"cargo":   "#!/bin/sh\nif [ \"$1\" = clippy ] && [ \"$2\" = --version ]; then printf 'clippy 0.1.98 (0123456789 2026-01-01)\n'; else exit 64; fi\n",
+	}
+	for name, content := range probes {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestLocalPullRequestRustToolchainExecutesEndToEnd(t *testing.T) {
+	installLocalEvidenceRustProbes(t)
+	scenario := localEvidencePullRequestScenario()
+	scenario.toolchainRust = true
+	scenario.command = localEvidenceCommand + "; rustc --version | grep -q \"rustc 1.98.0\"; rustfmt --version >/dev/null; cargo clippy --version >/dev/null"
+	runLocalEvidenceScenario(t, scenario)
+}
+
 func TestLocalPullRequestFullHistoryCheckoutExecutesEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	scenario.checkoutFullHistory = true
@@ -2866,6 +2894,10 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	if in.scenario.toolchainNode {
 		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainNode || impact.ToolchainRequirements[0].VersionSpec != "22" || impact.ToolchainRequirements[0].Action != "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020" {
 			t.Fatalf("canonical toolchain requirements=%+v", impact.ToolchainRequirements)
+		}
+	} else if in.scenario.toolchainRust {
+		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainRust || impact.ToolchainRequirements[0].VersionSpec != "1.98.0" || impact.ToolchainRequirements[0].Action != "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca" || !slices.Equal(impact.ToolchainRequirements[0].Components, []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}) {
+			t.Fatalf("canonical rust toolchain requirements=%+v", impact.ToolchainRequirements)
 		}
 	} else if len(impact.ToolchainRequirements) != 0 {
 		t.Fatalf("unexpected canonical toolchain requirements=%+v", impact.ToolchainRequirements)

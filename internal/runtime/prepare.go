@@ -193,6 +193,23 @@ func (p *jobImpactPreparer) probeToolchains(ctx context.Context, bindings []doma
 		if domain.ExactToolchainProbeOutput(out) != binding.ProbeOutput {
 			return fmt.Errorf("runtime: %s toolchain probe readback does not match the bound system capability", binding.Toolchain)
 		}
+		for _, componentProbe := range binding.ComponentProbes {
+			argv, err := domain.ToolchainComponentProbeCommand(componentProbe.Component)
+			if err != nil {
+				return err
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, p.probeTimeout)
+			cmd := exec.CommandContext(probeCtx, argv[0], argv[1:]...)
+			cmd.Env = append([]string(nil), env...)
+			out, err := cmd.Output()
+			cancel()
+			if err != nil {
+				return fmt.Errorf("runtime: %s component probe failed: %w", componentProbe.Component, err)
+			}
+			if domain.ExactToolchainProbeOutput(out) != componentProbe.ProbeOutput {
+				return fmt.Errorf("runtime: %s component probe readback does not match the bound system capability", componentProbe.Component)
+			}
+		}
 	}
 	return nil
 }

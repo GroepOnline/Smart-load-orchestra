@@ -591,6 +591,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
 	}
+	if DecisionTraceImpactInputsToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsComponents should be rejected")
+	}
+	if !Clippy.Valid() {
+		t.Errorf("Clippy should be valid")
+	}
+	if !Rustfmt.Valid() {
+		t.Errorf("Rustfmt should be valid")
+	}
 	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
 	}
@@ -599,6 +608,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !Python.Valid() {
 		t.Errorf("Python should be valid")
+	}
+	if !Rust.Valid() {
+		t.Errorf("Rust should be valid")
 	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")

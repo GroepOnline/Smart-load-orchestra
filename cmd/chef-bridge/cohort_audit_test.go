@@ -57,6 +57,46 @@ func TestAuditPortableWorkflowJobPositive(t *testing.T) {
 	}
 }
 
+func TestAuditPortableWorkflowJobReportsRustComponentEvidence(t *testing.T) {
+	content := []byte(fmt.Sprintf(`name: Rust validation
+on:
+  push:
+    branches: [main]
+jobs:
+  validate:
+    runs-on: chefgroep-ci-oci
+    steps:
+      - uses: actions/checkout@%s
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.98.0
+          components: rustfmt, clippy
+      - run: cargo test --locked
+`, cohortAuditCheckoutSHA))
+	audit, err := auditPortableWorkflowJob(content, "validate")
+	if err != nil {
+		t.Fatalf("rust portable workflow audit rejected: %v", err)
+	}
+	if len(audit.toolchainRequirements) != 1 {
+		t.Fatalf("unexpected rust toolchain evidence: %+v", audit.toolchainRequirements)
+	}
+	requirement := audit.toolchainRequirements[0]
+	if requirement.Toolchain != domain.ToolchainRust || requirement.VersionSpec != "1.98.0" || len(requirement.Components) != 2 || requirement.Components[0] != domain.ToolchainComponentClippy || requirement.Components[1] != domain.ToolchainComponentRustfmt {
+		t.Fatalf("unexpected rust requirement evidence: %+v", requirement)
+	}
+	rowJSON, err := json.Marshal(discoveryCohortAuditJob{Status: "portable_candidate", ToolchainRequirements: audit.toolchainRequirements})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{`"toolchain":"rust"`, `"version_spec":"1.98.0"`, `"components":["clippy","rustfmt"]`} {
+		if !strings.Contains(string(rowJSON), part) {
+			t.Fatalf("audit row misses %s: %s", part, rowJSON)
+		}
+	}
+}
+
 func TestCheckoutFetchDepthEvidenceIsAbsentBeforePortableBinding(t *testing.T) {
 	workloadJSON, err := json.Marshal(workloadCatalogAuditRecord{})
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,20 +25,43 @@ func parseToolchainSelection(raw string) ([]string, error) {
 	for _, part := range parts {
 		toolchain := strings.TrimSpace(part)
 		switch toolchain {
-		case domain.ToolchainNode, domain.ToolchainPython:
+		case domain.ToolchainNode, domain.ToolchainPython, domain.ToolchainRust:
 			if seen[toolchain] {
 				return nil, fmt.Errorf("duplicate toolchain %q", toolchain)
 			}
 			seen[toolchain] = true
 			selection = append(selection, toolchain)
 		default:
-			return nil, fmt.Errorf("unsupported toolchain %q: want node and/or python", part)
+			return nil, fmt.Errorf("unsupported toolchain %q: want node, python and/or rust", part)
 		}
 	}
 	if len(selection) == 0 {
 		return nil, errors.New("at least one toolchain is required")
 	}
 	return selection, nil
+}
+
+func parseRustComponentSelection(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, errors.New("rust component selection must not be whitespace-only")
+	}
+	seen := map[string]bool{}
+	components := []string{}
+	for _, part := range strings.Split(raw, ",") {
+		component := strings.TrimSpace(part)
+		if component != domain.ToolchainComponentClippy && component != domain.ToolchainComponentRustfmt {
+			return nil, fmt.Errorf("unsupported rust component %q: want clippy and/or rustfmt", part)
+		}
+		if seen[component] {
+			return nil, fmt.Errorf("duplicate rust component %q", component)
+		}
+		seen[component] = true
+		components = append(components, component)
+	}
+	return components, nil
 }
 
 func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
@@ -53,6 +77,12 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 		if version == output {
 			return "", fmt.Errorf("python probe output %q does not have the Python prefix", output)
 		}
+	case domain.ToolchainRust:
+		fields := strings.Fields(output)
+		if len(fields) < 2 || fields[0] != "rustc" {
+			return "", fmt.Errorf("rust probe output %q does not have the rustc prefix", output)
+		}
+		version = fields[1]
 	default:
 		return "", fmt.Errorf("unsupported toolchain %q", toolchain)
 	}
@@ -63,7 +93,7 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 	return version, nil
 }
 
-func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeout time.Duration) ([]domain.ToolchainCapability, error) {
+func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeout time.Duration, rustComponents []string) ([]domain.ToolchainCapability, error) {
 	if timeout <= 0 {
 		return nil, fmt.Errorf("probe timeout must be positive")
 	}
@@ -90,22 +120,41 @@ func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeou
 		if err != nil {
 			return nil, err
 		}
-		capabilities = append(capabilities, domain.ToolchainCapability{
+		capability := domain.ToolchainCapability{
 			Toolchain:   toolchain,
 			Version:     version,
 			ProbeOutput: output,
 			ProbedAt:    time.Now().UTC(),
-		})
+		}
+		if toolchain == domain.ToolchainRust {
+			for _, component := range rustComponents {
+				componentArgv, err := domain.ToolchainComponentProbeCommand(component)
+				if err != nil {
+					return nil, err
+				}
+				probeCtx, cancel := context.WithTimeout(ctx, timeout)
+				componentCmd := exec.CommandContext(probeCtx, componentArgv[0], componentArgv[1:]...)
+				componentCmd.Env = env
+				componentOut, err := componentCmd.Output()
+				cancel()
+				if err != nil {
+					return nil, fmt.Errorf("%s component probe failed: %w", component, err)
+				}
+				capability.ComponentProbes = append(capability.ComponentProbes, domain.ToolchainComponentProbe{Component: component, ProbeOutput: domain.ExactToolchainProbeOutput(componentOut)})
+			}
+		}
+		capabilities = append(capabilities, capability)
 	}
 	return capabilities, nil
 }
 
 type registerToolchainsInvocation struct {
-	endpoint     string
-	systemID     string
-	toolchains   []string
-	probeTimeout time.Duration
-	dryRun       bool
+	endpoint       string
+	systemID       string
+	toolchains     []string
+	rustComponents []string
+	probeTimeout   time.Duration
+	dryRun         bool
 }
 
 func parseRegisterToolchainsInvocation(args []string, stderr io.Writer) (registerToolchainsInvocation, error) {
@@ -113,7 +162,8 @@ func parseRegisterToolchainsInvocation(args []string, stderr io.Writer) (registe
 	fs := pflag.NewFlagSet("register-toolchains", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	toolchains := fs.String("toolchains", "node,python", "comma-separated exact toolchains to probe: node,python")
+	toolchains := fs.String("toolchains", "node,python", "comma-separated exact toolchains to probe: node,python,rust")
+	rustComponentsRaw := fs.String("rust-components", "", "comma-separated exact Rust components to probe when rust is selected: clippy,rustfmt")
 	probeTimeout := fs.Duration("probe-timeout", 0, "maximum duration for each toolchain probe (required)")
 	dryRun := fs.Bool("dry-run", false, "validate the System update without persisting it")
 	if err := fs.Parse(args); err != nil {
@@ -133,9 +183,17 @@ func parseRegisterToolchainsInvocation(args []string, stderr io.Writer) (registe
 	if err != nil {
 		return invocation, err
 	}
+	rustComponents, err := parseRustComponentSelection(*rustComponentsRaw)
+	if err != nil {
+		return invocation, err
+	}
+	if len(rustComponents) != 0 && !slices.Contains(selection, domain.ToolchainRust) {
+		return invocation, errors.New("--rust-components requires rust in --toolchains")
+	}
 	invocation.endpoint = *endpoint
 	invocation.systemID = systemID
 	invocation.toolchains = selection
+	invocation.rustComponents = rustComponents
 	invocation.probeTimeout = *probeTimeout
 	invocation.dryRun = *dryRun
 	return invocation, nil
@@ -203,7 +261,7 @@ func registerToolchainsCmd(ctx context.Context, args []string, _ io.Reader, stdo
 	if err != nil {
 		return err
 	}
-	capabilities, err := probeToolchainCapabilities(ctx, invocation.toolchains, invocation.probeTimeout)
+	capabilities, err := probeToolchainCapabilities(ctx, invocation.toolchains, invocation.probeTimeout, invocation.rustComponents)
 	if err != nil {
 		return err
 	}

@@ -922,3 +922,57 @@ func TestEvaluatePortableWorkflowConcurrencyFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestPortableWorkflowExecutionBindingDerivesPinnedRustToolchainComponents(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.98.0
+          components: rustfmt, clippy
+      - run: cargo test --locked
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "cargo test --locked")
+	if err != nil {
+		t.Fatalf("pinned rust toolchain workflow rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 1 {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+	requirement := binding.ToolchainRequirements[0]
+	if requirement.Toolchain != "rust" || requirement.VersionSpec != "1.98.0" || requirement.Action != "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca" {
+		t.Fatalf("requirement=%+v", requirement)
+	}
+	if len(requirement.Components) != 2 || requirement.Components[0] != "clippy" || requirement.Components[1] != "rustfmt" {
+		t.Fatalf("components=%+v", requirement.Components)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingRejectsUnsupportedRustToolchainShapes(t *testing.T) {
+	base := `jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+%s      - run: cargo test --locked
+`
+	for name, step := range map[string]string{
+		"unpinned":            "      - uses: dtolnay/rust-toolchain@master\n        with:\n          toolchain: 1.98.0\n",
+		"range version":       "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: '>=1.98.0'\n",
+		"unknown component":   "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: miri\n",
+		"duplicate component": "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: rustfmt,rustfmt\n",
+		"extra input":         "      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca\n        with:\n          toolchain: 1.98.0\n          components: rustfmt\n          target: x86_64-unknown-linux-gnu\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := []byte(fmt.Sprintf(base, step))
+			if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "cargo test --locked"); err == nil {
+				t.Fatal("unsupported rust toolchain shape accepted")
+			}
+		})
+	}
+}

@@ -633,6 +633,9 @@ func portableWorkflowUsesStep(index int, step *yaml.Node) (portableWorkflowRunSc
 }
 
 func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, bool, error) {
+	if strings.HasPrefix(uses, "dtolnay/rust-toolchain@") {
+		return portableWorkflowRustToolchainStep(index, step, uses)
+	}
 	toolchain := ""
 	inputName := ""
 	for _, candidate := range []struct {
@@ -664,6 +667,85 @@ func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*do
 		return nil, true, fmt.Errorf("workflow toolchain setup step %d does not declare an exact numeric %s", index, inputName)
 	}
 	return &domain.ImpactToolchainRequirement{Toolchain: toolchain, VersionSpec: version, Action: uses}, true, nil
+}
+
+func portableWorkflowRustToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, bool, error) {
+	sha := strings.TrimPrefix(uses, "dtolnay/rust-toolchain@")
+	if !validSHA1Hex(sha) {
+		return nil, true, fmt.Errorf("workflow rust toolchain step %d is not pinned to a full commit SHA", index)
+	}
+	with, validShape := portableWorkflowRustToolchainStepShape(step)
+	if !validShape {
+		return nil, true, fmt.Errorf("workflow rust toolchain step %d has unsupported modifiers or inputs", index)
+	}
+	version := portableWorkflowToolchainVersion(with, "toolchain")
+	if version == "" {
+		return nil, true, fmt.Errorf("workflow rust toolchain step %d does not declare an exact numeric toolchain", index)
+	}
+	components, validComponents := portableWorkflowRustComponents(yamlMappingValue(with, "components"))
+	if !validComponents {
+		return nil, true, fmt.Errorf("workflow rust toolchain step %d declares unsupported components", index)
+	}
+	return &domain.ImpactToolchainRequirement{Toolchain: domain.ToolchainRust, VersionSpec: version, Action: uses, Components: components}, true, nil
+}
+
+func portableWorkflowRustToolchainStepShape(step *yaml.Node) (*yaml.Node, bool) {
+	var with *yaml.Node
+	for i := 0; i+1 < len(step.Content); i += 2 {
+		key := step.Content[i].Value
+		switch key {
+		case "name", "uses":
+		case "with":
+			with = step.Content[i+1]
+		default:
+			return nil, false
+		}
+	}
+	if with == nil || with.Kind != yaml.MappingNode || (len(with.Content) != 2 && len(with.Content) != 4) {
+		return nil, false
+	}
+	hasToolchain := false
+	for i := 0; i+1 < len(with.Content); i += 2 {
+		key := with.Content[i]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return nil, false
+		}
+		switch key.Value {
+		case "toolchain":
+			hasToolchain = true
+		case "components":
+		default:
+			return nil, false
+		}
+	}
+	return with, hasToolchain
+}
+
+func portableWorkflowRustComponents(value *yaml.Node) ([]string, bool) {
+	if value == nil {
+		return nil, true
+	}
+	if value.Kind != yaml.ScalarNode || value.Tag != "!!str" || strings.Contains(value.Value, "${{") || strings.TrimSpace(value.Value) != value.Value {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	components := []string{}
+	for _, raw := range strings.Split(value.Value, ",") {
+		component := strings.TrimSpace(raw)
+		if component == "" {
+			return nil, false
+		}
+		if component != domain.ToolchainComponentClippy && component != domain.ToolchainComponentRustfmt {
+			return nil, false
+		}
+		if seen[component] {
+			return nil, false
+		}
+		seen[component] = true
+		components = append(components, component)
+	}
+	sort.Strings(components)
+	return components, true
 }
 
 func portableWorkflowToolchainStepShape(step *yaml.Node, inputName string) (*yaml.Node, bool) {

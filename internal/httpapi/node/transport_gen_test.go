@@ -809,6 +809,15 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
 		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
 	}
+	if AttemptJobImpactToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactToolchainRequirementsComponents should be rejected")
+	}
+	if !AttemptJobImpactToolchainRequirementsComponentsClippy.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsComponentsClippy should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsComponentsRustfmt.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsComponentsRustfmt should be valid")
+	}
 	if AttemptJobImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobImpactToolchainRequirementsToolchain should be rejected")
 	}
@@ -818,6 +827,18 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptJobImpactToolchainRequirementsToolchainPython.Valid() {
 		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainPython should be valid")
 	}
+	if !AttemptJobImpactToolchainRequirementsToolchainRust.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainRust should be valid")
+	}
+	if AttemptJobToolchainBindingsComponentProbesComponent("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobToolchainBindingsComponentProbesComponent should be rejected")
+	}
+	if !AttemptJobToolchainBindingsComponentProbesComponentClippy.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsComponentProbesComponentClippy should be valid")
+	}
+	if !AttemptJobToolchainBindingsComponentProbesComponentRustfmt.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsComponentProbesComponentRustfmt should be valid")
+	}
 	if AttemptJobToolchainBindingsToolchain("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobToolchainBindingsToolchain should be rejected")
 	}
@@ -826,6 +847,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !AttemptJobToolchainBindingsToolchainPython.Valid() {
 		t.Errorf("AttemptJobToolchainBindingsToolchainPython should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainRust.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainRust should be valid")
 	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")

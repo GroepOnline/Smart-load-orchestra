@@ -82,10 +82,19 @@ type Pool struct {
 // one System. Version is the exact semantic version while ProbeOutput is the
 // exact first-line version readback observed when the system was admitted.
 type ToolchainCapability struct {
-	Toolchain   string    `json:"toolchain"`
-	Version     string    `json:"version"`
-	ProbeOutput string    `json:"probe_output"`
-	ProbedAt    time.Time `json:"probed_at"`
+	Toolchain       string                    `json:"toolchain"`
+	Version         string                    `json:"version"`
+	ProbeOutput     string                    `json:"probe_output"`
+	ProbedAt        time.Time                 `json:"probed_at"`
+	ComponentProbes []ToolchainComponentProbe `json:"component_probes,omitempty"`
+}
+
+// ToolchainComponentProbe is exact version-probe readback evidence for one
+// optional toolchain component. Components are environment capabilities only;
+// Smart never installs or emulates them.
+type ToolchainComponentProbe struct {
+	Component   string `json:"component"`
+	ProbeOutput string `json:"probe_output"`
 }
 
 // ImpactToolchainRequirement is the exact portable setup-action input a
@@ -93,20 +102,22 @@ type ToolchainCapability struct {
 // to emulate or install the setup action; it only binds a declarative system
 // capability.
 type ImpactToolchainRequirement struct {
-	Toolchain   string `json:"toolchain"`
-	VersionSpec string `json:"version_spec"`
-	Action      string `json:"action"`
+	Toolchain   string   `json:"toolchain"`
+	VersionSpec string   `json:"version_spec"`
+	Action      string   `json:"action"`
+	Components  []string `json:"components,omitempty"`
 }
 
 // ToolchainBinding is the exact System capability selected for one toolchain
 // requirement. ProbeOutput and ProbedAt are admission evidence; runtime
 // execution repeats the probe and compares the exact readback before start.
 type ToolchainBinding struct {
-	Toolchain   string    `json:"toolchain"`
-	VersionSpec string    `json:"version_spec"`
-	Version     string    `json:"version"`
-	ProbeOutput string    `json:"probe_output"`
-	ProbedAt    time.Time `json:"probed_at"`
+	Toolchain       string                    `json:"toolchain"`
+	VersionSpec     string                    `json:"version_spec"`
+	Version         string                    `json:"version"`
+	ProbeOutput     string                    `json:"probe_output"`
+	ProbedAt        time.Time                 `json:"probed_at"`
+	ComponentProbes []ToolchainComponentProbe `json:"component_probes,omitempty"`
 }
 
 // System is a registered execution system (sys_). Status "online" is canonical.
