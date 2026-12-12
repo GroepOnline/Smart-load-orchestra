@@ -89,54 +89,94 @@ func (s *Service) transitionSystem(ctx context.Context, opts MutateOptions, id s
 	if err := domain.ValidateEntityID(domain.KindSystem, id); err != nil {
 		return zero, badRequest(err.Error(), err)
 	}
+	requiredRev, reqPayload, err := systemTransitionRequest(id, event, opts)
+	if err != nil {
+		return zero, err
+	}
 	preRev, err := preflightSystemRevision(ctx, s, id)
 	if err != nil {
 		return zero, err
 	}
 	expectedStatus := systemTransitionTarget(event)
 	sagaToken := id + "#rev:" + strconv.FormatInt(preRev, 10)
-	res, err := runIdempotent(ctx, s, opts, "system:"+string(event), id, map[string]string{"id": id, "event": string(event)}, sagaToken, "",
+	res, err := runIdempotent(ctx, s, opts, "system:"+string(event), id, reqPayload, sagaToken, "",
 		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[AcceptedResult], error) {
-			var out idemOutcome[AcceptedResult]
-			if recovering {
-				recovered, ok, err := s.recoverSystemTransition(ctx, opts, id, assignedID, event, expectedStatus)
-				if err != nil || ok {
-					return recovered, err
-				}
-			}
-			sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
-			if err != nil {
-				return out, err
-			}
-			if err := sys.Apply(event); err != nil {
-				return out, translateError(err)
-			}
-			sys.Revision = curRev + 1
-			sys.UpdatedAt = s.nowUTC()
-			raw, err := json.Marshal(sys)
-			if err != nil {
-				return out, err
-			}
-			if err := s.validateRawAndDomain(ctx, domain.KindSystem, raw, sys.Validate); err != nil {
-				return out, err
-			}
-			if !opts.DryRun {
-				if _, err := s.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
-					return out, translateError(err)
-				}
-				if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
-					return out, translateError(err)
-				}
-				if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
-					return out, err
-				}
-			}
-			return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, nil
+			return s.executeSystemTransition(ctx, opts, id, assignedID, event, expectedStatus, requiredRev, recovering)
 		})
 	if err != nil {
 		return zero, err
 	}
 	return res.Value, nil
+}
+
+func systemTransitionRequest(id string, event domain.SystemEvent, opts MutateOptions) (int64, map[string]string, error) {
+	reqPayload := map[string]string{"id": id, "event": string(event)}
+	if event == domain.SystemApprove || event == domain.SystemReject {
+		pre, err := parsePrecondition(opts.Precondition, false)
+		if err != nil {
+			return 0, nil, err
+		}
+		reqPayload["if_match"] = *opts.Precondition.IfMatch
+		return pre.revision, reqPayload, nil
+	}
+	if opts.Precondition.IfMatch != nil || opts.Precondition.IfNoneMatch != nil {
+		return 0, nil, badRequest("revision preconditions are supported only for system admission decisions", nil)
+	}
+	return 0, reqPayload, nil
+}
+
+func (s *Service) executeSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
+	var out idemOutcome[AcceptedResult]
+	if recovering {
+		recovered, ok, err := s.recoverSystemTransition(ctx, opts, id, sagaToken, event, expectedStatus, requiredRev)
+		if err != nil || ok {
+			return recovered, err
+		}
+	}
+	sys, curRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, id)
+	if err != nil {
+		return out, err
+	}
+	if requiredRev != 0 && curRev != requiredRev {
+		return out, preconditionFailed(fmt.Sprintf("system revision is rev-%d, not the required rev-%d", curRev, requiredRev), nil)
+	}
+	if err := sys.Apply(event); err != nil {
+		return out, translateError(err)
+	}
+	sys.Revision = curRev + 1
+	sys.UpdatedAt = s.nowUTC()
+	raw, err := json.Marshal(sys)
+	if err != nil {
+		return out, err
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindSystem, raw, sys.Validate); err != nil {
+		return out, err
+	}
+	if !opts.DryRun {
+		if _, err := s.deps.Entities.Save(ctx, domain.KindSystem, raw, curRev); err != nil {
+			return out, translateError(err)
+		}
+		if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
+			return out, translateError(err)
+		}
+		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(event), id), "system."+string(event), id, &sys.ID, nil, systemTransitionEventData(event, sys, opts, requiredRev)); err != nil {
+			return out, err
+		}
+	}
+	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(sys.Status)}, Status: 202}, nil
+}
+
+func systemTransitionEventData(event domain.SystemEvent, sys domain.System, opts MutateOptions, requiredRev int64) map[string]any {
+	data := map[string]any{"id": sys.ID, "status": string(sys.Status)}
+	if event != domain.SystemApprove && event != domain.SystemReject {
+		return data
+	}
+	data["reviewed_revision"] = requiredRev
+	data["resulting_revision"] = sys.Revision
+	if opts.Reviewer != "" {
+		data["reviewer"] = opts.Reviewer
+	}
+	return data
 }
 
 func preflightSystemRevision(ctx context.Context, s *Service, id string) (int64, error) {
@@ -166,7 +206,7 @@ func systemTransitionTarget(event domain.SystemEvent) domain.SystemStatus {
 	}
 }
 
-func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, transitionEvent domain.SystemEvent, expectedStatus domain.SystemStatus) (idemOutcome[AcceptedResult], bool, error) {
+func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, transitionEvent domain.SystemEvent, expectedStatus domain.SystemStatus, requiredRev int64) (idemOutcome[AcceptedResult], bool, error) {
 	var out idemOutcome[AcceptedResult]
 	parts := strings.Split(sagaToken, "#rev:")
 	if len(parts) != 2 || parts[0] != id {
@@ -187,7 +227,7 @@ func (s *Service) recoverSystemTransition(ctx context.Context, opts MutateOption
 		if err := s.deps.Aux.SyncPoolSystem(ctx, sys, sys.Revision); err != nil {
 			return out, false, translateError(err)
 		}
-		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, map[string]any{"id": id, "status": string(sys.Status)}); err != nil {
+		if err := s.emitEventWithID(ctx, sagaEventID(opts, "system:"+string(transitionEvent), id), "system."+string(transitionEvent), id, &sys.ID, nil, systemTransitionEventData(transitionEvent, sys, opts, requiredRev)); err != nil {
 			return out, false, err
 		}
 	}

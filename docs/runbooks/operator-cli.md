@@ -260,12 +260,14 @@ A pending System is admitted or rejected only through the control-plane lifecycl
 
 ```sh
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
+  -H 'If-Match: "rev-<reviewed-revision>"' \
   "$CHEF_CONTROL_ENDPOINT/v1/control/systems/<system-id>/approve"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
+  -H 'If-Match: "rev-<reviewed-revision>"' \
   "$CHEF_CONTROL_ENDPOINT/v1/control/systems/<system-id>/reject"
 ```
 
-These are approval decisions, not ordinary writes: the caller needs the configured approval scope (`control:approve` in the checked-in control-plane config), while `control:write` alone is rejected. Approval transitions only a pending System to `online`; rejection transitions only a pending System to `rejected`. Both actions are idempotent under their exact key and fail closed on an illegal lifecycle state. They do not prove that a real host is enrolled, registered, healthy, capability-probed or placed; runtime registration/binding and operational placement remain separate gates. Do not use these endpoints as production activation authority without the owning rollout review.
+These are approval decisions, not ordinary writes: the caller needs the configured approval scope (`control:approve` in the checked-in control-plane config), while `control:write` alone is rejected. Approval transitions only a pending System to `online`; rejection transitions only a pending System to `rejected`. The required `If-Match` binds the decision to the exact reviewed System revision; a missing precondition returns 428 and a stale revision returns 412 before mutation. Both actions are idempotent under their exact key and fail closed on an illegal lifecycle state. They do not prove that a real host is enrolled, registered, healthy, capability-probed or placed; runtime registration/binding and operational placement remain separate gates. Do not use these endpoints as production activation authority without the owning rollout review.
 
 ## Configuration transfer
 

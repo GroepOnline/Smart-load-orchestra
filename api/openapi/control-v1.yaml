@@ -3602,7 +3602,7 @@ paths:
     post:
       operationId: ApproveSystem
       summary: Approve System
-      description: Approve System.
+      description: Approve a pending System as online capacity, bound to the exact reviewed revision.
       tags:
         - control
       parameters:
@@ -3619,6 +3619,13 @@ paths:
           schema:
             type: string
             minLength: 1
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
       responses:
         '202':
           description: Successful response.
@@ -3636,8 +3643,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         '422':
           $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
         '503':
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
@@ -3646,7 +3657,7 @@ paths:
     post:
       operationId: RejectSystem
       summary: Reject System
-      description: Reject System.
+      description: Reject a pending System as capacity, bound to the exact reviewed revision.
       tags:
         - control
       parameters:
@@ -3663,6 +3674,13 @@ paths:
           schema:
             type: string
             minLength: 1
+        - name: If-Match
+          in: header
+          description: Strong revision ETag.
+          required: true
+          schema:
+            type: string
+            pattern: ^"rev-[0-9]+"$
       responses:
         '202':
           description: Successful response.
@@ -3680,8 +3698,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
         '422':
           $ref: '#/components/responses/Unprocessable'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
         '503':
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:

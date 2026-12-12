@@ -338,7 +338,7 @@ func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRe
 }
 
 func (a *CustomTransport) ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error) {
-	result, err := a.svc.ApproveSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.ApproveSystem(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +346,7 @@ func (a *CustomTransport) ApproveSystem(ctx context.Context, request ApproveSyst
 }
 
 func (a *CustomTransport) RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error) {
-	result, err := a.svc.RejectSystem(ctx, mutationOptions(ctx, request.Params.IdempotencyKey, nil), request.Id)
+	result, err := a.svc.RejectSystem(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
 	if err != nil {
 		return nil, err
 	}

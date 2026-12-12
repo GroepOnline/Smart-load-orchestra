@@ -269,11 +269,11 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 			return err
 		},
 		"approve": func() error {
-			_, err := adapter.ApproveSystem(ctx, ApproveSystemRequestObject{Id: "sys_1", Params: ApproveSystemParams{IdempotencyKey: "a-1"}})
+			_, err := adapter.ApproveSystem(ctx, ApproveSystemRequestObject{Id: "sys_1", Params: ApproveSystemParams{IdempotencyKey: "a-1", IfMatch: `"rev-1"`}})
 			return err
 		},
 		"reject": func() error {
-			_, err := adapter.RejectSystem(ctx, RejectSystemRequestObject{Id: "sys_1", Params: RejectSystemParams{IdempotencyKey: "j-1"}})
+			_, err := adapter.RejectSystem(ctx, RejectSystemRequestObject{Id: "sys_1", Params: RejectSystemParams{IdempotencyKey: "j-1", IfMatch: `"rev-1"`}})
 			return err
 		},
 		"pause": func() error {
@@ -292,6 +292,12 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 		if err := call(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+	if _, err := adapter.ApproveSystem(ctx, ApproveSystemRequestObject{Id: "sys_1", Params: ApproveSystemParams{IdempotencyKey: "a-2", IfMatch: `"rev-3"`}}); err != nil {
+		t.Fatal(err)
+	}
+	if stub.lastOpts.IdempotencyKey != "a-2" || stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-3"` {
+		t.Fatalf("approval mutation options=%+v", stub.lastOpts)
 	}
 
 	pricingCard, err := adapter.GetSystemPricing(ctx, GetSystemPricingRequestObject{Id: "sys_1"})

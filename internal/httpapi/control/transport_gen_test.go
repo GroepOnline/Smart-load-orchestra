@@ -3491,9 +3491,19 @@ func TestStrictTransportResponses(t *testing.T) {
 				return ApproveSystem409ApplicationProblemPlusJSONResponse{}, nil
 			}
 		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
 		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return ApproveSystem422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem428ApplicationProblemPlusJSONResponse{}, nil
 			}
 		}},
 		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -3656,9 +3666,19 @@ func TestStrictTransportResponses(t *testing.T) {
 				return RejectSystem409ApplicationProblemPlusJSONResponse{}, nil
 			}
 		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
 		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return RejectSystem422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem428ApplicationProblemPlusJSONResponse{}, nil
 			}
 		}},
 		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -4209,8 +4229,12 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PauseSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/pause", "{}", "", "Idempotency-Key"},
 		{"ApproveSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/approve", "{}", "Idempotency-Key", ""},
 		{"ApproveSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/approve", "{}", "", "Idempotency-Key"},
+		{"ApproveSystem/duplicate_If-Match", "POST", "/v1/control/systems/m0/approve", "{}", "If-Match", ""},
+		{"ApproveSystem/missing_If-Match", "POST", "/v1/control/systems/m0/approve", "{}", "", "If-Match"},
 		{"RejectSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/reject", "{}", "Idempotency-Key", ""},
 		{"RejectSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/reject", "{}", "", "Idempotency-Key"},
+		{"RejectSystem/duplicate_If-Match", "POST", "/v1/control/systems/m0/reject", "{}", "If-Match", ""},
+		{"RejectSystem/missing_If-Match", "POST", "/v1/control/systems/m0/reject", "{}", "", "If-Match"},
 		{"ResumeSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/resume", "{}", "Idempotency-Key", ""},
 		{"ResumeSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/resume", "{}", "", "Idempotency-Key"},
 		{"DrainSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/drain", "{}", "Idempotency-Key", ""},

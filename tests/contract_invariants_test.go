@@ -141,7 +141,8 @@ func TestOpenAPIPlaneInvariants(t *testing.T) {
 					// Lock acquisition is deliberately non-idempotent: replaying an
 					// expired acquisition response as success would fabricate lock authority.
 					// Conditional renew/release use required strong ETags as their replay key.
-					if postUsesETagInsteadOfIdempotency(op) || path == "/v1/control/exclusive-leases/acquire" {
+					if path == "/v1/control/exclusive-leases/acquire" ||
+						(postUsesETagInsteadOfIdempotency(op) && strings.HasPrefix(path, "/v1/control/exclusive-leases/")) {
 						continue
 					}
 					assertIdempotencyKey(t, plane, path, op)
