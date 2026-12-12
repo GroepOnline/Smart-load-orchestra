@@ -276,6 +276,7 @@ func TestWebhookIngressFailClosedInputAndConfig(t *testing.T) {
 		{"missing repo", `{"action":"queued","workflow_job":{"id":456,"run_id":123,"run_attempt":2,"status":"queued","labels":["ci"]}}`, http.StatusBadRequest, "repo_missing", ""},
 		{"conflicting identity", workflowJobAdmissionPayload("queued", "", `,"run_id":999`), http.StatusBadRequest, "payload_invalid", ""},
 		{"missing action", missingAction, http.StatusBadRequest, "", "lifecycle_missing"},
+		{"unsupported action", workflowJobAdmissionPayload("custom", "", ""), http.StatusBadRequest, "", "lifecycle_invalid"},
 		{"missing run identity", missingIdentity, http.StatusBadRequest, "", "run_identity_missing"},
 		{"missing head sha", missingHeadSHA, http.StatusBadRequest, "", "run_identity_missing"},
 	} {
