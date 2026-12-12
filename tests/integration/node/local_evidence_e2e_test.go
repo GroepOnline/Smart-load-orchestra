@@ -960,6 +960,20 @@ func localEvidenceRepositoryPayload(repo string) map[string]any {
 	}
 }
 
+func localEvidencePushPayloadWithRef(t *testing.T, scenario localEvidenceScenario, repo, headSHA, treeSHA, ref string) []byte {
+	t.Helper()
+	var payload map[string]any
+	if err := json.Unmarshal(localEvidenceScenarioPayload(t, scenario, repo, headSHA, treeSHA), &payload); err != nil {
+		t.Fatal(err)
+	}
+	payload["ref"] = ref
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, repo, headSHA, treeSHA string, baseSHAs ...string) []byte {
 	t.Helper()
 	baseSHA := strings.Repeat("3", 40)
@@ -1620,7 +1634,7 @@ func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 	}
 	headSHA := strings.Repeat("1", 40)
 	treeSHA := strings.Repeat("2", 40)
-	initialTrigger := "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - checked.txt"
+	initialTrigger := "on:\n  pull_request:\n    types: [opened, synchronize]\n    branches: [main]\n    paths:\n      - checked.txt"
 	initialContent := localEvidenceWorkflowYAMLWithTrigger(scenario, initialTrigger)
 	initialSHA := localEvidenceGitBlobSHA(initialContent)
 	const resolverToken = "filter-resolver-token"
@@ -1667,7 +1681,8 @@ func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 		{name: "paths mismatch", trigger: "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - unrelated.txt"},
 		{name: "branch mismatch", trigger: "on:\n  pull_request:\n    branches: [dev]\n    paths:\n      - checked.txt"},
 		{name: "unsupported path glob", trigger: "on:\n  pull_request:\n    branches: [main]\n    paths:\n      - \"**.txt\""},
-		{name: "unsupported activity types", trigger: "on:\n  pull_request:\n    types: [opened]\n    paths:\n      - checked.txt"},
+		{name: "activity type mismatch", trigger: "on:\n  pull_request:\n    types: [opened]\n    paths:\n      - checked.txt"},
+		{name: "unknown activity type", trigger: "on:\n  pull_request:\n    types: [not_a_documented_type]\n    paths:\n      - checked.txt"},
 	}
 	previousSHA := initialSHA
 	for i, tc := range cases {
@@ -1693,6 +1708,102 @@ func TestLocalDirectSourceWorkflowFilterBinding(t *testing.T) {
 			}
 			if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
 				t.Fatalf("invalid workflow filter created extra control-plane jobs: count=%d", count)
+			}
+		})
+	}
+}
+
+func TestLocalDirectSourcePushTagFilterBinding(t *testing.T) {
+	scenario := localEvidencePushScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	tagRef := "refs/tags/v1"
+	initialTrigger := "on:\n  push:\n    tags: [v1]"
+	initialContent := localEvidenceWorkflowYAMLWithTrigger(scenario, initialTrigger)
+	initialSHA := localEvidenceGitBlobSHA(initialContent)
+	const resolverToken = "tag-filter-resolver-token"
+	const checksToken = "tag-filter-checks-token"
+	const webhookSecret = "tag-filter-webhook-secret"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: initialSHA, content: initialContent})
+	githubState.setRefCommit(tagRef, headSHA, treeSHA, nil)
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, initialSHA)
+	secretPath := writeLocalEvidenceSecret(t, "webhook-secret", webhookSecret)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+
+	tagPayload := localEvidencePushPayloadWithRef(t, scenario, repo, headSHA, treeSHA, tagRef)
+	status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "tag-filter-positive", tagPayload)
+	if status != http.StatusOK {
+		t.Fatalf("positive tag filter admission status=%d body=%s", status, body)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+		t.Fatalf("positive tag filter created %d jobs, want 1", count)
+	}
+
+	branchPayload := localEvidencePushPayloadWithRef(t, scenario, repo, headSHA, treeSHA, "refs/heads/"+scenario.branch)
+	status, body = postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "tag-filter-branch-ref", branchPayload)
+	if status != http.StatusAccepted {
+		t.Fatalf("tags-only branch push status=%d body=%s", status, body)
+	}
+	var branchResponse struct {
+		Result          string `json:"result"`
+		AdmissionReason string `json:"admission_reason"`
+	}
+	if err := json.Unmarshal(body, &branchResponse); err != nil {
+		t.Fatalf("decode branch response: %v\n%s", err, body)
+	}
+	if branchResponse.Result != "skipped" || branchResponse.AdmissionReason != "workflow_filter_binding_invalid" {
+		t.Fatalf("tags-only branch response=%+v body=%s", branchResponse, body)
+	}
+
+	cases := []struct {
+		name    string
+		trigger string
+	}{
+		{name: "tag mismatch", trigger: "on:\n  push:\n    tags: [v2]"},
+		{name: "tag ignored", trigger: "on:\n  push:\n    tags-ignore: [v1]"},
+		{name: "branches only", trigger: "on:\n  push:\n    branches: [main]"},
+		{name: "unsupported tag glob", trigger: "on:\n  push:\n    tags: [\"v1.*\"]"},
+	}
+	previousSHA := initialSHA
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			content := localEvidenceWorkflowYAMLWithTrigger(scenario, tc.trigger)
+			blobSHA := localEvidenceGitBlobSHA(content)
+			setFakeWorkflowFile(githubState, scenario, fakeGitHubFile{path: scenario.workflowPath(), sha: blobSHA, content: content})
+			rewriteLocalEvidenceClassifierBlob(t, classifierPath, previousSHA, blobSHA)
+			previousSHA = blobSHA
+			status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "tag-filter-invalid-"+strconv.Itoa(i), tagPayload)
+			if status != http.StatusAccepted {
+				t.Fatalf("status=%d body=%s", status, body)
+			}
+			var response struct {
+				Result          string `json:"result"`
+				AdmissionReason string `json:"admission_reason"`
+			}
+			if err := json.Unmarshal(body, &response); err != nil {
+				t.Fatalf("decode ingress response: %v\n%s", err, body)
+			}
+			if response.Result != "skipped" || response.AdmissionReason != "workflow_filter_binding_invalid" {
+				t.Fatalf("response=%+v body=%s", response, body)
+			}
+			if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+				t.Fatalf("invalid tag filter created extra control-plane jobs: count=%d", count)
 			}
 		})
 	}
@@ -1805,6 +1916,53 @@ func TestLocalDiscoveryPullRequestWorkflowFilterUsesCurrentFileEvidence(t *testi
 	}
 	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
 		t.Fatalf("paths-filtered pull_request discovery created %d control-plane jobs", count)
+	}
+}
+
+func TestLocalDiscoveryPullRequestTypesFilterNeedsExactActivityEvidence(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	trigger := "on:\n  pull_request:\n    types: [synchronize]"
+	content := localEvidenceWorkflowYAMLWithTrigger(scenario, trigger)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	const resolverToken = "discovery-pr-types-resolver-token"
+	const checksToken = "discovery-pr-types-checks-token"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content})
+	configureFakePullMerge(githubState, scenario, headSHA, fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA, fakePullBaseSHA)
+
+	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, discoveryPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err == nil {
+		t.Fatalf("types-filtered discovery unexpectedly succeeded stdout=%s stderr=%s", stdout, stderr)
+	}
+	report := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if len(report.Items) != 1 || len(report.Items[0].Admissions) != 1 {
+		t.Fatalf("discovery report shape=%+v stdout=%s", report, stdout)
+	}
+	admission := report.Items[0].Admissions[0]
+	if admission.AdmissionReason != "workflow_filter_binding_unverified" || admission.ControlJobID != "" {
+		t.Fatalf("types-filtered discovery was not fail-closed: %+v", admission)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 0 {
+		t.Fatalf("types-filtered discovery created %d control-plane jobs", count)
 	}
 }
 

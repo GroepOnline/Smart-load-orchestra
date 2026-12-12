@@ -227,9 +227,9 @@ func TestWorkflowFilterBindingTagPushDoesNotEvaluatePaths(t *testing.T) {
 
 func TestWorkflowFilterBindingRejectsUnsupportedShapes(t *testing.T) {
 	for name, onBlock := range map[string]string{
-		"activity types": `on:
+		"unknown activity type": `on:
   pull_request:
-    types: [opened]
+    types: [not_a_documented_type]
     paths: ["x"]
 `,
 		"glob branch": `on:
@@ -316,6 +316,135 @@ func TestWorkflowTerminalSegmentStarPathFilterMatchesExactly(t *testing.T) {
 	resolver.pullFiles = []string{"scripts/check-live-bindings-deep/nested.mjs"}
 	if err := validateWorkflowFilterBindingForTests(content, pullRequestFilterEventForTests(), resolver); err == nil {
 		t.Fatal("terminal segment star crossed a path segment boundary")
+	}
+}
+
+func TestWorkflowFilterBindingPullRequestTypes(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  pull_request:
+    types: [opened, synchronize]
+`)
+	for _, tc := range []struct {
+		name       string
+		action     string
+		wantErr    bool
+		unverified bool
+	}{
+		{name: "listed synchronize action", action: "synchronize"},
+		{name: "listed opened action", action: "opened"},
+		{name: "unlisted reopened action", action: "reopened", wantErr: true},
+		{name: "polling observation lacks activity", action: discoveryObservedAction, wantErr: true, unverified: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := pullRequestFilterEventForTests()
+			event.Action = tc.action
+			err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err=%v wantErr=%v", err, tc.wantErr)
+			}
+			if tc.unverified && !errors.Is(err, errWorkflowFilterBindingUnverified) {
+				t.Fatalf("err=%v is not unverified filter evidence", err)
+			}
+			if tc.wantErr && !tc.unverified && !errors.Is(err, errWorkflowEventFilterInvalid) {
+				t.Fatalf("err=%v is not invalid filter evidence", err)
+			}
+		})
+	}
+}
+
+func TestWorkflowFilterBindingPushTags(t *testing.T) {
+	content := filteredWorkflowBlobForTests(`on:
+  push:
+    tags: [v1, v2]
+`)
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/tags/v1", Before: strings.Repeat("0", 40), HeadSHA: testDirectHeadSHA}
+	if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); err != nil {
+		t.Fatalf("exact matching tag rejected: %v", err)
+	}
+	event.Ref = "refs/tags/v3"
+	if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+		t.Fatalf("tag mismatch err=%v", err)
+	}
+
+	content = filteredWorkflowBlobForTests(`on:
+  push:
+    tags-ignore: [v2]
+`)
+	event.Ref = "refs/tags/v1"
+	if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); err != nil {
+		t.Fatalf("unignored tag rejected: %v", err)
+	}
+	event.Ref = "refs/tags/v2"
+	if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+		t.Fatalf("ignored tag err=%v", err)
+	}
+}
+
+func TestWorkflowFilterBindingPushRefFilterFamilies(t *testing.T) {
+	tagEvent := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/tags/v1", Before: strings.Repeat("0", 40), HeadSHA: testDirectHeadSHA}
+	branchEvent := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/heads/main", Before: strings.Repeat("0", 40), HeadSHA: testDirectHeadSHA}
+
+	tagsOnly := filteredWorkflowBlobForTests(`on:
+  push:
+    tags: [v1]
+`)
+	if err := validateWorkflowFilterBindingForTests(tagsOnly, branchEvent, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+		t.Fatalf("tags-only branch push err=%v", err)
+	}
+
+	branchesOnly := filteredWorkflowBlobForTests(`on:
+  push:
+    branches: [main]
+`)
+	if err := validateWorkflowFilterBindingForTests(branchesOnly, tagEvent, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+		t.Fatalf("branches-only tag push err=%v", err)
+	}
+
+	bothFamilies := filteredWorkflowBlobForTests(`on:
+  push:
+    branches: [main]
+    tags: [v1]
+`)
+	if err := validateWorkflowFilterBindingForTests(bothFamilies, branchEvent, &fakeTreeResolver{}); err != nil {
+		t.Fatalf("matching branch with both families rejected: %v", err)
+	}
+	if err := validateWorkflowFilterBindingForTests(bothFamilies, tagEvent, &fakeTreeResolver{}); err != nil {
+		t.Fatalf("matching tag with both families rejected: %v", err)
+	}
+
+	noFamilies := filteredWorkflowBlobForTests(`on: push`)
+	if err := validateWorkflowFilterBindingForTests(noFamilies, tagEvent, &fakeTreeResolver{}); err != nil {
+		t.Fatalf("unfiltered tag push rejected: %v", err)
+	}
+}
+
+func TestWorkflowFilterBindingPushRejectsUnsupportedTagShapes(t *testing.T) {
+	event := directTriggerEvent{Event: "push", Repo: "org/repo", Ref: "refs/tags/v1", Before: strings.Repeat("0", 40), HeadSHA: testDirectHeadSHA}
+	for name, onBlock := range map[string]string{
+		"combined tags": `on:
+  push:
+    tags: [v1]
+    tags-ignore: [v2]
+`,
+		"glob tag": `on:
+  push:
+    tags: ["v1.*"]
+`,
+		"negative tag": `on:
+  push:
+    tags: ["!v1"]
+`,
+		"types on push": `on:
+  push:
+    types: [opened]
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := filteredWorkflowBlobForTests(onBlock)
+			if err := validateWorkflowFilterBindingForTests(content, event, &fakeTreeResolver{}); !errors.Is(err, errWorkflowEventFilterInvalid) {
+				t.Fatalf("err=%v is not invalid filter evidence", err)
+			}
+		})
 	}
 }
 

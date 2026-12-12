@@ -25,6 +25,9 @@ type workflowPathPattern struct {
 type workflowTriggerFilter struct {
 	branches       []string
 	branchesIgnore []string
+	tags           []string
+	tagsIgnore     []string
+	types          []string
 	paths          []workflowPathPattern
 	pathsIgnore    []workflowPathPattern
 }
@@ -54,14 +57,25 @@ func validateDirectWorkflowEventFiltersBound(ctx context.Context, resolver commi
 	if err != nil {
 		return err
 	}
-	// GitHub does not evaluate path filters for tag pushes; branch filters exclude them.
+	// GitHub does not evaluate path filters for tag pushes. The branches and
+	// tags filter families are independent: when only one family is declared,
+	// refs of the other kind do not trigger the workflow at all.
 	if event.Event == "push" && strings.HasPrefix(event.Ref, "refs/tags/") {
-		if len(filter.branches) != 0 || len(filter.branchesIgnore) != 0 {
-			return errors.New("push branches filter does not admit tag refs")
+		if len(filter.tags) == 0 && len(filter.tagsIgnore) == 0 {
+			if len(filter.branches) == 0 && len(filter.branchesIgnore) == 0 {
+				return nil
+			}
+			return errors.New("push tag ref has no exact tags filter family")
 		}
-		return nil
+		return validateWorkflowTagFilter(filter, event)
+	}
+	if event.Event == "push" && len(filter.branches) == 0 && len(filter.branchesIgnore) == 0 && (len(filter.tags) != 0 || len(filter.tagsIgnore) != 0) {
+		return errors.New("push branch ref has no exact branches filter family")
 	}
 	if err := validateWorkflowBranchFilter(filter, event); err != nil {
+		return err
+	}
+	if err := validateWorkflowTypesFilter(filter, event); err != nil {
 		return err
 	}
 	if len(filter.paths) == 0 && len(filter.pathsIgnore) == 0 {
@@ -133,12 +147,62 @@ func parseWorkflowEventMappingFilter(on *yaml.Node, eventType string) (*workflow
 	if err := validateExactBranchPatterns(filter.branchesIgnore, "branches-ignore"); err != nil {
 		return nil, err
 	}
+	if eventType == "push" {
+		if err := parseWorkflowPushTagFilter(node, filter); err != nil {
+			return nil, err
+		}
+	}
+	if eventType == "pull_request" {
+		if err := parseWorkflowPullRequestTypesFilter(node, filter); err != nil {
+			return nil, err
+		}
+	}
 	if eventType != "merge_group" {
 		if err := parseWorkflowPathsFilter(node, filter); err != nil {
 			return nil, err
 		}
 	}
 	return filter, validateWorkflowTriggerConfigKeys(node, eventType)
+}
+
+func parseWorkflowPushTagFilter(node *yaml.Node, filter *workflowTriggerFilter) error {
+	var err error
+	if filter.tags, err = workflowTriggerStringList(node, "tags"); err != nil {
+		return err
+	}
+	if filter.tagsIgnore, err = workflowTriggerStringList(node, "tags-ignore"); err != nil {
+		return err
+	}
+	if len(filter.tags) != 0 && len(filter.tagsIgnore) != 0 {
+		return errors.New("workflow trigger uses tags and tags-ignore together")
+	}
+	if err := validateExactBranchPatterns(filter.tags, "tags"); err != nil {
+		return err
+	}
+	return validateExactBranchPatterns(filter.tagsIgnore, "tags-ignore")
+}
+
+func parseWorkflowPullRequestTypesFilter(node *yaml.Node, filter *workflowTriggerFilter) error {
+	types, err := workflowTriggerStringList(node, "types")
+	if err != nil {
+		return err
+	}
+	for _, activityType := range types {
+		if !supportedPullRequestActivityType(activityType) {
+			return fmt.Errorf("pull_request workflow trigger type %q is not a documented exact activity type", activityType)
+		}
+	}
+	filter.types = types
+	return nil
+}
+
+func supportedPullRequestActivityType(activityType string) bool {
+	switch activityType {
+	case "assigned", "unassigned", "labeled", "unlabeled", "opened", "edited", "closed", "reopened", "synchronize", "converted_to_draft", "locked", "unlocked", "enqueued", "dequeued", "milestoned", "demilestoned", "ready_for_review", "review_requested", "review_request_removed", "auto_merge_enabled", "auto_merge_disabled":
+		return true
+	default:
+		return false
+	}
 }
 
 func validateWorkflowEventSpecificMapping(node *yaml.Node, eventType string) error {
@@ -169,11 +233,18 @@ func validateWorkflowTriggerConfigKeys(node *yaml.Node, eventType string) error 
 	allowed := map[string]bool{
 		"branches": true, "branches-ignore": true,
 	}
-	if eventType == "merge_group" {
-		allowed["types"] = true
-	} else {
+	switch eventType {
+	case "push":
+		allowed["tags"] = true
+		allowed["tags-ignore"] = true
 		allowed["paths"] = true
 		allowed["paths-ignore"] = true
+	case "pull_request":
+		allowed["types"] = true
+		allowed["paths"] = true
+		allowed["paths-ignore"] = true
+	case "merge_group":
+		allowed["types"] = true
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i].Value
@@ -296,6 +367,36 @@ func validateWorkflowBranchFilter(filter *workflowTriggerFilter, event directTri
 	}
 	if len(filter.branchesIgnore) != 0 && exactStringIn(branch, filter.branchesIgnore) {
 		return fmt.Errorf("workflow branches-ignore filter excludes exact branch %q", branch)
+	}
+	return nil
+}
+
+func validateWorkflowTagFilter(filter *workflowTriggerFilter, event directTriggerEvent) error {
+	tag := strings.TrimPrefix(event.Ref, "refs/tags/")
+	if tag == "" {
+		return errors.New("workflow tags filter does not apply to this exact source ref")
+	}
+	if len(filter.tags) != 0 && !exactStringIn(tag, filter.tags) {
+		return fmt.Errorf("workflow tags filter does not match exact tag %q", tag)
+	}
+	if len(filter.tagsIgnore) != 0 && exactStringIn(tag, filter.tagsIgnore) {
+		return fmt.Errorf("workflow tags-ignore filter excludes exact tag %q", tag)
+	}
+	return nil
+}
+
+func validateWorkflowTypesFilter(filter *workflowTriggerFilter, event directTriggerEvent) error {
+	if len(filter.types) == 0 {
+		return nil
+	}
+	if event.Event != "pull_request" {
+		return fmt.Errorf("workflow types filter cannot be evaluated for source event %q", event.Event)
+	}
+	if event.Action == discoveryObservedAction {
+		return fmt.Errorf("%w: pull_request types filter requires exact activity provenance", errWorkflowFilterBindingUnverified)
+	}
+	if !exactStringIn(event.Action, filter.types) {
+		return fmt.Errorf("workflow types filter does not include exact pull_request action %q", event.Action)
 	}
 	return nil
 }
