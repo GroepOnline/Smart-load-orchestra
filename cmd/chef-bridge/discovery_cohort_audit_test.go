@@ -301,6 +301,30 @@ func TestAuditDiscoveryCohortSelectsPushAndPullPortableCandidates(t *testing.T) 
 	}
 }
 
+func TestAuditDiscoveryCohortEvaluatesDeterministicJobIfBeforeUnsupportedShape(t *testing.T) {
+	pushContent := []byte(strings.Replace(string(discoveryCohortWorkflow("push", "\n    branches: [main]")), "  validate:\n", "  validate:\n    if: github.event_name == 'pull_request'\n    needs: [upstream]\n", 1))
+	pullContent := []byte(strings.Replace(string(discoveryCohortWorkflow("pull_request", "")), "  validate:\n", "  validate:\n    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository\n", 1))
+	report, err := parseSourceDiscoveryReportForAudit([]byte(discoveryCohortReportJSON(false)))
+	if err != nil {
+		t.Fatalf("discovery fixture rejected: %v", err)
+	}
+	audit, err := auditDiscoveryCohort(context.Background(), report, discoveryCohortResolverFixture(pushContent, pullContent), discoveryCohortClassifierFixture(pushContent, pullContent))
+	if err != nil {
+		t.Fatalf("discovery cohort audit failed: %v", err)
+	}
+	pushJob := audit.Repositories[0].Candidates[0].Jobs[0]
+	pullJob := audit.Repositories[0].Candidates[1].Jobs[0]
+	if pushJob.Status != "event_not_triggered" || pushJob.Blocker != "workflow_job_if_excluded" {
+		t.Fatalf("false deterministic job if did not skip before unsupported job shape: %+v", pushJob)
+	}
+	if pullJob.Status != "portable_candidate" || pullJob.SelectorCommand != "python3 --version" {
+		t.Fatalf("true deterministic same-repository guard was not portable: %+v", pullJob)
+	}
+	if audit.Counts.JobsEventInapplicable != 1 || audit.Counts.JobsPortableCandidates != 1 || audit.Counts.JobsBindingBlocked != 0 {
+		t.Fatalf("unexpected deterministic-if counts: %+v", audit.Counts)
+	}
+}
+
 func TestAuditDiscoveryCohortKeepsPathFilterUnverifiedWithoutPushBefore(t *testing.T) {
 	pushContent := discoveryCohortWorkflow("push", "\n    branches: [main]\n    paths: [scripts/**]")
 	pullContent := discoveryCohortWorkflow("pull_request", "")

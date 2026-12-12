@@ -1937,6 +1937,54 @@ func TestLocalDiscoveryPullRequestWorkflowFilterUsesCurrentFileEvidence(t *testi
 	}
 }
 
+func TestLocalDiscoveryPullRequestDeterministicJobIfBindsEndToEnd(t *testing.T) {
+	scenario := localEvidencePullRequestScenario()
+	bridgeBin := harness.BuildBridge(t)
+	valkeyAddr := harness.StartValkey(t)
+	jwks, key, _ := harness.StartJWKS(t)
+	poolID, _, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	base := harness.StartControlPlanes(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control")
+	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
+	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
+
+	repo := "GroepOnline/private-evidence"
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("repo %q is not owner/repo", repo)
+	}
+	headSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	content := bytes.Replace(localEvidenceWorkflowYAML(scenario), []byte("jobs:\n  test:\n"), []byte("jobs:\n  test:\n    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository\n"), 1)
+	workflowBlobSHA := localEvidenceGitBlobSHA(content)
+	workflowFile := fakeGitHubFile{path: scenario.workflowPath(), sha: workflowBlobSHA, content: content}
+	const resolverToken = "discovery-pr-job-if-resolver-token"
+	const checksToken = "discovery-pr-job-if-checks-token"
+	github, githubState := startFakeGitHubAPI(t, owner, repoName, scenario.branch, headSHA, treeSHA, resolverToken, checksToken, workflowFile)
+	configureFakePullMerge(githubState, scenario, headSHA, workflowFile)
+	githubState.setPullFiles(scenario.pullNumber, []string{"checked.txt"})
+	policyPath := writeLocalEvidencePolicy(t, scenario, repo, poolID, sourceID, profileID)
+	routeInventoryPath := writeLocalEvidenceRouteInventory(t, repo)
+	classifierPath := writeLocalEvidenceClassifier(t, scenario, workflowBlobSHA)
+	resolverTokenFile := writeLocalEvidenceSecret(t, "resolver-token", resolverToken)
+	discoveryPath := writeLocalEvidenceDiscoveryReport(t, scenario, repo, headSHA, treeSHA, fakePullBaseSHA)
+
+	stdout, stderr, err := runLocalEvidenceDiscoveryCommand(t, scenario, bridgeBin, base, policyPath, discoveryPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
+	if err != nil {
+		t.Fatalf("deterministic job-if pull_request discovery failed: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
+	}
+	report := decodeLocalEvidenceDiscoveryReport(t, stdout)
+	if len(report.Items) != 1 || len(report.Items[0].Admissions) != 1 {
+		t.Fatalf("discovery report shape=%+v stdout=%s", report, stdout)
+	}
+	admission := report.Items[0].Admissions[0]
+	if !admission.Posted || admission.ControlJobID == "" || admission.AdmissionReason != "admission_posted" {
+		t.Fatalf("deterministic job-if pull_request discovery admission=%+v", admission)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
+		t.Fatalf("deterministic job-if pull_request discovery created %d control-plane jobs", count)
+	}
+}
+
 func TestLocalDiscoveryPullRequestTypesFilterNeedsExactActivityEvidence(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	bridgeBin := harness.BuildBridge(t)

@@ -1025,6 +1025,9 @@ func completeDirectAdmissionPreflight(ctx context.Context, component string, pol
 }
 
 func directWorkflowBindingFailure(err error) (string, bool) {
+	if errors.Is(err, errWorkflowJobIfSkipped) {
+		return "workflow_job_if_excluded", false
+	}
 	if errors.Is(err, errWorkflowEventFilterInvalid) {
 		return "workflow_filter_binding_invalid", false
 	}

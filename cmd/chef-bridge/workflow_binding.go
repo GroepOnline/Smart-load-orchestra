@@ -57,18 +57,18 @@ func validateDirectWorkflowCommandBinding(ctx context.Context, resolver commitTr
 	if blobSHA != workflow.BlobSHA {
 		return nil, fmt.Errorf("workflow file blob %s does not match classification blob %s", blobSHA, workflow.BlobSHA)
 	}
-	binding, err := derivePortableWorkflowExecutionBinding(content, blobSHA, trigger.JobID, trigger.Command)
-	if err != nil {
-		return nil, err
-	}
 	root, err := parseWorkflowYAMLDocument(content)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
+	if err := validateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {
 		return nil, err
 	}
-	if err := validateDirectWorkflowJobIf(root, trigger.JobID, event); err != nil {
+	binding, err := derivePortableWorkflowExecutionBinding(content, blobSHA, trigger.JobID, trigger.Command)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateDirectWorkflowEventFilters(ctx, resolver, event, root, workflow); err != nil {
 		return nil, err
 	}
 	concurrency, err := evaluatePortableWorkflowConcurrency(root, trigger.WorkflowPath, event)
@@ -176,52 +176,49 @@ func portableWorkflowJobSteps(root *yaml.Node, jobID string) (*yaml.Node, map[st
 	return steps, jobEnv, timeoutSec, nil
 }
 
-const portableWorkflowDraftGuardExpression = "github.event.pull_request.draft != true"
-
-func validatePortableWorkflowJobIfShape(job *yaml.Node, jobID string) error {
+func portableWorkflowJobIfExpression(job *yaml.Node, jobID string) (*workflowIfNode, bool, error) {
 	ifValue := yamlMappingValue(job, "if")
 	if ifValue == nil {
-		return nil
+		return nil, false, nil
 	}
 	if ifValue.Kind != yaml.ScalarNode || ifValue.Tag != "!!str" || strings.TrimSpace(ifValue.Value) != ifValue.Value {
-		return fmt.Errorf("workflow job %q if condition is not an exact scalar string", jobID)
+		return nil, false, fmt.Errorf("workflow job %q if condition is not an exact scalar string", jobID)
 	}
 	expression := ifValue.Value
 	if strings.HasPrefix(expression, "${{") && strings.HasSuffix(expression, "}}") {
 		expression = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(expression, "${{"), "}}"))
-		if expression == "" || strings.Contains(expression, "${{") {
-			return fmt.Errorf("workflow job %q if condition is not an exact deterministic expression", jobID)
+		if expression == "" || strings.Contains(expression, "${{") || strings.Contains(expression, "}}") {
+			return nil, false, fmt.Errorf("workflow job %q if condition is not an exact deterministic expression", jobID)
 		}
 	}
-	if expression != portableWorkflowDraftGuardExpression {
-		return fmt.Errorf("workflow job %q if condition is unsupported for portable command binding", jobID)
+	node, err := parseWorkflowIfExpression(expression)
+	if err != nil {
+		return nil, false, fmt.Errorf("workflow job %q if condition is unsupported for portable command binding: %v", jobID, err)
 	}
-	return nil
+	return node, true, nil
+}
+
+func validatePortableWorkflowJobIfShape(job *yaml.Node, jobID string) error {
+	_, _, err := portableWorkflowJobIfExpression(job, jobID)
+	return err
 }
 
 func validateDirectWorkflowJobIf(root *yaml.Node, jobID string, event directTriggerEvent) error {
 	jobs := yamlMappingValue(root, "jobs")
 	job := yamlMappingValue(jobs, jobID)
-	if yamlMappingValue(job, "if") == nil {
+	expression, present, err := portableWorkflowJobIfExpression(job, jobID)
+	if err != nil {
+		return err
+	}
+	if !present {
 		return nil
 	}
-	if event.Event == "push" {
-		return nil
+	admit, err := evaluateWorkflowIfExpression(expression, event)
+	if err != nil {
+		return fmt.Errorf("workflow job %q if condition cannot be evaluated exactly for source event %q: %v", jobID, event.Event, err)
 	}
-	if event.Event == "merge_group" {
-		// merge_group payloads have no pull_request object, so the draft guard's
-		// left side is null. null != true is true, therefore the guard admits the
-		// job deterministically without inferring candidate pull-request state.
-		return nil
-	}
-	if event.Event != "pull_request" {
-		return fmt.Errorf("workflow job %q if condition cannot be evaluated for source event %q", jobID, event.Event)
-	}
-	if event.Draft == nil {
-		return fmt.Errorf("workflow job %q draft guard requires exact pull_request draft provenance", jobID)
-	}
-	if *event.Draft {
-		return fmt.Errorf("workflow job %q is skipped by its exact draft guard", jobID)
+	if !admit {
+		return fmt.Errorf("%w: workflow job %q does not run for this exact source event", errWorkflowJobIfSkipped, jobID)
 	}
 	return nil
 }

@@ -415,6 +415,14 @@ func auditDiscoveryCohortJob(ctx context.Context, resolver commitTreeResolver, e
 		out.Blocker = "exact workflow blob could not be resolved or did not match classification"
 		return out
 	}
+	if root, parseErr := parseWorkflowYAMLDocument(content); parseErr == nil {
+		if err := validateDirectWorkflowJobIf(root, job.Job, event); errors.Is(err, errWorkflowJobIfSkipped) {
+			out.Status = "event_not_triggered"
+			out.Blocker = "workflow_job_if_excluded"
+			out.BlockerDetail = err.Error()
+			return out
+		}
+	}
 	audit, err := auditPortableWorkflowJob(content, job.Job)
 	if err != nil {
 		out.Status = "binding_blocked"
@@ -431,7 +439,9 @@ func auditDiscoveryCohortJob(ctx context.Context, resolver commitTreeResolver, e
 		reason, unverified := directWorkflowBindingFailure(err)
 		out.Blocker = reason
 		out.BlockerDetail = err.Error()
-		if unverified {
+		if errors.Is(err, errWorkflowJobIfSkipped) {
+			out.Status = "event_not_triggered"
+		} else if unverified {
 			out.Status = "resolution_unverified"
 		} else {
 			out.Status = "binding_blocked"

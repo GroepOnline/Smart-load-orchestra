@@ -555,7 +555,7 @@ func TestPortableWorkflowJobIfDraftGuardShape(t *testing.T) {
 		t.Fatalf("exact draft guard rejected: %v", err)
 	}
 
-	unsupported := strings.Replace(string(content), "github.event.pull_request.draft != true", "github.event_name == 'pull_request'", 1)
+	unsupported := strings.Replace(string(content), "github.event.pull_request.draft != true", "vars.CI_ENABLED == 'true'", 1)
 	content = []byte(unsupported)
 	if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "go test ./..."); err == nil {
 		t.Fatal("non-deterministic job if expression accepted")
@@ -580,6 +580,9 @@ jobs:
 	}
 	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "push"}); err != nil {
 		t.Fatalf("push draft guard rejected: %v", err)
+	}
+	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "merge_group"}); err != nil {
+		t.Fatalf("merge_group draft guard rejected through exact null comparison: %v", err)
 	}
 	draft := false
 	if err := validateDirectWorkflowJobIf(root, "test", directTriggerEvent{Event: "pull_request", Draft: &draft}); err != nil {
@@ -651,6 +654,123 @@ func TestValidateDirectWorkflowCommandBindingRealCloudflarePR19Positive(t *testi
 	draft = true
 	if _, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow); err == nil {
 		t.Fatal("draft pull_request admitted through the Cloudflare draft guard")
+	}
+}
+
+func workflowBindingIfTestContent(jobIf, extraJobKeys string) []byte {
+	return []byte(`name: deterministic-if
+on: [push, pull_request]
+jobs:
+  test:
+    if: "` + jobIf + `"
+` + extraJobKeys + `    runs-on: chefgroep-ci-oci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: go test ./...
+`)
+}
+
+func validateWorkflowBindingIfTest(t *testing.T, content []byte, event directTriggerEvent) error {
+	t.Helper()
+	blobSHA := gitBlobSHA1(content)
+	workflow := &workflowClassificationWorkflow{
+		Workflow:           ".github/workflows/deterministic-if.yml",
+		BlobSHA:            blobSHA,
+		TriggerEvents:      []string{"push", "pull_request"},
+		EventSemantics:     map[string]string{"push": "EXACT_SOURCE_EVENT", "pull_request": "CANDIDATE_MERGE_EVENT"},
+		ExecutionSemantics: "MIXED_EVENT_SEMANTICS",
+	}
+	trigger := &directTrigger{WorkflowPath: workflow.Workflow, JobID: "test", Command: "go test ./..."}
+	resolver := &fakeTreeResolver{fileContent: content, fileSHA: blobSHA, compareFiles: []string{workflow.Workflow}, compareRelation: "ahead"}
+	_, err := validateDirectWorkflowCommandBinding(context.Background(), resolver, event, trigger, workflow)
+	return err
+}
+
+func TestValidateDirectWorkflowJobIfDeterministicSourceEvents(t *testing.T) {
+	draft := false
+	pullEvent := directTriggerEvent{Event: "pull_request", Action: "synchronize", Repo: "GroepOnline/private-evidence", Ref: "feature", PullNumber: 7, Draft: &draft}
+	pushEvent := directTriggerEvent{Event: "push", Action: "", Repo: "GroepOnline/private-evidence", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA}
+	tests := []struct {
+		name       string
+		expression string
+		event      directTriggerEvent
+		wantAdmit  bool
+	}{
+		{"repository equality", "github.repository == 'GroepOnline/private-evidence'", pushEvent, true},
+		{"repository equality ignores case", "github.repository == 'groeponline/PRIVATE-EVIDENCE'", pushEvent, true},
+		{"event equality admits pull request", "github.event_name == 'pull_request'", pullEvent, true},
+		{"event equality skips push", "github.event_name == 'pull_request'", pushEvent, false},
+		{"same repository guard admits push", "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository", pushEvent, true},
+		{"same repository guard admits same repo pull request", "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository", pullEvent, true},
+		{"draft guard admits push through exact null comparison", "(github.event_name == 'pull_request' || github.event_name == 'push') && github.event.pull_request.draft != true", pushEvent, true},
+		{"draft guard admits open pull request", "(github.event_name == 'pull_request' || github.event_name == 'push') && github.event.pull_request.draft != true", pullEvent, true},
+		{"draft guard skips draft pull request", "(github.event_name == 'pull_request' || github.event_name == 'push') && github.event.pull_request.draft != true", func() directTriggerEvent { event := pullEvent; draft := true; event.Draft = &draft; return event }(), false},
+		{"ref equality admits matching branch", "github.ref == 'refs/heads/main'", pushEvent, true},
+		{"ref inequality skips matching branch", "github.ref != 'refs/heads/main'", pushEvent, false},
+		{"startsWith ref skips branch", "startsWith(github.ref, 'refs/tags/v')", pushEvent, false},
+		{"braced expression admits push", "${{ github.event_name == 'push' }}", pushEvent, true},
+		{"not expression admits push", "!(github.event_name == 'pull_request')", pushEvent, true},
+		{"string boolean comparison keeps exact types", "'true' == true", pushEvent, false},
+		{"numeric string loose equality", "'1' == true", pushEvent, true},
+		{"empty string loose equality", "'' == false", pushEvent, true},
+		{"startsWith ignores case", "startsWith(github.ref, 'REFS/HEADS/')", pushEvent, true},
+		{"escaped single quote equality", "'it''s exact' == 'it''s exact'", pushEvent, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateWorkflowBindingIfTest(t, workflowBindingIfTestContent(tc.expression, ""), tc.event)
+			if tc.wantAdmit && err != nil {
+				t.Fatalf("deterministic if condition rejected: %v", err)
+			}
+			if !tc.wantAdmit && err == nil {
+				t.Fatal("false deterministic if condition admitted the job")
+			}
+		})
+	}
+}
+
+func TestValidateDirectWorkflowJobIfUnsupportedExpressionsFailClosed(t *testing.T) {
+	pushEvent := directTriggerEvent{Event: "push", Repo: "GroepOnline/private-evidence", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA}
+	for name, expression := range map[string]string{
+		"vars context":         "vars.TS_FLEET_STATUS_ENABLED == 'true'",
+		"steps context":        "steps.creds.outputs.configured == 'true'",
+		"always function":      "always()",
+		"unsupported context":  "github.actor == 'ChefGroep'",
+		"unsupported function": "endsWith(github.ref, 'main')",
+		"malformed nesting":    "${{ github.event_name == 'push' }} extra",
+		"unsupported operator": "github.event_name >= 'push'",
+		"double quoted string": "github.event_name == \"push\"",
+		"unterminated string":  "github.event_name == 'push",
+		"empty braces":         "${{ }}",
+		"inputs context":       "inputs.enabled == 'true'",
+		"env context":          "env.CI == 'true'",
+		"job context":          "job.status == 'success'",
+		"runner context":       "runner.os == 'Linux'",
+		"secrets context":      "secrets.X == 'true'",
+		"matrix context":       "matrix.os == 'linux'",
+		"needs context":        "needs.build.result == 'success'",
+		"strategy context":     "strategy.job-index == 0",
+		"numeric literal":      "1 == true",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateWorkflowBindingIfTest(t, workflowBindingIfTestContent(expression, ""), pushEvent); err == nil {
+				t.Fatalf("unsupported if expression %q accepted", expression)
+			}
+		})
+	}
+}
+
+func TestValidateDirectWorkflowJobIfFalseSkipsBeforeUnsupportedJobShape(t *testing.T) {
+	pushEvent := directTriggerEvent{Event: "push", Repo: "GroepOnline/private-evidence", Ref: "refs/heads/main", HeadSHA: testDirectHeadSHA}
+	content := workflowBindingIfTestContent("github.event_name == 'pull_request'", "    needs: [upstream]\n")
+	err := validateWorkflowBindingIfTest(t, content, pushEvent)
+	if err == nil {
+		t.Fatal("false deterministic if condition admitted a job with unsupported shape")
+	}
+	if !strings.Contains(err.Error(), "skipped") {
+		t.Fatalf("false deterministic if condition did not skip before unsupported shape validation: %v", err)
 	}
 }
 
