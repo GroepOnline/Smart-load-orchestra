@@ -347,6 +347,13 @@ func TestParseDiscoveryCohortAuditRejectsMissingSameRepositoryBaseSHA(t *testing
 	}
 }
 
+func TestParseDiscoveryCohortAuditRejectsZeroSameRepositoryBaseSHA(t *testing.T) {
+	body := strings.Replace(discoveryCohortReportJSON(false), `"base_sha":"`+discoveryCohortBaseSHA+`"`, `"base_sha":"`+strings.Repeat("0", 40)+`"`, 1)
+	if _, err := parseSourceDiscoveryReportForAudit([]byte(body)); err == nil || !strings.Contains(err.Error(), "base_sha must be exact non-zero lowercase provenance") {
+		t.Fatalf("zero same-repository base provenance was accepted: %v", err)
+	}
+}
+
 func TestParseDiscoveryCohortAuditAcceptsPartialCoverageAsMeasurementEvidence(t *testing.T) {
 	body := strings.Replace(discoveryCohortReportJSON(false), `"status":"OBSERVED"`, `"status":"PARTIAL"`, 1)
 	body = strings.Replace(body, `"repositories_by_status":{"OBSERVED":1}`, `"repositories_by_status":{"PARTIAL":1}`, 1)
