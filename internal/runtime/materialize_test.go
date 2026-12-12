@@ -145,6 +145,34 @@ func TestExactRepoMaterializerVerifiesFreshnessRefAtExecutionBoundary(t *testing
 	}
 }
 
+func TestExactRepoMaterializerVerifiesPullMergeFreshnessRef(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	m := newTestExactMaterializer(t, remoteBase)
+	remotePath := strings.TrimPrefix(remoteBase, "file://") + "/org/repo"
+	mergeRef := "refs/pull/7/merge"
+	work := filepath.Join(t.TempDir(), "work")
+	runTestGit(t, t.TempDir(), "clone", "--quiet", remotePath, work)
+	runTestGit(t, work, "push", "--quiet", "origin", "HEAD:"+mergeRef)
+
+	impact := testExactImpact("org/repo", sha, tree)
+	impact.FreshnessRef = mergeRef
+	checkout, err := m.Materialize(context.Background(), "att_pull_merge_fresh", impact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = checkout.Cleanup()
+
+	if err := os.WriteFile(filepath.Join(work, "moved.txt"), []byte("moved\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, work, "add", "moved.txt")
+	runTestGit(t, work, "commit", "--quiet", "-m", "move merge evidence")
+	runTestGit(t, work, "push", "--quiet", "origin", "HEAD:"+mergeRef)
+	if _, err := m.Materialize(context.Background(), "att_pull_merge_stale", impact); err == nil || !strings.Contains(err.Error(), "moved to") {
+		t.Fatalf("stale pull merge freshness ref err=%v", err)
+	}
+}
+
 func TestExactRepoMaterializerRejectsMovedFreshnessRef(t *testing.T) {
 	remoteBase, sha, tree := createExactGitRemote(t)
 	m := newTestExactMaterializer(t, remoteBase)

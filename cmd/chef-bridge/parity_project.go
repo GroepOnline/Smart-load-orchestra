@@ -321,7 +321,7 @@ func directParityIdentity(impact *domain.JobImpact) (string, string, string) {
 			return "", "", "pull_request_merge_semantics_unproven"
 		}
 		sourceIdentity = fmt.Sprintf("refs/pull/%d/merge", source.PullNumber)
-		if impact.FreshnessRef != sourceIdentity {
+		if !domain.ValidPullMergeRef(sourceIdentity) || impact.FreshnessRef != sourceIdentity {
 			return "", "", "pull_request_merge_semantics_unproven"
 		}
 	} else if source.EventType != "push" {

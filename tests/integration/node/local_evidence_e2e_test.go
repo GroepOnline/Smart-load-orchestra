@@ -1215,12 +1215,54 @@ func probeLiveNode22Version(t *testing.T) string {
 	return version
 }
 
+func resolveLivePullRequestMergeEvidence(t *testing.T, repo, resolverTokenFile string, pullNumber int, baseSHA, candidateHeadSHA, workflowPath string) (mergeSHA, mergeTreeSHA, workflowBlobSHA string) {
+	t.Helper()
+	tokenBytes, err := os.ReadFile(resolverTokenFile)
+	if err != nil {
+		t.Fatalf("read live resolver token file: %v", err)
+	}
+	token := strings.TrimSpace(string(tokenBytes))
+	if token == "" {
+		t.Fatal("live resolver token file is empty")
+	}
+	client, err := githubbridge.NewChecksClient("https://api.github.com", token, "smart-live-local-evidence", 15*time.Second)
+	if err != nil {
+		t.Fatalf("construct live GitHub resolver: %v", err)
+	}
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if !ok {
+		t.Fatalf("live repo %q is not owner/repo", repo)
+	}
+	mergeRef := "refs/pull/" + strconv.Itoa(pullNumber) + "/merge"
+	mergeSHA, err = client.GetRefHead(t.Context(), owner, repoName, mergeRef)
+	if err != nil {
+		t.Fatalf("resolve live pull merge ref: %v", err)
+	}
+	parents, err := client.GetCommitParents(t.Context(), owner, repoName, mergeSHA)
+	if err != nil {
+		t.Fatalf("resolve live pull merge parents: %v", err)
+	}
+	if len(parents) != 2 || parents[0] != baseSHA || parents[1] != candidateHeadSHA {
+		t.Fatalf("live pull merge parents do not exactly bind base/candidate provenance")
+	}
+	mergeTreeSHA, err = client.GetCommitTree(t.Context(), owner, repoName, mergeSHA)
+	if err != nil {
+		t.Fatalf("resolve live pull merge tree: %v", err)
+	}
+	_, workflowBlobSHA, err = client.GetFileContent(t.Context(), owner, repoName, workflowPath, mergeSHA)
+	if err != nil {
+		t.Fatalf("resolve live merge workflow blob: %v", err)
+	}
+	return mergeSHA, mergeTreeSHA, workflowBlobSHA
+}
+
 // TestLivePrivateGitHubDiscoveryEvidenceEndToEnd is an opt-in live-network
 // rehearsal. It uses a caller-provided least-privilege token file for the real
 // private GitHub API and git remote, while evidence publication remains
 // projected to the bounded fake Checks API so the rehearsal performs no GitHub
-// mutation. The harness supplies exact current PR head/tree/blob identity in
-// the environment; without that explicit opt-in and metadata the test skips.
+// mutation. The harness supplies exact current candidate head/tree identity in
+// the environment; this test re-resolves the exact pull merge commit, parents,
+// tree and workflow blob through the authenticated API before execution.
 // SMART_LIVE_* overrides select the exact workflow/job/command and expected
 // trigger, concurrency and toolchain evidence; the defaults preserve the
 // original chefgroep-auth rehearsal.
@@ -1239,7 +1281,6 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		"SMART_LIVE_GITHUB_DRAFT",
 		"SMART_LIVE_GITHUB_HEAD_SHA",
 		"SMART_LIVE_GITHUB_TREE_SHA",
-		"SMART_LIVE_GITHUB_WORKFLOW_BLOB_SHA",
 	}
 	missing := make([]string, 0)
 	for _, name := range required {
@@ -1256,13 +1297,12 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	branch := os.Getenv("SMART_LIVE_GITHUB_BRANCH")
 	headSHA := os.Getenv("SMART_LIVE_GITHUB_HEAD_SHA")
 	treeSHA := os.Getenv("SMART_LIVE_GITHUB_TREE_SHA")
-	workflowBlobSHA := os.Getenv("SMART_LIVE_GITHUB_WORKFLOW_BLOB_SHA")
 	pullNumber, err := strconv.Atoi(os.Getenv("SMART_LIVE_GITHUB_PULL_NUMBER"))
 	if err != nil || pullNumber <= 0 {
 		t.Fatalf("SMART_LIVE_GITHUB_PULL_NUMBER is not positive: %q err=%v", os.Getenv("SMART_LIVE_GITHUB_PULL_NUMBER"), err)
 	}
-	if !validLiveEvidenceSHA(headSHA) || !validLiveEvidenceSHA(treeSHA) || !validLiveEvidenceSHA(workflowBlobSHA) {
-		t.Fatal("live head/tree/workflow blob identity must be lowercase 40-character hex")
+	if !validLiveEvidenceSHA(headSHA) || !validLiveEvidenceSHA(treeSHA) {
+		t.Fatal("live candidate head/tree identity must be lowercase 40-character hex")
 	}
 	owner, repoName, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || repoName == "" || strings.ContainsAny(branch, "\x00\r\n") {
@@ -1324,6 +1364,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		t.Skip("SMART_LIVE_ROUTE_INVENTORY and SMART_LIVE_CLASSIFIER_COMMAND must name the pinned ci-runners contracts for live evidence")
 	}
 	createdJobID := runLocalEvidenceDiscoveryAdmission(t, scenario, bridgeBin, base, controlReader, controlWriter, policyPath, "https://api.github.com", resolverTokenFile, routeInventoryPath, classifierPath, repo, headSHA, treeSHA)
+	executionHeadSHA, executionTreeSHA, executionWorkflowBlobSHA := resolveLivePullRequestMergeEvidence(t, repo, resolverTokenFile, pullNumber, os.Getenv("SMART_LIVE_GITHUB_BASE_SHA"), headSHA, scenario.workflowPath())
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	proveLocalEvidenceExecution(t, localEvidenceExecutionInput{
 		scenario:          scenario,
@@ -1338,9 +1379,9 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		poolID:            poolID,
 		profileID:         profileID,
 		repo:              repo,
-		headSHA:           headSHA,
-		treeSHA:           treeSHA,
-		workflowBlobSHA:   workflowBlobSHA,
+		headSHA:           executionHeadSHA,
+		treeSHA:           executionTreeSHA,
+		workflowBlobSHA:   executionWorkflowBlobSHA,
 		remoteBase:        "https://github.com",
 		gitToken:          gitToken,
 		caRequired:        false,
