@@ -1840,8 +1840,8 @@ func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	changedStdout, _, changedErr := runPoll("1")
-	if changedErr == nil {
-		t.Fatalf("changed-head poll-discovery unexpectedly succeeded stdout=%s", changedStdout)
+	if changedErr != nil {
+		t.Fatalf("changed-head poll-discovery failed: %v\nstdout=%s", changedErr, changedStdout)
 	}
 	changedLines := strings.Split(strings.TrimSpace(changedStdout), "\n")
 	if len(changedLines) != 1 {
@@ -1851,15 +1851,41 @@ func TestLocalDiscoveryPollingLoopConvergesEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(changedLines[0]), &changedCycle); err != nil {
 		t.Fatalf("decode changed-head poll cycle: %v", err)
 	}
-	if changedCycle.Result != "admission_error" || len(changedCycle.Admission.Items) != 1 || len(changedCycle.Admission.Items[0].Admissions) != 1 {
+	if changedCycle.Result != "completed" || len(changedCycle.Admission.Items) != 1 || len(changedCycle.Admission.Items[0].Admissions) != 1 {
 		t.Fatalf("changed-head poll cycle=%+v", changedCycle)
 	}
 	changed := changedCycle.Admission.Items[0].Admissions[0]
-	if changed.ControlJobID != "" || changed.HTTPStatus != http.StatusConflict || changed.AdmissionReason != "admission_rejected" || changed.IdempotencyKey == first.IdempotencyKey {
-		t.Fatalf("changed head was not fail-closed under the non-terminal concurrency holder: first=%+v changed=%+v", first, changed)
+	if changed.ControlJobID == "" || changed.ControlJobID == first.ControlJobID || changed.HTTPStatus != http.StatusCreated || changed.AdmissionReason != "admission_posted" || changed.IdempotencyKey == first.IdempotencyKey {
+		t.Fatalf("changed head was not admitted as a separate pending workflow occupant: first=%+v changed=%+v", first, changed)
 	}
-	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
-		t.Fatalf("changed-head polling loop created %d control-plane jobs", count)
+	firstStatus, firstBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+first.ControlJobID, controlReader, "", nil)
+	if firstStatus != http.StatusOK {
+		t.Fatalf("read first holder status=%d body=%s", firstStatus, firstBody)
+	}
+	var firstJob struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(firstBody, &firstJob); err != nil {
+		t.Fatalf("decode first holder: %v", err)
+	}
+	if firstJob.State == string(domain.JobCancelled) {
+		t.Fatalf("cancel-in-progress=false changed head cancelled the active holder: %+v", firstJob)
+	}
+	changedStatus, changedBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/jobs/"+changed.ControlJobID, controlReader, "", nil)
+	if changedStatus != http.StatusOK {
+		t.Fatalf("read changed pending job status=%d body=%s", changedStatus, changedBody)
+	}
+	var changedJob struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(changedBody, &changedJob); err != nil {
+		t.Fatalf("decode changed pending job: %v", err)
+	}
+	if changedJob.State != string(domain.JobQueued) {
+		t.Fatalf("changed head state=%q, want queued pending occupant", changedJob.State)
+	}
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 2 {
+		t.Fatalf("changed-head polling loop created %d control-plane jobs, want holder plus pending replacement", count)
 	}
 }
 
@@ -2138,39 +2164,6 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	}
 	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != in.createdJobID {
 		t.Fatalf("stale provenance created extra control-plane jobs: %#v", jobPage.Items)
-	}
-	conflictInput := map[string]any{
-		"tenant_id":       admittedJob.TenantID,
-		"pool_id":         admittedJob.PoolID,
-		"source_id":       admittedJob.SourceID,
-		"profile_id":      admittedJob.ProfileID,
-		"priority":        admittedJob.Priority,
-		"trust_tier":      admittedJob.TrustTier,
-		"handoff_mode":    admittedJob.HandoffMode,
-		"estimated_units": admittedJob.EstimatedUnits,
-		"idempotency_key": "concurrency-conflict-probe",
-		"impact":          admittedJob.Impact,
-	}
-	conflictRaw, err := json.Marshal(conflictInput)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conflictHeaders := http.Header{}
-	conflictHeaders.Set("Idempotency-Key", "concurrency-conflict-"+in.createdJobID)
-	status, conflictBody, _ := harness.Request(t, http.MethodPost, in.base+"/v1/control/jobs", in.controlWriter, string(conflictRaw), conflictHeaders)
-	if status != http.StatusConflict || !bytes.Contains(conflictBody, []byte("ERR_STATE_CONFLICT")) {
-		t.Fatalf("occupied workflow concurrency admission status=%d body=%s, want 409 ERR_STATE_CONFLICT", status, conflictBody)
-	}
-	status, listBody, _ = harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs", in.controlReader, "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("list jobs after concurrency conflict status=%d body=%s", status, listBody)
-	}
-	jobPage.Items = nil
-	if err := json.Unmarshal(listBody, &jobPage); err != nil {
-		t.Fatalf("decode job list after concurrency conflict: %v\n%s", err, listBody)
-	}
-	if len(jobPage.Items) != 1 || jobPage.Items[0].ID != in.createdJobID {
-		t.Fatalf("workflow concurrency conflict persisted extra jobs: %#v", jobPage.Items)
 	}
 	status, deniedReadBody, _ := harness.Request(t, http.MethodGet, in.base+"/v1/control/jobs/"+in.createdJobID, in.controlWriter, "", nil)
 	if status != http.StatusForbidden {
