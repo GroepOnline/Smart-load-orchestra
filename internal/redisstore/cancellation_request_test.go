@@ -76,6 +76,32 @@ func TestRequestAttemptCancellationBoundaries(t *testing.T) {
 	}
 }
 
+func TestAttemptCancellationInputAndPoolRuntimeBoundaries(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p-cancel-only"); err != nil || active {
+		t.Fatalf("empty pool runtime state=%v err=%v", active, err)
+	}
+	if state, err := env.store.RequestAttemptCancellation(ctx, "p-cancel-only", "a1", "j1", Pin{}); err != nil || state != "missing" {
+		t.Fatalf("cancellation-only request state=%q err=%v", state, err)
+	}
+	if active, err := env.store.HasPoolRuntimeState(ctx, "p-cancel-only"); err != nil || !active {
+		t.Fatalf("cancellation-only pool runtime state=%v err=%v, want active", active, err)
+	}
+	if _, err := env.store.RequestAttemptCancellation(ctx, "bad{", "a1", "j1", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad cancellation pool err=%v, want ErrKey", err)
+	}
+	if _, err := env.store.RequestAttemptCancellation(ctx, "p1", "bad{", "j1", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad cancellation attempt err=%v, want ErrKey", err)
+	}
+	if _, err := env.store.RequestAttemptCancellation(ctx, "p1", "a1", "", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty cancellation job err=%v, want ErrKey", err)
+	}
+	if _, err := env.store.ActivateAttemptCancellation(ctx, "bad{", "a1", "j1", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad activation pool err=%v, want ErrKey", err)
+	}
+}
+
 func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()

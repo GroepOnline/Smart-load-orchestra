@@ -803,6 +803,29 @@ func TestLeaseBatchAndExpiryBoundary(t *testing.T) {
 	}
 }
 
+func TestClaimAttemptWithRecoveryAndLegacyCompletionWrappers(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	if _, _, err := env.store.ClaimAttemptWithRecovery(ctx, "p1", "s1", "a_recovery", time.Second, "", Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty claim recovery request err=%v, want ErrBadInput", err)
+	}
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_recovery", "offered", "jit_ephemeral")
+	fence, leaseExpiresAt, err := env.store.ClaimAttemptWithRecovery(ctx, "p1", "s1", "a_recovery", time.Second, "request-a-recovery", Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fence < 1 || leaseExpiresAt <= env.clock.Now().UnixMilli() {
+		t.Fatalf("recovery claim fence=%d lease_exp=%d", fence, leaseExpiresAt)
+	}
+	if err := env.store.CompleteAttemptWithLegacyBudget(ctx, "p1", "s1", "a_recovery", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, "", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := env.attemptField(t, "p1", "a_recovery", "state"); state != "succeeded" {
+		t.Fatalf("legacy completion wrapper state=%q, want succeeded", state)
+	}
+}
+
 func TestCompleteAttemptMeasuredDurationIsAtomicAndImmutable(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()

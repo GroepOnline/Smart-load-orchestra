@@ -23,6 +23,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(PoolAttemptKey("p1", "a1"))
 	add(PoolLeasesKey("p1"))
 	add(PoolBudgetActionsKey("p1"))
+	add(PoolCancelActionsKey("p1"))
 	add(BudgetBase("b1"))
 	add(BudgetKey("b1"))
 	add(BudgetReservationsKey("b1"))
@@ -34,7 +35,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(LogKey("l1"))
 	_ = err
 
-	poolKeys := keys[:6]
+	poolKeys := keys[:7]
 	for _, k := range poolKeys {
 		if HashTag(k) != "pool:p1" {
 			t.Fatalf("%s tag=%q", k, HashTag(k))
@@ -43,8 +44,8 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 			t.Fatalf("%s not in pool slot", k)
 		}
 	}
-	for _, k := range keys[6:12] {
-		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[6]) {
+	for _, k := range keys[7:13] {
+		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[7]) {
 			t.Fatalf("%s not in bud slot", k)
 		}
 	}
@@ -63,6 +64,18 @@ func TestKeyBuilderValidation(t *testing.T) {
 		}
 		if _, err := TenantKey(id); !errors.Is(err, ErrKey) {
 			t.Fatalf("tenant id=%q err=%v", id, err)
+		}
+		for name, build := range map[string]func(string) (string, error){
+			"pool leases":               PoolLeasesKey,
+			"pool cancel actions":       PoolCancelActionsKey,
+			"budget reservations":       BudgetReservationsKey,
+			"budget reservation expiry": BudgetReservationExpiryKey,
+			"budget active expiry":      BudgetActiveExpiryKey,
+			"budget settled":            BudgetSettledKey,
+		} {
+			if _, err := build(id); !errors.Is(err, ErrKey) {
+				t.Fatalf("%s id=%q err=%v, want ErrKey", name, id, err)
+			}
 		}
 	}
 	if _, err := EventStreamKey(-1); !errors.Is(err, ErrKey) {

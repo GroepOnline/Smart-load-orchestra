@@ -74,6 +74,61 @@ func TestBudgetActionQueueAckDefer(t *testing.T) {
 	}
 }
 
+func TestCancellationActionQueueAckDeferAndInputBoundaries(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	key, err := PoolCancelActionsKey("p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := env.clock.Now().UnixMilli()
+	env.fake.mu.Lock()
+	env.fake.zset(key)["a1"] = now - 2
+	env.fake.zset(key)["a2"] = now - 1
+	env.fake.mu.Unlock()
+
+	pending, err := env.store.PendingCancellationActions(ctx, "p1", 1)
+	if err != nil || len(pending) != 1 || pending[0] != "a1" {
+		t.Fatalf("pending cancellations=%v err=%v, want [a1]", pending, err)
+	}
+	retryAt := now + time.Minute.Milliseconds()
+	if err := env.store.DeferCancellationAction(ctx, "p1", "a1", retryAt, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = env.store.PendingCancellationActions(ctx, "p1", 10)
+	if err != nil || len(pending) != 1 || pending[0] != "a2" {
+		t.Fatalf("pending cancellations after defer=%v err=%v, want [a2]", pending, err)
+	}
+	if err := env.store.AckCancellationAction(ctx, "p1", "a2", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = env.store.PendingCancellationActions(ctx, "p1", 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending cancellations after ack=%v err=%v, want empty", pending, err)
+	}
+	if err := env.store.AckCancellationAction(ctx, "p1", "a2", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.DeferCancellationAction(ctx, "p1", "ghost", retryAt, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zset(key)["ghost"]; ok {
+		t.Fatal("ghost cancellation defer requeued absent work")
+	}
+	if _, err := env.store.PendingCancellationActions(ctx, "p1", 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("zero cancellation batch err=%v, want ErrBadInput", err)
+	}
+	if _, err := env.store.PendingCancellationActions(ctx, "bad{", 1); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad cancellation pool err=%v, want ErrKey", err)
+	}
+	if err := env.store.AckCancellationAction(ctx, "p1", "bad{", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad cancellation ack attempt err=%v, want ErrKey", err)
+	}
+	if err := env.store.DeferCancellationAction(ctx, "p1", "", retryAt, Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("empty cancellation defer attempt err=%v, want ErrKey", err)
+	}
+}
+
 func TestEnqueueBudgetActionIsDurableAndOnlyMovesEarlier(t *testing.T) {
 	env := newEnv(t, nil)
 	ctx := context.Background()

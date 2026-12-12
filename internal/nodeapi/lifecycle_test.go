@@ -480,6 +480,10 @@ func TestLifecycleCancellationBeforeOfferSurvivesAndConverges(t *testing.T) {
 		if state, err := env.store.ActivateAttemptCancellation(ctx, poolID, attemptID, jobID, redisstore.Pin{}); err != nil || state != "missing" {
 			t.Fatalf("pre-offer cancellation activation state=%q err=%v, want missing", state, err)
 		}
+		if processed, err := env.svc.ReconcileBudgetActions(ctx, time.Millisecond); err != nil || processed != 1 {
+			t.Fatalf("missing-placeholder cancellation reconciliation processed=%d err=%v, want one deferred obligation", processed, err)
+		}
+		env.clock.Advance(2 * time.Millisecond)
 	})
 
 	processed, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond)
@@ -552,6 +556,35 @@ func TestLifecycleCancellationAfterClaimPropagatesWithoutFabricatingEvidence(t *
 	}
 	if score, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok || score <= env.clock.Now().UnixMilli() {
 		t.Fatalf("cancellation obligation score=%d ok=%v, want deferred open obligation", score, ok)
+	}
+}
+
+func TestLifecycleCancellationAcknowledgesRecoveredTerminalEvidence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID := createLifecyclePool(t, env)
+	sysID := env.createSystemInPool(t, domain.SystemOnline, poolID)
+	jobID, attemptID, _ := createLifecycleCanonicalPair(t, env, poolID, sysID)
+	claimed := claimLifecycleAttempt(t, env, sysID, attemptID)
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, attemptID, claimed.FenceToken, redisstore.OutcomeCancelled, domain.OutcomeClassCancelled, "cancelled runner completion", "", 1, redisstore.Pin{}); err != nil {
+		t.Fatalf("terminal cancelled completion: %v", err)
+	}
+	cancelCanonicalLifecycleJob(t, env, jobID)
+	cancelActionsKey, err := redisstore.PoolCancelActionsKey(poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Model a crash/recovery window in which terminal cancelled evidence is
+	// already durable but the independent propagation obligation survived.
+	env.fake.mu.Lock()
+	env.fake.zset(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
+	env.fake.mu.Unlock()
+
+	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
+		t.Fatalf("recovered terminal cancellation reconciliation: %v", err)
+	}
+	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+		t.Fatal("recovered terminal cancellation obligation was not acknowledged")
 	}
 }
 

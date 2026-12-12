@@ -5,6 +5,7 @@ wrong thing → correct thing. Evidence mandatory.
 
 ## Active
 
+- [2026-12-12] (high) Package coverage gates are aggregate evidence, not test-pass evidence: new recovery/key-validation branches need direct boundary tests, and go tool cover function output is the fastest way to find the few uncovered statements before rerunning the expensive canonical race profile. — source: transcript:devin-578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-12] (high) Node OpenAPI embedded entity schemas must remain byte-equivalent to schemas/*.schema.json; even response-assembled optional fields such as cancel_requested cannot be removed from the JSON schema while the embedded OpenAPI model exposes them. — source: transcript:devin-578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-12] (high) Redis fake mirrors must copy Lua key indices key-by-key; broad mechanical replacement once moved renewal lifecycle writes from budget_actions into leases and masked reconciliation evidence until the mirror was corrected. — source: transcript:devin-578cb3e7d3fb4a1daa38f459f7c36618
 - [2026-12-12] (high) Cross-plane cancellation obligations must stay independent from lifecycle/budget obligations because active cancellation can outlive both; only newly dirtied cancellation evidence may refresh a deferred score, and direct reaper budget release must never ack the lifecycle reconciliation obligation. — source: transcript:devin-578cb3e7d3fb4a1daa38f459f7c36618
