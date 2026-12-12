@@ -48,10 +48,6 @@
       "type": "integer",
       "minimum": 1
     },
-    "cancel_requested": {
-      "type": "boolean",
-      "description": "Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped."
-    },
     "handoff_mode": {
       "type": "string",
       "enum": [
