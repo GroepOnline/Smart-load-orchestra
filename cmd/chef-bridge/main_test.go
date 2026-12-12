@@ -1037,8 +1037,8 @@ func TestDispatchAdmissionFailClosedInput(t *testing.T) {
 		{"missing action", strings.Replace(workflowJobAdmissionPayload("queued", "", ""), `"action":"queued",`, ``, 1), "lifecycle_missing"},
 		{"unsupported action", workflowJobAdmissionPayload("custom", "", ""), "lifecycle_invalid"},
 		{"action status conflict", workflowJobAdmissionPayload("queued", "in_progress", ""), "lifecycle_conflict"},
-		{"missing run identity", strings.Replace(workflowJobAdmissionPayload("queued", "", `,"delivery_id":"redelivery-1"`), `"run_id":123,`, `"run_id":0,`, 1), "run_identity_missing"},
 		{"missing queued status", strings.Replace(workflowJobAdmissionPayload("queued", "", ""), `"status":"queued",`, ``, 1), "lifecycle_missing"},
+		{"missing run identity", strings.Replace(workflowJobAdmissionPayload("queued", "", `,"delivery_id":"redelivery-1"`), `"run_id":123,`, `"run_id":0,`, 1), "run_identity_missing"},
 		{"missing head sha", strings.Replace(workflowJobAdmissionPayload("queued", "", ""), `"head_sha":"`+testHeadSHA+`"`, `"head_sha":""`, 1), "run_identity_missing"},
 		{"uppercase head sha", strings.Replace(workflowJobAdmissionPayload("queued", "", ""), testHeadSHA, strings.ToUpper(testHeadSHA), 1), "run_identity_missing"},
 	} {
