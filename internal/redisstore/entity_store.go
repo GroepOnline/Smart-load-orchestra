@@ -673,13 +673,42 @@ func validateJobSupersedeMutations(tenantID, admittedID string, mutations []JobS
 	return nil
 }
 
+func jobAdmissionScriptKeys(id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, error) {
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return nil, false, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return nil, false, err
+	}
+	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
+	if err != nil {
+		return nil, false, err
+	}
+	concurrencyKey, concurrencyEnabled, err := jobConcurrencyScriptKey(payload)
+	if err != nil {
+		return nil, false, err
+	}
+	keys := []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey, concurrencyKey}
+	for _, mutation := range superseded {
+		mutationEntKey, err := EntitySlotKey(domain.KindJob, mutation.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		mutationConcurrencyKey, _, err := jobConcurrencyScriptKey(json.RawMessage(mutation.Payload))
+		if err != nil {
+			return nil, false, err
+		}
+		keys = append(keys, mutationEntKey, mutationConcurrencyKey)
+	}
+	return keys, concurrencyEnabled, nil
+}
+
 // CreateJobAdmission atomically admits a Job under tenant quota counters,
 // creates its entity and cancels every queued superseded job in one transition.
 func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []JobSupersedeMutation) error {
-	if tenantID == "" || admissionClass == "" {
-		return ErrBadInput
-	}
-	if maxQueued < 0 || maxActive < 0 {
+	if tenantID == "" || admissionClass == "" || maxQueued < 0 || maxActive < 0 {
 		return ErrBadInput
 	}
 	id, err := extractPayloadID(payload)
@@ -689,33 +718,9 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err := validateJobSupersedeMutations(tenantID, id, superseded); err != nil {
 		return err
 	}
-	entKey, err := EntitySlotKey(domain.KindJob, id)
+	keys, concurrencyEnabled, err := jobAdmissionScriptKeys(id, payload, superseded)
 	if err != nil {
 		return err
-	}
-	idxKey, err := EntityIndexKey(domain.KindJob)
-	if err != nil {
-		return err
-	}
-	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
-	if err != nil {
-		return err
-	}
-	concurrencyKey, concurrencyEnabled, err := jobConcurrencyScriptKey(payload)
-	if err != nil {
-		return err
-	}
-	keys := []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey, concurrencyKey}
-	for _, mutation := range superseded {
-		mutationEntKey, err := EntitySlotKey(domain.KindJob, mutation.ID)
-		if err != nil {
-			return err
-		}
-		mutationConcurrencyKey, _, err := jobConcurrencyScriptKey(json.RawMessage(mutation.Payload))
-		if err != nil {
-			return err
-		}
-		keys = append(keys, mutationEntKey, mutationConcurrencyKey)
 	}
 	if superseded == nil {
 		superseded = []JobSupersedeMutation{}
