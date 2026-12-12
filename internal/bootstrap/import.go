@@ -441,7 +441,7 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 				"fallback_for":    route.FallbackFor,
 				"trust_class":     route.TrustClass,
 				"route_extras":    cloneExtras(route.Extra),
-				"pool_metadata":   poolDefinitionExtras(policy, poolName),
+				"pool_metadata":   poolDefinitionMetadata(policy, poolName),
 			},
 			Then: map[string]any{
 				"pool":          poolName,
@@ -501,13 +501,29 @@ func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, pool
 		"route %q matches no route definition and no route_pools override or default_pool is configured", route.ID)
 }
 
-// poolDefinitionExtras returns a deep copy of the non-consumed fields of the
-// named source route definition, preserving its full record on every joined rule.
-func poolDefinitionExtras(policy CapacityPolicy, poolName string) map[string]any {
+// poolDefinitionMetadata returns a deep copy of the complete source route
+// definition, preserving both typed governance fields and unconsumed extras on
+// every joined rule.
+func poolDefinitionMetadata(policy CapacityPolicy, poolName string) map[string]any {
 	for i := range policy.RouteDefinitions {
-		if policy.RouteDefinitions[i].Kind == poolName {
-			return cloneExtras(policy.RouteDefinitions[i].Extra)
+		def := policy.RouteDefinitions[i]
+		if def.Kind != poolName {
+			continue
 		}
+		meta := cloneExtras(def.Extra)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["kind"] = def.Kind
+		meta["group"] = def.Group
+		meta["labels"] = slices.Clone(def.Labels)
+		meta["role"] = def.Role
+		meta["authority"] = def.Authority
+		meta["selection"] = def.Selection
+		meta["resource_profile"] = def.ResourceProfile
+		meta["architecture"] = def.Architecture
+		meta["trust_class"] = def.TrustClass
+		return meta
 	}
 	return nil
 }

@@ -864,6 +864,12 @@ func TestDefaultPoolFallbackAndPoolMetadataSource(t *testing.T) {
 	if meta["source"] != "scripts/render_example_scaleset.py" {
 		t.Errorf("pool_metadata[source] = %v, want scripts/render_example_scaleset.py", meta["source"])
 	}
+	if meta["authority"] != "NOT_ADMITTED_UNTIL_EXACT_HEAD_RUNTIME_JOB_CANARY" {
+		t.Errorf("pool_metadata[authority] = %v, want exact source authority", meta["authority"])
+	}
+	if meta["role"] != "proposed_native_rust_x64" {
+		t.Errorf("pool_metadata[role] = %v, want exact source role", meta["role"])
+	}
 }
 
 func TestConflictingRouteDefinitionsDisambiguatedByRoutePools(t *testing.T) {
@@ -979,20 +985,21 @@ func TestRuleExtrasImmutability(t *testing.T) {
 		t.Errorf("Result.Routing runner_name = %v, want example-oci-b-runner-def34", gotRunner)
 	}
 
-	// 3. Empty non-nil map isolation across rules sharing "external".
+	// 3. Metadata map isolation across rules sharing "external".
 	rDeploy := findRule(t, res, "route-deploy-reserved")
 	rDocker := findRule(t, res, "route-docker-planned")
 	deployMeta, ok := rDeploy.When["pool_metadata"].(map[string]any)
-	if !ok || deployMeta == nil || len(deployMeta) != 0 {
-		t.Fatalf("rDeploy pool_metadata = %#v, want non-nil empty map", rDeploy.When["pool_metadata"])
+	if !ok || deployMeta == nil || len(deployMeta) == 0 {
+		t.Fatalf("rDeploy pool_metadata = %#v, want non-nil source metadata", rDeploy.When["pool_metadata"])
 	}
 	dockerMeta, ok := rDocker.When["pool_metadata"].(map[string]any)
-	if !ok || dockerMeta == nil || len(dockerMeta) != 0 {
-		t.Fatalf("rDocker pool_metadata = %#v, want non-nil empty map", rDocker.When["pool_metadata"])
+	if !ok || dockerMeta == nil || len(dockerMeta) == 0 {
+		t.Fatalf("rDocker pool_metadata = %#v, want non-nil source metadata", rDocker.When["pool_metadata"])
 	}
+	dockerLen := len(dockerMeta)
 	deployMeta["k"] = "v"
-	if len(dockerMeta) != 0 {
-		t.Errorf("empty pool_metadata mutation leaked to sibling rule: %v", dockerMeta)
+	if len(dockerMeta) != dockerLen {
+		t.Errorf("pool_metadata mutation leaked to sibling rule: %v", dockerMeta)
 	}
 	if len(res.Policy.RouteDefinitions[6].Extra) != 0 {
 		t.Errorf("empty pool_metadata mutation leaked to Result.Policy: %v", res.Policy.RouteDefinitions[6].Extra)

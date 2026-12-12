@@ -9,7 +9,19 @@
     "labels": [
       "example-oci-b"
     ],
-    "pool_metadata": {},
+    "pool_metadata": {
+      "architecture": null,
+      "authority": "PER_JOB_PROVEN",
+      "group": "example-ephemeral-b",
+      "kind": "oci_arc_generic",
+      "labels": [
+        "example-oci-b"
+      ],
+      "resource_profile": null,
+      "role": "default_private",
+      "selection": "existing_selected_group_only",
+      "trust_class": null
+    },
     "proof_runs": [
       2101,
       2102,
