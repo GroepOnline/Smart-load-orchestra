@@ -320,6 +320,9 @@ func decodeCloudflarePullRequestPayload(raw json.RawMessage, delivery string) (d
 	// an exact changes.base retarget. The normalized payload intentionally does
 	// not duplicate that metadata; its presence is the validated retarget signal.
 	event.BaseRetarget = payload.Action == "edited"
+	if err := validateCloudflarePullRequestLifecycle(&payload); err != nil {
+		return event, err
+	}
 	if err := validateCloudflarePullRequestIdentity(&payload); err != nil {
 		return event, err
 	}
@@ -367,6 +370,22 @@ func setCloudflareRepositoryMetadata(event *directTriggerEvent, id int64, visibi
 func validateCloudflareRepository(repository string) error {
 	if _, _, err := splitGitHubRepo(repository); err != nil {
 		return err
+	}
+	return nil
+}
+
+func validateCloudflarePullRequestLifecycle(payload *cloudflarePullRequestPayload) error {
+	if payload.Draft == nil || payload.Merged == nil {
+		return errors.New("cloudflare pull_request draft/merged boolean provenance is required")
+	}
+	if payload.Action == "ready_for_review" && *payload.Draft {
+		return errors.New("cloudflare pull_request ready_for_review action conflicts with draft state")
+	}
+	if payload.Action == "converted_to_draft" && !*payload.Draft {
+		return errors.New("cloudflare pull_request converted_to_draft action conflicts with non-draft state")
+	}
+	if *payload.Merged && payload.Action != "closed" {
+		return errors.New("cloudflare pull_request merged evidence conflicts with non-closed action")
 	}
 	return nil
 }

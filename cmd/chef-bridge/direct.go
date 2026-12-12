@@ -376,6 +376,9 @@ func validatePullRequestLifecycleConsistency(probe *directTriggerProbe) error {
 	if probe.Action == "converted_to_draft" && !*probe.PullRequest.Draft {
 		return errors.New("pull_request converted_to_draft action conflicts with non-draft state")
 	}
+	if *probe.PullRequest.Merged && probe.Action != "closed" {
+		return errors.New("pull_request merged evidence conflicts with non-closed action")
+	}
 	return nil
 }
 
