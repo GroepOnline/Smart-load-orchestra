@@ -262,6 +262,8 @@ This remains an offline dry-run mapper: it never writes to the control plane. Th
 
 `configs/ci-runners/bootstrap-mapping.json` is the current explicit seed mapping for the ci-runners inventory. Source-proven routes map to their reviewed rollout mode (`active_proven` to `live`, `admitted_unproven` to `canary`, unproven or planned states to `shadow`) only when they resolve to an admitted source pool; every route currently quarantined to `external` has an explicit per-route `shadow` override. Every generated System remains `pending`: ci-runners route proof is evidence about the incumbent GitHub lane, not proof that Smart has a registered online execution system. The isolated `commander-general-ci` route is deliberately quarantined to `external` because the current one-System-per-profile bootstrap model cannot represent the same resource profile in both the generic and commander ARC pools without losing lane labels; do not “fix” that by silently reusing the generic lane. `vault-docker-ci` currently uses the `medium` resource envelope only as shadow-planning input; that does not claim Docker capability, privileged isolation or activation for the planned DinD lane. Runtime registration, capability proof and the separate system-activation path remain mandatory gates.
 
+`import-config` requires an already bootstrapped control plane with an active PlatformPolicy/config revision. The rendered ci-runners bundle deliberately does not carry a PlatformPolicy and is not a first-boot writer. Initial first-boot persistence remains a separate bootstrap contract; do not bypass it by direct Valkey writes outside reviewed test harness setup.
+
 ## System admission lifecycle
 
 A pending System is admitted or rejected only through the control-plane lifecycle actions:

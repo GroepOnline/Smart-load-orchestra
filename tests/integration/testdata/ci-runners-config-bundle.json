@@ -1,0 +1,1307 @@
+{
+  "resources": [
+    {
+      "id": "adt_01M9N1ZMG00SY57KEK4X7YTRPG",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "moby-rootless",
+      "config_schema": {}
+    },
+    {
+      "id": "adt_01M9N1ZMG0F2VGRDS19RWCC8Z5",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "node-daemon",
+      "config_schema": {}
+    },
+    {
+      "id": "adt_01M9N1ZMG0NZZVJ0J8SFC8Q1YC",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "http-ci-trigger",
+      "config_schema": {}
+    },
+    {
+      "id": "polp_01M9N1ZMG00X72H0D130502PH5",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "github_hosted",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "spread"
+        }
+      ]
+    },
+    {
+      "id": "polp_01M9N1ZMG02G7PT7N53C4F5A0S",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "oci_arc_generic",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "spread"
+        }
+      ]
+    },
+    {
+      "id": "polp_01M9N1ZMG02QTNGSXQTHGGQ93N",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "oci_arc_commander",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "spread"
+        }
+      ]
+    },
+    {
+      "id": "polp_01M9N1ZMG07KFEF1MH6ZXJDPWH",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "oci_arm_repo",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "spread"
+        }
+      ]
+    },
+    {
+      "id": "polp_01M9N1ZMG0EXQ0NADPWW6D290H",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "external",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "spread"
+        }
+      ]
+    },
+    {
+      "id": "polp_01M9N1ZMG0S1SQFAH5WXR6764P",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "oci_arc_native",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "binpack"
+        }
+      ]
+    },
+    {
+      "id": "polp_01M9N1ZMG0SB4188EBE97FWP59",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "name": "gcp_repo_x64",
+      "tiers": [
+        {
+          "tier": 1,
+          "placement": "spread"
+        }
+      ]
+    },
+    {
+      "id": "sys_01M9N1ZMG0NCNWBF32591W1G00",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "adapter_type_id": "adt_01M9N1ZMG00SY57KEK4X7YTRPG",
+      "pool_id": "polp_01M9N1ZMG0S1SQFAH5WXR6764P",
+      "tier": 1,
+      "resources": {
+        "cpu_millis": 4000,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 21474836480
+      },
+      "supported_isolation": [
+        "oci_arc_partial_pod"
+      ],
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "capabilities": [],
+      "labels": [
+        "chefgroep-ci-native"
+      ],
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "max_concurrency": 1,
+      "status": "pending"
+    },
+    {
+      "id": "sys_01M9N1ZMG0SMXAQ3M90Y6H599N",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "adapter_type_id": "adt_01M9N1ZMG0NZZVJ0J8SFC8Q1YC",
+      "pool_id": "polp_01M9N1ZMG02G7PT7N53C4F5A0S",
+      "tier": 1,
+      "resources": {
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 8589934592
+      },
+      "supported_isolation": [
+        "oci_arc_partial_pod"
+      ],
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "capabilities": [
+        "actions-runner\u003e=2.338.2",
+        "gh-aw-label"
+      ],
+      "labels": [
+        "gh-aw-label"
+      ],
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "max_concurrency": 1,
+      "status": "pending"
+    },
+    {
+      "id": "sys_01M9N1ZMG0TJ3YQCFTNAJ5GCTV",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "adapter_type_id": "adt_01M9N1ZMG0F2VGRDS19RWCC8Z5",
+      "pool_id": "polp_01M9N1ZMG00X72H0D130502PH5",
+      "tier": 1,
+      "resources": {
+        "cpu_millis": 500,
+        "memory_bytes": 1073741824,
+        "disk_bytes": 2147483648
+      },
+      "supported_isolation": [
+        "github_hosted_shared"
+      ],
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "capabilities": [],
+      "labels": [
+        "ubuntu-24.04",
+        "ubuntu-latest"
+      ],
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "max_concurrency": 1,
+      "status": "pending"
+    },
+    {
+      "id": "sys_01M9N1ZMG0V6EZPEFVZ0YEB8F0",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "adapter_type_id": "adt_01M9N1ZMG0F2VGRDS19RWCC8Z5",
+      "pool_id": "polp_01M9N1ZMG02G7PT7N53C4F5A0S",
+      "tier": 1,
+      "resources": {
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 8589934592
+      },
+      "supported_isolation": [
+        "oci_arc_partial_pod"
+      ],
+      "handoff_modes": [
+        "jit_ephemeral"
+      ],
+      "capabilities": [],
+      "labels": [
+        "chefgroep-ci-oci"
+      ],
+      "trust_policy": "UNTRUSTED_GENERIC",
+      "max_concurrency": 1,
+      "status": "pending"
+    },
+    {
+      "id": "prf_01M9N1ZMG094AVQEEB4XVTJNXJ",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "preferred_isolation_order": [
+        "oci_arc_partial_pod"
+      ],
+      "specs_by_isolation": {
+        "oci_arc_partial_pod": {}
+      },
+      "default_resources": {
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 8589934592
+      },
+      "timeout_sec": 3600,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    {
+      "id": "prf_01M9N1ZMG0AHKFFD4AVECMVK96",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "preferred_isolation_order": [
+        "github_hosted_shared"
+      ],
+      "specs_by_isolation": {
+        "github_hosted_shared": {}
+      },
+      "default_resources": {
+        "cpu_millis": 500,
+        "memory_bytes": 1073741824,
+        "disk_bytes": 2147483648
+      },
+      "timeout_sec": 1800,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    {
+      "id": "prf_01M9N1ZMG0FBTTNVYJQVQZERTM",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "preferred_isolation_order": [
+        "oci_arc_partial_pod"
+      ],
+      "specs_by_isolation": {
+        "oci_arc_partial_pod": {}
+      },
+      "default_resources": {
+        "cpu_millis": 4000,
+        "memory_bytes": 8589934592,
+        "disk_bytes": 21474836480
+      },
+      "timeout_sec": 7200,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    {
+      "id": "prf_01M9N1ZMG0YP1F1M7WM20HANKA",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "preferred_isolation_order": [
+        "oci_arc_partial_pod"
+      ],
+      "specs_by_isolation": {
+        "oci_arc_partial_pod": {}
+      },
+      "default_resources": {
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 8589934592
+      },
+      "timeout_sec": 3600,
+      "cache_policy": "none",
+      "allowed_secret_refs": []
+    },
+    {
+      "id": "rul_01M9N1ZMG0BB7MYMX5E7GNR4RN",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": null,
+        "labels": [
+          "commander-ci-oci"
+        ],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "NOT_ADMITTED",
+          "group": "none",
+          "kind": "external",
+          "labels": [],
+          "resource_profile": null,
+          "role": "research_not_fallback",
+          "selection": "REQUIRES_PAIRED_CANARY_BILLING_AND_TRUST_REVIEW",
+          "trust_class": null
+        },
+        "proof_runs": [
+          37082717795
+        ],
+        "repositories": [
+          "GroepOnline/chefgroep-commander"
+        ],
+        "route_extras": {},
+        "route_id": "commander-general-ci",
+        "runner_group": "commander-ci-ephemeral",
+        "runner_group_id": 24,
+        "trust_class": "untrusted_ephemeral_ci"
+      },
+      "then": {
+        "dispatch_mode": "shadow",
+        "plane_id": "oci-ci-arc",
+        "pool": "external",
+        "profile": "medium",
+        "route_status": "active_proven"
+      },
+      "pool_id": "polp_01M9N1ZMG0EXQ0NADPWW6D290H",
+      "apply_profile": "prf_01M9N1ZMG0YP1F1M7WM20HANKA",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    },
+    {
+      "id": "rul_01M9N1ZMG0G0RHES6R3WPJJRJB",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": null,
+        "labels": [
+          "chef-docker"
+        ],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "NOT_ADMITTED",
+          "group": "none",
+          "kind": "external",
+          "labels": [],
+          "resource_profile": null,
+          "role": "research_not_fallback",
+          "selection": "REQUIRES_PAIRED_CANARY_BILLING_AND_TRUST_REVIEW",
+          "trust_class": null
+        },
+        "proof_runs": null,
+        "repositories": [
+          "GroepOnline/chefgroep-vault"
+        ],
+        "route_extras": {
+          "admission": "not_created",
+          "blocker": "Runner group chefgroep-ci-docker has no id in the runner-group snapshot. The Helm release is source-only. No workflow in GroepOnline/chefgroep-vault is changed by this record. Do not promote this route without a created selected/private group, vault-only read-back, and an exact successful docker-info job.",
+          "live": false,
+          "recorded_at": "2026-10-31"
+        },
+        "route_id": "vault-docker-ci",
+        "runner_group": "chefgroep-ci-docker",
+        "runner_group_id": null,
+        "trust_class": "specialized_privileged_dind_ci"
+      },
+      "then": {
+        "dispatch_mode": "shadow",
+        "plane_id": "oci-arc-docker",
+        "pool": "external",
+        "profile": "medium",
+        "route_status": "planned_not_live"
+      },
+      "pool_id": "polp_01M9N1ZMG0EXQ0NADPWW6D290H",
+      "apply_profile": "prf_01M9N1ZMG0YP1F1M7WM20HANKA",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    },
+    {
+      "id": "rul_01M9N1ZMG0JFJ4P6M1EHWS0SM9",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": null,
+        "labels": [
+          "chefgroep-ci-oci"
+        ],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "PER_JOB_PROVEN",
+          "group": "chefgroep-ci-ephemeral",
+          "kind": "oci_arc_generic",
+          "labels": [
+            "chefgroep-ci-oci"
+          ],
+          "resource_profile": null,
+          "role": "default_private",
+          "selection": "existing_selected_group_only",
+          "trust_class": null
+        },
+        "proof_runs": [
+          37107447915,
+          37107447947,
+          37111240713,
+          37153086784,
+          37153779979,
+          37154102374,
+          37154336396,
+          37239855363,
+          37239752750,
+          37239761965,
+          37239770932,
+          37240518493,
+          37244825794,
+          39502485791,
+          40174228781,
+          41581046741,
+          48809305646
+        ],
+        "repositories": [
+          "GroepOnline/ChefFactory",
+          "GroepOnline/chef-pi-eval",
+          "GroepOnline/chefgroep-chatgpt-operators",
+          "GroepOnline/chefgroep-infra",
+          "GroepOnline/chefgroep-marketplace",
+          "GroepOnline/chefgroep-skills",
+          "GroepOnline/chefgroep-status",
+          "GroepOnline/ci-runners",
+          "GroepOnline/sentry-ops-automations",
+          "GroepOnline/pi-hermes-memory",
+          "GroepOnline/.github-private",
+          "GroepOnline/moshi-fleet-hooks",
+          "GroepOnline/opencodex-search-tools",
+          "GroepOnline/skill-creator",
+          "GroepOnline/notion-task-sync",
+          "GroepOnline/slack-ai-agent",
+          "GroepOnline/grokbot-vm-export",
+          "GroepOnline/p2000-online-backend",
+          "GroepOnline/laughing-octo-engine-demo-repository",
+          "GroepOnline/agent-command-os",
+          "GroepOnline/agent-control-plane",
+          "GroepOnline/chefgroep-company-ops",
+          "GroepOnline/cx",
+          "GroepOnline/thermos",
+          "GroepOnline/chefgroep-os",
+          "GroepOnline/factory-config",
+          "GroepOnline/chefgroep-share",
+          "GroepOnline/techstack-inventory-private",
+          "GroepOnline/chefgroep.nl",
+          "GroepOnline/dreaming-sdk",
+          "GroepOnline/.github",
+          "GroepOnline/agent-notify-kit",
+          "GroepOnline/agent-skill-quality",
+          "GroepOnline/bubbletea-cinematic",
+          "GroepOnline/chefgroep-auth",
+          "GroepOnline/chefgroep-browser-fleet",
+          "GroepOnline/chefgroep-devin",
+          "GroepOnline/dsh-brain",
+          "GroepOnline/dsh-frontend",
+          "GroepOnline/herdr-ops",
+          "GroepOnline/tailscale-gitops",
+          "GroepOnline/terminal-motion-tui",
+          "GroepOnline/zoho-mail-mcp",
+          "GroepOnline/ChefGroep-org",
+          "GroepOnline/docs-notion",
+          "GroepOnline/openclaude",
+          "GroepOnline/rex-ops",
+          "GroepOnline/chefgroep-radio",
+          "GroepOnline/pr-autofix-webhook",
+          "GroepOnline/swarm-runtime",
+          "GroepOnline/chefgroep-learnboard",
+          "GroepOnline/chefgroep-edge",
+          "GroepOnline/chef-hub",
+          "GroepOnline/cloudflare",
+          "GroepOnline/chefgroep-fleet",
+          "GroepOnline/agent-runtime",
+          "GroepOnline/dsh-home",
+          "GroepOnline/spoor"
+        ],
+        "route_extras": {
+          "post_snapshot_admissions": [
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-os/actions/runs/39502485791/job/118903197906",
+              "observed_at": "2026-10-20T21:42:14Z",
+              "proof_scope": "Successful CodeQL job executed on OCI ARC; does not imply full pod isolation",
+              "repository": "GroepOnline/chefgroep-os",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-grq4f"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/factory-config/actions/runs/41581046741/job/125735704976",
+              "observed_at": "2026-11-03T05:06:43.917396+00:00",
+              "proof_scope": "Exact-head PR source validation, bootstrap/sanitize regressions and history secret scan passed on the existing OCI ARC group after adding only factory-config (HTTP 204); the prior 40 repository admissions and selected/private group policy were preserved. This does not prove publisher authority or full runtime isolation.",
+              "repository": "GroepOnline/factory-config",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-smbmt"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-share/actions/runs/41805005200/job/126489725905",
+              "observed_at": "2026-11-04T09:15:30Z",
+              "proof_scope": "Successful Design-system contract job on the existing OCI ARC group 25 after live admission; exact-head evidence only, does not imply full pod isolation.",
+              "repository": "GroepOnline/chefgroep-share",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-w8m9s"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/techstack-inventory-private/actions/runs/41795629466/job/126458928798",
+              "observed_at": "2026-11-04T08:04:13Z",
+              "proof_scope": "Successful ci job (pull_request, branch ci/migrate-retired-runner-labels) on the existing OCI ARC group 25 after live admission; does not imply full pod isolation.",
+              "repository": "GroepOnline/techstack-inventory-private",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-vrs4l"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep.nl/actions/runs/41799168076/job/126470421003",
+              "observed_at": "2026-11-04T08:26:17Z",
+              "proof_scope": "Successful ui-showcase evidence job on the existing OCI ARC group 25 after live admission; exact-head evidence only, does not imply full pod isolation.",
+              "repository": "GroepOnline/chefgroep.nl",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-78q2c"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/dreaming-sdk/actions/runs/41807928944/job/126499547808",
+              "observed_at": "2026-11-04T09:33:33Z",
+              "proof_scope": "Successful GitHub YAML contract job on the existing OCI ARC group 25 after live admission (seven further successful jobs in the same run); does not imply full pod isolation.",
+              "repository": "GroepOnline/dreaming-sdk",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-lklnw"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/.github/actions/runs/41795753390/job/126459337217",
+              "observed_at": "2026-11-04T08:07:34Z",
+              "proof_scope": "Successful Design-system contract job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/.github",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-5qnkf"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/agent-notify-kit/actions/runs/41785541036/job/126426713945",
+              "observed_at": "2026-11-04T06:38:47Z",
+              "proof_scope": "Successful CI job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/agent-notify-kit",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-lsxnh"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/agent-skill-quality/actions/runs/41810517079/job/126508304884",
+              "observed_at": "2026-11-04T09:56:01Z",
+              "proof_scope": "Successful Skill CI/CD job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/agent-skill-quality",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-zxmhk"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/bubbletea-cinematic/actions/runs/41785549188/job/126426740123",
+              "observed_at": "2026-11-04T06:37:27Z",
+              "proof_scope": "Successful CI job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/bubbletea-cinematic",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-qq6kl"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-browser-fleet/actions/runs/41586096773/job/125751825025",
+              "observed_at": "2026-11-03T05:52:20Z",
+              "proof_scope": "Successful Browser runtime health source job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/chefgroep-browser-fleet",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-tbqhq"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-devin/actions/runs/41977922914/job/127081033036",
+              "observed_at": "2026-11-05T06:07:26Z",
+              "proof_scope": "Successful Devin Box Profiles job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/chefgroep-devin",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-ckpg5"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/dsh-brain/actions/runs/41738178198/job/126272679449",
+              "observed_at": "2026-11-03T23:30:35Z",
+              "proof_scope": "Successful CI job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/dsh-brain",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-7wx9l"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/dsh-frontend/actions/runs/41580345481/job/125733453564",
+              "observed_at": "2026-11-03T04:49:53Z",
+              "proof_scope": "Successful UI showcase evidence job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/dsh-frontend",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-mmzgw"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/herdr-ops/actions/runs/41978369857/job/127082461483",
+              "observed_at": "2026-11-05T06:13:18Z",
+              "proof_scope": "Successful CI job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/herdr-ops",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-869gz"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/tailscale-gitops/actions/runs/42035876757/job/127273765479",
+              "observed_at": "2026-11-05T13:27:31Z",
+              "proof_scope": "Successful Ops Mesh Verification job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/tailscale-gitops",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-65fdw"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/terminal-motion-tui/actions/runs/41785350062/job/126426111523",
+              "observed_at": "2026-11-04T06:25:18Z",
+              "proof_scope": "Successful CI job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/terminal-motion-tui",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-k8t4p"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/zoho-mail-mcp/actions/runs/41778938001/job/126405769789",
+              "observed_at": "2026-11-04T05:29:36Z",
+              "proof_scope": "Successful ci job on the shared OCI ephemeral group 25; does not imply full pod isolation.",
+              "repository": "GroepOnline/zoho-mail-mcp",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-nswb4"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/ChefGroep-org/actions/runs/42395566192/job/128472083235",
+              "observed_at": "2026-11-07T17:17:37Z",
+              "proof_scope": "Successful canary job executed on OCI ARC g25; does not imply full pod isolation. Checkout-less canary: routing evidence only, not checkout evidence (broken Context-UI submodule without url in .gitmodules).",
+              "repository": "GroepOnline/ChefGroep-org",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-jt6rx"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/docs-notion/actions/runs/42395507965/job/128471906029",
+              "observed_at": "2026-11-07T17:17:00Z",
+              "proof_scope": "Successful canary job executed on OCI ARC g25; does not imply full pod isolation.",
+              "repository": "GroepOnline/docs-notion",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-lvblg"
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/openclaude/actions/runs/42395510694/job/128471914537",
+              "observed_at": "2026-11-07T17:17:04Z",
+              "proof_scope": "Successful canary job executed on OCI ARC g25; does not imply full pod isolation.",
+              "repository": "GroepOnline/openclaude",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-ccxm4"
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "docs/improve-home-agents-md",
+              "head_sha": "09d1f82440752639eec9656bdf413d1e62c2611e",
+              "job_evidence_url": "https://github.com/GroepOnline/rex-ops/actions/runs/48431784503/job/148760028795",
+              "observed_at": "2026-12-10T20:57:04Z",
+              "proof_scope": "Successful exact-head job on shared OCI ephemeral group 25; current default-branch static audit found no secret/write/deploy/artifact/provenance or host-capability mismatch for this repository. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/rex-ops",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-l574w",
+              "static_audit_head_sha": "fef9d32a36e2d4160791d1445709ced8453650a3",
+              "static_audit_observed_at": "2026-12-10T21:11:07.831878+00:00",
+              "tree_sha": "2844d2c97357e05697415a659862fa9e7f191e29",
+              "workflow_job_id": 148760028795,
+              "workflow_run_id": 48431784503
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "vibe/go-migration-88028d",
+              "head_sha": "3cd444a5ee87793138e48e99437611a216a883b0",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-radio/actions/runs/47655010884/job/146099417721",
+              "observed_at": "2026-12-10T20:57:04Z",
+              "proof_scope": "Successful exact-head job on shared OCI ephemeral group 25; current default-branch static audit found no secret/write/deploy/artifact/provenance or host-capability mismatch for this repository. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/chefgroep-radio",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-h29nj",
+              "static_audit_head_sha": "6219a62cb88a7baa6c198c6f0eea73b9ed811f28",
+              "static_audit_observed_at": "2026-12-10T21:11:07.831878+00:00",
+              "tree_sha": "df37610b96e0e7cd16af3aa53449f3ea14780034",
+              "workflow_job_id": 146099417721,
+              "workflow_run_id": 47655010884
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "docs/cleanup-nested-agents-md",
+              "head_sha": "99978e9193e5aab77ecaffa7ffe466078e15ded6",
+              "job_evidence_url": "https://github.com/GroepOnline/pr-autofix-webhook/actions/runs/48431552643/job/148759208072",
+              "observed_at": "2026-12-10T20:57:04Z",
+              "proof_scope": "Successful exact-head job on shared OCI ephemeral group 25; current default-branch static audit found no secret/write/deploy/artifact/provenance or host-capability mismatch for this repository. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/pr-autofix-webhook",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-9wfg5",
+              "static_audit_head_sha": "ee7f9375067874f83af0c1010ea7cbc360d23186",
+              "static_audit_observed_at": "2026-12-10T21:11:07.831878+00:00",
+              "tree_sha": "81222445b2e07c0cfe6d16afc326914d8da27d4a",
+              "workflow_job_id": 148759208072,
+              "workflow_run_id": 48431552643
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "docs/bespoke-architecture-svg-20261208",
+              "head_sha": "c1a6089d392cbfc3156bb6eb7fbcf7e34e299019",
+              "job_evidence_url": "https://github.com/GroepOnline/swarm-runtime/actions/runs/48147269458/job/147764521154",
+              "observed_at": "2026-12-10T20:57:04Z",
+              "proof_scope": "Successful exact-head job on shared OCI ephemeral group 25; current default-branch static audit found no secret/write/deploy/artifact/provenance or host-capability mismatch for this repository. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/swarm-runtime",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-pznhn",
+              "static_audit_head_sha": "04cfb5928a578b422dee8edd75a9cc99e4bc0a3d",
+              "static_audit_observed_at": "2026-12-10T21:11:07.831878+00:00",
+              "tree_sha": "4fd8c694c6f616181a36cdfbb3e9f9bcb3bdf4ad",
+              "workflow_job_id": 147764521154,
+              "workflow_run_id": 48147269458
+            },
+            {
+              "conclusion": "success",
+              "event": "push",
+              "head_branch": "main",
+              "head_sha": "4edc9fd60b8fc44f13b65826c2d06d1a7332d255",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-learnboard/actions/runs/47138902113/job/144368640503",
+              "observed_at": "2026-12-10T20:57:04Z",
+              "proof_scope": "Successful exact-head job on shared OCI ephemeral group 25; current default-branch static audit found no secret/write/deploy/artifact/provenance or host-capability mismatch for this repository. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/chefgroep-learnboard",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-ss86q",
+              "static_audit_head_sha": "4edc9fd60b8fc44f13b65826c2d06d1a7332d255",
+              "static_audit_observed_at": "2026-12-10T21:11:07.831878+00:00",
+              "tree_sha": "c7e0702f623e27a15d00f3558d33e835c314e586",
+              "workflow_job_id": 144368640503,
+              "workflow_run_id": 47138902113
+            },
+            {
+              "conclusion": "success",
+              "event": "push",
+              "head_branch": "main",
+              "head_sha": "6189459a6b2d8ae0ca8869b1cc1ff61e895015fa",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-edge/actions/runs/47488567099/job/145575805985",
+              "observed_at": "2026-12-10T20:57:04Z",
+              "proof_scope": "Successful exact-head job on shared OCI ephemeral group 25; current default-branch static audit found no secret/write/deploy/artifact/provenance or host-capability mismatch for this repository. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/chefgroep-edge",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-7svsr",
+              "static_audit_head_sha": "6189459a6b2d8ae0ca8869b1cc1ff61e895015fa",
+              "static_audit_observed_at": "2026-12-10T21:11:07.831878+00:00",
+              "tree_sha": "38661fc6dcca910b98c05c61050a733cd69b544d",
+              "workflow_job_id": 145575805985,
+              "workflow_run_id": 47488567099
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "devin/rust-gateway-drop-herdr",
+              "head_sha": "380358568bc815ba322c3ed6ad2a09a3526f9d57",
+              "job_evidence_url": "https://github.com/GroepOnline/chef-hub/actions/runs/48503054097/job/149001914722",
+              "observed_at": "2026-12-10T22:09:32Z",
+              "proof_scope": "Successful exact-tree job on shared OCI ephemeral group 25; the exact commit tree is byte-identical to current main. Exact classification found the three untrusted-ephemeral core CI jobs clean; the separate arm64 artifact workflow remains GitHub-hosted and outside this proof. Exact routing evidence only; does not imply full pod isolation, publisher authority or current GitHub billing admission.",
+              "repository": "GroepOnline/chef-hub",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-g48vf",
+              "static_audit_head_sha": "fb581348c438740c796693bacb80c9bcde942bd7",
+              "static_audit_observed_at": "2026-12-10T22:09:32.762084+00:00",
+              "tree_sha": "1ada41020f7cb065290efef931dc5b460f496edf",
+              "workflow_job_id": 149001914722,
+              "workflow_run_id": 48503054097
+            },
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/cloudflare/actions/runs/48809305646/job/150068091581",
+              "observed_at": "2026-12-11T15:10:21Z",
+              "proof_scope": "Successful secretless verify job on exact pull_request head a54c91902d31ba0f77dd7849652ee0fdd07a106d after live admission; exact-head evidence only, does not imply deployment authority or full pod isolation.",
+              "repository": "GroepOnline/cloudflare",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-qdt7h"
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "devin/1797093735-fleet-ci-dispatch-proof",
+              "head_sha": "aea2da1f59abd77fe13e5e0cb800f240c974241a",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-fleet/actions/runs/49000813508/job/150716884054",
+              "observed_at": "2026-12-12T16:59:10Z",
+              "proof_scope": "Successful exact-head clean `test` job on shared OCI ephemeral group 25 for pull_request head aea2da1f59abd77fe13e5e0cb800f240c974241a. Exact classification found this proof job clean; it has no secrets, write permissions, environment, artifact transfer, provenance, sudo or docker capability. Exact routing evidence only; does not imply full pod isolation, publisher authority or deployment permission.",
+              "repository": "GroepOnline/chefgroep-fleet",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-g2hpl",
+              "static_audit_head_sha": "aea2da1f59abd77fe13e5e0cb800f240c974241a",
+              "static_audit_observed_at": "2026-12-12T17:00:30.052707+00:00",
+              "tree_sha": "d89881b6ea4a55478980f7027a27b5b500fde69f",
+              "workflow_job_id": 150716884054,
+              "workflow_run_id": 49000813508
+            },
+            {
+              "conclusion": "success",
+              "event": "push",
+              "head_branch": "main",
+              "head_sha": "c10c621a77623a601931559c5296b5ec4e82f6e4",
+              "job_evidence_url": "https://github.com/GroepOnline/agent-runtime/actions/runs/48962274674/job/150593983933",
+              "observed_at": "2026-12-12T10:18:06Z",
+              "proof_scope": "Successful exact-head clean `test` job on shared OCI ephemeral group 25. Exact classification found this proof job clean; release/write/secret-review jobs in the same repository are outside this clean-job proof and fail closed for ci-runners/Smart execution. Exact routing evidence only; does not imply full pod isolation, publisher authority or deployment permission.",
+              "repository": "GroepOnline/agent-runtime",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-f8wxs",
+              "static_audit_head_sha": "c10c621a77623a601931559c5296b5ec4e82f6e4",
+              "static_audit_observed_at": "2026-12-12T16:19:22.048649+00:00",
+              "tree_sha": "be8141ba74de6e529ecde057c909b1a00d66f197",
+              "workflow_job_id": 150593983933,
+              "workflow_run_id": 48962274674
+            },
+            {
+              "conclusion": "success",
+              "event": "push",
+              "head_branch": "main",
+              "head_sha": "98a6f50bcca8fb966a834c20a490f80426b41d48",
+              "job_evidence_url": "https://github.com/GroepOnline/dsh-home/actions/runs/48431866628/job/148760317040",
+              "observed_at": "2026-12-09T23:38:14Z",
+              "proof_scope": "Successful exact-head clean `contracts` job on shared OCI ephemeral group 25. Exact classification found this proof job clean; the separate edge deployment selector remains outside this generic group-25 proof. Exact routing evidence only; does not imply full pod isolation, publisher authority or deployment permission.",
+              "repository": "GroepOnline/dsh-home",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-t7ll7",
+              "static_audit_head_sha": "98a6f50bcca8fb966a834c20a490f80426b41d48",
+              "static_audit_observed_at": "2026-12-12T16:19:32.578400+00:00",
+              "tree_sha": "f7e805c500ff5aea7e071386f364b3f5473301ff",
+              "workflow_job_id": 148760317040,
+              "workflow_run_id": 48431866628
+            },
+            {
+              "conclusion": "success",
+              "event": "pull_request",
+              "head_branch": "review/spoor-consolidatie-20261211",
+              "head_sha": "81cd363e54f05dfd49f96b19e36711d4eda463ad",
+              "job_evidence_url": "https://github.com/GroepOnline/spoor/actions/runs/48983479348/job/150662491725",
+              "observed_at": "2026-12-12T14:10:23Z",
+              "proof_scope": "Successful exact-head clean `spoor-security-gate` job on shared OCI ephemeral group 25 for pull_request head 81cd363e54f05dfd49f96b19e36711d4eda463ad. Exact classification found this proof job clean; deploy/write/host-capability and unknown reusable lanes are outside this clean-job proof and fail closed for ci-runners/Smart execution. Exact routing evidence only; does not imply full pod isolation, publisher authority or deployment permission.",
+              "repository": "GroepOnline/spoor",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-tbw4q-runner-wsssm",
+              "static_audit_head_sha": "81cd363e54f05dfd49f96b19e36711d4eda463ad",
+              "static_audit_observed_at": "2026-12-12T16:27:54.943597+00:00",
+              "tree_sha": "f154840e8aae3e0dbe84995ae7303e75811cfdbc",
+              "workflow_job_id": 150662491725,
+              "workflow_run_id": 48983479348
+            }
+          ]
+        },
+        "route_id": "generic-private-ci",
+        "runner_group": "chefgroep-ci-ephemeral",
+        "runner_group_id": 25,
+        "trust_class": "untrusted_ephemeral_ci"
+      },
+      "then": {
+        "dispatch_mode": "live",
+        "plane_id": "oci-ci-arc",
+        "pool": "oci_arc_generic",
+        "profile": "medium",
+        "route_status": "active_proven"
+      },
+      "pool_id": "polp_01M9N1ZMG02G7PT7N53C4F5A0S",
+      "apply_profile": "prf_01M9N1ZMG0YP1F1M7WM20HANKA",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    },
+    {
+      "id": "rul_01M9N1ZMG0K47V5QXBN11KDA04",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": null,
+        "labels": [
+          "self-hosted",
+          "Linux",
+          "ARM64",
+          "artifact-builder",
+          "commander-publisher-rootless"
+        ],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "NOT_ADMITTED",
+          "group": "none",
+          "kind": "external",
+          "labels": [],
+          "resource_profile": null,
+          "role": "research_not_fallback",
+          "selection": "REQUIRES_PAIRED_CANARY_BILLING_AND_TRUST_REVIEW",
+          "trust_class": null
+        },
+        "proof_runs": null,
+        "repositories": [
+          "GroepOnline/chefgroep-commander"
+        ],
+        "route_extras": {
+          "blocker": "admitted but unproven: bc-edge-1-commander-publisher observed online in restricted group 16 on 2026-11-22, but no exact-head publish smoke has run. No semver tag may publish until that smoke passes. Never fall back to untrusted ARC or desktop hosts.",
+          "operational_observed_at": "2026-11-22",
+          "persistent_runner_name": "bc-edge-1-commander-publisher",
+          "release_ref_gate": "stable_main_workflow_dispatch",
+          "release_trigger": "workflow_dispatch_existing_semver_tag",
+          "source_migration": "Commander #169 already landed on main on 2026-10-04; v0.3.0 consolidated by #179 on 2026-10-08. Azure publisher retired 2026-11-22; the workflow already selects the rootless ARM64 publisher labels.",
+          "trusted_workflow_ref": "GroepOnline/chefgroep-commander/.github/workflows/release-artifact.yml@refs/heads/main"
+        },
+        "route_id": "commander-release-publish",
+        "runner_group": "commander-release-publisher",
+        "runner_group_id": 16,
+        "trust_class": "trusted_release_publisher"
+      },
+      "then": {
+        "dispatch_mode": "shadow",
+        "plane_id": "oci-bc-edge-1-commander-publisher",
+        "pool": "external",
+        "profile": "rust-heavy",
+        "route_status": "admitted_unproven"
+      },
+      "pool_id": "polp_01M9N1ZMG0EXQ0NADPWW6D290H",
+      "apply_profile": "prf_01M9N1ZMG0FBTTNVYJQVQZERTM",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    },
+    {
+      "id": "rul_01M9N1ZMG0Q74C922N6Q2E0GCF",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": null,
+        "labels": [],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "NOT_ADMITTED",
+          "group": "none",
+          "kind": "external",
+          "labels": [],
+          "resource_profile": null,
+          "role": "research_not_fallback",
+          "selection": "REQUIRES_PAIRED_CANARY_BILLING_AND_TRUST_REVIEW",
+          "trust_class": null
+        },
+        "proof_runs": null,
+        "repositories": [
+          "GroepOnline/chefgroep-commander"
+        ],
+        "route_extras": {
+          "blocker": "No live runner observed in group 18."
+        },
+        "route_id": "company-deploy",
+        "runner_group": "company-deploy",
+        "runner_group_id": 18,
+        "trust_class": "trusted_deploy_reserved"
+      },
+      "then": {
+        "dispatch_mode": "shadow",
+        "plane_id": null,
+        "pool": "external",
+        "profile": "light",
+        "route_status": "configured_unproven"
+      },
+      "pool_id": "polp_01M9N1ZMG0EXQ0NADPWW6D290H",
+      "apply_profile": "prf_01M9N1ZMG0AHKFFD4AVECMVK96",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    },
+    {
+      "id": "rul_01M9N1ZMG0TZ5RVAXPGCSRB74K",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": null,
+        "labels": [],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "NOT_ADMITTED",
+          "group": "none",
+          "kind": "external",
+          "labels": [],
+          "resource_profile": null,
+          "role": "research_not_fallback",
+          "selection": "REQUIRES_PAIRED_CANARY_BILLING_AND_TRUST_REVIEW",
+          "trust_class": null
+        },
+        "proof_runs": null,
+        "repositories": [
+          "GroepOnline/ChefFactory"
+        ],
+        "route_extras": {
+          "blocker": "No live runner observed in group 14."
+        },
+        "route_id": "cheffactory-full-publisher",
+        "runner_group": "cheffactory-ci-full-publisher",
+        "runner_group_id": 14,
+        "trust_class": "trusted_publisher_reserved"
+      },
+      "then": {
+        "dispatch_mode": "shadow",
+        "plane_id": null,
+        "pool": "external",
+        "profile": "rust-heavy",
+        "route_status": "configured_unproven"
+      },
+      "pool_id": "polp_01M9N1ZMG0EXQ0NADPWW6D290H",
+      "apply_profile": "prf_01M9N1ZMG0FBTTNVYJQVQZERTM",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    },
+    {
+      "id": "rul_01M9N1ZMG0ZE93E7N0N0ER03NP",
+      "schema_version": "1.0",
+      "revision": 1,
+      "created_at": "2026-12-12T12:00:00Z",
+      "updated_at": "2026-12-12T12:00:00Z",
+      "when": {
+        "fallback_for": "commander-general-ci",
+        "labels": [
+          "chefgroep-ci-oci"
+        ],
+        "pool_metadata": {
+          "architecture": null,
+          "authority": "PER_JOB_PROVEN",
+          "group": "chefgroep-ci-ephemeral",
+          "kind": "oci_arc_generic",
+          "labels": [
+            "chefgroep-ci-oci"
+          ],
+          "resource_profile": null,
+          "role": "default_private",
+          "selection": "existing_selected_group_only",
+          "trust_class": null
+        },
+        "proof_runs": [
+          39635161530,
+          39635172512
+        ],
+        "repositories": [
+          "GroepOnline/chefgroep-commander"
+        ],
+        "route_extras": {
+          "post_snapshot_admissions": [
+            {
+              "conclusion": "success",
+              "job_evidence_url": "https://github.com/GroepOnline/chefgroep-commander/actions/runs/39635161530/job/119343713522",
+              "observed_at": "2026-10-21T16:32:42Z",
+              "proof_scope": "Successful CI quality job executed on the shared OCI ephemeral group; operator-selected fallback, not an implicit retry.",
+              "repository": "GroepOnline/chefgroep-commander",
+              "runner_group_id": 25,
+              "runner_label": "chefgroep-ci-oci",
+              "runner_name": "chefgroep-ci-oci-d49nd-runner-bgcld"
+            }
+          ],
+          "selection": "repository_variable_or_manual_dispatch",
+          "selection_note": "Set vars.COMMANDER_CI_RUNNER_GROUP=chefgroep-ci-ephemeral for pull-request/push runs, or dispatch the exact head with scripts/ci/dispatch-oci-fallback.sh. A workflow_dispatch check suite may not replace the pull-request check rollup; the variable is the merge-gate path."
+        },
+        "route_id": "commander-general-ci-fallback",
+        "runner_group": "chefgroep-ci-ephemeral",
+        "runner_group_id": 25,
+        "trust_class": "untrusted_ephemeral_ci"
+      },
+      "then": {
+        "dispatch_mode": "live",
+        "plane_id": "oci-ci-arc",
+        "pool": "oci_arc_generic",
+        "profile": "medium",
+        "route_status": "active_proven"
+      },
+      "pool_id": "polp_01M9N1ZMG02G7PT7N53C4F5A0S",
+      "apply_profile": "prf_01M9N1ZMG0YP1F1M7WM20HANKA",
+      "allowed_isolation": [
+        "oci_arc_partial_pod",
+        "github_hosted_shared"
+      ],
+      "weights": {
+        "cost": 0.05,
+        "fit": 0.35,
+        "health": 0.1,
+        "latency": 0.1,
+        "load": 0.2,
+        "pressure": 0.2
+      },
+      "psi_thresholds": {
+        "cpu_avg10_micro_pct": 50000000,
+        "io_avg10_micro_pct": 50000000,
+        "max_age_ms": 30000,
+        "memory_avg10_micro_pct": 50000000
+      },
+      "tier_hysteresis": 0.1,
+      "preemption": false,
+      "burst_budget_ref": null
+    }
+  ]
+}
