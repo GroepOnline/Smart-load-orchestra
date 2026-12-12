@@ -264,6 +264,7 @@ func TestWebhookIngressFailClosedInputAndConfig(t *testing.T) {
 	}
 	missingAction := strings.Replace(workflowJobAdmissionPayload("queued", "", ""), `"action":"queued",`, ``, 1)
 	missingIdentity := strings.Replace(workflowJobAdmissionPayload("queued", "", ""), `"run_id":123,`, `"run_id":0,`, 1)
+	missingHeadSHA := strings.Replace(workflowJobAdmissionPayload("queued", "", ""), `"head_sha":"`+testHeadSHA+`"`, `"head_sha":""`, 1)
 	for _, tt := range []struct {
 		name       string
 		payload    string
@@ -276,6 +277,7 @@ func TestWebhookIngressFailClosedInputAndConfig(t *testing.T) {
 		{"conflicting identity", workflowJobAdmissionPayload("queued", "", `,"run_id":999`), http.StatusBadRequest, "payload_invalid", ""},
 		{"missing action", missingAction, http.StatusBadRequest, "", "lifecycle_missing"},
 		{"missing run identity", missingIdentity, http.StatusBadRequest, "", "run_identity_missing"},
+		{"missing head sha", missingHeadSHA, http.StatusBadRequest, "", "run_identity_missing"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := signedWebhookRequest(t, http.MethodPost, "/github/workflow_job", tt.payload, githubbridge.EventWorkflowJob, "delivery-"+tt.name)
