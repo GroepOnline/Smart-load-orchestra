@@ -313,7 +313,7 @@ func (m *ExactRepoMaterializer) verifyFreshness(ctx context.Context, env []strin
 		return nil
 	}
 	if !domain.ValidExecutionFreshnessRef(impact.FreshnessRef) {
-		return errors.New("runtime: impact freshness ref is not a conservative exact branch, tag or pull merge ref")
+		return errors.New("runtime: impact freshness ref is not a conservative exact branch, tag, pull merge or merge-queue ref")
 	}
 	output, err := m.gitOutput(ctx, env, "ls-remote", remote, impact.FreshnessRef)
 	if err != nil {

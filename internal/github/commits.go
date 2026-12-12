@@ -89,7 +89,7 @@ func (c *ChecksClient) GetCommitParents(ctx context.Context, owner, repo, commit
 // immediately before materialization because the ref can move after admission.
 func (c *ChecksClient) GetRefHead(ctx context.Context, owner, repo, ref string) (string, error) {
 	if !domain.ValidExecutionFreshnessRef(ref) {
-		return "", errors.New("github ref resolver requires a conservative exact branch, tag or pull merge ref")
+		return "", errors.New("github ref resolver requires a conservative exact branch, tag, pull merge or merge-queue ref")
 	}
 	path, err := repoPath(owner, repo)
 	if err != nil {
