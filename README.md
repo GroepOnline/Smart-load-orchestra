@@ -50,7 +50,12 @@ make verify                   # all five gates must exit 0
 
 ## Verification — `make verify`
 
-Every phase must exit 0 before any PR (never add unexplained `//nolint`):
+Run `tools/verify-candidate.sh` from a clean commit before publishing a PR.
+It runs `make build` and `make verify` with the repository defaults and prints
+a local directory containing logs, a receipt and the final exit status.
+A changed HEAD or dirty checkout invalidates the run.
+
+Every phase must exit 0. Keep all lint exceptions documented.
 
 | Phase | What it runs |
 | --- | --- |

@@ -19,4 +19,4 @@ Use the [verification map](features/README.md) to select additional probes. Keep
 
 ## Verify the candidate
 
-Run `make build && make verify` on a clean commit with Docker available and VERIFY_PROFILE unset. Record the commit, tree, profile, exit codes and final git status. A smoke run alone cannot prove integration, release readiness or cross-architecture parity.
+Run `tools/verify-candidate.sh` on a clean commit with Docker available. Keep its receipt. A smoke run alone cannot prove integration, release readiness or cross-architecture parity.
