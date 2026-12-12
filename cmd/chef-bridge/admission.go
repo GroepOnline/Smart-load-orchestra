@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	githubbridge "github.com/GroepOnline/Smart-load-orchestra/internal/github"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
 // controlJobBody is the canonical subset the bridge submits for server-side
@@ -164,14 +164,14 @@ func controlPolicyEndpoint(jobsEndpoint string) (string, error) {
 	return u.String(), nil
 }
 
-func verifyControlDispatchMode(ctx context.Context, target string, want dispatchMode, timeout time.Duration, report *admissionReport, stderr io.Writer) bool {
+func verifyControlDispatchMode(ctx context.Context, component, target string, want dispatchMode, client *httpclient.Client, report *admissionReport, stderr io.Writer) bool {
 	policyEndpoint, err := controlPolicyEndpoint(target)
 	if err != nil {
 		report.AdmissionReason = "control_policy_endpoint_unverified"
-		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
 		return false
 	}
-	resp, err := getControlJSON(ctx, "dispatch-admission", policyEndpoint, timeout, stderr)
+	resp, err := getControlJSON(ctx, component, policyEndpoint, client, stderr)
 	report.ControlPolicyHTTPStatus = resp.status
 	if err != nil {
 		report.AdmissionReason = "control_policy_unverified"
@@ -191,17 +191,17 @@ func verifyControlDispatchMode(ctx context.Context, target string, want dispatch
 	report.ControlDispatchMode = policy.DispatchMode
 	if policy.DispatchMode != string(want) {
 		report.AdmissionReason = "control_policy_dispatch_mismatch"
-		warn(stderr, "chef-bridge dispatch-admission: control-plane dispatch_mode %q does not match bridge policy %q\n", policy.DispatchMode, want)
+		warn(stderr, "chef-bridge %s: control-plane dispatch_mode %q does not match bridge policy %q\n", component, policy.DispatchMode, want)
 		return false
 	}
 	return true
 }
 
-func precheckAdmission(policy *canaryPolicy, job webhookJob, report *admissionReport, stderr io.Writer) (*canarySelector, bool, int) {
+func precheckAdmission(component string, policy *canaryPolicy, job webhookJob, report *admissionReport, stderr io.Writer) (*canarySelector, bool, int) {
 	lifecycleReason, lifecycleErr := validateAdmissionLifecycle(job)
 	report.AdmissionReason = lifecycleReason
 	if lifecycleErr != nil {
-		warn(stderr, "chef-bridge dispatch-admission: %v\n", lifecycleErr)
+		warn(stderr, "chef-bridge %s: %v\n", component, lifecycleErr)
 		return nil, false, 1
 	}
 	if lifecycleReason != "" {
@@ -214,12 +214,12 @@ func precheckAdmission(policy *canaryPolicy, job webhookJob, report *admissionRe
 	selector := selectorByName(policy, report.Decision.Selector)
 	if selector == nil || selector.Admission == nil {
 		report.AdmissionReason = "admission_mapping_missing"
-		warn(stderr, "chef-bridge dispatch-admission: selected cohort has no canonical admission mapping\n")
+		warn(stderr, "chef-bridge %s: selected cohort has no canonical admission mapping\n", component)
 		return nil, false, 1
 	}
 	if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
 		report.AdmissionReason = "shadow_handoff_blocked"
-		warn(stderr, "chef-bridge dispatch-admission: shadow admission requires jit_ephemeral handoff, got %q\n", selector.Admission.HandoffMode)
+		warn(stderr, "chef-bridge %s: shadow admission requires jit_ephemeral handoff, got %q\n", component, selector.Admission.HandoffMode)
 		return nil, false, 1
 	}
 	return selector, true, 0
@@ -249,6 +249,42 @@ func admissionPostResult(status int, body string) (reason, jobID string, exitCod
 	return "admission_posted", jobID, 0
 }
 
+// executeAdmission performs the shared policy gate and canonical control-plane
+// POST for one normalized workflow_job delivery. The CLI prints the full
+// report; the webhook ingress maps the same report to fail-closed HTTP status.
+func executeAdmission(ctx context.Context, component string, policy *canaryPolicy, job webhookJob, target string, client *httpclient.Client, stderr io.Writer) (admissionReport, int) {
+	report := admissionReport{Decision: policy.decide(job)}
+	selector, proceed, exitCode := precheckAdmission(component, policy, job, &report, stderr)
+	if !proceed {
+		return report, exitCode
+	}
+
+	key := admissionIdempotencyKey(job)
+	report.IdempotencyKey = key
+	postTarget, err := admissionEndpointWithExpectedDispatchMode(target, policy.DispatchMode)
+	if err != nil {
+		report.AdmissionReason = "admission_endpoint_invalid"
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
+		return report, 1
+	}
+	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, client, &report, stderr) {
+		return report, 1
+	}
+	resp, err := postControlJSON(ctx, component, postTarget, admissionJobBody(selector.Admission, key), key, client, stderr)
+	report.HTTPStatus = resp.status
+	report.ResponseBody = resp.body
+	report.ResponseTruncated = resp.truncated
+	if err != nil || resp.truncated {
+		report.AdmissionReason = "admission_post_unverified"
+		return report, 1
+	}
+	report.Posted = true
+	reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
+	report.AdmissionReason = reason
+	report.JobID = jobID
+	return report, postExitCode
+}
+
 func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, code := parseControlOptions("dispatch-admission", args, false, stderr)
 	if code >= 0 {
@@ -274,36 +310,13 @@ func cmdDispatchAdmission(args []string, stdin io.Reader, stdout, stderr io.Writ
 		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
 		return 1
 	}
-	report := admissionReport{Decision: policy.decide(job)}
-	selector, proceed, exitCode := precheckAdmission(policy, job, &report, stderr)
-	if !proceed {
-		return printAdmissionReport(stdout, stderr, report, exitCode)
-	}
-
-	key := admissionIdempotencyKey(job)
-	report.IdempotencyKey = key
-	postTarget, err := admissionEndpointWithExpectedDispatchMode(opts.target, policy.DispatchMode)
+	client, err := newControlClient(opts.timeout)
 	if err != nil {
-		report.AdmissionReason = "admission_endpoint_invalid"
 		warn(stderr, "chef-bridge dispatch-admission: %v\n", err)
-		return printAdmissionReport(stdout, stderr, report, 1)
+		return 1
 	}
-	if !verifyControlDispatchMode(context.Background(), opts.target, policy.DispatchMode, opts.timeout, &report, stderr) {
-		return printAdmissionReport(stdout, stderr, report, 1)
-	}
-	resp, err := postControlJSON(context.Background(), "dispatch-admission", postTarget, admissionJobBody(selector.Admission, key), key, opts.timeout, stderr)
-	report.HTTPStatus = resp.status
-	report.ResponseBody = resp.body
-	report.ResponseTruncated = resp.truncated
-	if err != nil || resp.truncated {
-		report.AdmissionReason = "admission_post_unverified"
-		return printAdmissionReport(stdout, stderr, report, 1)
-	}
-	report.Posted = true
-	reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
-	report.AdmissionReason = reason
-	report.JobID = jobID
-	return printAdmissionReport(stdout, stderr, report, postExitCode)
+	report, exitCode := executeAdmission(context.Background(), "dispatch-admission", policy, job, opts.target, client, stderr)
+	return printAdmissionReport(stdout, stderr, report, exitCode)
 }
 
 func printAdmissionReport(stdout, stderr io.Writer, report admissionReport, exitCode int) int {
