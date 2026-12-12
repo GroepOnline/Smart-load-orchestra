@@ -412,11 +412,24 @@ func validateWorkflowTagFilter(filter *workflowTriggerFilter, event directTrigge
 }
 
 func validateWorkflowTypesFilter(filter *workflowTriggerFilter, event directTriggerEvent) error {
-	if len(filter.types) == 0 {
+	if event.Event != "pull_request" {
+		if len(filter.types) != 0 {
+			return fmt.Errorf("workflow types filter cannot be evaluated for source event %q", event.Event)
+		}
 		return nil
 	}
-	if event.Event != "pull_request" {
-		return fmt.Errorf("workflow types filter cannot be evaluated for source event %q", event.Event)
+	if len(filter.types) == 0 {
+		if event.Action == discoveryObservedAction {
+			// Polling reconciliation cannot replay the original activity, but an
+			// unfiltered pull_request workflow uses GitHub's default head-changing
+			// activities; current-state reconciliation remains meaningful for
+			// exactly the same head/tree/base inputs.
+			return nil
+		}
+		if !exactStringIn(event.Action, []string{"opened", "synchronize", "reopened"}) {
+			return fmt.Errorf("default pull_request activities do not include exact action %q", event.Action)
+		}
+		return nil
 	}
 	if event.Action == discoveryObservedAction {
 		return fmt.Errorf("%w: pull_request types filter requires exact activity provenance", errWorkflowFilterBindingUnverified)

@@ -327,7 +327,15 @@ func directPushPayload() string {
 }
 
 func directPullRequestPayload(action string) string {
-	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"draft":false,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
+	state := "open"
+	draft := "false"
+	if action == "closed" {
+		state = "closed"
+	}
+	if action == "converted_to_draft" {
+		draft = "true"
+	}
+	return fmt.Sprintf(`{"action":%q,"number":7,"repository":%s,"pull_request":{"number":7,"state":%q,"draft":%s,"head":{"sha":%q,"ref":"feature","repo":%s},"base":{"sha":"3333333333333333333333333333333333333333","ref":"main","repo":%s}}}`, action, directRepositoryJSON(), state, draft, testDirectHeadSHA, directRepositoryJSON(), directRepositoryJSON())
 }
 
 const testDirectMergeGroupRef = "refs/heads/gh-readonly-queue/main/pr-7-3333333333333333333333333333333333333333"
@@ -642,7 +650,7 @@ func TestWebhookIngressDirectPullRequestPostsCanonicalImpactJob(t *testing.T) {
 	if len(rec.requests) != 2 {
 		t.Fatalf("control posts=%d, want 2 idempotent retries", len(rec.requests))
 	}
-	key := "github-direct:org/repo:pull_request:pull/7:" + testDirectHeadSHA + ":.github/workflows/ci.yml:test"
+	key := "github-direct:org/repo:pull_request:pull/7:" + testDirectMergeSHA + ":.github/workflows/ci.yml:test"
 	if rec.policyRequests != 2 {
 		t.Fatalf("policy preflights=%d, want one per redelivery", rec.policyRequests)
 	}
@@ -979,7 +987,7 @@ func TestWebhookIngressDirectFansOutExplicitWorkflowIntents(t *testing.T) {
 	for _, request := range rec.requests {
 		keys[request.Header.Get("Idempotency-Key")] = true
 	}
-	if !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectHeadSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectHeadSHA+":.github/workflows/ci.yml:lint"] {
+	if !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectMergeSHA+":.github/workflows/ci.yml:test"] || !keys["github-direct:org/repo:pull_request:pull/7:"+testDirectMergeSHA+":.github/workflows/ci.yml:lint"] {
 		t.Fatalf("fanout idempotency keys=%v", keys)
 	}
 	if len(resolver.calls) != 1 {

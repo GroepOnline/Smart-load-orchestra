@@ -41,11 +41,22 @@ type directTriggerEvent struct {
 	FreshnessRef         string
 	PullNumber           int
 	Draft                *bool
+	BaseRetarget         bool
 }
 
 type directTriggerProbe struct {
-	Action     string             `json:"action"`
-	Number     int                `json:"number"`
+	Action  string `json:"action"`
+	Number  int    `json:"number"`
+	Changes *struct {
+		Base *struct {
+			Ref *struct {
+				From string `json:"from"`
+			} `json:"ref"`
+			SHA *struct {
+				From string `json:"from"`
+			} `json:"sha"`
+		} `json:"base"`
+	} `json:"changes"`
 	Ref        string             `json:"ref"`
 	Before     string             `json:"before"`
 	After      string             `json:"after"`
@@ -55,8 +66,9 @@ type directTriggerProbe struct {
 		TreeID string `json:"tree_id"`
 	} `json:"head_commit"`
 	PullRequest *struct {
-		Number int   `json:"number"`
-		Draft  *bool `json:"draft"`
+		Number int    `json:"number"`
+		State  string `json:"state"`
+		Draft  *bool  `json:"draft"`
 		Head   struct {
 			SHA  string             `json:"sha"`
 			Ref  string             `json:"ref"`
@@ -126,10 +138,32 @@ func validNonZeroBridgeGitSHA(value string) bool {
 
 func supportedDirectPullRequestAction(action string) bool {
 	switch action {
-	case "opened", "reopened", "synchronize":
+	case "opened", "reopened", "synchronize", "ready_for_review", "edited", "converted_to_draft", "closed":
 		return true
 	default:
 		return false
+	}
+}
+
+func directPullRequestLifecycleKind(event directTriggerEvent) string {
+	if event.Action == discoveryObservedAction {
+		return "admission"
+	}
+	if event.Event != "pull_request" {
+		return ""
+	}
+	switch event.Action {
+	case "opened", "reopened", "synchronize", "ready_for_review":
+		return "admission"
+	case "edited":
+		if event.BaseRetarget {
+			return "admission"
+		}
+		return "ignored"
+	case "converted_to_draft", "closed":
+		return "cancellation"
+	default:
+		return "ignored"
 	}
 }
 
@@ -271,15 +305,59 @@ func decodeMergeGroupDirectEvent(event *directTriggerEvent, probe *directTrigger
 	return nil
 }
 
+func validateEditedBaseRetarget(event *directTriggerEvent, probe *directTriggerProbe) error {
+	if probe.Action != "edited" {
+		return nil
+	}
+	previousBaseRefValid := false
+	if probe.Changes != nil && probe.Changes.Base != nil && probe.Changes.Base.Ref != nil {
+		previousRef := probe.Changes.Base.Ref.From
+		previousBaseRefValid = exactNonEmptyContractString(previousRef) && !strings.HasPrefix(previousRef, "refs/") && domain.ValidFreshnessRef("refs/heads/"+previousRef)
+	}
+	baseChangeValid := probe.Changes != nil && probe.Changes.Base != nil && probe.Changes.Base.Ref != nil && probe.Changes.Base.SHA != nil &&
+		previousBaseRefValid && validNonZeroBridgeGitSHA(probe.Changes.Base.SHA.From)
+	if probe.Changes != nil && probe.Changes.Base != nil && !baseChangeValid {
+		return errors.New("pull_request edited base retarget requires exact nonzero previous base provenance")
+	}
+	event.BaseRetarget = baseChangeValid
+	return nil
+}
+
+func validatePullRequestLifecycleConsistency(probe *directTriggerProbe) error {
+	if probe.PullRequest.Draft == nil {
+		return errors.New("pull_request draft provenance is required")
+	}
+	if probe.PullRequest.State != "open" && probe.PullRequest.State != "closed" {
+		return errors.New("pull_request state must be exact open/closed provenance")
+	}
+	if probe.Action == "closed" {
+		if probe.PullRequest.State != "closed" {
+			return errors.New("pull_request closed action conflicts with open state")
+		}
+	} else if probe.PullRequest.State != "open" {
+		return errors.New("pull_request non-closed action conflicts with closed state")
+	}
+	if probe.Action == "ready_for_review" && *probe.PullRequest.Draft {
+		return errors.New("pull_request ready_for_review action conflicts with draft state")
+	}
+	if probe.Action == "converted_to_draft" && !*probe.PullRequest.Draft {
+		return errors.New("pull_request converted_to_draft action conflicts with non-draft state")
+	}
+	return nil
+}
+
 func decodePullRequestDirectEvent(event *directTriggerEvent, probe *directTriggerProbe) error {
 	if strings.TrimSpace(probe.Action) == "" || probe.Action != strings.TrimSpace(probe.Action) {
 		return errors.New("pull_request action must be exact event provenance")
 	}
+	if err := validateEditedBaseRetarget(event, probe); err != nil {
+		return err
+	}
 	if probe.PullRequest == nil {
 		return errors.New("pull_request object is required")
 	}
-	if probe.PullRequest.Draft == nil {
-		return errors.New("pull_request draft provenance is required")
+	if err := validatePullRequestLifecycleConsistency(probe); err != nil {
+		return err
 	}
 	event.Draft = probe.PullRequest.Draft
 	if err := validatePullRequestHead(event, probe); err != nil {
@@ -425,11 +503,13 @@ func (p *canaryPolicy) decideDirect(event directTriggerEvent, selector *canarySe
 
 func directAdmissionIdempotencyKey(event directTriggerEvent, trigger *directTrigger) string {
 	sourceIdentity := event.Ref
+	executionSHA := event.HeadSHA
 	if event.Event == "pull_request" {
 		sourceIdentity = fmt.Sprintf("pull/%d", event.PullNumber)
+		executionSHA = event.MergeSHA
 	}
 	return fmt.Sprintf("github-direct:%s:%s:%s:%s:%s:%s",
-		strings.ToLower(event.Repo), event.Event, sourceIdentity, event.HeadSHA, trigger.WorkflowPath, trigger.JobID)
+		strings.ToLower(event.Repo), event.Event, sourceIdentity, executionSHA, trigger.WorkflowPath, trigger.JobID)
 }
 
 func directPolicyDigest(trigger *directTrigger, mapping *admissionMapping) string {
@@ -548,19 +628,20 @@ func directImpactCapabilities(capabilities *workflowClassificationCapabilities) 
 // directAdmissionReport is one fanout result. ControlJobID is the canonical
 // Smart job id; SourceJobID is the workflow job id declared by the selector.
 type directAdmissionReport struct {
-	Selector                string        `json:"selector"`
-	RouteID                 string        `json:"route_id,omitempty"`
-	RouteTrustClass         string        `json:"route_trust_class,omitempty"`
-	WorkflowPath            string        `json:"workflow_path"`
-	SourceJobID             string        `json:"source_job_id"`
-	Posted                  bool          `json:"posted"`
-	HTTPStatus              int           `json:"http_status,omitempty"`
-	ControlJobID            string        `json:"control_job_id,omitempty"`
-	IdempotencyKey          string        `json:"idempotency_key,omitempty"`
-	AdmissionReason         string        `json:"admission_reason,omitempty"`
-	ControlPolicyHTTPStatus int           `json:"control_policy_http_status,omitempty"`
-	ControlDispatchMode     string        `json:"control_dispatch_mode,omitempty"`
-	Decision                routeDecision `json:"decision"`
+	Selector                string                    `json:"selector"`
+	RouteID                 string                    `json:"route_id,omitempty"`
+	RouteTrustClass         string                    `json:"route_trust_class,omitempty"`
+	WorkflowPath            string                    `json:"workflow_path"`
+	SourceJobID             string                    `json:"source_job_id"`
+	Posted                  bool                      `json:"posted"`
+	HTTPStatus              int                       `json:"http_status,omitempty"`
+	ControlJobID            string                    `json:"control_job_id,omitempty"`
+	IdempotencyKey          string                    `json:"idempotency_key,omitempty"`
+	AdmissionReason         string                    `json:"admission_reason,omitempty"`
+	Cancellation            *directCancellationReport `json:"cancellation,omitempty"`
+	ControlPolicyHTTPStatus int                       `json:"control_policy_http_status,omitempty"`
+	ControlDispatchMode     string                    `json:"control_dispatch_mode,omitempty"`
+	Decision                routeDecision             `json:"decision"`
 }
 
 func resolveDirectTree(ctx context.Context, event *directTriggerEvent, resolver commitTreeResolver) error {
@@ -697,6 +778,7 @@ func directProvenanceFailureReason(err error) string {
 }
 
 type directAdmissionPreflight struct {
+	cancellation   *directCancellationReport
 	selectors      []*canarySelector
 	route          *directRouteEntry
 	event          directTriggerEvent
@@ -759,14 +841,108 @@ func preflightDirectScopeAndRoute(component string, event directTriggerEvent, ro
 	return route, nil
 }
 
+func directLifecycleCancellationReason(cancellation directCancellationReport) string {
+	if cancellation.Cancelled > 0 {
+		return "lifecycle_cancelled"
+	}
+	if cancellation.Matched > 0 {
+		return "lifecycle_already_inactive"
+	}
+	return "lifecycle_no_active_jobs"
+}
+
+func preflightDirectLifecycleCancellation(ctx context.Context, component string, event directTriggerEvent, lifecycleKind, target string, client *httpclient.Client, stderr io.Writer) (*directCancellationReport, *directAdmissionReport, bool) {
+	if event.Event != "pull_request" || (lifecycleKind != "cancellation" && event.Action != "edited") {
+		return nil, nil, false
+	}
+	cancellation, err := cancelDirectPullRequestJobs(ctx, component, target, event, client, stderr)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: pull_request lifecycle cancellation unverified: %v\n", component, err)
+		return nil, &directAdmissionReport{AdmissionReason: "lifecycle_cancellation_unverified"}, true
+	}
+	if lifecycleKind != "cancellation" {
+		return &cancellation, nil, false
+	}
+	return &cancellation, &directAdmissionReport{
+		AdmissionReason: directLifecycleCancellationReason(cancellation),
+		Cancellation:    &cancellation,
+	}, true
+}
+
+func verifyDirectAdmissionControl(ctx context.Context, component string, policy *canaryPolicy, target string, client *httpclient.Client, stderr io.Writer) (string, *directAdmissionReport) {
+	postTarget, err := admissionEndpointWithExpectedDispatchMode(target, policy.DispatchMode)
+	if err != nil {
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
+		return "", &directAdmissionReport{AdmissionReason: "admission_endpoint_invalid"}
+	}
+	probe := admissionReport{}
+	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, client, &probe, stderr) {
+		return "", &directAdmissionReport{
+			AdmissionReason:         probe.AdmissionReason,
+			ControlPolicyHTTPStatus: probe.ControlPolicyHTTPStatus,
+			ControlDispatchMode:     probe.ControlDispatchMode,
+		}
+	}
+	return postTarget, nil
+}
+
+func resolveDirectWorkflowClassification(ctx context.Context, component string, event *directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, stderr io.Writer) (*workflowClassificationReport, *directAdmissionReport) {
+	if err := resolveDirectTree(ctx, event, resolver); err != nil {
+		warn(stderr, "chef-bridge %s: %v\n", component, err)
+		return nil, &directAdmissionReport{AdmissionReason: directProvenanceFailureReason(err)}
+	}
+	if classifier == nil {
+		warn(stderr, "chef-bridge %s: workflow classifier is not configured\n", component)
+		return nil, &directAdmissionReport{AdmissionReason: "workflow_classifier_missing"}
+	}
+	classification, err := classifier.ClassifyWorkflow(ctx, event.Repo, event.executionHeadSHA(), event.executionTreeSHA())
+	if err != nil {
+		warn(stderr, "chef-bridge %s: workflow classification unverified: %v\n", component, err)
+		return nil, &directAdmissionReport{AdmissionReason: "workflow_classification_unverified"}
+	}
+	if err := validateWorkflowClassificationReport(classification, *event); err != nil {
+		warn(stderr, "chef-bridge %s: invalid workflow classification: %v\n", component, err)
+		return nil, &directAdmissionReport{AdmissionReason: "workflow_classification_invalid"}
+	}
+	if classification.Status != "OBSERVED" {
+		warn(stderr, "chef-bridge %s: workflow classification status %q is not OBSERVED\n", component, classification.Status)
+		return nil, &directAdmissionReport{AdmissionReason: "workflow_classification_unknown"}
+	}
+	return classification, nil
+}
+
+func directSelectorlessLifecycleReports(cancellation *directCancellationReport, route *directRouteEntry) []directAdmissionReport {
+	if cancellation == nil {
+		return nil
+	}
+	return []directAdmissionReport{{
+		RouteID:         route.ID,
+		RouteTrustClass: route.TrustClass,
+		AdmissionReason: "lifecycle_revalidated",
+		Cancellation:    cancellation,
+	}}
+}
+
 func preflightDirectAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, resolver commitTreeResolver, classifier workflowClassifier, routeInventory *directRouteInventory, target string, client *httpclient.Client, stderr io.Writer) directAdmissionPreflight {
 	out := directAdmissionPreflight{event: event}
-	if !supportedDirectLifecycleAction(event) {
+	lifecycleKind := directPullRequestLifecycleKind(event)
+	if lifecycleKind == "ignored" || (event.Event != "pull_request" && !supportedDirectLifecycleAction(event)) {
 		return out
 	}
-	out.selectors = policy.matchDirectSelectors(event)
-	if len(out.selectors) == 0 {
+	cancellation, cancellationReport, lifecycleDone := preflightDirectLifecycleCancellation(ctx, component, event, lifecycleKind, target, client, stderr)
+	out.cancellation = cancellation
+	if lifecycleDone {
+		out.reports = []directAdmissionReport{*cancellationReport}
+		if cancellationReport.AdmissionReason == "lifecycle_cancellation_unverified" {
+			out.exitCode = 1
+		}
 		return out
+	}
+	if lifecycleKind != "cancellation" && (event.Event != "pull_request" || event.Action != "edited") {
+		out.selectors = policy.matchDirectSelectors(event)
+		if len(out.selectors) == 0 {
+			return out
+		}
 	}
 	route, blocked := preflightDirectScopeAndRoute(component, event, routeInventory, stderr)
 	if blocked != nil {
@@ -774,43 +950,23 @@ func preflightDirectAdmission(ctx context.Context, component string, policy *can
 		out.exitCode = blocked.exitCode
 		return out
 	}
-	postTarget, controlFailure := prepareDirectControlAdmission(ctx, component, policy, event, out.selectors, target, client, stderr)
-	if controlFailure != nil {
-		controlFailure.RouteID = route.ID
-		controlFailure.RouteTrustClass = route.TrustClass
-		out.reports = []directAdmissionReport{*controlFailure}
+	postTarget, controlReport := verifyDirectAdmissionControl(ctx, component, policy, target, client, stderr)
+	if controlReport != nil {
+		out.reports = []directAdmissionReport{*controlReport}
 		out.exitCode = 1
 		return out
 	}
 	out.postTarget = postTarget
-	if err := resolveDirectTree(ctx, &out.event, resolver); err != nil {
-		warn(stderr, "chef-bridge %s: %v\n", component, err)
-		out.reports = []directAdmissionReport{{AdmissionReason: directProvenanceFailureReason(err)}}
-		out.exitCode = 1
+	if out.selectors == nil {
+		out.selectors = policy.matchDirectSelectors(event)
+	}
+	if len(out.selectors) == 0 {
+		out.reports = directSelectorlessLifecycleReports(out.cancellation, route)
 		return out
 	}
-	if classifier == nil {
-		warn(stderr, "chef-bridge %s: workflow classifier is not configured\n", component)
-		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classifier_missing"}}
-		out.exitCode = 1
-		return out
-	}
-	classification, err := classifier.ClassifyWorkflow(ctx, out.event.Repo, out.event.executionHeadSHA(), out.event.executionTreeSHA())
-	if err != nil {
-		warn(stderr, "chef-bridge %s: workflow classification unverified: %v\n", component, err)
-		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_unverified"}}
-		out.exitCode = 1
-		return out
-	}
-	if err := validateWorkflowClassificationReport(classification, out.event); err != nil {
-		warn(stderr, "chef-bridge %s: invalid workflow classification: %v\n", component, err)
-		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_invalid"}}
-		out.exitCode = 1
-		return out
-	}
-	if classification.Status != "OBSERVED" {
-		warn(stderr, "chef-bridge %s: workflow classification status %q is not OBSERVED\n", component, classification.Status)
-		out.reports = []directAdmissionReport{{AdmissionReason: "workflow_classification_unknown"}}
+	classification, classificationReport := resolveDirectWorkflowClassification(ctx, component, &out.event, resolver, classifier, stderr)
+	if classificationReport != nil {
+		out.reports = []directAdmissionReport{*classificationReport}
 		out.exitCode = 1
 		return out
 	}
@@ -833,47 +989,100 @@ func directWorkflowBindingFailure(err error) (string, bool) {
 	return "workflow_command_binding_invalid", false
 }
 
-// prepareDirectControlAdmission verifies the control-plane rollout mode once
-// before a direct source fanout performs repository or workflow reads. The
-// returned POST target carries expected_dispatch_mode so a later policy change
-// still fails closed at the authoritative control-plane admission boundary.
-func prepareDirectControlAdmission(ctx context.Context, component string, policy *canaryPolicy, event directTriggerEvent, selectors []*canarySelector, target string, client *httpclient.Client, stderr io.Writer) (string, *directAdmissionReport) {
-	var preflightSelector *canarySelector
-	for _, selector := range selectors {
-		if selector.Admission == nil || !policy.decideDirect(event, selector).Selected {
-			continue
-		}
-		if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
-			continue
-		}
-		preflightSelector = selector
-		break
+type directAdmissionExecution struct {
+	ctx            context.Context
+	component      string
+	policy         *canaryPolicy
+	event          directTriggerEvent
+	resolver       commitTreeResolver
+	classification *workflowClassificationReport
+	postTarget     string
+	client         *httpclient.Client
+	stderr         io.Writer
+}
+
+func executeDirectAdmissionSelector(execution directAdmissionExecution, route *directRouteEntry, selector *canarySelector) (directAdmissionReport, bool) {
+	trigger := selector.DirectTrigger
+	policy := execution.policy
+	event := execution.event
+	report := directAdmissionReport{
+		Selector:        selector.Name,
+		RouteID:         route.ID,
+		RouteTrustClass: route.TrustClass,
+		WorkflowPath:    trigger.WorkflowPath,
+		SourceJobID:     trigger.JobID,
+		Decision:        policy.decideDirect(event, selector),
 	}
-	if preflightSelector == nil {
-		return target, nil
+	if !report.Decision.Selected {
+		report.AdmissionReason = report.Decision.Reason
+		return report, false
 	}
-	trigger := preflightSelector.DirectTrigger
-	failure := func(reason string, probe admissionReport) *directAdmissionReport {
-		return &directAdmissionReport{
-			Selector:                preflightSelector.Name,
-			WorkflowPath:            trigger.WorkflowPath,
-			SourceJobID:             trigger.JobID,
-			AdmissionReason:         reason,
-			ControlPolicyHTTPStatus: probe.ControlPolicyHTTPStatus,
-			ControlDispatchMode:     probe.ControlDispatchMode,
-			Decision:                policy.decideDirect(event, preflightSelector),
-		}
+	if selector.Admission == nil {
+		report.AdmissionReason = "admission_mapping_missing"
+		warn(execution.stderr, "chef-bridge %s: direct trigger selector %q has no canonical admission mapping\n", execution.component, selector.Name)
+		return report, true
 	}
-	postTarget, err := admissionEndpointWithExpectedDispatchMode(target, policy.DispatchMode)
+	if route.TrustClass != selector.Admission.TrustTier {
+		report.AdmissionReason = "route_trust_mismatch"
+		warn(execution.stderr, "chef-bridge %s: route %q trust class %q does not match admission trust tier %q\n", execution.component, route.ID, route.TrustClass, selector.Admission.TrustTier)
+		return report, false
+	}
+	classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(execution.classification, trigger, event.Event)
+	if classificationReason != "" {
+		report.AdmissionReason = classificationReason
+		warn(execution.stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", execution.component, trigger.JobID, classificationReason)
+		return report, false
+	}
+	executionBinding, err := validateDirectWorkflowCommandBinding(execution.ctx, execution.resolver, event, trigger, classifiedWorkflow)
 	if err != nil {
-		warn(stderr, "chef-bridge %s: %v\n", component, err)
-		return "", failure("admission_endpoint_invalid", admissionReport{})
+		reason, unverified := directWorkflowBindingFailure(err)
+		report.AdmissionReason = reason
+		warn(execution.stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", execution.component, trigger.JobID, err)
+		return report, unverified
 	}
-	probe := admissionReport{}
-	if !verifyControlDispatchMode(ctx, component, target, policy.DispatchMode, client, &probe, stderr) {
-		return "", failure(probe.AdmissionReason, probe)
+	if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
+		report.AdmissionReason = "shadow_handoff_blocked"
+		warn(execution.stderr, "chef-bridge %s: shadow admission requires jit_ephemeral handoff, got %q\n", execution.component, selector.Admission.HandoffMode)
+		return report, true
 	}
-	return postTarget, nil
+	key := directAdmissionIdempotencyKey(event, trigger)
+	report.IdempotencyKey = key
+	body := admissionJobBody(selector.Admission, key)
+	body.Impact = directJobImpact(event, trigger, selector.Admission, execution.classification, classifiedJob, classifiedWorkflow, executionBinding)
+	if err := domain.ValidateJobImpact(body.Impact); err != nil {
+		report.AdmissionReason = "workflow_manifest_invalid"
+		warn(execution.stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", execution.component, trigger.JobID, err)
+		return report, false
+	}
+	resp, err := postControlJSON(execution.ctx, execution.component, execution.postTarget, body, key, execution.client, execution.stderr)
+	report.HTTPStatus = resp.status
+	if err != nil {
+		report.AdmissionReason = "admission_post_unverified"
+		return report, true
+	}
+	report.Posted = true
+	reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
+	report.AdmissionReason = reason
+	report.ControlJobID = jobID
+	return report, postExitCode != 0
+}
+
+func attachDirectCancellationEvidence(reports []directAdmissionReport, cancellation *directCancellationReport, route *directRouteEntry) []directAdmissionReport {
+	if cancellation == nil {
+		return reports
+	}
+	if len(reports) == 0 {
+		return append(reports, directAdmissionReport{
+			RouteID:         route.ID,
+			RouteTrustClass: route.TrustClass,
+			AdmissionReason: "lifecycle_revalidated",
+			Cancellation:    cancellation,
+		})
+	}
+	if reports[0].Cancellation == nil {
+		reports[0].Cancellation = cancellation
+	}
+	return reports
 }
 
 // executeDirectAdmissions materializes every matching explicit workflow intent
@@ -887,88 +1096,25 @@ func executeDirectAdmissions(ctx context.Context, component string, policy *cana
 	}
 	event = preflight.event
 	route := preflight.route
-	selectors := preflight.selectors
-	reports := make([]directAdmissionReport, 0, len(selectors))
+	reports := make([]directAdmissionReport, 0, len(preflight.selectors))
 	exitCode := 0
-	for _, selector := range selectors {
-		trigger := selector.DirectTrigger
-		report := directAdmissionReport{
-			Selector:        selector.Name,
-			RouteID:         route.ID,
-			RouteTrustClass: route.TrustClass,
-			WorkflowPath:    trigger.WorkflowPath,
-			SourceJobID:     trigger.JobID,
-			Decision:        policy.decideDirect(event, selector),
-		}
-		if !report.Decision.Selected {
-			report.AdmissionReason = report.Decision.Reason
-			reports = append(reports, report)
-			continue
-		}
-		if selector.Admission == nil {
-			report.AdmissionReason = "admission_mapping_missing"
-			warn(stderr, "chef-bridge %s: direct trigger selector %q has no canonical admission mapping\n", component, selector.Name)
-			exitCode = 1
-			reports = append(reports, report)
-			continue
-		}
-		if route.TrustClass != selector.Admission.TrustTier {
-			report.AdmissionReason = "route_trust_mismatch"
-			warn(stderr, "chef-bridge %s: route %q trust class %q does not match admission trust tier %q\n", component, route.ID, route.TrustClass, selector.Admission.TrustTier)
-			reports = append(reports, report)
-			continue
-		}
-		classifiedJob, classifiedWorkflow, classificationReason := directJobClassificationDecision(preflight.classification, trigger, event.Event)
-		if classificationReason != "" {
-			report.AdmissionReason = classificationReason
-			warn(stderr, "chef-bridge %s: direct workflow classification blocked %q: %s\n", component, trigger.JobID, classificationReason)
-			reports = append(reports, report)
-			continue
-		}
-		executionBinding, err := validateDirectWorkflowCommandBinding(ctx, resolver, event, trigger, classifiedWorkflow)
-		if err != nil {
-			reason, unverified := directWorkflowBindingFailure(err)
-			report.AdmissionReason = reason
-			if unverified {
-				exitCode = 1
-			}
-			warn(stderr, "chef-bridge %s: direct workflow binding blocked %q: %v\n", component, trigger.JobID, err)
-			reports = append(reports, report)
-			continue
-		}
-		if policy.DispatchMode == modeShadow && selector.Admission.HandoffMode != "jit_ephemeral" {
-			report.AdmissionReason = "shadow_handoff_blocked"
-			warn(stderr, "chef-bridge %s: shadow admission requires jit_ephemeral handoff, got %q\n", component, selector.Admission.HandoffMode)
-			exitCode = 1
-			reports = append(reports, report)
-			continue
-		}
-		key := directAdmissionIdempotencyKey(event, trigger)
-		report.IdempotencyKey = key
-		body := admissionJobBody(selector.Admission, key)
-		body.Impact = directJobImpact(event, trigger, selector.Admission, preflight.classification, classifiedJob, classifiedWorkflow, executionBinding)
-		if err := domain.ValidateJobImpact(body.Impact); err != nil {
-			report.AdmissionReason = "workflow_manifest_invalid"
-			warn(stderr, "chef-bridge %s: canonical workflow manifest invalid for %q: %v\n", component, trigger.JobID, err)
-			reports = append(reports, report)
-			continue
-		}
-		resp, err := postControlJSON(ctx, component, preflight.postTarget, body, key, client, stderr)
-		report.HTTPStatus = resp.status
-		if err != nil {
-			report.AdmissionReason = "admission_post_unverified"
-			exitCode = 1
-			reports = append(reports, report)
-			continue
-		}
-		report.Posted = true
-		reason, jobID, postExitCode := admissionPostResult(resp.status, resp.body)
-		report.AdmissionReason = reason
-		report.ControlJobID = jobID
-		if postExitCode != 0 {
+	execution := directAdmissionExecution{
+		ctx:            ctx,
+		component:      component,
+		policy:         policy,
+		event:          event,
+		resolver:       resolver,
+		classification: preflight.classification,
+		postTarget:     preflight.postTarget,
+		client:         client,
+		stderr:         stderr,
+	}
+	for _, selector := range preflight.selectors {
+		report, failed := executeDirectAdmissionSelector(execution, route, selector)
+		if failed {
 			exitCode = 1
 		}
 		reports = append(reports, report)
 	}
-	return reports, exitCode
+	return attachDirectCancellationEvidence(reports, preflight.cancellation, route), exitCode
 }

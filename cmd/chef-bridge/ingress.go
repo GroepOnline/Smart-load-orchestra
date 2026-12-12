@@ -238,7 +238,7 @@ func (h *webhookIngressHandler) serveDirectTrigger(w http.ResponseWriter, r *htt
 		h.writeIngressError(w, http.StatusBadRequest, "direct_payload_invalid")
 		return
 	}
-	if (event.Event == "pull_request" && !supportedDirectPullRequestAction(event.Action)) || (event.Event == "merge_group" && event.Action != "checks_requested") {
+	if (event.Event == "pull_request" && directPullRequestLifecycleKind(event) == "ignored") || (event.Event == "merge_group" && event.Action != "checks_requested") {
 		h.writeIngressJSON(w, http.StatusAccepted, webhookIngressResponse{
 			Result:          "skipped",
 			AdmissionReason: "lifecycle_not_triggered",
