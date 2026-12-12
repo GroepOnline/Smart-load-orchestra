@@ -301,31 +301,70 @@ func (e JobSchemaVersion) Valid() bool {
 
 // Defines values for JobState.
 const (
-	Cancelled   JobState = "cancelled"
-	Dispatching JobState = "dispatching"
-	Failed      JobState = "failed"
-	Queued      JobState = "queued"
-	Reconciling JobState = "reconciling"
-	Running     JobState = "running"
-	Succeeded   JobState = "succeeded"
+	JobStateCancelled   JobState = "cancelled"
+	JobStateDispatching JobState = "dispatching"
+	JobStateFailed      JobState = "failed"
+	JobStateQueued      JobState = "queued"
+	JobStateReconciling JobState = "reconciling"
+	JobStateRunning     JobState = "running"
+	JobStateSucceeded   JobState = "succeeded"
 )
 
 // Valid indicates whether the value is a known member of the JobState enum.
 func (e JobState) Valid() bool {
 	switch e {
-	case Cancelled:
+	case JobStateCancelled:
 		return true
-	case Dispatching:
+	case JobStateDispatching:
 		return true
-	case Failed:
+	case JobStateFailed:
 		return true
-	case Queued:
+	case JobStateQueued:
 		return true
-	case Reconciling:
+	case JobStateReconciling:
 		return true
-	case Running:
+	case JobStateRunning:
 		return true
-	case Succeeded:
+	case JobStateSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionHandoffMode.
+const (
+	JobAdmissionHandoffModeCd           JobAdmissionHandoffMode = "cd"
+	JobAdmissionHandoffModeExternalCi   JobAdmissionHandoffMode = "external-ci"
+	JobAdmissionHandoffModeHttpBurst    JobAdmissionHandoffMode = "http-burst"
+	JobAdmissionHandoffModeJitEphemeral JobAdmissionHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionHandoffMode enum.
+func (e JobAdmissionHandoffMode) Valid() bool {
+	switch e {
+	case JobAdmissionHandoffModeCd:
+		return true
+	case JobAdmissionHandoffModeExternalCi:
+		return true
+	case JobAdmissionHandoffModeHttpBurst:
+		return true
+	case JobAdmissionHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionState.
+const (
+	JobAdmissionStateQueued JobAdmissionState = "queued"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionState enum.
+func (e JobAdmissionState) Valid() bool {
+	switch e {
+	case JobAdmissionStateQueued:
 		return true
 	default:
 		return false
@@ -815,6 +854,27 @@ func (e WebhookDestinationSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for CreateJobParamsExpectedDispatchMode.
+const (
+	ExpectedDispatchModeCanary CreateJobParamsExpectedDispatchMode = "canary"
+	ExpectedDispatchModeLive   CreateJobParamsExpectedDispatchMode = "live"
+	ExpectedDispatchModeShadow CreateJobParamsExpectedDispatchMode = "shadow"
+)
+
+// Valid indicates whether the value is a known member of the CreateJobParamsExpectedDispatchMode enum.
+func (e CreateJobParamsExpectedDispatchMode) Valid() bool {
+	switch e {
+	case ExpectedDispatchModeCanary:
+		return true
+	case ExpectedDispatchModeLive:
+		return true
+	case ExpectedDispatchModeShadow:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PutSchemaParamsIfNoneMatch.
 const (
 	Asterisk PutSchemaParamsIfNoneMatch = "*"
@@ -1082,6 +1142,53 @@ type JobSchemaVersion string
 
 // JobState defines model for Job.State.
 type JobState string
+
+// JobAdmission Client-owned admission input for a queued workload request. The control plane owns the canonical envelope and lifecycle transitions; a client-supplied state is accepted only when it is the redundant initial queued state.
+type JobAdmission struct {
+	BudgetId       *string                 `json:"budget_id,omitempty"`
+	EstimatedUnits int                     `json:"estimated_units"`
+	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
+	IdempotencyKey string                  `json:"idempotency_key"`
+	Impact         *struct {
+		Command           string  `json:"command"`
+		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
+		DependencyClosure []struct {
+			Digest string `json:"digest"`
+			Name   string `json:"name"`
+		} `json:"dependency_closure"`
+		HeadSha          string    `json:"head_sha"`
+		LockfileDigest   string    `json:"lockfile_digest"`
+		Platform         string    `json:"platform"`
+		PolicyDigest     string    `json:"policy_digest"`
+		Repo             string    `json:"repo"`
+		ScanFreshnessSec int       `json:"scan_freshness_sec"`
+		ScannedAt        time.Time `json:"scanned_at"`
+		TreeSha          string    `json:"tree_sha"`
+		UnknownChanges   bool      `json:"unknown_changes"`
+		WorkloadId       string    `json:"workload_id"`
+		WorkloadVersion  string    `json:"workload_version"`
+	} `json:"impact,omitempty"`
+	PoolId            string `json:"pool_id"`
+	Priority          int    `json:"priority"`
+	ProfileId         string `json:"profile_id"`
+	ResourcesOverride *struct {
+		CpuMillis   int  `json:"cpu_millis"`
+		DiskBytes   *int `json:"disk_bytes,omitempty"`
+		MemoryBytes int  `json:"memory_bytes"`
+	} `json:"resources_override,omitempty"`
+	SourceId string `json:"source_id"`
+
+	// State Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
+	State     *JobAdmissionState `json:"state,omitempty"`
+	TenantId  string             `json:"tenant_id"`
+	TrustTier string             `json:"trust_tier"`
+}
+
+// JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
+type JobAdmissionHandoffMode string
+
+// JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
+type JobAdmissionState string
 
 // PlatformPolicy Global platform lease, fencing, retention, and payload limit policy.
 type PlatformPolicy struct {
@@ -1501,9 +1608,15 @@ type CreateJobParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
 
+	// ExpectedDispatchMode Optional rollout-mode consistency evidence. When present, admission fails closed if the active platform policy uses a different dispatch mode.
+	ExpectedDispatchMode *CreateJobParamsExpectedDispatchMode `form:"expected_dispatch_mode,omitempty" json:"expected_dispatch_mode,omitempty"`
+
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
 }
+
+// CreateJobParamsExpectedDispatchMode defines parameters for CreateJob.
+type CreateJobParamsExpectedDispatchMode string
 
 // DeleteJobParams defines parameters for DeleteJob.
 type DeleteJobParams struct {
@@ -1901,7 +2014,7 @@ type CreateExclusiveLeaseJSONRequestBody = ExclusiveLease
 type PutExclusiveLeaseJSONRequestBody = ExclusiveLease
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
-type CreateJobJSONRequestBody = Job
+type CreateJobJSONRequestBody = JobAdmission
 
 // PutJobJSONRequestBody defines body for PutJob for application/json ContentType.
 type PutJobJSONRequestBody = Job
@@ -3353,6 +3466,19 @@ func (siw *ServerInterfaceWrapper) CreateJob(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dry_run"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dry_run", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "expected_dispatch_mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expected_dispatch_mode", r.URL.Query(), &params.ExpectedDispatchMode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "expected_dispatch_mode"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "expected_dispatch_mode", Err: err})
 		}
 		return
 	}

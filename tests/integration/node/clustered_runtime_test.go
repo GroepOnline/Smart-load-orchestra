@@ -71,7 +71,7 @@ func scopedTokenWithExpiry(t *testing.T, key ed25519.PrivateKey, issuer, subject
 
 func createClusterJob(t *testing.T, base, operator, poolID, sourceID, profileID, budgetID, key string) string {
 	t.Helper()
-	payload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":%q,"state":"queued"`, poolID, sourceID, profileID, key)
+	payload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":%q`, poolID, sourceID, profileID, key)
 	if budgetID != "" {
 		payload += fmt.Sprintf(`,"budget_id":%q`, budgetID)
 	}

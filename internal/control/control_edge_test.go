@@ -673,17 +673,14 @@ func TestMoreErrorAndEdgeCoverage(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-run-1", TenantID: "t-run"}, domain.Job{
-		TenantID: "t-run", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "jr1", State: domain.JobRunning,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	persistJobFixtureForTenant(t, h, pool.ID, src.ID, prf.ID, "jr1", "t-run", domain.JobRunning)
 	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "j-run-2", TenantID: "t-run"}, domain.Job{
 		TenantID: "t-run", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
-		TrustTier: "trusted", IdempotencyKey: "jr2",
+		TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1, IdempotencyKey: "jr2",
 	}); err == nil {
 		t.Fatal("expected 429 on MaxConcurrentJobs")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 429 || ce.Code != ErrCodeQuotaExceeded {
+		t.Fatalf("err=%v, want 429 ERR_QUOTA_EXCEEDED", err)
 	}
 
 	// SyncProposal appending new limit when no matching limit exists

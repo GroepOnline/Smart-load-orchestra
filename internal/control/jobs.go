@@ -138,8 +138,8 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	job.Revision = 1
 	job.CreatedAt = now
 	job.UpdatedAt = now
-	if job.State == "" {
-		job.State = domain.JobQueued
+	if err := prepareJobCreateState(&job); err != nil {
+		return out, beforeSideEffects(err)
 	}
 	raw, err := json.Marshal(job)
 	if err != nil {
@@ -152,14 +152,24 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err != nil {
 		return out, err
 	}
-
+	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != policy.DispatchMode {
+		err := conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", policy.DispatchMode, *opts.ExpectedDispatchMode), nil)
+		if !recovering {
+			err = beforeSideEffects(err)
+		}
+		return out, err
+	}
 	eventID := sagaEventID(opts, "create:job", "")
 	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, policy); err != nil {
 		return out, err
 	} else if ok {
 		return recovered, nil
 	}
+	return s.completeCreateJobAdmission(ctx, opts, job, raw, now, eventID, policy)
+}
 
+func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, policy domain.PlatformPolicy) (idemOutcome[domain.Job], error) {
+	var out idemOutcome[domain.Job]
 	existing, drop, superseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
 	if err != nil {
 		return out, err
@@ -184,6 +194,14 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+}
+
+func prepareJobCreateState(job *domain.Job) error {
+	if job.State != "" && job.State != domain.JobQueued {
+		return unprocessable(ErrCodeUnprocessable, "job state on create must be queued or omitted", nil)
+	}
+	job.State = domain.JobQueued
+	return nil
 }
 
 func (s *Service) validateJobAdmission(ctx context.Context, raw json.RawMessage, job domain.Job) error {

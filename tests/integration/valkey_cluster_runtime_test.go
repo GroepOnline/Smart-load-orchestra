@@ -165,7 +165,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 		"CHEF_SELF_FENCE_MARGIN_MS":   "20",
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-cluster","pool_id":%q,"source_id":%q,"profile_id":%q,"budget_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-cluster-job","state":"queued"}`, poolID, sourceID, profileID, budgetID)
+	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-cluster","pool_id":%q,"source_id":%q,"profile_id":%q,"budget_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-cluster-job"}`, poolID, sourceID, profileID, budgetID)
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, http.Header{"Idempotency-Key": {"create-m4-cluster-job"}})
 	if status != http.StatusCreated {
 		t.Fatalf("create job status=%d body=%s", status, body)

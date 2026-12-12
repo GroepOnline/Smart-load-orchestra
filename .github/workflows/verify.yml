@@ -127,6 +127,7 @@ jobs:
     timeout-minutes: 25
     env:
       EXPECTED_ARCH: arm64
+      GOMAXPROCS: "2"
     steps:
       - *checkout
       - *setup-go
@@ -165,6 +166,7 @@ jobs:
     timeout-minutes: 15
     env:
       EXPECTED_ARCH: arm64
+      GOMAXPROCS: "2"
     steps:
       - *checkout
       - *setup-go
