@@ -46,10 +46,15 @@ run_integration_packages() {
   [[ "${1:-}" == -- ]] || { echo "run_integration_packages missing -- separator" >&2; exit 2; }
   shift
 
-  local pkg
+  local pkg packages
+  packages=$(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}") || return "$?"
+  if [[ -z "$packages" ]]; then
+    echo "no integration test packages discovered" >&2
+    return 1
+  fi
   while IFS= read -r pkg; do
     CGO_ENABLED=1 go test -v -race -count=1 -tags=integration "$@" "$pkg"
-  done < <(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}")
+  done <<< "$packages"
 }
 
 if (( rank == 0 )); then
