@@ -1180,7 +1180,7 @@ func TestPostControlJSONDoesNotFollowRedirectWithToken(t *testing.T) {
 	}))
 	defer server.Close()
 
-	resp, err := postControlJSON(context.Background(), "test-redirect", server.URL, map[string]string{"probe": "true"}, "idem-redirect", time.Second, io.Discard)
+	resp, err := postControlJSON(context.Background(), "test-redirect", server.URL, map[string]string{"probe": "true"}, "idem-redirect", testControlClient(t, time.Second), io.Discard)
 	if err != nil {
 		t.Fatalf("redirect response should surface as response, not transport error: %v", err)
 	}

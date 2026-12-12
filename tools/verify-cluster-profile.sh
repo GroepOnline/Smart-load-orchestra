@@ -30,12 +30,39 @@ if (( rank >= 4 )) && [[ ! -d tests/integration/node ]]; then
   exit 1
 fi
 
+# Run every integration package through its own `go test` invocation.
+# testcontainers-go derives its session/reaper identity from the parent
+# `go test` process. Sharing one invocation across packages makes sequential
+# package binaries reuse the same reaper; when the previous binary exits, that
+# reaper can enter removal exactly as the next package attaches. Separate
+# invocations give each package an independent session while preserving the
+# same serial package order and race instrumentation.
+run_integration_packages() {
+  local -a list_args=()
+  while (( $# > 0 )) && [[ "$1" != -- ]]; do
+    list_args+=("$1")
+    shift
+  done
+  [[ "${1:-}" == -- ]] || { echo "run_integration_packages missing -- separator" >&2; exit 2; }
+  shift
+
+  local pkg packages
+  packages=$(go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' "${list_args[@]}") || return "$?"
+  if [[ -z "$packages" ]]; then
+    echo "no integration test packages discovered" >&2
+    return 1
+  fi
+  while IFS= read -r pkg; do
+    CGO_ENABLED=1 go test -v -race -count=1 -tags=integration "$@" "$pkg"
+  done <<< "$packages"
+}
+
 if (( rank == 0 )); then
-  CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration -run '^TestM0ValkeyCluster$'
+  run_integration_packages ./tests/integration -- -run '^TestM0ValkeyCluster$'
 elif (( rank == 1 )); then
-  CGO_ENABLED=1 go test -v -race -count=1 -tags=integration ./tests/integration
+  run_integration_packages ./tests/integration --
 elif (( rank < 4 )); then
-  CGO_ENABLED=1 go test -p 1 -v -race -count=1 -tags=integration ./tests/integration ./tests/integration/control/...
+  run_integration_packages ./tests/integration ./tests/integration/control/... --
 else
-  CGO_ENABLED=1 go test -p 1 -v -race -count=1 -tags=integration ./tests/integration/...
+  run_integration_packages ./tests/integration/... --
 fi
