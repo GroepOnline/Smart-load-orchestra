@@ -174,6 +174,19 @@ func TestSystemAdmissionUsesApprovalScopeOnly(t *testing.T) {
 	}
 }
 
+func TestRegistrationAdmissionUsesApprovalScopeOnly(t *testing.T) {
+	policy := ScopePolicy{Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"}}
+	for _, path := range []string{"/v1/control/registrations/reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E/approve", "/v1/control/registrations/reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E/reject"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		if !hasAnyScope([]string{"control:approve"}, requiredScopes(policy, req)) {
+			t.Fatalf("approval scope cannot call %s", path)
+		}
+		if hasAnyScope([]string{"control:write"}, requiredScopes(policy, req)) {
+			t.Fatalf("write scope unexpectedly retains registration admission on %s", path)
+		}
+	}
+}
+
 func TestExclusiveLeaseMutationUsesDedicatedLeaseScopeOnly(t *testing.T) {
 	policy := ScopePolicy{
 		Read: []string{"control:read"}, Write: []string{"control:write"}, Approve: []string{"control:approve"},

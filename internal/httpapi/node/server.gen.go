@@ -816,7 +816,7 @@ type Problem struct {
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
 
-// Registration Runner node enrollment registration record awaiting or holding approval.
+// Registration Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.
 type Registration struct {
 	Capabilities []string  `json:"capabilities"`
 	CreatedAt    time.Time `json:"created_at"`

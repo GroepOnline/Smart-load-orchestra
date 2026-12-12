@@ -11,9 +11,10 @@ import (
 )
 
 type customStubService struct {
-	principal *auth.Principal
-	lastOpts  controlsvc.MutateOptions
-	lastID    string
+	principal   *auth.Principal
+	lastOpts    controlsvc.MutateOptions
+	lastID      string
+	lastBinding controlsvc.RegistrationBinding
 }
 
 func (s *customStubService) GetAdapterType(context.Context, string) (domain.AdapterType, int64, error) {
@@ -97,6 +98,17 @@ func (s *customStubService) ApproveSystem(_ context.Context, opts controlsvc.Mut
 	return controlsvc.AcceptedResult{ID: id, State: "online"}, nil
 }
 func (s *customStubService) RejectSystem(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return controlsvc.AcceptedResult{ID: id, State: "rejected"}, nil
+}
+func (s *customStubService) ApproveRegistration(_ context.Context, opts controlsvc.MutateOptions, id string, binding controlsvc.RegistrationBinding) (controlsvc.AcceptedResult, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	s.lastBinding = binding
+	return controlsvc.AcceptedResult{ID: id, State: "approved"}, nil
+}
+func (s *customStubService) RejectRegistration(_ context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error) {
 	s.lastID = id
 	s.lastOpts = opts
 	return controlsvc.AcceptedResult{ID: id, State: "rejected"}, nil
@@ -337,3 +349,35 @@ func TestTransportComposition(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestCustomTransportRegistrationAdmissionBindings(t *testing.T) {
+	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Subject: "subject", Scopes: []string{"control:approve"}})
+	stub := &customStubService{}
+	adapter := NewCustomTransport(stub, 20)
+
+	body := ApproveRegistrationJSONRequestBody{SystemId: "sys_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E", SystemRevision: 1}
+	approved, err := adapter.ApproveRegistration(ctx, ApproveRegistrationRequestObject{Id: "reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E", Params: ApproveRegistrationParams{IdempotencyKey: "ra-1", IfMatch: `"rev-1"`}, Body: &body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[ApproveRegistration202JSONResponse](t, approved); got.State != "approved" {
+		t.Fatalf("approved=%+v", got)
+	}
+	if stub.lastID != "reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E" || stub.lastBinding.SystemID != body.SystemId || stub.lastBinding.SystemRevision != 1 {
+		t.Fatalf("registration binding id=%q binding=%+v", stub.lastID, stub.lastBinding)
+	}
+	if stub.lastOpts.IdempotencyKey != "ra-1" || stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+		t.Fatalf("registration approval options=%+v", stub.lastOpts)
+	}
+
+	rejected, err := adapter.RejectRegistration(ctx, RejectRegistrationRequestObject{Id: "reg_01JPHPZ5H3W2F8Y4Z5P0YJ7W8E", Params: RejectRegistrationParams{IdempotencyKey: "rr-1", IfMatch: `"rev-1"`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requireResponse[RejectRegistration202JSONResponse](t, rejected); got.State != "rejected" {
+		t.Fatalf("rejected=%+v", got)
+	}
+	if stub.lastOpts.IdempotencyKey != "rr-1" || stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
+		t.Fatalf("registration rejection options=%+v", stub.lastOpts)
+	}
+}

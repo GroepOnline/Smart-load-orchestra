@@ -1,0 +1,247 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+// RegistrationBinding is the exact reviewer-approved System evidence for a
+// node registration. SystemRevision is input proof only; the registration
+// stores the resulting System identity, not a mutable revision snapshot.
+type RegistrationBinding struct {
+	SystemID       string `json:"system_id"`
+	SystemRevision int64  `json:"system_revision"`
+}
+
+// ApproveRegistration approves a pending node Registration and binds it to a
+// pending node-daemon System after exact revision and capability validation.
+func (s *Service) ApproveRegistration(ctx context.Context, opts MutateOptions, id string, binding RegistrationBinding) (AcceptedResult, error) {
+	return s.transitionRegistration(ctx, opts, id, domain.DecisionApprove, &binding)
+}
+
+// RejectRegistration rejects a pending node Registration without binding it.
+func (s *Service) RejectRegistration(ctx context.Context, opts MutateOptions, id string) (AcceptedResult, error) {
+	return s.transitionRegistration(ctx, opts, id, domain.DecisionReject, nil)
+}
+
+func (s *Service) transitionRegistration(ctx context.Context, opts MutateOptions, id string, event domain.DecisionEvent, binding *RegistrationBinding) (AcceptedResult, error) {
+	var zero AcceptedResult
+	if err := domain.ValidateEntityID(domain.KindRegistration, id); err != nil {
+		return zero, badRequest(err.Error(), err)
+	}
+	requiredRev, reqPayload, err := registrationTransitionRequest(id, event, opts, binding)
+	if err != nil {
+		return zero, err
+	}
+	preRev, err := preflightRegistrationRevision(ctx, s, id)
+	if err != nil {
+		return zero, err
+	}
+	expectedStatus := registrationTransitionTarget(event)
+	sagaToken := id + "#rev:" + strconv.FormatInt(preRev, 10)
+	res, err := runIdempotent(ctx, s, opts, "registration:"+string(event), id, reqPayload, sagaToken, "",
+		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[AcceptedResult], error) {
+			return s.executeRegistrationTransition(ctx, opts, id, assignedID, event, binding, expectedStatus, requiredRev, recovering)
+		})
+	if err != nil {
+		return zero, err
+	}
+	return res.Value, nil
+}
+
+func registrationTransitionRequest(id string, event domain.DecisionEvent, opts MutateOptions, binding *RegistrationBinding) (int64, map[string]any, error) {
+	pre, err := parsePrecondition(opts.Precondition, false)
+	if err != nil {
+		return 0, nil, err
+	}
+	reqPayload := map[string]any{"id": id, "event": string(event), "if_match": *opts.Precondition.IfMatch}
+	if event == domain.DecisionApprove {
+		if binding == nil {
+			return 0, nil, badRequest("registration approval binding is required", nil)
+		}
+		if err := domain.ValidateEntityID(domain.KindSystem, binding.SystemID); err != nil {
+			return 0, nil, badRequest(err.Error(), err)
+		}
+		if binding.SystemRevision < 1 {
+			return 0, nil, badRequest("system_revision must be positive exact reviewed revision evidence", nil)
+		}
+		reqPayload["system_id"] = binding.SystemID
+		reqPayload["system_revision"] = binding.SystemRevision
+	} else if binding != nil {
+		return 0, nil, badRequest("registration rejection does not accept a system binding", nil)
+	}
+	return pre.revision, reqPayload, nil
+}
+
+func registrationTransitionTarget(event domain.DecisionEvent) domain.RegistrationStatus {
+	switch event {
+	case domain.DecisionApprove:
+		return domain.RegistrationApproved
+	case domain.DecisionReject:
+		return domain.RegistrationRejected
+	default:
+		return ""
+	}
+}
+
+func preflightRegistrationRevision(ctx context.Context, s *Service, id string) (int64, error) {
+	_, preRev, err := getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+	if err != nil {
+		return 0, err
+	}
+	return preRev, nil
+}
+
+func (s *Service) executeRegistrationTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.DecisionEvent, binding *RegistrationBinding, expectedStatus domain.RegistrationStatus, requiredRev int64, recovering bool) (idemOutcome[AcceptedResult], error) {
+	var out idemOutcome[AcceptedResult]
+	if recovering {
+		recovered, ok, err := s.recoverRegistrationTransition(ctx, opts, id, sagaToken, event, binding, expectedStatus)
+		if err != nil || ok {
+			return recovered, err
+		}
+	}
+	reg, curRev, err := getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+	if err != nil {
+		return out, beforeSideEffects(err)
+	}
+	if curRev != requiredRev {
+		return out, beforeSideEffects(preconditionFailed(fmt.Sprintf("registration revision is rev-%d, not the required rev-%d", curRev, requiredRev), nil))
+	}
+	if reg.SystemID != nil {
+		return out, beforeSideEffects(conflict(ErrCodeStateConflict, "pending registration already carries system binding evidence", nil))
+	}
+	if event == domain.DecisionApprove {
+		if err := s.validateRegistrationBinding(ctx, reg, *binding); err != nil {
+			return out, beforeSideEffects(err)
+		}
+	}
+	if err := reg.Apply(event); err != nil {
+		return out, beforeSideEffects(translateError(err))
+	}
+	if event == domain.DecisionApprove {
+		systemID := binding.SystemID
+		reg.SystemID = &systemID
+	}
+	reg.Revision = curRev + 1
+	reg.UpdatedAt = s.nowUTC()
+	raw, err := json.Marshal(reg)
+	if err != nil {
+		return out, beforeSideEffects(err)
+	}
+	if err := s.validateRawAndDomain(ctx, domain.KindRegistration, raw, reg.Validate); err != nil {
+		return out, beforeSideEffects(err)
+	}
+	if !opts.DryRun {
+		if _, err := s.deps.Entities.Save(ctx, domain.KindRegistration, raw, curRev); err != nil {
+			return out, translateError(err)
+		}
+		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, reg, binding, opts)); err != nil {
+			return out, err
+		}
+	}
+	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(reg.Status)}, Status: 202}, nil
+}
+
+func bindingSystemID(event domain.DecisionEvent, binding *RegistrationBinding) *string {
+	if event != domain.DecisionApprove || binding == nil {
+		return nil
+	}
+	return &binding.SystemID
+}
+
+func registrationTransitionEventData(event domain.DecisionEvent, reg domain.Registration, binding *RegistrationBinding, opts MutateOptions) map[string]any {
+	data := map[string]any{
+		"id":                    reg.ID,
+		"status":                string(reg.Status),
+		"registration_revision": reg.Revision,
+	}
+	if opts.Reviewer != "" {
+		data["reviewer"] = opts.Reviewer
+	}
+	if event == domain.DecisionApprove && binding != nil {
+		data["system_id"] = binding.SystemID
+		data["system_revision"] = binding.SystemRevision
+	}
+	return data
+}
+
+func (s *Service) recoverRegistrationTransition(ctx context.Context, opts MutateOptions, id, sagaToken string, event domain.DecisionEvent, binding *RegistrationBinding, expectedStatus domain.RegistrationStatus) (idemOutcome[AcceptedResult], bool, error) {
+	var out idemOutcome[AcceptedResult]
+	parts := strings.Split(sagaToken, "#rev:")
+	if len(parts) != 2 || parts[0] != id {
+		return out, false, nil
+	}
+	preRev, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil {
+		return out, false, nil
+	}
+	reg, curRev, err := getEntity[domain.Registration](ctx, s, domain.KindRegistration, id)
+	if err != nil {
+		return out, false, err
+	}
+	if curRev != preRev+1 || reg.Status != expectedStatus {
+		return out, false, nil
+	}
+	if event == domain.DecisionApprove {
+		if binding == nil || reg.SystemID == nil || *reg.SystemID != binding.SystemID {
+			return out, false, nil
+		}
+	} else if reg.SystemID != nil {
+		return out, false, nil
+	}
+	if !opts.DryRun {
+		if err := s.emitEventWithID(ctx, sagaEventID(opts, "registration:"+string(event), id), "registration."+string(event), id, nil, bindingSystemID(event, binding), registrationTransitionEventData(event, reg, binding, opts)); err != nil {
+			return out, false, err
+		}
+	}
+	return idemOutcome[AcceptedResult]{Value: AcceptedResult{ID: id, State: string(reg.Status)}, Status: 202}, true, nil
+}
+
+func (s *Service) validateRegistrationBinding(ctx context.Context, reg domain.Registration, binding RegistrationBinding) error {
+	sys, sysRev, err := getEntity[domain.System](ctx, s, domain.KindSystem, binding.SystemID)
+	if err != nil {
+		return err
+	}
+	if sysRev != binding.SystemRevision {
+		return preconditionFailed(fmt.Sprintf("system revision is rev-%d, not the reviewed rev-%d", sysRev, binding.SystemRevision), nil)
+	}
+	if sys.Status != domain.SystemPending {
+		return conflict(ErrCodeStateConflict, "registration binding is limited to pending Systems; online scale-out is a separate activation contract", nil)
+	}
+	adapter, _, err := getEntity[domain.AdapterType](ctx, s, domain.KindAdapterType, sys.AdapterTypeID)
+	if err != nil {
+		return err
+	}
+	if adapter.Name != domain.AdapterNodeDaemon {
+		return unprocessable(ErrCodeUnprocessable, "registration binding requires a node-daemon System adapter", nil)
+	}
+	if reg.Resources.CPUMillis < sys.Resources.CPUMillis || reg.Resources.MemoryBytes < sys.Resources.MemoryBytes {
+		return unprocessable(ErrCodeUnprocessable, "registration resources do not cover the reviewed System resources", nil)
+	}
+	if sys.Resources.DiskBytes != nil && (reg.Resources.DiskBytes == nil || *reg.Resources.DiskBytes < *sys.Resources.DiskBytes) {
+		return unprocessable(ErrCodeUnprocessable, "registration disk evidence does not cover the reviewed System resources", nil)
+	}
+	required := make([]string, 0, len(sys.Capabilities)+len(sys.SupportedIsolation)+len(sys.HandoffModes))
+	required = append(required, sys.Capabilities...)
+	required = append(required, sys.SupportedIsolation...)
+	for _, mode := range sys.HandoffModes {
+		required = append(required, string(mode))
+	}
+	seen := make(map[string]bool, len(required))
+	for _, capability := range required {
+		if seen[capability] {
+			continue
+		}
+		seen[capability] = true
+		if !slices.Contains(reg.Capabilities, capability) {
+			return unprocessable(ErrCodeUnprocessable, fmt.Sprintf("registration does not prove required system capability %q", capability), nil)
+		}
+	}
+	return nil
+}

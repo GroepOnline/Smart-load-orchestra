@@ -277,6 +277,25 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>
 
 These are approval decisions, not ordinary writes: the caller needs the configured approval scope (`control:approve` in the checked-in control-plane config), while `control:write` alone is rejected. Approval transitions only a pending System to `online`; rejection transitions only a pending System to `rejected`. The required `If-Match` binds the decision to the exact reviewed System revision; a missing precondition returns 428 and a stale revision returns 412 before mutation. Both actions are idempotent under their exact key and fail closed on an illegal lifecycle state. They do not prove that a real host is enrolled, registered, healthy, capability-probed or placed; runtime registration/binding and operational placement remain separate gates. Do not use these endpoints as production activation authority without the owning rollout review.
 
+## Registration-to-System binding
+
+`EnrollNode` creates only a pending Registration. It never promotes the node or attaches capacity by itself. A reviewer binds that registration to a System only through the control-plane lifecycle actions:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
+  -H 'If-Match: "rev-<reviewed-registration-revision>"' \
+  -H 'Content-Type: application/json' \
+  -d '{"system_id":"sys_<system-ulid>","system_revision":<reviewed-system-revision>}' \
+  "$CHEF_CONTROL_ENDPOINT/v1/control/registrations/<registration-id>/approve"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: <unique-key>" \
+  -H 'If-Match: "rev-<reviewed-registration-revision>"' \
+  "$CHEF_CONTROL_ENDPOINT/v1/control/registrations/<registration-id>/reject"
+```
+
+These are approval decisions and require the configured approval scope, not merely `control:write`. Approval is deliberately conservative: the target System must still be `pending`, must use the `node-daemon` adapter, and must match the exact positive `system_revision` reviewed by the caller. The registration must cover the reviewed System resources and prove its capabilities, supported isolation modes and handoff modes. Missing or unknown evidence fails closed before mutation. Approval stores only the immutable System identity on the Registration; it does not mutate or activate the System, widen runner groups, enroll additional capacity or authorize production placement.
+
+Binding validation is exact at decision time but does not claim a distributed cross-entity lock on the System. If the System is concurrently changed or separately approved, that transition still requires its own exact System revision precondition; the node binding itself is never production activation authority. Online scale-out for an already online System is intentionally out of scope and must be a separate contract rather than a silent rebinding or self-promotion path.
+
 ## Configuration transfer
 
 ```sh

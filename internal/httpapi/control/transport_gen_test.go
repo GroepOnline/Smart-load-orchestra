@@ -249,6 +249,12 @@ func (f strictFixture) ApproveSystem(_ context.Context, _ ApproveSystemRequestOb
 func (f strictFixture) RejectSystem(_ context.Context, _ RejectSystemRequestObject) (RejectSystemResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) ApproveRegistration(_ context.Context, _ ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RejectRegistration(_ context.Context, _ RejectRegistrationRequestObject) (RejectRegistrationResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ResumeSystem(_ context.Context, _ ResumeSystemRequestObject) (ResumeSystemResponseObject, error) {
 	return nil, f.err
 }
@@ -2271,6 +2277,116 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutTenantQuotadefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistrationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistrationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"GET", "/v1/control/rules", "ListRule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return ListRule200JSONResponse{}, nil
@@ -4235,6 +4351,15 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"RejectSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/reject", "{}", "", "Idempotency-Key"},
 		{"RejectSystem/duplicate_If-Match", "POST", "/v1/control/systems/m0/reject", "{}", "If-Match", ""},
 		{"RejectSystem/missing_If-Match", "POST", "/v1/control/systems/m0/reject", "{}", "", "If-Match"},
+		{"ApproveRegistration/malformed_json", "POST", "/v1/control/registrations/m0/approve", "{", "", ""},
+		{"ApproveRegistration/duplicate_Idempotency-Key", "POST", "/v1/control/registrations/m0/approve", "{}", "Idempotency-Key", ""},
+		{"ApproveRegistration/missing_Idempotency-Key", "POST", "/v1/control/registrations/m0/approve", "{}", "", "Idempotency-Key"},
+		{"ApproveRegistration/duplicate_If-Match", "POST", "/v1/control/registrations/m0/approve", "{}", "If-Match", ""},
+		{"ApproveRegistration/missing_If-Match", "POST", "/v1/control/registrations/m0/approve", "{}", "", "If-Match"},
+		{"RejectRegistration/duplicate_Idempotency-Key", "POST", "/v1/control/registrations/m0/reject", "{}", "Idempotency-Key", ""},
+		{"RejectRegistration/missing_Idempotency-Key", "POST", "/v1/control/registrations/m0/reject", "{}", "", "Idempotency-Key"},
+		{"RejectRegistration/duplicate_If-Match", "POST", "/v1/control/registrations/m0/reject", "{}", "If-Match", ""},
+		{"RejectRegistration/missing_If-Match", "POST", "/v1/control/registrations/m0/reject", "{}", "", "If-Match"},
 		{"ResumeSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/resume", "{}", "Idempotency-Key", ""},
 		{"ResumeSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/resume", "{}", "", "Idempotency-Key"},
 		{"DrainSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/drain", "{}", "Idempotency-Key", ""},

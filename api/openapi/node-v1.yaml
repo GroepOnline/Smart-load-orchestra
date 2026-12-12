@@ -675,7 +675,7 @@ components:
         - state
       additionalProperties: false
     Registration:
-      description: Runner node enrollment registration record awaiting or holding approval.
+      description: Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.
       type: object
       properties:
         id:
