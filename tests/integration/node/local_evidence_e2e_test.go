@@ -1008,6 +1008,7 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 				"number": scenario.pullNumber,
 				"state":  "open",
 				"draft":  false,
+				"merged": false,
 				"head": map[string]any{
 					"sha":  headSHA,
 					"ref":  scenario.branch,
@@ -1025,6 +1026,8 @@ func localEvidenceScenarioPayload(t *testing.T, scenario localEvidenceScenario, 
 			"ref":        "refs/heads/" + scenario.branch,
 			"before":     strings.Repeat("0", 40),
 			"after":      headSHA,
+			"forced":     false,
+			"deleted":    false,
 			"repository": localEvidenceRepositoryPayload(repo),
 			"head_commit": map[string]any{
 				"id":      headSHA,
@@ -1760,12 +1763,12 @@ func TestLocalDirectSourcePushTagFilterBinding(t *testing.T) {
 	webhookURL := startLocalEvidenceWebhook(t, bridgeBin, base, policyPath, secretPath, github.URL, resolverTokenFile, routeInventoryPath, classifierPath, controlWriter)
 
 	tagPayload := localEvidencePushPayloadWithRef(t, scenario, repo, headSHA, treeSHA, tagRef)
-	status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "tag-filter-positive", tagPayload)
-	if status != http.StatusOK {
-		t.Fatalf("positive tag filter admission status=%d body=%s", status, body)
+	status, body := postLocalEvidenceSignedEvent(t, webhookURL, webhookSecret, scenario.eventType, "tag-filter-tag-source", tagPayload)
+	if status != http.StatusBadRequest {
+		t.Fatalf("tag push source status=%d body=%s, want 400 because direct-source accepts only exact branch pushes", status, body)
 	}
-	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 1 {
-		t.Fatalf("positive tag filter created %d jobs, want 1", count)
+	if count := listLocalEvidenceJobCount(t, base, controlReader); count != 0 {
+		t.Fatalf("tag push source created %d jobs, want 0", count)
 	}
 
 	branchPayload := localEvidencePushPayloadWithRef(t, scenario, repo, headSHA, treeSHA, "refs/heads/"+scenario.branch)
@@ -1790,13 +1793,13 @@ func TestLocalDirectSourcePushTagFilterBinding(t *testing.T) {
 	}{
 		{name: "tag mismatch", trigger: "on:\n  push:\n    tags: [v2]"},
 		{name: "tag ignored", trigger: "on:\n  push:\n    tags-ignore: [v1]"},
-		{name: "branches only", trigger: "on:\n  push:\n    branches: [main]"},
+		{name: "branch mismatch", trigger: "on:\n  push:\n    branches: [other]"},
 		{name: "unsupported tag glob", trigger: "on:\n  push:\n    tags: [\"v1.*\"]"},
 	}
 	previousSHA := initialSHA
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			previousSHA = assertLocalEvidenceWorkflowFilterRejected(t, scenario, githubState, classifierPath, webhookURL, webhookSecret, scenario.eventType, "tag-filter-invalid-"+strconv.Itoa(i), tc.trigger, tagPayload, base, controlReader, previousSHA, 1)
+			previousSHA = assertLocalEvidenceWorkflowFilterRejected(t, scenario, githubState, classifierPath, webhookURL, webhookSecret, scenario.eventType, "tag-filter-invalid-"+strconv.Itoa(i), tc.trigger, branchPayload, base, controlReader, previousSHA, 0)
 		})
 	}
 }
