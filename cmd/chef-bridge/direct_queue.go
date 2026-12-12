@@ -383,8 +383,8 @@ func validateCloudflarePullRequestSHAs(payload *cloudflarePullRequestPayload) er
 	if !validNonZeroBridgeGitSHA(payload.HeadSHA) {
 		return errors.New("cloudflare pull_request head_sha must be a non-zero lowercase 40-character hex SHA")
 	}
-	if payload.BaseSHA != nil && !validNonZeroBridgeGitSHA(*payload.BaseSHA) {
-		return errors.New("cloudflare pull_request base_sha must be exact lowercase SHA provenance when present")
+	if payload.BaseSHA == nil || !validNonZeroBridgeGitSHA(*payload.BaseSHA) {
+		return errors.New("cloudflare pull_request base_sha must be exact nonzero lowercase SHA provenance")
 	}
 	if payload.MergeSHA != nil && !validNonZeroBridgeGitSHA(*payload.MergeSHA) {
 		return errors.New("cloudflare pull_request merge_sha must be exact lowercase SHA provenance when present")

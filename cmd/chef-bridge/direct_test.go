@@ -1444,6 +1444,8 @@ func TestDecodeCloudflareQueueEventRejectsContractDrift(t *testing.T) {
 		"fork head blocked":      strings.Replace(validPull, `"head_repo_same_as_base":true`, `"head_repo_same_as_base":false`, 1),
 		"repo id inconsistency":  strings.Replace(validPull, `"base_repo_id":1001`, `"base_repo_id":2002`, 1),
 		"missing head repo id":   strings.Replace(validPull, `"head_repo_id":1001,`, ``, 1),
+		"missing base sha":       strings.Replace(validPull, `"base_sha":"`+testDirectBeforeSHA+`",`, ``, 1),
+		"zero base sha":          strings.Replace(validPull, `"base_sha":"`+testDirectBeforeSHA+`"`, `"base_sha":"`+strings.Repeat("0", 40)+`"`, 1),
 		"missing repository id":  strings.Replace(validPull, `"repository_id":1001,`, ``, 1),
 		"visibility invalid":     strings.Replace(validPull, `"repository_visibility":"private"`, `"repository_visibility":"organization"`, 1),
 		"private flag missing":   strings.Replace(validPull, `"repository_private":true,`, ``, 1),
