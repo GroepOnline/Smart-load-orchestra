@@ -37,23 +37,17 @@ Replay is authorized only when **all** hold:
 
 ## Replay procedure
 
-**Current runtime limitation:** do not use this endpoint yet as a production
-recovery procedure. The standard control plane has no webhook secret backing:
-non-empty destination `secret_refs` cannot be resolved, while empty
-`secret_refs` produce no signing key and the signer refuses them. Replay then
-stops before delivery and surfaces as a failed replay. Treat the procedure
-below as the target contract until runtime secret resolution is wired and this
-runbook has exact-head evidence of one real replay.
-
-Current recovery path when DLQ entries accumulate:
-
-1. Keep the downstream endpoint healthy and retain the DLQ entries; do not
-   mutate payloads manually or run a retry loop.
-2. Escalate to the platform owner to restore webhook signing-secret backing.
-3. After that backing is deployed, prove one bounded replay in staging or the
-   incident environment before draining production entries.
-
-Target procedure once signing-secret backing is proven:
+**Runtime secret backing:** `cmd/chef-server` wires `internal/auth.Resolver`
+against `domain.KindSecretRef` entities for both outbound delivery and DLQ
+replay. `env` secrets are always available; root-confined read-only `file`
+secrets are enabled when `CHEF_SECRET_FILE_ROOT` is set (bounded by Class-C
+`secret_file_max_bytes` in `configs/control-plane.json`). Every referenced
+`SecretRef` must include the configured `webhook_signing_binding`
+(`"webhook:sign"`) in `allowed_bindings`; unauthorized or missing references
+fail closed before signing. DLQ entries are scoped per subscription and event
+(`<subId>:<eventId>`) so fan-out across destinations never overwrites another
+subscription's entry. Verified end-to-end against real Valkey in
+`tests/integration/webhook/outbox_delivery_test.go`.
 
 1. Use `POST /v1/telemetry/dlq/{subId}/replay` with an operator credential
    that has a configured `scopes.approve` permission. The normal write scope
@@ -61,8 +55,10 @@ Target procedure once signing-secret backing is proven:
    above. Send `Content-Type: application/json`, a unique
    `Idempotency-Key` for this replay request, and the body
    `{"event_id":"<event-id>"}`. If the result is uncertain, retry the same
-   request with the same key and identical body. Use the Standard Webhooks
-   signer for delivery.
+   request with the same key and identical body. The server resolves the
+   destination's `secret_refs` with binding `"webhook:sign"` and re-signs with
+   the Standard Webhooks v1 signer using a fresh timestamp while preserving
+   `webhook-id`.
 2. Replay oldest-first in small batches; watch downstream `2xx` rate and
    DLQ drain counters.
 3. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;

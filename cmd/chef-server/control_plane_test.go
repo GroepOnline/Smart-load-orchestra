@@ -96,6 +96,85 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 	})); err == nil {
 		t.Fatal("zero WAF max entries accepted")
 	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["webhook_delivery_timeout_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero webhook delivery timeout accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["webhook_outbox_poll_interval_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero webhook outbox poll interval accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["webhook_outbox_batch_size"] = 0
+	})); err == nil {
+		t.Fatal("zero webhook outbox batch size accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["webhook_outbox_lease_ttl_ms"] = 500
+	})); err == nil {
+		t.Fatal("webhook outbox lease ttl <= poll interval accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["webhook_outbox_lease_key"] = ""
+	})); err == nil {
+		t.Fatal("empty webhook outbox lease key accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["webhook_signing_binding"] = ""
+	})); err == nil {
+		t.Fatal("empty webhook signing binding accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["secret_file_max_bytes"] = 0
+	})); err == nil {
+		t.Fatal("zero secret_file_max_bytes accepted")
+	}
+}
+
+func TestWebhookRuntimeWiringAndSecretFileRoot(t *testing.T) {
+	setServingEnv(t)
+	t.Setenv("CHEF_SECRET_FILE_ROOT", t.TempDir())
+	client, err := valkeyClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	handlers, err := buildPlaneHandlers([]string{"control", "telemetry"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handlers.webhookOutboxWorker == nil {
+		t.Fatal("webhook outbox worker was not wired for control+telemetry")
+	}
+	if len(handlers.closers) != 1 {
+		t.Fatalf("expected 1 shared secret resolver closer, got %d", len(handlers.closers))
+	}
+	if err := handlers.Close(); err != nil {
+		t.Fatalf("handlers.Close(): %v", err)
+	}
+
+	// Non-existent secret file root must fail closed at startup.
+	t.Setenv("CHEF_SECRET_FILE_ROOT", filepath.Join(t.TempDir(), "does-not-exist"))
+	if _, err := buildPlaneHandlers([]string{"telemetry"}, os.Getenv("CHEF_CONTROL_CONFIG"), os.Getenv("CHEF_SCHEMA_DIR"), client.DurabilityPin(), nil); err == nil {
+		t.Fatal("non-existent CHEF_SECRET_FILE_ROOT accepted")
+	}
+
+	// Nil pin and missing config must fail closed.
+	t.Setenv("CHEF_SECRET_FILE_ROOT", "")
+	if _, err := buildWebhookRuntime(os.Getenv("CHEF_CONTROL_CONFIG"), nil, nil); err == nil {
+		t.Fatal("nil pin accepted by buildWebhookRuntime")
+	}
+	if _, err := buildWebhookRuntime(filepath.Join(t.TempDir(), "missing.json"), client.DurabilityPin(), nil); err == nil {
+		t.Fatal("missing config accepted by buildWebhookRuntime")
+	}
+	// startWebhookOutboxWorker with nil worker and nil planeHandlers.Close are safe no-ops.
+	startWebhookOutboxWorker(t.Context(), nil, planeHandlers{})
+	var nilHandlers *planeHandlers
+	if err := nilHandlers.Close(); err != nil {
+		t.Fatalf("nil planeHandlers.Close(): %v", err)
+	}
 }
 
 func TestControlPlaneHandlerMountedAndFailsClosedWithoutToken(t *testing.T) {

@@ -86,6 +86,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = handlers.Close() }()
 
 	return serve(ctx, listeners.api, serverConfig{
 		planes:      planeList,
@@ -330,6 +331,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	}
 	startMutationJournalMaintenance(ctx, logger, cfg.handlers)
 	startNodeReaperMaintenance(ctx, logger, cfg.handlers)
+	startWebhookOutboxWorker(ctx, logger, cfg.handlers)
 
 	handler := metrics.Instrument(mux)
 	handler = observability.LogRequests(logger)(handler)

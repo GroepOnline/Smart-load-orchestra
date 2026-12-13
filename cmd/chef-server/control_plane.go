@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
@@ -63,6 +64,12 @@ type controlPlaneFile struct {
 	NodeReaperBatchSize                 int                     `json:"node_reaper_batch_size"`
 	TelemetryStreamPollMS               int64                   `json:"telemetry_stream_poll_ms"`
 	WebhookDeliveryTimeoutMS            int64                   `json:"webhook_delivery_timeout_ms"`
+	WebhookOutboxPollIntervalMS         int64                   `json:"webhook_outbox_poll_interval_ms"`
+	WebhookOutboxBatchSize              int                     `json:"webhook_outbox_batch_size"`
+	WebhookOutboxLeaseTTLMS             int64                   `json:"webhook_outbox_lease_ttl_ms"`
+	WebhookOutboxLeaseKey               string                  `json:"webhook_outbox_lease_key"`
+	WebhookSigningBinding               string                  `json:"webhook_signing_binding"`
+	SecretFileMaxBytes                  int64                   `json:"secret_file_max_bytes"`
 	MaxPageLimit                        int                     `json:"max_page_limit"`
 	EventShardCount                     int                     `json:"event_shard_count"`
 	DefaultDispatchMode                 string                  `json:"default_dispatch_mode"`
@@ -170,6 +177,24 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	}
 	if cfg.WAF.MaxEntries < 1 {
 		return fmt.Errorf("control plane config waf requires max_entries >= 1")
+	}
+	return validateWebhookConfig(cfg)
+}
+
+func validateWebhookConfig(cfg controlPlaneFile) error {
+	switch {
+	case cfg.WebhookDeliveryTimeoutMS < 1:
+		return fmt.Errorf("control plane config webhook_delivery_timeout_ms must be positive")
+	case cfg.WebhookOutboxPollIntervalMS < 1 || cfg.WebhookOutboxBatchSize < 1:
+		return fmt.Errorf("control plane config webhook outbox poll interval and batch size must be positive")
+	case cfg.WebhookOutboxLeaseTTLMS <= cfg.WebhookOutboxPollIntervalMS:
+		return fmt.Errorf("control plane config webhook_outbox_lease_ttl_ms must exceed webhook_outbox_poll_interval_ms")
+	case strings.TrimSpace(cfg.WebhookOutboxLeaseKey) == "":
+		return fmt.Errorf("control plane config webhook_outbox_lease_key must be non-empty")
+	case strings.TrimSpace(cfg.WebhookSigningBinding) == "":
+		return fmt.Errorf("control plane config webhook_signing_binding must be non-empty")
+	case cfg.SecretFileMaxBytes < 1:
+		return fmt.Errorf("control plane config secret_file_max_bytes must be positive")
 	}
 	return nil
 }
@@ -556,7 +581,105 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
 
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider) (http.Handler, error) {
+func startWebhookOutboxWorker(ctx context.Context, logger *slog.Logger, handlers planeHandlers) {
+	if handlers.webhookOutboxWorker == nil {
+		return
+	}
+	go handlers.webhookOutboxWorker.Run(ctx)
+	if logger != nil {
+		logger.Info("webhook outbox worker started")
+	}
+}
+
+type webhookRuntime struct {
+	dispatcher *webhook.Dispatcher
+	worker     *webhook.OutboxWorker
+	resolver   *auth.Resolver
+}
+
+func buildWebhookRuntime(configPath string, pin redisstore.SlotClientProvider, logger *slog.Logger) (*webhookRuntime, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if pin == nil {
+		return nil, fmt.Errorf("webhook runtime requires a Valkey durability pin")
+	}
+	clock := systemClock{}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, writePin)
+	if err != nil {
+		return nil, err
+	}
+	outbox, err := redisstore.NewOutboxStore(pin, clock, cfg.EventShardCount, writePin)
+	if err != nil {
+		return nil, err
+	}
+	dlq, err := webhook.NewRedisDeadLetterQueue(pin, "webhook-dlq")
+	if err != nil {
+		return nil, err
+	}
+	secretResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretFileMaxBytes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	entitySecrets, err := webhook.NewEntitySecretResolver(entities, secretResolver, cfg.WebhookSigningBinding)
+	if err != nil {
+		_ = secretResolver.Close()
+		return nil, err
+	}
+	deliveryTimeout := time.Duration(cfg.WebhookDeliveryTimeoutMS) * time.Millisecond
+	dispatcher, err := webhook.NewDispatcher(version, entitySecrets, dlq, deliveryTimeout)
+	if err != nil {
+		_ = secretResolver.Close()
+		return nil, err
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		_ = secretResolver.Close()
+		return nil, err
+	}
+	holderID, err := ids.New()
+	if err != nil {
+		_ = secretResolver.Close()
+		return nil, err
+	}
+	worker, err := webhook.NewOutboxWorker(webhook.OutboxWorkerConfig{
+		ShardCount:     cfg.EventShardCount,
+		BatchSize:      cfg.WebhookOutboxBatchSize,
+		ScanPageLimit:  cfg.MaxPageLimit,
+		PollInterval:   time.Duration(cfg.WebhookOutboxPollIntervalMS) * time.Millisecond,
+		LeaseKey:       cfg.WebhookOutboxLeaseKey,
+		LeaseTTL:       time.Duration(cfg.WebhookOutboxLeaseTTLMS) * time.Millisecond,
+		HolderID:       "chef-server:" + holderID.String(),
+		ReleaseTimeout: deliveryTimeout,
+	}, webhook.OutboxWorkerDeps{
+		Outbox:       outbox,
+		Destinations: entities,
+		Leases:       leases,
+		Deliverer:    dispatcher,
+		Clock:        clock,
+		Logger:       logger,
+	})
+	if err != nil {
+		_ = secretResolver.Close()
+		return nil, err
+	}
+	return &webhookRuntime{
+		dispatcher: dispatcher,
+		worker:     worker,
+		resolver:   secretResolver,
+	}, nil
+}
+
+func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider, replayer telemetryapi.DeadLetterReplayer) (http.Handler, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
 		return nil, err
@@ -587,20 +710,6 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	if err != nil {
 		return nil, err
 	}
-	dlq, err := webhook.NewRedisDeadLetterQueue(pin, "webhook-dlq")
-	if err != nil {
-		return nil, err
-	}
-	resolver := webhook.SecretResolver(func(ctx context.Context, refs []string) ([]string, error) {
-		if len(refs) != 0 {
-			return nil, fmt.Errorf("webhook secret backing unavailable")
-		}
-		return nil, nil
-	})
-	dispatcher, err := webhook.NewDispatcher(version, resolver, dlq, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
-	if err != nil {
-		return nil, err
-	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
 		PageLimit:              cfg.DefaultPageLimit,
 		TicketTTL:              ticketTTL,
@@ -614,7 +723,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		Ledger:      ledger,
 		Tickets:     tickets,
 		Idempotency: idem,
-		Replayer:    dispatcher,
+		Replayer:    replayer,
 		Clock:       clock,
 	})
 	if err != nil {
@@ -635,11 +744,30 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 	if schemaDir == "" {
 		schemaDir = "schemas"
 	}
+	var whRuntime *webhookRuntime
+	ensureWebhookRuntime := func() (*webhookRuntime, error) {
+		if whRuntime != nil {
+			return whRuntime, nil
+		}
+		rt, err := buildWebhookRuntime(controlConfig, pin, logger)
+		if err != nil {
+			return nil, err
+		}
+		whRuntime = rt
+		handlers.webhookOutboxWorker = rt.worker
+		handlers.closers = append(handlers.closers, rt.resolver)
+		return rt, nil
+	}
 	for _, plane := range planes {
 		switch plane {
 		case domain.Control:
 			runtime, err := buildControlPlaneRuntime(ctx, controlConfig, schemaDir, pin, bootstrapWrite)
 			if err != nil {
+				_ = handlers.Close()
+				return planeHandlers{}, err
+			}
+			if _, err := ensureWebhookRuntime(); err != nil {
+				_ = handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.control = runtime.handler
@@ -648,10 +776,12 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			handlers.controlMaintenanceBatchSize = runtime.maintenanceBatch
 		case domain.Node:
 			if len(contracts) == 0 {
+				_ = handlers.Close()
 				return planeHandlers{}, fmt.Errorf("node plane requires the offline contract")
 			}
 			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger)
 			if err != nil {
+				_ = handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.node = runtime.handler
@@ -659,8 +789,14 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			handlers.nodeReaperInterval = runtime.reaperInterval
 			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
 		case domain.Telemetry:
-			handler, err := buildTelemetryPlaneRuntime(controlConfig, pin)
+			wh, err := ensureWebhookRuntime()
 			if err != nil {
+				_ = handlers.Close()
+				return planeHandlers{}, err
+			}
+			handler, err := buildTelemetryPlaneRuntime(controlConfig, pin, wh.dispatcher)
+			if err != nil {
+				_ = handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.telemetry = handler

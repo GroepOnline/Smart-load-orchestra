@@ -225,22 +225,20 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
 	}
-	if eventID == "" {
+	if subID == "" || eventID == "" || idemKey == "" {
 		return 0, nil, ErrBadRequest
 	}
-	if idemKey == "" {
-		return 0, nil, ErrBadRequest
-	}
-	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), "", "", s.cfg.MutationIdempotencyTTL)
+	reqHash := requestHash(subID, string(rawBody))
+	rec, err := s.deps.Idempotency.Begin(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, reqHash, "", "", s.cfg.MutationIdempotencyTTL)
 	if err != nil {
 		return 0, nil, err
 	}
 	if rec.Outcome == redisstore.IdemReplay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	result := s.deps.Replayer.Replay(ctx, eventID)
-	if result.Err != nil {
-		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
+	result := s.deps.Replayer.Replay(ctx, webhook.DeliveryID(subID, eventID))
+	if result.Err != nil || !result.OK {
+		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, reqHash)
 		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)
 	}
 	now := s.deps.Clock.Now().UTC()
@@ -253,7 +251,7 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 		return 0, nil, err
 	}
 	body, _ := json.Marshal(telemetryhttp.Accepted{Id: eventID, State: "accepted"})
-	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)), 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
+	if err := s.deps.Idempotency.Commit(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, reqHash, 202, "", body, s.cfg.MutationIdempotencyTTL); err != nil {
 		return 0, nil, err
 	}
 	return 202, body, nil

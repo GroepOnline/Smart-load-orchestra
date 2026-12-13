@@ -3,14 +3,17 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
@@ -25,6 +28,16 @@ type httpDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
+// DeliveryID returns the subscription-scoped delivery and DLQ identifier for
+// one subscription/event pair so fan-out across multiple destinations never
+// overwrites another subscription's dead-letter entry.
+func DeliveryID(subID, eventID string) string {
+	if subID == "" {
+		return eventID
+	}
+	return subID + ":" + eventID
+}
+
 // Delivery is one outbound webhook delivery attempt specification.
 type Delivery struct {
 	ID         string
@@ -35,16 +48,18 @@ type Delivery struct {
 }
 
 // Result reports the outcome of a delivery or replay. OK means the endpoint
-// accepted the payload (2xx). Retryable means the failure was recorded to the
-// dead-letter queue and may succeed on replay; permanent failures return
-// Retryable=false and are never queued. StatusCode is 0 when no HTTP response
-// was received.
+// accepted the payload (2xx). Retryable means the failure was eligible for
+// dead-lettering and may succeed on replay; DeadLettered confirms the failure
+// record was durably persisted to the dead-letter queue. Permanent failures
+// return Retryable=false and are never queued. StatusCode is 0 when no HTTP
+// response was received.
 type Result struct {
-	DeliveryID string
-	StatusCode int
-	OK         bool
-	Retryable  bool
-	Err        error
+	DeliveryID   string
+	StatusCode   int
+	OK           bool
+	Retryable    bool
+	DeadLettered bool
+	Err          error
 }
 
 // Dispatcher signs and delivers webhook events over the SSRF-safe transport and
@@ -76,12 +91,28 @@ type replayCall struct {
 	done chan struct{}
 }
 
+// SSRFOptions carries optional transport overrides for integration tests
+// verifying TLS and Standard Webhooks v1 delivery against local test receivers.
+// Production callers use NewDispatcher, which leaves all fields nil.
+type SSRFOptions struct {
+	Resolver    func(ctx context.Context, host string) ([]net.IP, error)
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	RootCAs     *x509.CertPool
+}
+
 // NewDispatcher builds a Dispatcher. version is the component version reported
 // in the mandated User-Agent header. timeout bounds the whole exchange
 // (connect, TLS, write, response headers) and must be positive. resolve and dlq
 // are required ports; nil values are rejected so failures can never be silently
 // dropped.
 func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, timeout time.Duration) (*Dispatcher, error) {
+	return NewDispatcherWithSSRF(version, resolve, dlq, timeout, SSRFOptions{})
+}
+
+// NewDispatcherWithSSRF builds a Dispatcher with explicit SSRF transport
+// overrides while preserving all SSRF, redirect, User-Agent, and circuit-breaker
+// invariants.
+func NewDispatcherWithSSRF(version string, resolve SecretResolver, dlq DeadLetterQueue, timeout time.Duration, opts SSRFOptions) (*Dispatcher, error) {
 	if timeout <= 0 {
 		return nil, fmt.Errorf("webhook: timeout must be positive")
 	}
@@ -113,8 +144,11 @@ func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, 
 		return nil, fmt.Errorf("webhook: circuit breaker: %w", err)
 	}
 	client.Transport = httpclient.NewBreakerTransport(breaker, newSSRFTransport(ssrfConfig{
-		Timeout:   timeout,
-		UserAgent: "chefgroep-exec-webhook/" + version,
+		Timeout:     timeout,
+		UserAgent:   "chefgroep-exec-webhook/" + version,
+		Resolver:    opts.Resolver,
+		DialContext: opts.DialContext,
+		RootCAs:     opts.RootCAs,
 	}), httpclient.WithInconclusiveErrors(func(err error) bool {
 		return errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint)
 	}))
@@ -199,6 +233,8 @@ func (d *Dispatcher) attempt(ctx context.Context, del Delivery, prior *DeadLette
 		if retryable {
 			if dlErr := d.recordDeadLetter(ctx, del, prior, res); dlErr != nil {
 				res.Err = errors.Join(res.Err, dlErr)
+			} else {
+				res.DeadLettered = true
 			}
 		}
 		return res
@@ -268,9 +304,11 @@ func (d *Dispatcher) signedRequest(ctx context.Context, del Delivery) (*http.Req
 	return req, nil
 }
 
-// isRetryableSetupError reports whether request setup failed for a transient reason.
+// isRetryableSetupError reports whether request setup failed for a transient
+// reason. SecretRef binding denials are permanent policy rejections and fail
+// closed without queueing to the DLQ.
 func isRetryableSetupError(err error) bool {
-	return errors.Is(err, errSecretResolve)
+	return errors.Is(err, errSecretResolve) && !errors.Is(err, auth.ErrSecretBindingDenied)
 }
 
 func (d *Dispatcher) recordDeadLetter(ctx context.Context, del Delivery, prior *DeadLetter, res Result) error {

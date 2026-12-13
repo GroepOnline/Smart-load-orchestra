@@ -2,14 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
 	controlsvc "github.com/GroepOnline/Smart-load-orchestra/internal/control"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
-
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 type planeHandlers struct {
@@ -22,6 +24,25 @@ type planeHandlers struct {
 	nodeService                 *nodeapi.Service
 	nodeReaperInterval          time.Duration
 	nodeReaperBatchSize         int
+	webhookOutboxWorker         *webhook.OutboxWorker
+	closers                     []io.Closer
+}
+
+func (p *planeHandlers) Close() error {
+	if p == nil {
+		return nil
+	}
+	var errs []error
+	for _, c := range p.closers {
+		if c == nil {
+			continue
+		}
+		if err := c.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	p.closers = nil
+	return errors.Join(errs...)
 }
 
 // mountPlanes wires only the selected plane subtrees into mux. Unselected
