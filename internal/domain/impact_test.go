@@ -454,12 +454,12 @@ func TestJobImpactValidationRejectsNegativeRepositoryID(t *testing.T) {
 	}
 }
 
-func TestJobImpactValidationRequiresExactRepositoryIDForWorkflowConcurrency(t *testing.T) {
+func TestJobImpactValidationKeepsRepositoryIDOptionalForExistingLifecycle(t *testing.T) {
 	impact := testJobImpact()
 	impact.RepositoryID = 0
 	impact.SourceEvent = testImpactSourceEvent()
-	if err := ValidateJobImpact(impact); err == nil {
-		t.Fatal("workflow concurrency without exact repository id accepted")
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("legacy workflow concurrency without exact repository id cannot finish lifecycle: %v", err)
 	}
 	impact.RepositoryID = 1001
 	if err := ValidateJobImpact(impact); err != nil {

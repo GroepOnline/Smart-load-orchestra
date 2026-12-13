@@ -315,6 +315,55 @@ func TestRedisJobAdmissionWorkflowConcurrencyExactRepositoryIDIdentity(t *testin
 	}
 }
 
+func TestRedisWorkflowConcurrencyAdmissionRejectsMissingRepositoryID(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FE1","revision":1,"tenant_id":"t1","state":"queued","impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"strict admission","cancel_in_progress":false}}}}`)
+	err = entities.CreateJobAdmission(context.Background(), payload, "t1", "queued", 10, 10, nil)
+	if !errors.Is(err, redisstore.ErrBadInput) {
+		t.Fatalf("missing exact repository identity admission err=%v, want ErrBadInput", err)
+	}
+}
+
+func TestRedisLegacyWorkflowConcurrencyLifecycleReleasesNameKeyedOccupancy(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE0"
+	repo, group := "GroepOnline/cloudflare", "legacy lifecycle release"
+	payload := func(state string, revision int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, jobID, revision, state, repo, group))
+	}
+	if err := entities.Create(ctx, domain.KindJob, payload("running", 1)); err != nil {
+		t.Fatal(err)
+	}
+	legacySum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	legacyKey := "{tenant:ctl-job}:conc:" + fmt.Sprintf("%x", legacySum[:])
+	if err := client.HSet(ctx, legacyKey, "holder", jobID).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities.SaveJobAdmission(ctx, payload("succeeded", 2), 1, "t1", "active", "none"); err != nil {
+		t.Fatalf("legacy lifecycle terminal save: %v", err)
+	}
+	exists, err := client.HExists(ctx, legacyKey, "holder").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("legacy name-keyed holder survived terminal lifecycle release")
+	}
+}
+
 func TestRedisJobAdmissionWorkflowConcurrencyConcurrentAdmission(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))

@@ -578,9 +578,6 @@ func validateJobImpact(kind EntityKind, field string, impact *JobImpact) error {
 	if err := validateImpactSourceEvent(kind, field+".source_event", impact.SourceEvent); err != nil {
 		return err
 	}
-	if impact.SourceEvent != nil && impact.SourceEvent.Concurrency != nil && impact.RepositoryID <= 0 {
-		return invalid(kind, field+".repository_id", "must be positive when workflow concurrency evidence is present")
-	}
 	if err := validateToolchainRequirements(kind, field+".toolchain_requirements", impact.ToolchainRequirements); err != nil {
 		return err
 	}

@@ -598,6 +598,23 @@ func stampPayloadRevision(payload json.RawMessage, rev int64) (json.RawMessage, 
 	return json.RawMessage(out), nil
 }
 
+func legacyJobConcurrencyKeyForIdentity(repo, group string) (string, error) {
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	if repo == "" || len(repo) > 256 || strings.TrimSpace(repo) != repo || group == "" || len(group) > 256 || strings.TrimSpace(group) != group {
+		return "", fmt.Errorf("%w: malformed legacy workflow concurrency identity", ErrBadInput)
+	}
+	for _, r := range group {
+		if r < 0x20 || r > 0x7e {
+			return "", fmt.Errorf("%w: malformed workflow concurrency group", ErrBadInput)
+		}
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	return base + ":conc:" + hex.EncodeToString(sum[:]), nil
+}
+
 func jobConcurrencyKeyForIdentity(repositoryID int64, group string) (string, error) {
 	base, err := TenantKey("ctl-job")
 	if err != nil {
@@ -616,6 +633,14 @@ func jobConcurrencyKeyForIdentity(repositoryID int64, group string) (string, err
 }
 
 func jobConcurrencyScriptKey(payload json.RawMessage) (string, bool, error) {
+	return jobConcurrencyScriptKeyMode(payload, false)
+}
+
+func jobConcurrencyScriptKeyForAdmission(payload json.RawMessage) (string, bool, error) {
+	return jobConcurrencyScriptKeyMode(payload, true)
+}
+
+func jobConcurrencyScriptKeyMode(payload json.RawMessage, admission bool) (string, bool, error) {
 	base, err := TenantKey("ctl-job")
 	if err != nil {
 		return "", false, err
@@ -627,6 +652,19 @@ func jobConcurrencyScriptKey(payload json.RawMessage) (string, bool, error) {
 	}
 	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
 		return noop, false, nil
+	}
+	if job.Impact.RepositoryID < 0 || job.Impact.RepositoryID > 9007199254740991 {
+		return "", false, fmt.Errorf("%w: malformed workflow concurrency repository identity", ErrBadInput)
+	}
+	if job.Impact.RepositoryID == 0 {
+		if admission {
+			return "", false, fmt.Errorf("%w: workflow concurrency admission requires exact repository identity", ErrBadInput)
+		}
+		key, err := legacyJobConcurrencyKeyForIdentity(job.Impact.Repo, job.Impact.SourceEvent.Concurrency.Group)
+		if err != nil {
+			return "", false, err
+		}
+		return key, true, nil
 	}
 	key, err := jobConcurrencyKeyForIdentity(job.Impact.RepositoryID, job.Impact.SourceEvent.Concurrency.Group)
 	if err != nil {
@@ -810,7 +848,7 @@ func jobAdmissionScriptKeys(id string, payload json.RawMessage, superseded []Job
 	if err != nil {
 		return nil, false, err
 	}
-	concurrencyKey, concurrencyEnabled, err := jobConcurrencyScriptKey(payload)
+	concurrencyKey, concurrencyEnabled, err := jobConcurrencyScriptKeyForAdmission(payload)
 	if err != nil {
 		return nil, false, err
 	}

@@ -734,8 +734,6 @@ func TestJobConcurrencyScriptKeyValidation(t *testing.T) {
 	}
 	missingID := json.RawMessage(`{"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"group","cancel_in_progress":true}}}}`)
 	for name, raw := range map[string]json.RawMessage{
-		"missing repository id":  missingID,
-		"zero repository id":     payload("GroepOnline/cloudflare", 0, "group"),
 		"negative repository id": payload("GroepOnline/cloudflare", -1, "group"),
 		"unsafe repository id":   payload("GroepOnline/cloudflare", 9007199254740992, "group"),
 		"empty group":            payload("GroepOnline/cloudflare", 1001, ""),
@@ -744,6 +742,22 @@ func TestJobConcurrencyScriptKeyValidation(t *testing.T) {
 	} {
 		if _, _, err := jobConcurrencyScriptKey(raw); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("%s err=%v, want ErrBadInput", name, err)
+		}
+	}
+	legacyMissing, legacyMissingEnabled, err := jobConcurrencyScriptKey(missingID)
+	if err != nil || !legacyMissingEnabled {
+		t.Fatalf("legacy missing repository id key enabled=%v err=%v", legacyMissingEnabled, err)
+	}
+	legacyZero, legacyZeroEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 0, "group"))
+	if err != nil || !legacyZeroEnabled || legacyZero != legacyMissing {
+		t.Fatalf("zero repository id does not preserve legacy occupancy key missing=%q zero=%q err=%v", legacyMissing, legacyZero, err)
+	}
+	for name, raw := range map[string]json.RawMessage{
+		"missing repository id": missingID,
+		"zero repository id":    payload("GroepOnline/cloudflare", 0, "group"),
+	} {
+		if _, _, err := jobConcurrencyScriptKeyForAdmission(raw); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("admission %s err=%v, want ErrBadInput", name, err)
 		}
 	}
 	first, firstEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19"))
