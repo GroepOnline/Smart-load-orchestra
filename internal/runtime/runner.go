@@ -404,17 +404,20 @@ func (r *AttemptRunner) waitForCommand(ctx context.Context, cancel context.Cance
 }
 
 // retryableNodeErr reports whether a node-plane failure is transient and worth
-// retrying. Only transport failures — no HTTP response at all, including an
-// open circuit breaker — are retried, because the mutation may never have
-// reached the control plane and every mutation carries an idempotency key. A
-// status response, including 5xx, is authoritative per the node-client
-// contract and must surface instead of being hidden by a retry loop.
+// retrying. Transport failures are retried because the mutation may never have
+// reached the control plane and every mutation carries an idempotency key. The
+// idempotency-inflight conflict is also transient: the first mutation may still
+// be finishing after its response was lost. Other status responses, including
+// 5xx, are authoritative per the node-client contract.
 func retryableNodeErr(err error) bool {
 	if err == nil {
 		return false
 	}
 	var apiErr *APIError
-	return !errors.As(err, &apiErr)
+	if !errors.As(err, &apiErr) {
+		return true
+	}
+	return apiErr.Status == http.StatusConflict && apiErr.Problem.Code == "ERR_IDEMPOTENCY_CONFLICT"
 }
 
 func ptrZeroInt64() *int64 {

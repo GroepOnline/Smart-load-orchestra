@@ -67,6 +67,17 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	logger := observability.NewLogger(settings.level, os.Stderr)
+
+	controlConfigPath := defaultedControlPlaneConfigPath(envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"))
+	controlCfg, err := loadControlPlaneFile(controlConfigPath)
+	if err != nil {
+		return err
+	}
+	controlMigration := &legacyWorkflowConcurrencyMigration{}
+	migrationCtx, stopMigration := context.WithCancel(ctx)
+	defer stopMigration()
+	go controlMigration.run(migrationCtx, controlCfg, valkeyClient.DurabilityPin(), logger)
 
 	listeners, err := openServingListeners(ctx, addr)
 	if err != nil {
@@ -82,11 +93,24 @@ func run(ctx context.Context, args []string) error {
 	if bootstrapDir == "" {
 		bootstrapDir = "configs/bootstrap"
 	}
-	handlers, err := buildPlaneHandlersWithBootstrap(ctx, planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), observability.NewLogger(settings.level, os.Stderr), controlPlaneBootstrapOptions{write: bootstrapWrite, dir: bootstrapDir, contract: contract}, contract)
+	handlers, err := buildPlaneHandlersWithBootstrap(ctx, planeList, controlConfigPath, envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), logger, controlPlaneBootstrapOptions{write: bootstrapWrite, dir: bootstrapDir, contract: contract}, contract)
 	if err != nil {
 		return err
 	}
 	defer handlers.Close()
+	handlers.controlMigration = controlMigration
+	for _, handler := range []*http.Handler{&handlers.control, &handlers.node, &handlers.telemetry} {
+		if *handler != nil {
+			*handler = controlMigration.wrap(*handler)
+		}
+	}
+	pingValkey := valkeyCheck.Func
+	valkeyCheck.Func = func(ctx context.Context) error {
+		if err := controlMigration.incompleteErr(); err != nil {
+			return err
+		}
+		return pingValkey(ctx)
+	}
 
 	return serve(ctx, listeners.api, serverConfig{
 		planes:      planeList,

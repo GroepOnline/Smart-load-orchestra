@@ -18,6 +18,7 @@ type planeHandlers struct {
 	node                        http.Handler
 	telemetry                   http.Handler
 	controlService              *controlsvc.Service
+	controlMigration            *legacyWorkflowConcurrencyMigration
 	controlMaintenanceInterval  time.Duration
 	controlMaintenanceBatchSize int
 	nodeService                 *nodeapi.Service

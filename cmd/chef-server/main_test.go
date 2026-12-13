@@ -96,6 +96,78 @@ func waitForHTTP(t *testing.T, url string) *http.Response {
 	}
 }
 
+func TestRunKeepsObservabilityUpWhileLegacyConcurrencyMigrationPending(t *testing.T) {
+	addr := freePort(t)
+	setServingEnv(t)
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "false")
+	t.Setenv("CHEF_REDIS_ACL_USER", "")
+	t.Setenv("CHEF_REDIS_ACL_PASSWORD", "")
+	t.Setenv("CHEF_LOG_LEVEL", "error")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"--planes=control,node,telemetry", "--listen", addr}) }()
+	res := waitForHTTP(t, "http://"+addr+"/healthz")
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("healthz status=%d, want 200", res.StatusCode)
+	}
+
+	res, err := http.Get("http://" + addr + "/v1/control/pools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "workflow_concurrency_migration_incomplete") {
+		t.Fatalf("control gate status=%d body=%s, want 503 migration incomplete", res.StatusCode, body)
+	}
+	res, err = http.Get("http://" + addr + "/readyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Fatal("readyz is ready while legacy workflow concurrency migration is incomplete")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v; want nil", err)
+	}
+}
+
+func TestRunGatesNodeOnlyPlaneUntilLegacyConcurrencyMigrationCompletes(t *testing.T) {
+	addr := freePort(t)
+	setServingEnv(t)
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "false")
+	t.Setenv("CHEF_REDIS_ACL_USER", "")
+	t.Setenv("CHEF_REDIS_ACL_PASSWORD", "")
+	t.Setenv("CHEF_LOG_LEVEL", "error")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"--planes=node", "--listen", addr}) }()
+	res := waitForHTTP(t, "http://"+addr+"/healthz")
+	_ = res.Body.Close()
+	res, err := http.Get("http://" + addr + "/v1/node/systems")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, readErr := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "workflow_concurrency_migration_incomplete") {
+		t.Fatalf("node-only gate status=%d body=%s, want 503 migration incomplete", res.StatusCode, body)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v; want nil", err)
+	}
+}
+
 func TestServeLifecycle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

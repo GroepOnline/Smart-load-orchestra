@@ -1165,7 +1165,11 @@ func TestM7RepresentativeWorkloadRepeatsEndToEnd(t *testing.T) {
 		line := fmt.Sprintf("m7-repeat-%d", i)
 		jobID := createRuntimeJob(t, base, operator, poolID, sourceID, profileID, line, "create-"+line)
 		attemptID := offeredAttemptIDForJob(t, base, operator, jobID)
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		// The watchdog is a hang guard, not a performance assertion. The runner
+		// policy below permits each individual lifecycle request to take up to
+		// the five-second running-lease window under a slow durable store, so a
+		// ten-second outer bound contradicts the contract being tested.
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		cmd := exec.CommandContext(ctx, runnerBin,
 			"--run-next", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 			"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",

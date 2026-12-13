@@ -79,16 +79,13 @@ func retryablePullRequestCancellationError(err error) bool {
 }
 
 func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) (bool, error) {
-	seenRevisions := map[int64]bool{}
+	const maxPullRequestCancellationAttempts = 3
 	current := initial
-	for {
+	var lastErr error
+	for attempt := 0; attempt < maxPullRequestCancellationAttempts; attempt++ {
 		if !pullRequestCancellationActive(current.State) {
 			return false, nil
 		}
-		if seenRevisions[current.Revision] {
-			return false, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation made no revision progress", current.ID), nil)
-		}
-		seenRevisions[current.Revision] = true
 		next := current
 		next.State = domain.JobCancelled
 		ifMatch := fmt.Sprintf("\"rev-%d\"", current.Revision)
@@ -96,6 +93,8 @@ func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) 
 			return true, nil
 		} else if !retryablePullRequestCancellationError(err) {
 			return false, err
+		} else {
+			lastErr = err
 		}
 		reread, _, err := s.GetJob(ctx, current.ID)
 		if err != nil {
@@ -106,6 +105,7 @@ func (s *Service) cancelPullRequestJob(ctx context.Context, initial domain.Job) 
 		}
 		current = reread
 	}
+	return false, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
 }
 
 func validatePullRequestCancellationIdentity(repositoryID, pullNumber int64) error {

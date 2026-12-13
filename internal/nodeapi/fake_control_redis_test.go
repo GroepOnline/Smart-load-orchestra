@@ -2,6 +2,7 @@ package nodeapi
 
 import (
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,37 +22,39 @@ func init() {
 }
 
 var controlScriptImpls = map[string]scriptImpl{
-	"control_entity_create":                mirrorControlEntityCreate,
-	"control_entity_create_lifecycle":      mirrorControlEntityCreateLifecycle,
-	"control_entity_save":                  mirrorControlEntitySave,
-	"control_entity_remove":                mirrorControlEntityRemove,
-	"control_entity_save_journal":          mirrorControlEntitySaveJournal,
-	"control_entity_remove_journal":        mirrorControlEntityRemoveJournal,
-	"entity_journal_complete":              mirrorEntityJournalComplete,
-	"entity_journal_reap":                  mirrorEntityJournalReap,
-	"entity_journal_quarantine":            mirrorEntityJournalQuarantine,
-	"control_job_admission_create":         mirrorControlJobAdmissionCreate,
-	"control_pr_admission_barrier_acquire": mirrorControlPRAdmissionBarrierAcquire,
-	"control_pr_admission_barrier_release": mirrorControlPRAdmissionBarrierRelease,
-	"control_job_save":                     mirrorControlJobSave,
-	"control_job_remove":                   mirrorControlJobRemove,
-	"control_job_save_journal":             mirrorControlJobSaveJournal,
-	"control_job_remove_journal":           mirrorControlJobRemoveJournal,
-	"control_job_concurrency_promote":      mirrorControlJobConcurrencyPromote,
-	"control_rule_version_put":             mirrorControlRuleVersionPut,
-	"control_exl_acquire":                  mirrorControlExlAcquire,
-	"control_exl_acquire_next":             mirrorControlExlAcquireNext,
-	"control_exl_renew":                    mirrorControlExlRenew,
-	"control_exl_release":                  mirrorControlExlRelease,
-	"control_exl_reap":                     mirrorControlExlReap,
-	"control_idem_begin":                   mirrorControlIdemBegin,
-	"control_idem_commit":                  mirrorControlIdemCommit,
-	"control_idem_abort":                   mirrorControlIdemAbort,
-	"control_outbox_append":                mirrorControlOutboxAppend,
-	"control_outbox_ack":                   mirrorControlOutboxAck,
-	"control_pool_sync_sys":                mirrorControlPoolSyncSys,
-	"control_pool_job_meta":                mirrorControlPoolJobMeta,
-	"control_budget_sync":                  mirrorControlBudgetSync,
+	"control_entity_create":                      mirrorControlEntityCreate,
+	"control_entity_create_lifecycle":            mirrorControlEntityCreateLifecycle,
+	"control_entity_save":                        mirrorControlEntitySave,
+	"control_entity_remove":                      mirrorControlEntityRemove,
+	"control_entity_save_journal":                mirrorControlEntitySaveJournal,
+	"control_entity_remove_journal":              mirrorControlEntityRemoveJournal,
+	"entity_journal_complete":                    mirrorEntityJournalComplete,
+	"entity_journal_reap":                        mirrorEntityJournalReap,
+	"entity_journal_quarantine":                  mirrorEntityJournalQuarantine,
+	"control_job_admission_create":               mirrorControlJobAdmissionCreate,
+	"control_job_save":                           mirrorControlJobSave,
+	"control_job_remove":                         mirrorControlJobRemove,
+	"control_job_save_journal":                   mirrorControlJobSaveJournal,
+	"control_job_remove_journal":                 mirrorControlJobRemoveJournal,
+	"control_job_concurrency_promote":            mirrorControlJobConcurrencyPromote,
+	"control_job_concurrency_migrate_legacy":     mirrorControlJobConcurrencyMigrateLegacy,
+	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
+	"control_rule_version_put":                   mirrorControlRuleVersionPut,
+	"control_exl_acquire":                        mirrorControlExlAcquire,
+	"control_exl_acquire_next":                   mirrorControlExlAcquireNext,
+	"control_exl_renew":                          mirrorControlExlRenew,
+	"control_exl_release":                        mirrorControlExlRelease,
+	"control_exl_reap":                           mirrorControlExlReap,
+	"control_idem_begin":                         mirrorControlIdemBegin,
+	"control_idem_commit":                        mirrorControlIdemCommit,
+	"control_idem_abort":                         mirrorControlIdemAbort,
+	"control_outbox_append":                      mirrorControlOutboxAppend,
+	"control_outbox_ack":                         mirrorControlOutboxAck,
+	"control_pool_sync_sys":                      mirrorControlPoolSyncSys,
+	"control_pool_job_meta":                      mirrorControlPoolJobMeta,
+	"control_budget_sync":                        mirrorControlBudgetSync,
+	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
+	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -914,6 +917,290 @@ func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any
 	promoted := pending[0].ID
 	fakeControlWriteConcurrencyState(f, keys[1], promoted, true, pending[1:])
 	return promoted, nil
+}
+
+func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {
+	prefixEnd := strings.LastIndex(key, ":conc:")
+	if prefixEnd < 0 {
+		return "", false
+	}
+	base, digest := key[:prefixEnd], key[prefixEnd+len(":conc:"):]
+	if len(digest) != 64 {
+		return "", false
+	}
+	for _, r := range digest {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return "", false
+		}
+	}
+	return base, true
+}
+
+func fakeMigrationConcurrencyState(f *fakeServer, key string) (string, bool, []redisstore.JobConcurrencyPendingEntry, bool, bool) {
+	fields, exists := f.db[key]
+	if !exists {
+		return "", false, []redisstore.JobConcurrencyPendingEntry{}, false, true
+	}
+	for field := range fields {
+		if field != "holder" && field != "pending" {
+			return "", false, nil, false, false
+		}
+	}
+	if raw := fields["pending"]; raw != "" {
+		var entries []map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+			return "", false, nil, false, false
+		}
+		for _, entry := range entries {
+			if len(entry) != 2 {
+				return "", false, nil, false, false
+			}
+			if _, ok := entry["id"]; !ok {
+				return "", false, nil, false, false
+			}
+			if _, ok := entry["since_ms"]; !ok {
+				return "", false, nil, false, false
+			}
+		}
+	}
+	holder, holderExists, pending, valid := fakeNodeControlConcurrencyState(f, key)
+	if !valid {
+		return "", false, nil, false, false
+	}
+	empty := !holderExists && len(pending) == 0
+	return holder, holderExists, pending, empty, true
+}
+
+func mirrorControlJobConcurrencyActivateMigration(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	const completeSuffix = ":conc-id-migration-complete"
+	const activatedSuffix = ":conc-id-activated"
+	if !strings.HasSuffix(keys[0], completeSuffix) || !strings.HasSuffix(keys[1], activatedSuffix) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	completeBase := strings.TrimSuffix(keys[0], completeSuffix)
+	activatedBase := strings.TrimSuffix(keys[1], activatedSuffix)
+	if completeBase == "" || completeBase != activatedBase {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])["__str__"] = "1"
+	f.hash(keys[1])["__str__"] = "1"
+	return int64(1), nil
+}
+
+func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 2 || len(args) != 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	validPrintable := func(value string) bool {
+		if value == "" || len(value) > 256 || value[0] == ' ' || value[len(value)-1] == ' ' {
+			return false
+		}
+		for _, r := range value {
+			if r < 32 || r > 126 {
+				return false
+			}
+		}
+		return true
+	}
+	repositoryID, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || repositoryID < 1 || repositoryID > 9007199254740991 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	group := args[1]
+	if !validPrintable(group) || group != strings.ToLower(group) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	var legacyRepos []string
+	if err := json.Unmarshal([]byte(args[2]), &legacyRepos); err != nil {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	entityCount, err := strconv.Atoi(args[3])
+	if err != nil || entityCount < 0 || len(keys) != 1+len(legacyRepos)+entityCount {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	for _, repo := range legacyRepos {
+		if !validPrintable(repo) || repo != strings.ToLower(repo) {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	}
+
+	base, ok := fakeMigrationConcurrencyKeyParts(keys[0])
+	if !ok {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	seenKeys := map[string]struct{}{keys[0]: {}}
+	for i := 1; i <= len(legacyRepos); i++ {
+		legacyBase, valid := fakeMigrationConcurrencyKeyParts(keys[i])
+		if !valid || legacyBase != base {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if _, duplicate := seenKeys[keys[i]]; duplicate {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		seenKeys[keys[i]] = struct{}{}
+	}
+
+	type migrationEntity struct {
+		ID     string `json:"id"`
+		State  string `json:"state"`
+		Impact struct {
+			RepositoryID int64  `json:"repository_id"`
+			Repo         string `json:"repo"`
+			SourceEvent  *struct {
+				Concurrency *struct {
+					Group            string `json:"group"`
+					CancelInProgress *bool  `json:"cancel_in_progress"`
+				} `json:"concurrency"`
+			} `json:"source_event"`
+		} `json:"impact"`
+	}
+	entityPayloads := map[string]migrationEntity{}
+	seenEntityKeys := map[string]struct{}{}
+	for _, key := range keys[1+len(legacyRepos):] {
+		if !strings.HasPrefix(key, base+":ent:") || len(key) == len(base+":ent:") {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if _, duplicate := seenEntityKeys[key]; duplicate {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		seenEntityKeys[key] = struct{}{}
+		entityID := strings.TrimPrefix(key, base+":ent:")
+		raw, exists := fakeGet(f, key, "payload")
+		if !exists {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		var decoded migrationEntity
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != entityID {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		entityPayloads[entityID] = decoded
+	}
+
+	type migrationState struct {
+		holder       string
+		holderExists bool
+		pending      []redisstore.JobConcurrencyPendingEntry
+		exists       bool
+		empty        bool
+	}
+	readState := func(key string) (migrationState, bool) {
+		holder, holderExists, pending, empty, valid := fakeMigrationConcurrencyState(f, key)
+		_, exists := f.db[key]
+		return migrationState{holder: holder, holderExists: holderExists, pending: pending, exists: exists, empty: empty}, valid
+	}
+	validOccupant := func(id, expectedRepo string, checkRepo bool) bool {
+		if id == "" {
+			return false
+		}
+		decoded, exists := entityPayloads[id]
+		if !exists {
+			return false
+		}
+		if decoded.State != "queued" && decoded.State != "dispatching" && decoded.State != "running" && decoded.State != "reconciling" {
+			return false
+		}
+		if decoded.Impact.RepositoryID != repositoryID {
+			return false
+		}
+		if checkRepo && strings.ToLower(decoded.Impact.Repo) != expectedRepo {
+			return false
+		}
+		if decoded.Impact.SourceEvent == nil || decoded.Impact.SourceEvent.Concurrency == nil {
+			return false
+		}
+		concurrency := decoded.Impact.SourceEvent.Concurrency
+		return concurrency.Group != "" && strings.ToLower(concurrency.Group) == group && concurrency.CancelInProgress != nil
+	}
+	validStateOccupants := func(state migrationState, expectedRepo string, checkRepo bool) bool {
+		if state.holderExists && !validOccupant(state.holder, expectedRepo, checkRepo) {
+			return false
+		}
+		for _, entry := range state.pending {
+			if !validOccupant(entry.ID, expectedRepo, checkRepo) {
+				return false
+			}
+		}
+		return true
+	}
+
+	exact, valid := readState(keys[0])
+	if !valid || (exact.exists && exact.empty) || !validStateOccupants(exact, "", false) {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	exactOccupied := exact.holderExists || len(exact.pending) > 0
+	legacyStates := make([]migrationState, 0, len(legacyRepos))
+	legacyOccupied := false
+	for index := range legacyRepos {
+		state, stateValid := readState(keys[1+index])
+		if !stateValid || !validStateOccupants(state, legacyRepos[index], true) {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		legacyStates = append(legacyStates, state)
+		if state.exists && (state.holderExists || len(state.pending) > 0) {
+			legacyOccupied = true
+		}
+	}
+	if exactOccupied && legacyOccupied {
+		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+	}
+	mergedHolder := ""
+	mergedHolderExists := false
+	mergedPending := []redisstore.JobConcurrencyPendingEntry{}
+	if exactOccupied {
+		mergedHolder = exact.holder
+		mergedHolderExists = exact.holderExists
+		mergedPending = append(mergedPending, exact.pending...)
+	}
+	for _, state := range legacyStates {
+		if state.exists && state.empty {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		if state.holderExists {
+			if mergedHolderExists {
+				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			}
+			mergedHolder = state.holder
+			mergedHolderExists = true
+		}
+		mergedPending = append(mergedPending, state.pending...)
+	}
+	sort.SliceStable(mergedPending, func(i, j int) bool {
+		return mergedPending[i].SinceMS < mergedPending[j].SinceMS
+	})
+	seenPending := map[string]struct{}{}
+	for _, entry := range mergedPending {
+		if _, duplicate := seenPending[entry.ID]; duplicate || entry.ID == mergedHolder {
+			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		}
+		seenPending[entry.ID] = struct{}{}
+	}
+	deleted := 0
+	for _, key := range keys[1 : 1+len(legacyRepos)] {
+		if _, exists := f.db[key]; exists {
+			delete(f.db, key)
+			deleted++
+		}
+	}
+	if mergedHolderExists || len(mergedPending) > 0 {
+		fakeControlWriteConcurrencyState(f, keys[0], mergedHolder, mergedHolderExists, mergedPending)
+	}
+	migrated := 0
+	if legacyOccupied {
+		migrated = 1
+	}
+	reply, err := json.Marshal(map[string]any{
+		"migrated":    migrated,
+		"legacy_keys": deleted,
+		"holder":      mergedHolder,
+		"pending":     len(mergedPending),
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(reply), nil
 }
 
 func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *replyError) {

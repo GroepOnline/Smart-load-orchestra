@@ -208,6 +208,17 @@ func TestAttemptRunnerRenewsLeaseBeforeHeartbeatWork(t *testing.T) {
 	}
 }
 
+func TestRetryableNodeErrTreatsOnlyIdempotencyInflightConflictAsTransient(t *testing.T) {
+	inflight := &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_IDEMPOTENCY_CONFLICT"}}
+	if !retryableNodeErr(inflight) {
+		t.Fatal("idempotency inflight conflict must be retryable while the first completion response is pending")
+	}
+	stateConflict := &APIError{Status: http.StatusConflict, Problem: Problem{Code: "ERR_STATE_CONFLICT"}}
+	if retryableNodeErr(stateConflict) {
+		t.Fatal("ordinary state conflict must remain authoritative")
+	}
+}
+
 func TestRunnerLogCompleteEvidenceRules(t *testing.T) {
 	clean := LogStats{CapacityBytes: 4096}
 	permanentFlush := &APIError{Status: http.StatusConflict}

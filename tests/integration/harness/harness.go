@@ -60,16 +60,27 @@ func StartValkey(t *testing.T) string {
 
 func StartValkeyInstance(t *testing.T) ValkeyInstance {
 	t.Helper()
-	const port = "6379/tcp"
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	instance, err := RunValkeyInstance(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	testcontainers.CleanupContainer(t, instance.Container)
+	return instance
+}
+
+// RunValkeyInstance starts one ephemeral Valkey node without binding its
+// cleanup to a single test. Callers that reuse it across tests own termination.
+func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
+	const port = "6379/tcp"
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return ValkeyInstance{}, err
+	}
 	hostPort := fmt.Sprint(probe.Addr().(*net.TCPAddr).Port)
 	if err := probe.Close(); err != nil {
-		t.Fatal(err)
+		return ValkeyInstance{}, err
 	}
-	c, err := testcontainers.Run(t.Context(), ValkeyTestImage,
+	c, err := testcontainers.Run(ctx, ValkeyTestImage,
 		testcontainers.WithEntrypoint("valkey-server"),
 		testcontainers.WithCmd("--appendonly", "yes", "--appendfsync", "always"),
 		testcontainers.WithExposedPorts(port),
@@ -80,11 +91,10 @@ func StartValkeyInstance(t *testing.T) ValkeyInstance {
 		}),
 		testcontainers.WithWaitStrategy(wait.ForListeningPort(port).WithStartupTimeout(60*time.Second)),
 	)
-	testcontainers.CleanupContainer(t, c)
 	if err != nil {
-		t.Fatal(err)
+		return ValkeyInstance{}, err
 	}
-	return ValkeyInstance{Endpoint: net.JoinHostPort("127.0.0.1", hostPort), Container: c}
+	return ValkeyInstance{Endpoint: net.JoinHostPort("127.0.0.1", hostPort), Container: c}, nil
 }
 
 func (v ValkeyInstance) Restart(t *testing.T) {
@@ -349,7 +359,44 @@ func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, intros
 			t.Errorf("close chef-server log: %v", err)
 		}
 	})
-	return AwaitControl(t, logFile.Name(), stopped, func() error { return waitErr })
+	base := AwaitControl(t, logFile.Name(), stopped, func() error { return waitErr })
+	awaitControlReady(t, base, logFile.Name(), stopped, func() error { return waitErr })
+	return base
+}
+
+// awaitControlReady keeps the harness contract aligned with production plane
+// readiness: startup migrations and recovery can close mutating planes after
+// the listening socket exists, so callers receive a base URL only once the
+// process reports ready instead of racing the fail-closed boundary.
+func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct{}, earlyExit func() error) {
+	t.Helper()
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	deadline := time.Now().Add(10 * time.Second)
+	last := "no readiness response yet"
+	for {
+		select {
+		case <-stopped:
+			data, _ := os.ReadFile(logPath)
+			t.Fatalf("chef-server exited before readiness: %v\n%s", earlyExit(), data)
+		default:
+		}
+		res, err := client.Get(base + "/readyz")
+		if err == nil {
+			body, readErr := io.ReadAll(io.LimitReader(res.Body, 4096))
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return
+			}
+			last = fmt.Sprintf("status=%d body=%s read_err=%v", res.StatusCode, body, readErr)
+		} else {
+			last = err.Error()
+		}
+		if time.Now().After(deadline) {
+			data, _ := os.ReadFile(logPath)
+			t.Fatalf("chef-server did not become ready: %s\n%s", last, data)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, extraEnv map[string]string) []string {

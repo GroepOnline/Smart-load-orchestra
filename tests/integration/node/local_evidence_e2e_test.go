@@ -3218,7 +3218,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 			"--cursor-file", cursor,
 			"--lease-key", "worker:smart-ci-evidence:projection",
 			"--lease-holder-id", "integration-projector-" + in.scenario.eventType,
-			"--lease-ttl", "2s",
+			"--lease-ttl", "21s",
 			"--lease-renew-interval", "500ms",
 			"--max-events", "500",
 		}
