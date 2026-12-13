@@ -615,25 +615,6 @@ func jobConcurrencyKeyForIdentity(repositoryID int64, group string) (string, err
 	return base + ":conc:" + hex.EncodeToString(sum[:]), nil
 }
 
-// legacyJobConcurrencyKey derives the pre-identity name-keyed occupancy key.
-// It is read-only cutover input: no live mutation may write it again.
-func legacyJobConcurrencyKey(repo, group string) (string, error) {
-	base, err := TenantKey("ctl-job")
-	if err != nil {
-		return "", err
-	}
-	if repo == "" || len(repo) > 256 || strings.TrimSpace(repo) != repo || group == "" || len(group) > 256 || strings.TrimSpace(group) != group {
-		return "", fmt.Errorf("%w: malformed legacy workflow concurrency identity", ErrBadInput)
-	}
-	for _, r := range group {
-		if r < 0x20 || r > 0x7e {
-			return "", fmt.Errorf("%w: malformed workflow concurrency group", ErrBadInput)
-		}
-	}
-	sum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
-	return base + ":conc:" + hex.EncodeToString(sum[:]), nil
-}
-
 func jobConcurrencyScriptKey(payload json.RawMessage) (string, bool, error) {
 	base, err := TenantKey("ctl-job")
 	if err != nil {
@@ -690,17 +671,29 @@ func decodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, erro
 	return pending, nil
 }
 
-// LoadLegacyJobConcurrencyState reads the pre-identity name-keyed occupancy
-// projection for one repository display name plus case-insensitively normalized
-// workflow concurrency group. It exists only for the cutover: the id-keyed key
-// is authoritative, but a holder still admitted by the previous release lives
-// here and would otherwise be invisible during a rolling deploy.
-func (s *EntityStore) LoadLegacyJobConcurrencyState(ctx context.Context, repo, group string) (JobConcurrencyState, error) {
-	key, err := legacyJobConcurrencyKey(repo, group)
+// JobConcurrencyIdentityActivated reports whether the exact-repository-id
+// occupancy cutover is activated. Before activation no id-keyed dispatch may
+// run: a pre-identity name-keyed holder is invisible to the id-keyed occupancy,
+// so dispatch could otherwise run two jobs of the same repository/group at once.
+// The marker is written by the documented drain procedure, never by the service.
+func (s *EntityStore) JobConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
+	base, err := TenantKey("ctl-job")
 	if err != nil {
-		return JobConcurrencyState{}, err
+		return false, err
 	}
-	return s.loadJobConcurrencyStateAt(ctx, key)
+	key := base + ":conc-id-activated"
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	raw, err := c.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read workflow concurrency activation: %w", err)
+	}
+	return strings.TrimSpace(raw) == "1", nil
 }
 
 // LoadJobConcurrencyState reads the durable occupancy state for one workflow
@@ -711,10 +704,6 @@ func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repositoryID 
 	if err != nil {
 		return JobConcurrencyState{}, err
 	}
-	return s.loadJobConcurrencyStateAt(ctx, key)
-}
-
-func (s *EntityStore) loadJobConcurrencyStateAt(ctx context.Context, key string) (JobConcurrencyState, error) {
 	c, err := s.pin.Cmdable(ctx, key)
 	if err != nil {
 		return JobConcurrencyState{}, err

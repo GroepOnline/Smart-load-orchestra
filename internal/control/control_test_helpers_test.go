@@ -179,14 +179,14 @@ type memStore struct {
 	idem              map[string]memIdemEntry
 	jobAdm            map[string]map[string]int64
 	jobConcurrency    map[string]redisstore.JobConcurrencyState
-	// jobConcurrencyLegacy holds pre-identity name-keyed occupancy, keyed by
-	// repository display name plus group, so cutover tests can stage a holder
-	// the exact-id key cannot see.
-	jobConcurrencyLegacy map[string]redisstore.JobConcurrencyState
-	lifecycles           map[string]int64
-	journals             map[domain.EntityKind]map[string]json.RawMessage
-	journalPend          map[domain.EntityKind]map[string]bool
-	journalExpiry        map[domain.EntityKind]map[string]time.Time
+	// jobConcurrencyActivated mirrors the durable cutover marker; the
+	// constructor enables it so existing dispatch tests keep exercising the
+	// activated path, and the cutover tests turn it off explicitly.
+	jobConcurrencyActivated bool
+	lifecycles              map[string]int64
+	journals                map[domain.EntityKind]map[string]json.RawMessage
+	journalPend             map[domain.EntityKind]map[string]bool
+	journalExpiry           map[domain.EntityKind]map[string]time.Time
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -199,28 +199,28 @@ func newMemStore(clock domain.Clock) *memStore {
 			prop domain.SyncProposal
 			rev  int64
 		}),
-		poolSys:              make(map[string]string),
-		poolSysRev:           make(map[string]int64),
-		poolSysEntity:        make(map[string]domain.System),
-		poolReserved:         make(map[string]int64),
-		poolSeq:              make(map[string]int64),
-		poolOffers:           make(map[string]memPoolOffer),
-		poolActions:          make(map[string]int64),
-		poolCancelPending:    make(map[string]bool),
-		poolCancelActive:     make(map[string]bool),
-		poolJobMeta:          make(map[string]bool),
-		budLimits:            make(map[string]int64),
-		budLimitRev:          make(map[string]int64),
-		budAccounts:          make(map[string]*memBudgetAccount),
-		leases:               make(map[string]memLeaseEntry),
-		idem:                 make(map[string]memIdemEntry),
-		jobAdm:               make(map[string]map[string]int64),
-		jobConcurrency:       make(map[string]redisstore.JobConcurrencyState),
-		jobConcurrencyLegacy: make(map[string]redisstore.JobConcurrencyState),
-		lifecycles:           make(map[string]int64),
-		journals:             make(map[domain.EntityKind]map[string]json.RawMessage),
-		journalPend:          make(map[domain.EntityKind]map[string]bool),
-		journalExpiry:        make(map[domain.EntityKind]map[string]time.Time),
+		poolSys:                 make(map[string]string),
+		poolSysRev:              make(map[string]int64),
+		poolSysEntity:           make(map[string]domain.System),
+		poolReserved:            make(map[string]int64),
+		poolSeq:                 make(map[string]int64),
+		poolOffers:              make(map[string]memPoolOffer),
+		poolActions:             make(map[string]int64),
+		poolCancelPending:       make(map[string]bool),
+		poolCancelActive:        make(map[string]bool),
+		poolJobMeta:             make(map[string]bool),
+		budLimits:               make(map[string]int64),
+		budLimitRev:             make(map[string]int64),
+		budAccounts:             make(map[string]*memBudgetAccount),
+		leases:                  make(map[string]memLeaseEntry),
+		idem:                    make(map[string]memIdemEntry),
+		jobAdm:                  make(map[string]map[string]int64),
+		jobConcurrency:          make(map[string]redisstore.JobConcurrencyState),
+		jobConcurrencyActivated: true,
+		lifecycles:              make(map[string]int64),
+		journals:                make(map[domain.EntityKind]map[string]json.RawMessage),
+		journalPend:             make(map[domain.EntityKind]map[string]bool),
+		journalExpiry:           make(map[domain.EntityKind]map[string]time.Time),
 	}
 }
 
@@ -626,16 +626,10 @@ func (m *memStore) PromoteJobConcurrency(_ context.Context, repositoryID int64, 
 	return promoted, nil
 }
 
-func (m *memStore) LoadLegacyJobConcurrencyState(_ context.Context, repo, group string) (redisstore.JobConcurrencyState, error) {
+func (m *memStore) JobConcurrencyIdentityActivated(context.Context) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return copyJobConcurrencyState(m.jobConcurrencyLegacy[strings.ToLower(repo)+"\x00"+strings.ToLower(group)]), nil
-}
-
-func (m *memStore) putLegacyJobConcurrency(repo, group, holder string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.jobConcurrencyLegacy[strings.ToLower(repo)+"\x00"+strings.ToLower(group)] = redisstore.JobConcurrencyState{Holder: holder}
+	return m.jobConcurrencyActivated, nil
 }
 
 func memJobRepositoryKey(impact *domain.JobImpact) (string, bool) {

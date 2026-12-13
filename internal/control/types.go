@@ -189,7 +189,7 @@ type AuxStore interface {
 	RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error
 	LoadJobConcurrencyState(ctx context.Context, repositoryID int64, group string) (redisstore.JobConcurrencyState, error)
 	PromoteJobConcurrency(ctx context.Context, repositoryID int64, group string) (string, error)
-	LoadLegacyJobConcurrencyState(ctx context.Context, repo, group string) (redisstore.JobConcurrencyState, error)
+	JobConcurrencyIdentityActivated(ctx context.Context) (bool, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

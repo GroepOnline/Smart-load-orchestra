@@ -219,26 +219,32 @@ The canonical impact command is executed exactly as `sh -c <impact.command>` in 
 
 ## Workflow-concurrency cutover to the exact repository id
 
-The durable occupancy key derives from the exact positive GitHub repository id instead of the mutable `owner/repo` display name:
+The durable occupancy key no longer derives from the mutable `owner/repo` display name but from the exact positive GitHub repository id:
 
-- id-keyed (authoritative): `{tenant:ctl-job}:conc:<sha256("repository-id:<id>\x00"+lower(group))>`
-- pre-identity (read-only): `{tenant:ctl-job}:conc:<sha256(lower(repo)+"\x00"+lower(group))>`
+- id-keyed (authoritative): `{tenant:<tenantID>}:ctl-job:conc:<sha256("repository-id:<id>\x00"+lower(group))>`
+- pre-identity (drain only): `{tenant:<tenantID>}:ctl-job:conc:<sha256(lower(repo)+"\x00"+lower(group))>`
 
-During a rolling deploy the previous release can still hold name-keyed occupancy, which the id-keyed key cannot see. Dispatch is therefore fail-closed per group: while the pre-identity holder of one `(repo, group)` is non-terminal, that group dispatches nothing id-keyed. Every other group keeps running, and nothing has to be migrated by hand.
+The gate is fail-closed: without the activation marker the control plane dispatches **nothing** that is id-keyed — the reconciler promotes no holder and an admitted Job stays `queued`. Admission itself keeps working. That is what makes a pre-identity name-keyed holder and an id-keyed holder of the same repository/group unable to run side by side.
 
-The drain is the holder finishing. Once that Job reaches a terminal state — or is removed with `DELETE /v1/control/jobs/{id}` — the group dispatches again on the next reconcile pass. Stale name-keyed keys without a holder are inert and never block; queued Jobs stay `queued` in the meantime.
+Drain and activation, per tenant:
 
-To verify that a tenant has no pre-identity holder left:
+1. Deploy this release with the gate closed (no marker).
+2. Let every pre-identity holder reach a terminal state, or remove the terminal Job with `DELETE /v1/control/jobs/{id}`. New admissions may continue: they are id-keyed and stay queued.
+3. Prove that no pre-identity occupancy remains:
 
-```sh
-valkey-cli --scan --pattern '{tenant:ctl-job}:conc:*' | while read -r key; do
-  holder="$(valkey-cli hget "$key" holder)"
-  [ -n "$holder" ] || continue
-  echo "$key $holder"
-done
-```
+   ```sh
+   valkey-cli --scan --pattern '{tenant:<tenantID>}:ctl-job:conc:*' | while read -r key; do
+     holder="$(valkey-cli hget "$key" holder)"
+     [ -n "$holder" ] || continue
+     echo "$key $holder"
+   done
+   ```
 
-Every non-terminal holder that shows up blocks only its own group; settle it and the cutover completes itself.
+   A key with a holder whose Job payload has no positive `impact.repository_id` is pre-identity: settle it through step 2, after which the key is empty.
+4. Activate: `valkey-cli set '{tenant:<tenantID>}:ctl-job:conc-id-activated' 1`.
+5. The reconciler now dispatches the oldest waiting occupant per group; queued Jobs drain in FIFO order.
+
+Rollback: `valkey-cli del '{tenant:<tenantID>}:ctl-job:conc-id-activated'` closes the gate again. Running attempts finish through the normal lease and self-fence, and no new id-keyed dispatch starts.
 
 ## Workload catalog portable audit
 
