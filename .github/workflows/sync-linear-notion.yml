@@ -27,6 +27,10 @@ permissions:
 # met een reconciliatie-melding. Een rerun herhaalt het event maar herstelt
 # géén ontbrekende of gedeeltelijk geplaatste writes uit de oorspronkelijke
 # run — reconciliatie is handmatig werk, geen replay.
+concurrency:
+  group: sync-linear-notion-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   sync:
     runs-on:
