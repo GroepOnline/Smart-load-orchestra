@@ -137,9 +137,11 @@ func (g *SingletonLeaseGuard) renew(ctx context.Context) error {
 	return nil
 }
 
-// Run executes fn while continuously proving lease ownership. Renewal failure
-// cancels fn and is returned even if fn raced to completion, because GitHub
-// evidence mutation after losing the lease cannot be proven impossible.
+// Run executes fn while continuously proving lease ownership. A renewal
+// failure observed while fn runs cancels fn and is returned, because GitHub
+// evidence mutation after losing the lease cannot be proven impossible. A
+// renewal aborted by this guard's own shutdown after fn returned is not a
+// lease loss; Release fails closed instead if the lease was genuinely lost.
 func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) error) error {
 	if g == nil || g.client == nil {
 		return errors.New("singleton lease guard is required")
@@ -164,6 +166,14 @@ func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) 
 				return
 			case <-ticker.C:
 				if err := g.renew(runCtx); err != nil {
+					// Shutdown aborts an in-flight renewal on purpose; that abort
+					// is not evidence of a lost lease. Release still proves the
+					// lease after the workload returns.
+					select {
+					case <-stop:
+						return
+					default:
+					}
 					renewErr <- err
 					cancel()
 					return
@@ -172,8 +182,8 @@ func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) 
 		}
 	}()
 	runResult := fn(runCtx)
-	cancel()
 	close(stop)
+	cancel()
 	<-done
 	var renewalErr error
 	select {
