@@ -55,6 +55,7 @@ func TestBuildRulesDefensiveUnknownPoolCheck(t *testing.T) {
 	}
 	policy := CapacityPolicy{
 		SchemaVersion: 1,
+		Profiles:      map[string]Profile{"prof": {}},
 		RouteDefinitions: []RouteDefinition{
 			{Kind: "pool_a", Group: "grp", Labels: []string{"lbl"}},
 		},
@@ -75,8 +76,8 @@ func TestBuildRulesDefensiveUnknownPoolCheck(t *testing.T) {
 	if importErr.File != fileRouting || importErr.Path != "routes[0]" || importErr.Field != "pool" {
 		t.Errorf("unexpected error location: %+v", importErr)
 	}
-	if got := poolDefinitionExtras(policy, "nonexistent"); got != nil {
-		t.Errorf("poolDefinitionExtras(nonexistent) = %v, want nil", got)
+	if got := poolDefinitionMetadata(policy, "nonexistent"); got != nil {
+		t.Errorf("poolDefinitionMetadata(nonexistent) = %v, want nil", got)
 	}
 	if got := cloneExtras(nil); got != nil {
 		t.Errorf("cloneExtras(nil) = %v, want nil", got)

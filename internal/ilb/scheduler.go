@@ -98,6 +98,11 @@ func fitReasons(sys SystemInput, job JobInput) []string {
 			reasons = append(reasons, "capability_missing:"+capability)
 		}
 	}
+	for _, requirement := range job.RequiredToolchains {
+		if !systemSatisfiesToolchain(sys, requirement) {
+			reasons = append(reasons, "toolchain_missing:"+requirement.Toolchain+":"+requirement.VersionSpec)
+		}
+	}
 	if sys.Resources.CPUMillis < job.Resources.CPUMillis ||
 		sys.Resources.MemoryBytes < job.Resources.MemoryBytes ||
 		sys.Resources.DiskBytes < job.Resources.DiskBytes {
@@ -107,6 +112,29 @@ func fitReasons(sys SystemInput, job JobInput) []string {
 		reasons = append(reasons, "at_capacity")
 	}
 	return reasons
+}
+
+func systemSatisfiesToolchain(sys SystemInput, requirement ToolchainRequirementInput) bool {
+	for _, capability := range sys.ToolchainCapabilities {
+		if capability.Toolchain != requirement.Toolchain || !ToolchainVersionSatisfies(requirement.VersionSpec, capability.Version) {
+			continue
+		}
+		present := map[string]bool{}
+		for _, component := range capability.Components {
+			present[component] = true
+		}
+		missing := false
+		for _, component := range requirement.Components {
+			if !present[component] {
+				missing = true
+				break
+			}
+		}
+		if !missing {
+			return true
+		}
+	}
+	return false
 }
 
 // psiReasons reports every pressure limit the system currently violates.

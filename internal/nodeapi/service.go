@@ -157,25 +157,47 @@ type Enrollment struct {
 	Revision     int64                     `json:"revision"`
 }
 
+// AttemptJob is the exact execution identity exposed to the current lease
+// holder. It deliberately carries no secret material and no execution result;
+// it is input provenance only.
+type AttemptJob struct {
+	JobID             string                    `json:"job_id"`
+	SourceID          string                    `json:"source_id"`
+	ProfileID         string                    `json:"profile_id"`
+	TrustTier         string                    `json:"trust_tier"`
+	HandoffMode       domain.HandoffMode        `json:"handoff_mode"`
+	CancelRequested   bool                      `json:"cancel_requested,omitempty"`
+	Impact            domain.JobImpact          `json:"impact"`
+	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
+}
+
 type Attempt struct {
-	budgetAction     string
-	budgetID         *string              // Nil denotes a legacy attempt without reservation ownership.
-	ID               string               `json:"id"`
-	JobID            string               `json:"job_id"`
-	SystemID         string               `json:"system_id"`
-	PoolID           string               `json:"-"`
-	FenceToken       int64                `json:"fence_token"`
-	LeaseExpiresAtMs int64                `json:"lease_expires_at_ms"`
-	HandoffMode      domain.HandoffMode   `json:"handoff_mode"`
-	IsolationClass   string               `json:"isolation_class"`
-	EstimatedUnits   int64                `json:"estimated_units"`
-	MeasuredUsage    *int64               `json:"measured_usage,omitempty"`
-	State            domain.AttemptState  `json:"state"`
-	OutcomeClass     *domain.OutcomeClass `json:"outcome_class,omitempty"`
-	Revision         int64                `json:"revision"`
-	CreatedAt        time.Time            `json:"created_at"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-	SchemaVersion    string               `json:"schema_version"`
+	budgetAction       string
+	cancelRequested    bool
+	budgetID           *string // Nil denotes a legacy attempt without reservation ownership.
+	claimedAtMs        int64
+	renewedAtMs        int64
+	reconciledAtMs     int64
+	ID                 string               `json:"id"`
+	JobID              string               `json:"job_id"`
+	SystemID           string               `json:"system_id"`
+	PoolID             string               `json:"-"`
+	FenceToken         int64                `json:"fence_token"`
+	LeaseExpiresAtMs   int64                `json:"lease_expires_at_ms"`
+	CancelRequested    *bool                `json:"cancel_requested,omitempty"`
+	HandoffMode        domain.HandoffMode   `json:"handoff_mode"`
+	IsolationClass     string               `json:"isolation_class"`
+	EstimatedUnits     int64                `json:"estimated_units"`
+	MeasuredUsage      *int64               `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64               `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool                `json:"log_complete,omitempty"`
+	ExecutorDigest     *string              `json:"executor_digest,omitempty"`
+	State              domain.AttemptState  `json:"state"`
+	OutcomeClass       *domain.OutcomeClass `json:"outcome_class,omitempty"`
+	Revision           int64                `json:"revision"`
+	CreatedAt          time.Time            `json:"created_at"`
+	UpdatedAt          time.Time            `json:"updated_at"`
+	SchemaVersion      string               `json:"schema_version"`
 }
 
 func hashRequest(raw []byte) string {
@@ -246,13 +268,16 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	if err != nil {
 		return Attempt{}, fmt.Errorf("nodeapi: read attempt: %w", err)
 	}
-	if len(fields) == 0 {
+	if len(fields) == 0 || fields["state"] == "" {
 		return Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
 	}
 	out := Attempt{
 		SchemaVersion:    string(domain.SchemaV1),
 		ID:               attemptID,
 		budgetAction:     fields["budget_action"],
+		claimedAtMs:      parseInt(fields["claimed_ms"]),
+		renewedAtMs:      parseInt(fields["renewed_ms"]),
+		reconciledAtMs:   parseInt(fields["reconciled_ms"]),
 		PoolID:           poolID,
 		JobID:            fields["job"],
 		SystemID:         fields["sys"],
@@ -266,6 +291,36 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		CreatedAt:        msTime(parseInt(fields["created_ms"])),
 		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
 	}
+	return out, applyAttemptOptionalEvidence(fields, attemptID, &out)
+}
+
+func applyAttemptCancellationMarker(fields map[string]string, attemptID string, out *Attempt) error {
+	if value := fields["cancel_requested"]; value != "" {
+		if value != "1" {
+			return fmt.Errorf("nodeapi: attempt %q has invalid cancellation marker %q", attemptID, value)
+		}
+		out.cancelRequested = true
+	}
+	return nil
+}
+
+func validateAttemptOutcomeEvidence(attemptID string, out *Attempt) error {
+	if out.OutcomeClass == nil {
+		return nil
+	}
+	if !terminalAttemptState(out.State) {
+		return fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
+	}
+	if out.OutcomeClass.TerminalAttemptState() != out.State {
+		return fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
+	}
+	return nil
+}
+
+func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, out *Attempt) error {
+	if err := applyAttemptCancellationMarker(fields, attemptID, out); err != nil {
+		return err
+	}
 	if value, ok := fields["budget_id"]; ok {
 		out.budgetID = &value
 	}
@@ -273,22 +328,77 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 		n := parseInt(v)
 		out.MeasuredUsage = &n
 	}
+	if v := fields["measured_duration_ms"]; v != "" {
+		n := parseInt(v)
+		out.MeasuredDurationMS = &n
+	}
+	if v := fields["log_complete"]; v != "" {
+		if v != "true" && v != "false" {
+			return fmt.Errorf("nodeapi: attempt %q has invalid log completeness %q", attemptID, v)
+		}
+		logComplete := v == "true"
+		out.LogComplete = &logComplete
+	}
+	if v := fields["executor_digest"]; v != "" {
+		if !domain.ValidSHA256Digest(v) {
+			return fmt.Errorf("nodeapi: attempt %q has invalid executor digest", attemptID)
+		}
+		out.ExecutorDigest = &v
+	}
 	if v := fields["outcome_class"]; v != "" {
 		class := domain.OutcomeClass(v)
 		if !class.Valid() {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has invalid outcome class %q", attemptID, v)
+			return fmt.Errorf("nodeapi: attempt %q has invalid outcome class %q", attemptID, v)
 		}
 		out.OutcomeClass = &class
 	}
-	if out.OutcomeClass != nil {
-		if !terminalAttemptState(out.State) {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has outcome class before terminal state %q", attemptID, out.State)
-		}
-		if out.OutcomeClass.TerminalAttemptState() != out.State {
-			return Attempt{}, fmt.Errorf("nodeapi: attempt %q has outcome class %q inconsistent with state %q", attemptID, *out.OutcomeClass, out.State)
-		}
+	return validateAttemptOutcomeEvidence(attemptID, out)
+}
+
+// GetAttemptJob returns the canonical job impact for a live claimed or
+// running attempt held by systemID. Terminal or expired attempts do not expose
+// execution input because a stale holder must not start or restart work from
+// it.
+func (s *Service) GetAttemptJob(ctx context.Context, sysID, attemptID string) (AttemptJob, error) {
+	sys, err := s.systemAndPool(ctx, sysID)
+	if err != nil {
+		return AttemptJob{}, err
 	}
-	return out, nil
+	att, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+	if err != nil {
+		return AttemptJob{}, err
+	}
+	if att.SystemID != sysID {
+		return AttemptJob{}, fmt.Errorf("%w: attempt %q is not held by system %q", ErrForbidden, attemptID, sysID)
+	}
+	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
+		return AttemptJob{}, fmt.Errorf("%w: attempt %q is not claimed or running", ErrConflict, attemptID)
+	}
+	if att.LeaseExpiresAtMs <= s.deps.Store.NowMs() {
+		return AttemptJob{}, fmt.Errorf("%w: attempt %q lease is expired", ErrConflict, attemptID)
+	}
+	raw, _, err := s.deps.Entities.Load(ctx, domain.KindJob, att.JobID)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return AttemptJob{}, fmt.Errorf("%w: job %q", ErrNotFound, att.JobID)
+	}
+	if err != nil {
+		return AttemptJob{}, fmt.Errorf("nodeapi: load job %q: %w", att.JobID, err)
+	}
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return AttemptJob{}, fmt.Errorf("nodeapi: decode job %q: %w", att.JobID, err)
+	}
+	if job.ID != att.JobID {
+		return AttemptJob{}, fmt.Errorf("nodeapi: job identity mismatch for attempt %q", attemptID)
+	}
+	if job.Impact == nil {
+		return AttemptJob{}, fmt.Errorf("%w: job %q has no impact evidence", ErrUnprocessable, att.JobID)
+	}
+	bindings, err := domain.BindToolchainCapabilities(job.Impact.ToolchainRequirements, sys.ToolchainCapabilities)
+	if err != nil {
+		return AttemptJob{}, fmt.Errorf("%w: bind system toolchain capabilities: %v", ErrUnprocessable, err)
+	}
+	return AttemptJob{JobID: job.ID, SourceID: job.SourceID, ProfileID: job.ProfileID, TrustTier: job.TrustTier, HandoffMode: job.HandoffMode, CancelRequested: att.cancelRequested, Impact: *job.Impact, ToolchainBindings: bindings}, nil
 }
 
 // IssueTicket mints a one-time channel ticket for an online system under the
@@ -588,6 +698,7 @@ func leaseValidationFailure(err error) bool {
 		errors.Is(err, redisstore.ErrSystemNotOnline) ||
 		errors.Is(err, redisstore.ErrAttemptNotClaimable) ||
 		errors.Is(err, redisstore.ErrAttemptState) ||
+		errors.Is(err, redisstore.ErrCancellationRequired) ||
 		errors.Is(err, redisstore.ErrNoLease)
 }
 
@@ -609,6 +720,7 @@ func translateLeaseErr(err error) error {
 	case errors.Is(err, redisstore.ErrSystemNotOnline),
 		errors.Is(err, redisstore.ErrAttemptNotClaimable),
 		errors.Is(err, redisstore.ErrAttemptState),
+		errors.Is(err, redisstore.ErrCancellationRequired),
 		errors.Is(err, redisstore.ErrNoLease),
 		errors.Is(err, redisstore.ErrNoReservation):
 		return fmt.Errorf("%w: %v", ErrConflict, err)
@@ -625,11 +737,6 @@ func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string
 		}
 		if err := s.releaseAttemptBudget(ctx, att); err != nil {
 			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
-		}
-		if att.budgetID != nil && !terminalAttemptState(att.State) {
-			if err := s.deps.Store.AckBudgetAction(ctx, poolID, attemptID, s.cfg.WritePin); err != nil {
-				return fmt.Errorf("nodeapi: ack reaped attempt %q budget release: %w", attemptID, err)
-			}
 		}
 	}
 	return nil

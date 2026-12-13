@@ -78,27 +78,84 @@ type Pool struct {
 	Tiers []PoolTier `json:"tiers"`
 }
 
+// ToolchainCapability is a declarative, probed language toolchain present on
+// one System. Version is the exact semantic version while ProbeOutput is the
+// exact first-line version readback observed when the system was admitted.
+type ToolchainCapability struct {
+	Toolchain       string                    `json:"toolchain"`
+	Version         string                    `json:"version"`
+	ProbeOutput     string                    `json:"probe_output"`
+	ProbedAt        time.Time                 `json:"probed_at"`
+	ComponentProbes []ToolchainComponentProbe `json:"component_probes,omitempty"`
+}
+
+// ToolchainComponentProbe is exact version-probe readback evidence for one
+// optional toolchain component. Components are environment capabilities only;
+// Smart never installs or emulates them.
+type ToolchainComponentProbe struct {
+	Component   string `json:"component"`
+	ProbeOutput string `json:"probe_output"`
+}
+
+// ImpactToolchainRequirement is the exact portable setup-action input a
+// workflow job requires from its execution environment. It never asks Smart
+// to emulate or install the setup action; it only binds a declarative system
+// capability.
+type ImpactToolchainRequirement struct {
+	Toolchain   string   `json:"toolchain"`
+	VersionSpec string   `json:"version_spec"`
+	Action      string   `json:"action"`
+	Components  []string `json:"components,omitempty"`
+}
+
+// ImpactSecondaryCheckout is one exact supplementary repository tree that a
+// portable workflow materializes at a checkout-relative path before the first
+// run step. RepositoryID binds the admission-time GitHub repository identity;
+// HeadSHA and TreeSHA bind the immutable content. Smart materializes the tree
+// itself and never executes actions/checkout.
+type ImpactSecondaryCheckout struct {
+	Repository   string `json:"repository"`
+	RepositoryID int64  `json:"repository_id"`
+	HeadSHA      string `json:"head_sha"`
+	TreeSHA      string `json:"tree_sha"`
+	Path         string `json:"path"`
+	FetchDepth   int64  `json:"fetch_depth"`
+}
+
+// ToolchainBinding is the exact System capability selected for one toolchain
+// requirement. ProbeOutput and ProbedAt are admission evidence; runtime
+// execution repeats the probe and compares the exact readback before start.
+type ToolchainBinding struct {
+	Toolchain       string                    `json:"toolchain"`
+	VersionSpec     string                    `json:"version_spec"`
+	Version         string                    `json:"version"`
+	ProbeOutput     string                    `json:"probe_output"`
+	ProbedAt        time.Time                 `json:"probed_at"`
+	ComponentProbes []ToolchainComponentProbe `json:"component_probes,omitempty"`
+}
+
 // System is a registered execution system (sys_). Status "online" is canonical.
 type System struct {
 	Envelope
-	AdapterTypeID           string        `json:"adapter_type_id"`
-	PoolID                  string        `json:"pool_id"`
-	Tier                    int64         `json:"tier"`
-	Resources               Resources     `json:"resources"`
-	SupportedIsolation      []string      `json:"supported_isolation"`
-	HandoffModes            []HandoffMode `json:"handoff_modes"`
-	Capabilities            []string      `json:"capabilities"`
-	Labels                  []string      `json:"labels"`
-	TrustPolicy             string        `json:"trust_policy"`
-	RateCardRef             *string       `json:"rate_card_ref,omitempty"`
-	BudgetRef               *string       `json:"budget_ref,omitempty"`
-	MaxConcurrency          int64         `json:"max_concurrency"`
-	SecretRef               *string       `json:"secret_ref,omitempty"`
-	Status                  SystemStatus  `json:"status"`
-	LeaseTTLOverrideMs      *int64        `json:"lease_ttl_override_ms,omitempty"`
-	MaxBurstStartsPerMinute *int64        `json:"max_burst_starts_per_minute,omitempty"`
-	BurstHoldSec            *int64        `json:"burst_hold_sec,omitempty"`
-	BurstCooldownSec        *int64        `json:"burst_cooldown_sec,omitempty"`
+	AdapterTypeID           string                `json:"adapter_type_id"`
+	PoolID                  string                `json:"pool_id"`
+	Tier                    int64                 `json:"tier"`
+	Resources               Resources             `json:"resources"`
+	SupportedIsolation      []string              `json:"supported_isolation"`
+	HandoffModes            []HandoffMode         `json:"handoff_modes"`
+	Capabilities            []string              `json:"capabilities"`
+	ToolchainCapabilities   []ToolchainCapability `json:"toolchain_capabilities,omitempty"`
+	Labels                  []string              `json:"labels"`
+	TrustPolicy             string                `json:"trust_policy"`
+	RateCardRef             *string               `json:"rate_card_ref,omitempty"`
+	BudgetRef               *string               `json:"budget_ref,omitempty"`
+	MaxConcurrency          int64                 `json:"max_concurrency"`
+	SecretRef               *string               `json:"secret_ref,omitempty"`
+	Status                  SystemStatus          `json:"status"`
+	LeaseTTLOverrideMs      *int64                `json:"lease_ttl_override_ms,omitempty"`
+	MaxBurstStartsPerMinute *int64                `json:"max_burst_starts_per_minute,omitempty"`
+	BurstHoldSec            *int64                `json:"burst_hold_sec,omitempty"`
+	BurstCooldownSec        *int64                `json:"burst_cooldown_sec,omitempty"`
 }
 
 // Registration is a pending system enrolment (reg_).
@@ -195,38 +252,105 @@ type ImpactDependency struct {
 	Digest string `json:"digest"`
 }
 
+// ImpactWorkflowCapabilities is the lane-independent static capability input
+// reported for a workflow job. It is evidence for admission policy, not
+// permission to execute.
+type ImpactWorkflowCapabilities struct {
+	WritePermissions            []string `json:"write_permissions"`
+	PermissionResolution        string   `json:"permission_resolution"`
+	PermissionScopeUnknown      bool     `json:"permission_scope_unknown"`
+	Environment                 bool     `json:"environment"`
+	SecretReferences            []string `json:"secret_references"`
+	SecretsInherit              bool     `json:"secrets_inherit"`
+	DeployOrHostControlLanguage bool     `json:"deploy_or_host_control_language"`
+	SudoOrDockerLanguage        bool     `json:"sudo_or_docker_language"`
+	ActionsArtifactDependency   bool     `json:"actions_artifact_dependency"`
+	ActionsArtifactStepCount    int64    `json:"actions_artifact_step_count"`
+	ProvenanceAttestation       bool     `json:"provenance_attestation"`
+}
+
+// ImpactWorkflowSelector is the exact static runs-on evidence for the original
+// workflow lane. It is audit evidence, not permission or a Smart scheduling lane.
+type ImpactWorkflowSelector struct {
+	Group  *string  `json:"group"`
+	Labels []string `json:"labels"`
+}
+
+// ImpactWorkflowConcurrency is the evaluated workflow concurrency evidence for
+// one concrete source event. Group is the exact printable-ASCII concurrency key
+// text; matching semantics are case-insensitive, but admission evidence keeps
+// the original evaluated casing.
+type ImpactWorkflowConcurrency struct {
+	Group            string `json:"group"`
+	CancelInProgress bool   `json:"cancel_in_progress"`
+}
+
+// ImpactSourceEvent is the exact direct-source workflow manifest for a local
+// private/internal admission. Repo, head SHA and tree SHA remain on JobImpact;
+// this nested object carries the source-event and workflow classification
+// inputs that are not part of legacy workflow_job compatibility admissions.
+type ImpactSourceEvent struct {
+	EventType                   string                      `json:"event_type"`
+	Ref                         string                      `json:"ref"`
+	PullNumber                  int                         `json:"pull_number,omitempty"`
+	WorkflowPath                string                      `json:"workflow_path"`
+	WorkflowJobID               string                      `json:"workflow_job_id"`
+	WorkflowBlobSHA             string                      `json:"workflow_blob_sha"`
+	TriggerEvents               []string                    `json:"trigger_events"`
+	ExecutionSemantics          string                      `json:"execution_semantics"`
+	SelectorState               string                      `json:"selector_state"`
+	Selectors                   []ImpactWorkflowSelector    `json:"selectors"`
+	TargetUntrustedEphemeral    bool                        `json:"target_untrusted_ephemeral"`
+	Capabilities                *ImpactWorkflowCapabilities `json:"capabilities"`
+	Concurrency                 *ImpactWorkflowConcurrency  `json:"concurrency,omitempty"`
+	FindingCodes                []string                    `json:"finding_codes"`
+	ClassificationMode          string                      `json:"classification_mode"`
+	ClassificationSchemaVersion int64                       `json:"classification_schema_version"`
+	ClassificationObservedAt    time.Time                   `json:"classification_observed_at"`
+}
+
 // JobImpact carries the verifiable workload identity inputs used for CI
 // impact selection and queued-work reuse. It is optional for legacy jobs.
 type JobImpact struct {
-	WorkloadID        string             `json:"workload_id"`
-	WorkloadVersion   string             `json:"workload_version"`
-	Repo              string             `json:"repo"`
-	HeadSHA           string             `json:"head_sha"`
-	CurrentHeadSHA    string             `json:"current_head_sha,omitempty"`
-	TreeSHA           string             `json:"tree_sha"`
-	Command           string             `json:"command"`
-	LockfileDigest    string             `json:"lockfile_digest"`
-	Platform          string             `json:"platform"`
-	PolicyDigest      string             `json:"policy_digest"`
-	ScanFreshnessSec  int64              `json:"scan_freshness_sec"`
-	ScannedAt         time.Time          `json:"scanned_at"`
-	DependencyClosure []ImpactDependency `json:"dependency_closure"`
-	UnknownChanges    bool               `json:"unknown_changes"`
+	WorkloadID            string                       `json:"workload_id"`
+	WorkloadVersion       string                       `json:"workload_version"`
+	Repo                  string                       `json:"repo"`
+	RepositoryID          int64                        `json:"repository_id,omitempty"`
+	HeadSHA               string                       `json:"head_sha"`
+	CurrentHeadSHA        string                       `json:"current_head_sha,omitempty"`
+	FreshnessRef          string                       `json:"freshness_ref,omitempty"`
+	TreeSHA               string                       `json:"tree_sha"`
+	Command               string                       `json:"command"`
+	LockfileDigest        string                       `json:"lockfile_digest"`
+	Platform              string                       `json:"platform"`
+	PolicyDigest          string                       `json:"policy_digest"`
+	ScanFreshnessSec      int64                        `json:"scan_freshness_sec"`
+	ExecutionTimeoutSec   *int64                       `json:"execution_timeout_sec,omitempty"`
+	CheckoutFetchDepth    *int64                       `json:"checkout_fetch_depth,omitempty"`
+	SecondaryCheckouts    []ImpactSecondaryCheckout    `json:"secondary_checkouts,omitempty"`
+	ToolchainRequirements []ImpactToolchainRequirement `json:"toolchain_requirements,omitempty"`
+	ScannedAt             time.Time                    `json:"scanned_at"`
+	DependencyClosure     []ImpactDependency           `json:"dependency_closure"`
+	UnknownChanges        bool                         `json:"unknown_changes"`
+	SourceEvent           *ImpactSourceEvent           `json:"source_event,omitempty"`
 }
 
 // Attempt is one dispatch try of a Job on a System (att_).
 type Attempt struct {
 	Envelope
-	JobID            string        `json:"job_id"`
-	SystemID         string        `json:"system_id"`
-	FenceToken       int64         `json:"fence_token"`
-	LeaseExpiresAtMs int64         `json:"lease_expires_at_ms"`
-	HandoffMode      HandoffMode   `json:"handoff_mode"`
-	IsolationClass   string        `json:"isolation_class"`
-	EstimatedUnits   int64         `json:"estimated_units"`
-	MeasuredUsage    *int64        `json:"measured_usage,omitempty"`
-	State            AttemptState  `json:"state"`
-	OutcomeClass     *OutcomeClass `json:"outcome_class,omitempty"`
+	JobID              string        `json:"job_id"`
+	SystemID           string        `json:"system_id"`
+	FenceToken         int64         `json:"fence_token"`
+	LeaseExpiresAtMs   int64         `json:"lease_expires_at_ms"`
+	HandoffMode        HandoffMode   `json:"handoff_mode"`
+	IsolationClass     string        `json:"isolation_class"`
+	EstimatedUnits     int64         `json:"estimated_units"`
+	MeasuredUsage      *int64        `json:"measured_usage,omitempty"`
+	MeasuredDurationMS *int64        `json:"measured_duration_ms,omitempty"`
+	LogComplete        *bool         `json:"log_complete,omitempty"`
+	ExecutorDigest     *string       `json:"executor_digest,omitempty"`
+	State              AttemptState  `json:"state"`
+	OutcomeClass       *OutcomeClass `json:"outcome_class,omitempty"`
 }
 
 // TraceCandidate records one scored candidate in a DecisionTrace.
@@ -310,7 +434,7 @@ type Approval struct {
 	Consumption *ApprovalConsumption `json:"consumption,omitempty"`
 }
 
-// ExclusiveLease serializes deploy:<env>:<service> mutations (exl_).
+// ExclusiveLease serializes deploy:<env>:<service> or worker:<component>:<duty> mutations (exl_).
 type ExclusiveLease struct {
 	Envelope
 	Key        string    `json:"key"`

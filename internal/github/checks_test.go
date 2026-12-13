@@ -340,6 +340,20 @@ func TestChecksClientAPIError(t *testing.T) {
 	}
 }
 
+func TestChecksClientAPIErrorRedactsBearerToken(t *testing.T) {
+	rec := &callRecorder{}
+	c, _ := newTestClient(t, rec.handler(http.StatusUnprocessableEntity, `{"message":"echo secret-token"}`), "secret-token")
+
+	err := c.UpdateCheckRun(context.Background(), "o", "r", 9, UpdateCheckRunInput{Conclusion: CheckRunConclusionFailure})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("error = %v; want *APIError", err)
+	}
+	if strings.Contains(apiErr.Body, "secret-token") || !strings.Contains(apiErr.Body, "[redacted]") {
+		t.Fatalf("api error body = %q", apiErr.Body)
+	}
+}
+
 func TestChecksClientTransportError(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	url := server.URL
@@ -560,5 +574,77 @@ func TestWithBodyLimits(t *testing.T) {
 	}
 	if _, err := NewChecksClient(server.URL, "", "v1", time.Second, WithBodyLimits(1<<20, -1)); err == nil {
 		t.Error("negative snippet limit accepted")
+	}
+}
+
+func TestListCheckRunsForRefPaginatesBoundedAndFiltersAll(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		paths = append(paths, req.URL.RequestURI())
+		if req.URL.Path != "/repos/acme/widgets/commits/abc123/check-runs" {
+			t.Errorf("path = %q", req.URL.Path)
+		}
+		page := req.URL.Query().Get("page")
+		w.Header().Set("Content-Type", "application/json")
+		switch page {
+		case "1":
+			if req.URL.Query().Get("filter") != "all" || req.URL.Query().Get("per_page") != "100" {
+				t.Errorf("query = %q", req.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[{"id":1,"name":"local/smart-ci","head_sha":"abc123","external_id":"e1","status":"completed"}]}`))
+		case "2":
+			_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[{"id":2,"name":"other","head_sha":"abc123","status":"completed"}]}`))
+		default:
+			t.Errorf("unexpected page %q", page)
+		}
+	}))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "tok", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := c.ListCheckRunsForRef(context.Background(), "acme", "widgets", "abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].ID != 1 || runs[1].ID != 2 {
+		t.Fatalf("runs = %#v", runs)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("requests = %#v; want exactly two pages", paths)
+	}
+}
+
+func TestListCheckRunsForRefFailsClosedWhenPageExceedsDeclaredTotal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1},{"id":2}]}`))
+	}))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "tok", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs, err := c.ListCheckRunsForRef(context.Background(), "acme", "widgets", "abc123"); err == nil || runs != nil {
+		t.Fatalf("runs=%#v err=%v; want fail-closed pagination error", runs, err)
+	}
+}
+
+func TestListCheckRunsForRefFailsClosedOnMalformedPagination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"total_count":101,"check_runs":[]}`))
+	}))
+	defer server.Close()
+	c, err := NewChecksClient(server.URL, "tok", "test-version", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := c.ListCheckRunsForRef(context.Background(), "acme", "widgets", "abc123")
+	if err == nil {
+		t.Fatal("empty page before declared total succeeded; want fail-closed pagination error")
+	}
+	if runs != nil {
+		t.Fatalf("runs = %#v; want nil on fail-closed pagination error", runs)
 	}
 }

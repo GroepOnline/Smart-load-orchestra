@@ -9,6 +9,7 @@
 -- KEYS[3] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
 -- KEYS[4] = {pool:<pid>}:sys:<sid>  hash: err_streak
 -- KEYS[5] = {pool:<pid>}:budget_actions zset: attempt_id -> due_ms for budget accounting
+-- KEYS[6] = {pool:<pid>}:cancel_actions zset: attempt_id -> cancellation propagation due_ms
 -- ARGV[1] = now_ms
 -- ARGV[2] = fence          fence token presented by the lease holder
 -- ARGV[3] = sys_id         expected holder system
@@ -18,9 +19,13 @@
 -- ARGV[7] = measured_usage integer units consumed by the attempt (>= 0)
 -- ARGV[8] = outcome_class  semantic terminal classification
 -- ARGV[9] = legacy_budget_id optional resolved Job budget ('' means none)
+-- ARGV[10] = executor_digest optional exact sha256:<64 lowercase hex> evidence ('' means legacy/unknown)
+-- ARGV[11] = measured_duration_ms optional exact integer milliseconds ('' means absent/legacy)
+-- ARGV[12] = log_complete optional exact boolean ('true'/'false'; '' means absent/legacy;
+-- terminal replay with '' is a non-mutating compatibility no-op)
 -- Returns the outcome string or redis.error_reply.
 
-if #ARGV ~= 9 then
+if #KEYS ~= 6 or #ARGV ~= 12 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -34,10 +39,29 @@ local reason = ARGV[6]
 local measured_usage = tonumber(ARGV[7])
 local outcome_class = ARGV[8]
 local legacy_budget_id = ARGV[9]
+local executor_digest = ARGV[10]
+local measured_duration_ms = ARGV[11]
+local log_complete = ARGV[12]
+if executor_digest ~= '' then
+  if #executor_digest ~= 71 or executor_digest:sub(1, 7) ~= 'sha256:' or executor_digest:sub(8):match('[^0-9a-f]') then
+    return redis.error_reply('ERR_BAD_EXECUTOR_DIGEST')
+  end
+end
 if measured_usage == nil or measured_usage < 0 or measured_usage > 9007199254740991 or measured_usage % 1 ~= 0 then
   return redis.error_reply('ERR_BAD_MEASURED_USAGE')
 end
 local measured_raw = string.format('%.0f', measured_usage)
+local measured_duration_raw = ''
+if measured_duration_ms ~= '' then
+  local measured_duration = tonumber(measured_duration_ms)
+  if measured_duration == nil or measured_duration < 0 or measured_duration > 9007199254740991 or measured_duration % 1 ~= 0 then
+    return redis.error_reply('ERR_BAD_MEASURED_DURATION')
+  end
+  measured_duration_raw = string.format('%.0f', measured_duration)
+end
+if log_complete ~= '' and log_complete ~= 'true' and log_complete ~= 'false' then
+  return redis.error_reply('ERR_BAD_LOG_COMPLETE')
+end
 
 local function strip_suffix(key, suffix)
   if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
@@ -48,7 +72,8 @@ end
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
-  or KEYS[4] ~= base .. ':sys:' .. sys_id or KEYS[5] ~= base .. ':budget_actions' then
+  or KEYS[4] ~= base .. ':sys:' .. sys_id or KEYS[5] ~= base .. ':budget_actions'
+  or KEYS[6] ~= base .. ':cancel_actions' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -56,20 +81,24 @@ if outcome ~= 'succeeded' and outcome ~= 'failed' and outcome ~= 'cancelled' the
   return redis.error_reply('ERR_BAD_OUTCOME')
 end
 if outcome_class ~= 'passed' and outcome_class ~= 'failed' and outcome_class ~= 'skipped'
-  and outcome_class ~= 'cancelled' and outcome_class ~= 'superseded'
+  and outcome_class ~= 'cancelled' and outcome_class ~= 'superseded' and outcome_class ~= 'timed_out'
   and outcome_class ~= 'infra_error' and outcome_class ~= 'missing_evidence' then
   return redis.error_reply('ERR_BAD_OUTCOME_CLASS')
 end
 if (outcome_class == 'passed' and outcome ~= 'succeeded')
-  or ((outcome_class == 'failed' or outcome_class == 'infra_error' or outcome_class == 'missing_evidence') and outcome ~= 'failed')
+  or ((outcome_class == 'failed' or outcome_class == 'timed_out' or outcome_class == 'infra_error' or outcome_class == 'missing_evidence') and outcome ~= 'failed')
   or ((outcome_class == 'skipped' or outcome_class == 'cancelled' or outcome_class == 'superseded') and outcome ~= 'cancelled') then
   return redis.error_reply('ERR_OUTCOME_CLASS_MISMATCH')
 end
 
-local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class')
+local att = redis.call('HMGET', KEYS[2], 'state', 'sys', 'fence', 'lease_exp', 'outcome_reason', 'budget_id', 'measured_usage', 'outcome_class', 'executor_digest', 'measured_duration_ms', 'log_complete', 'cancel_requested')
 local state = att[1]
 local holder = att[2]
 local current = att[3]
+local current_executor_digest = att[9] or ''
+local current_measured_duration = att[10] or ''
+local current_log_complete = att[11] or ''
+local cancel_requested = att[12] or ''
 if state == false then
   return redis.error_reply('ERR_NO_ATTEMPT')
 end
@@ -89,13 +118,16 @@ local function snapshot_legacy_budget()
 end
 
 local function queue_settlement()
+  if outcome_class == 'cancelled' then
+    redis.call('ZREM', KEYS[6], aid)
+  end
   snapshot_legacy_budget()
   redis.call('HSET', KEYS[2], 'budget_action', 'settle')
   redis.call('ZADD', KEYS[5], now_ms, aid)
 end
 
 if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
-  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class then
+  if state == outcome and att[5] == reason and att[7] == measured_raw and att[8] == outcome_class and current_measured_duration == measured_duration_raw and (log_complete == '' or current_log_complete == log_complete) and (executor_digest == '' or current_executor_digest == executor_digest) then
     -- Exact terminal replays must converge on the first immutable completion
     -- and may requeue the durable settlement intent after a lost ack.
     queue_settlement()
@@ -105,6 +137,9 @@ if (state == 'succeeded' or state == 'failed' or state == 'cancelled') then
 end
 if state ~= 'claimed' and state ~= 'running' then
   return redis.error_reply('ERR_ATTEMPT_STATE')
+end
+if cancel_requested == '1' and outcome_class ~= 'cancelled' then
+  return redis.error_reply('ERR_CANCELLATION_REQUIRED')
 end
 if not tonumber(att[4]) then
   return redis.error_reply('ERR_NO_LEASE')
@@ -116,6 +151,15 @@ redis.call('HSET', KEYS[2],
   'outcome_reason', reason,
   'outcome_class', outcome_class,
   'measured_usage', measured_raw)
+if executor_digest ~= '' then
+  redis.call('HSET', KEYS[2], 'executor_digest', executor_digest)
+end
+if measured_duration_raw ~= '' then
+  redis.call('HSET', KEYS[2], 'measured_duration_ms', measured_duration_raw)
+end
+if log_complete ~= '' then
+  redis.call('HSET', KEYS[2], 'log_complete', log_complete)
+end
 redis.call('HINCRBY', KEYS[2], 'revision', 1)
 redis.call('HDEL', KEYS[2], 'lease_exp')
 redis.call('ZREM', KEYS[3], aid)

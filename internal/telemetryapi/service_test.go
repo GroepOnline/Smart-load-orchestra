@@ -249,7 +249,7 @@ func runtimeAttemptFields() map[string]string {
 	return map[string]string{
 		"state": "succeeded", "kind": "jit_ephemeral", "sys": "sys_1", "job": "job_1",
 		"isolation": "container", "estimated_units": "2", "revision": "3",
-		"created_ms": "1700000000000", "updated_ms": "1700000001000", "fence": "7", "measured_usage": "4",
+		"created_ms": "1700000000000", "updated_ms": "1700000001000", "fence": "7", "measured_usage": "4", "measured_duration_ms": "4123", "log_complete": "true",
 	}
 }
 
@@ -271,11 +271,24 @@ func TestGetAttemptRuntimeState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if att.State != "succeeded" || att.MeasuredUsage == nil || *att.MeasuredUsage != 4 || att.LeaseExpiresAtMs != nil {
+	if att.State != "succeeded" || att.MeasuredUsage == nil || *att.MeasuredUsage != 4 || att.MeasuredDurationMs == nil || *att.MeasuredDurationMs != 4123 || att.LogComplete == nil || !*att.LogComplete || att.LeaseExpiresAtMs != nil {
 		t.Fatalf("attempt %#v", att)
 	}
 	if _, err := svc.GetAttempt(context.Background(), "att_missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing=%v", err)
+	}
+}
+
+func TestGetAttemptExposesExplicitIncompleteLogEvidence(t *testing.T) {
+	fields := runtimeAttemptFields()
+	fields["log_complete"] = "false"
+	svc := attemptRuntimeService(t, fields)
+	att, err := svc.GetAttempt(context.Background(), "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if att.LogComplete == nil || *att.LogComplete {
+		t.Fatalf("log completeness=%v, want exact false", att.LogComplete)
 	}
 }
 
@@ -329,24 +342,26 @@ func TestGetAttemptUpdatedAtIncludesLifecycle(t *testing.T) {
 
 func TestGetAttemptRuntimeValidation(t *testing.T) {
 	cases := map[string]func(map[string]string){
-		"missing runtime": func(fields map[string]string) {},
-		"missing fence":   func(fields map[string]string) { delete(fields, "fence") },
-		"zero fence":      func(fields map[string]string) { fields["fence"] = "0" },
-		"zero units":      func(fields map[string]string) { fields["estimated_units"] = "0" },
-		"invalid units":   func(fields map[string]string) { fields["estimated_units"] = "x" },
-		"missing created": func(fields map[string]string) { delete(fields, "created_ms") },
-		"missing updated": func(fields map[string]string) { delete(fields, "updated_ms") },
-		"zero created":    func(fields map[string]string) { fields["created_ms"] = "0" },
-		"invalid updated": func(fields map[string]string) { fields["updated_ms"] = "9223372036854775807" },
-		"job mismatch":    func(fields map[string]string) { fields["job"] = "job_other" },
-		"sys mismatch":    func(fields map[string]string) { fields["sys"] = "sys_other" },
-		"invalid state":   func(fields map[string]string) { fields["state"] = "bogus" },
-		"invalid mode":    func(fields map[string]string) { fields["kind"] = "bogus" },
-		"empty isolation": func(fields map[string]string) { fields["isolation"] = "" },
-		"invalid lease":   func(fields map[string]string) { fields["lease_exp"] = "0" },
-		"invalid usage":   func(fields map[string]string) { fields["measured_usage"] = "-1" },
-		"invalid renewal": func(fields map[string]string) { fields["renewed_ms"] = "x" },
-		"invalid claim":   func(fields map[string]string) { fields["claimed_ms"] = "0" },
+		"missing runtime":          func(fields map[string]string) {},
+		"missing fence":            func(fields map[string]string) { delete(fields, "fence") },
+		"zero fence":               func(fields map[string]string) { fields["fence"] = "0" },
+		"zero units":               func(fields map[string]string) { fields["estimated_units"] = "0" },
+		"invalid units":            func(fields map[string]string) { fields["estimated_units"] = "x" },
+		"missing created":          func(fields map[string]string) { delete(fields, "created_ms") },
+		"missing updated":          func(fields map[string]string) { delete(fields, "updated_ms") },
+		"zero created":             func(fields map[string]string) { fields["created_ms"] = "0" },
+		"invalid updated":          func(fields map[string]string) { fields["updated_ms"] = "9223372036854775807" },
+		"job mismatch":             func(fields map[string]string) { fields["job"] = "job_other" },
+		"sys mismatch":             func(fields map[string]string) { fields["sys"] = "sys_other" },
+		"invalid state":            func(fields map[string]string) { fields["state"] = "bogus" },
+		"invalid mode":             func(fields map[string]string) { fields["kind"] = "bogus" },
+		"empty isolation":          func(fields map[string]string) { fields["isolation"] = "" },
+		"invalid lease":            func(fields map[string]string) { fields["lease_exp"] = "0" },
+		"invalid usage":            func(fields map[string]string) { fields["measured_usage"] = "-1" },
+		"invalid duration":         func(fields map[string]string) { fields["measured_duration_ms"] = "-1" },
+		"invalid log completeness": func(fields map[string]string) { fields["log_complete"] = "yes" },
+		"invalid renewal":          func(fields map[string]string) { fields["renewed_ms"] = "x" },
+		"invalid claim":            func(fields map[string]string) { fields["claimed_ms"] = "0" },
 		"invalid completion": func(fields map[string]string) {
 			fields["completed_ms"] = "9223372036854775807"
 		},
@@ -569,5 +584,38 @@ func TestTelemetryDependencyValidationBranches(t *testing.T) {
 		if err := bad.validate(); err == nil {
 			t.Fatal("invalid dependencies accepted")
 		}
+	}
+}
+
+func TestGetAttemptExposesOnlyValidExecutorDigest(t *testing.T) {
+	entities := newMemEntities()
+	logs := memLogs{"pool_1/runtime/att_1": {
+		"job":             "job_1",
+		"sys":             "sys_1",
+		"fence":           "1",
+		"estimated_units": "1",
+		"revision":        "1",
+		"created_ms":      "1700000000000",
+		"updated_ms":      "1700000000000",
+		"kind":            "jit_ephemeral",
+		"isolation":       "moby-rootless",
+		"state":           "succeeded",
+		"executor_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}}
+	svc, err := NewService(Config{PageLimit: 2, TicketTTL: time.Minute, TicketTenant: "telemetry", StreamPollInterval: time.Millisecond, MutationIdempotencyTTL: time.Minute, MaxBodyBytes: 1 << 20}, Dependencies{Entities: entities, Logs: logs, Ledger: memLedger{}, Tickets: &memTickets{}, Idempotency: &memIdem{}, Clock: fixedClock{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, entities)
+	attempt, err := svc.GetAttempt(context.Background(), "att_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempt.ExecutorDigest == nil || *attempt.ExecutorDigest != "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" {
+		t.Fatalf("executor digest=%v", attempt.ExecutorDigest)
+	}
+	logs["pool_1/runtime/att_1"]["executor_digest"] = "sha256:not-hex"
+	if _, err := svc.GetAttempt(context.Background(), "att_1"); err == nil {
+		t.Fatal("invalid executor digest accepted")
 	}
 }

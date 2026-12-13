@@ -57,7 +57,7 @@ func (s *testServer) handler(t *testing.T) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(s.status)
 		if s.status == http.StatusOK {
-			_, _ = w.Write([]byte(`{"id":"att_01","schema_version":"1.0","revision":2,"created_at":"2026-11-24T00:00:00Z","updated_at":"2026-11-24T00:00:00Z","job_id":"job_01","system_id":"sys_01","fence_token":7,"lease_expires_at_ms":123,"handoff_mode":"jit_ephemeral","isolation_class":"container","estimated_units":1,"state":"running"}`))
+			_, _ = w.Write([]byte(`{"id":"att_01","schema_version":"1.0","revision":2,"created_at":"2026-11-24T00:00:00Z","updated_at":"2026-11-24T00:00:00Z","job_id":"job_01HF7YAT004ZTR3BYN73C0QP75","system_id":"sys_01","fence_token":7,"lease_expires_at_ms":123,"handoff_mode":"jit_ephemeral","isolation_class":"container","estimated_units":1,"state":"running"}`))
 		} else {
 			_, _ = w.Write([]byte(`{"id":"att_01","state":"accepted"}`))
 		}
@@ -202,6 +202,33 @@ func TestNodeClientHeartbeat(t *testing.T) {
 	}
 }
 
+func TestGetAttemptJobReadsImpactWithoutMutationKey(t *testing.T) {
+	server := &testServer{}
+	server.respond = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"job_id":"job_01HF7YAT004ZTR3BYN73C0QP75","source_id":"src_01HF7YAT00WBSRZFD8Z37HR6B7","profile_id":"prf_01HF7YAT01JKA4Y4FW9RWGNGW3","trust_tier":"trusted","handoff_mode":"jit_ephemeral","impact":{"workload_id":"workload","workload_version":"v1","repo":"org/repo","head_sha":"1111111111111111111111111111111111111111","tree_sha":"2222222222222222222222222222222222222222","command":"go test ./...","lockfile_digest":"sha256:3333333333333333333333333333333333333333333333333333333333333333","platform":"linux/amd64","policy_digest":"sha256:4444444444444444444444444444444444444444444444444444444444444444","scan_freshness_sec":60,"scanned_at":"2026-12-10T00:00:00Z","dependency_closure":[],"unknown_changes":true}}`))
+	}
+	ts := httptest.NewServer(server.handler(t))
+	defer ts.Close()
+	client := newTestClient(t, ts)
+
+	job, err := client.GetAttemptJob(context.Background(), "att_01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.JobID != "job_01HF7YAT004ZTR3BYN73C0QP75" || job.Impact.HeadSHA != "1111111111111111111111111111111111111111" {
+		t.Fatalf("job=%+v", job)
+	}
+	req := lastRequest(t, server)
+	if req.Method != http.MethodGet || req.Path != "/v1/node/attempts/att_01/job" {
+		t.Fatalf("request=%+v", req)
+	}
+	if req.Idempotency != "" {
+		t.Fatalf("GET carried mutation idempotency key %q", req.Idempotency)
+	}
+}
+
 func TestNodeClientClaimRenewComplete(t *testing.T) {
 	ts := &testServer{status: http.StatusOK}
 	srv := httptest.NewServer(ts.handler(t))
@@ -240,7 +267,8 @@ func TestNodeClientClaimRenewComplete(t *testing.T) {
 	}
 
 	measured := int64(2)
-	att, err = c.CompleteAttempt(ctx, "att_01", 7, Completion{ExitCode: 0, CompletionID: "cmp_1", MeasuredUsage: &measured})
+	durationMS := int64(2123)
+	att, err = c.CompleteAttempt(ctx, "att_01", 7, Completion{ExitCode: 0, CompletionID: "cmp_1", MeasuredUsage: &measured, MeasuredDurationMS: &durationMS})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +279,7 @@ func TestNodeClientClaimRenewComplete(t *testing.T) {
 	if req.Path != "/v1/node/attempts/att_01/complete" || req.Fence != "7" {
 		t.Fatalf("complete req = %s fence=%q", req.Path, req.Fence)
 	}
-	if req.Body["exit_code"] != float64(0) || req.Body["completion_id"] != "cmp_1" || req.Body["measured_usage"] != float64(2) {
+	if req.Body["exit_code"] != float64(0) || req.Body["completion_id"] != "cmp_1" || req.Body["measured_usage"] != float64(2) || req.Body["measured_duration_ms"] != float64(2123) {
 		t.Fatalf("complete body = %v", req.Body)
 	}
 }

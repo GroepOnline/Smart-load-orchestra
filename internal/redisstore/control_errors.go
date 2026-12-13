@@ -19,6 +19,7 @@ var (
 	ErrIdempotencyMismatch  = errors.New("redisstore: idempotency payload mismatch")
 	ErrLeaseHeld            = errors.New("redisstore: exclusive lease held by another holder")
 	ErrTenantQuotaExceeded  = errors.New("redisstore: tenant quota exceeded")
+	ErrConcurrencyConflict  = errors.New("redisstore: workflow concurrency group occupied")
 )
 
 var controlScriptErrorSentinels = []struct {
@@ -32,6 +33,7 @@ var controlScriptErrorSentinels = []struct {
 	{"ERR_IDEM_MISMATCH", ErrIdempotencyMismatch},
 	{"ERR_LEASE_HELD", ErrLeaseHeld},
 	{"ERR_QUOTA_EXCEEDED", ErrTenantQuotaExceeded},
+	{"ERR_CONCURRENCY_CONFLICT", ErrConcurrencyConflict},
 	{"ERR_LEASE_EXPIRED", domain.ErrLeaseExpired},
 }
 

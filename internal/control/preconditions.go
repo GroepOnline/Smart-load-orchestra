@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
@@ -57,8 +58,29 @@ func validateIdempotencyKey(key string) error {
 	return nil
 }
 
+func normalizeIdempotencyObservationEvidence(op string, payload any) any {
+	if op != "create:job" {
+		return payload
+	}
+	job, ok := payload.(domain.Job)
+	if !ok || job.Impact == nil {
+		return payload
+	}
+	impact := *job.Impact
+	impact.ScannedAt = time.Time{}
+	impact.CurrentHeadSHA = ""
+	impact.FreshnessRef = ""
+	if impact.SourceEvent != nil {
+		source := *impact.SourceEvent
+		source.ClassificationObservedAt = time.Time{}
+		impact.SourceEvent = &source
+	}
+	job.Impact = &impact
+	return job
+}
+
 func canonicalRequestHash(op, target string, payload any) (string, error) {
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(normalizeIdempotencyObservationEvidence(op, payload))
 	if err != nil {
 		return "", badRequest("failed to canonicalize request payload", err)
 	}

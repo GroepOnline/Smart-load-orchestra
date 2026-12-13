@@ -47,11 +47,17 @@ var controlJobSaveJournalLua string
 //go:embed lua/control_job_remove_journal.lua
 var controlJobRemoveJournalLua string
 
+//go:embed lua/control_job_concurrency_promote.lua
+var controlJobConcurrencyPromoteLua string
+
 //go:embed lua/control_rule_version_put.lua
 var controlRuleVersionPutLua string
 
 //go:embed lua/control_exl_acquire.lua
 var controlExlAcquireLua string
+
+//go:embed lua/control_exl_acquire_next.lua
+var controlExlAcquireNextLua string
 
 //go:embed lua/control_exl_renew.lua
 var controlExlRenewLua string
@@ -115,10 +121,14 @@ var (
 	ControlJobSaveJournal = newScript("control_job_save_journal", controlJobSaveJournalLua)
 	// ControlJobRemoveJournal atomically deletes a Job, releases admission, and writes its mutation journal.
 	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
+	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
+	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
 	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
 	ControlExlAcquire = newScript("control_exl_acquire", controlExlAcquireLua)
+	// ControlExlAcquireNext atomically allocates the next fence and acquires an exclusive worker lease.
+	ControlExlAcquireNext = newScript("control_exl_acquire_next", controlExlAcquireNextLua)
 	// ControlExlRenew extends a held exclusive deploy lease under its fence.
 	ControlExlRenew = newScript("control_exl_renew", controlExlRenewLua)
 	// ControlExlRelease releases a held exclusive deploy lease under its fence.
@@ -159,8 +169,10 @@ var ControlScripts = []*Script{
 	ControlJobRemove,
 	ControlJobSaveJournal,
 	ControlJobRemoveJournal,
+	ControlJobConcurrencyPromote,
 	ControlRuleVersionPut,
 	ControlExlAcquire,
+	ControlExlAcquireNext,
 	ControlExlRenew,
 	ControlExlRelease,
 	ControlExlReap,

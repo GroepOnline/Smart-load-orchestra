@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"os"
 	"regexp"
@@ -16,8 +17,11 @@ import (
 )
 
 const (
-	parityKind          = "chef.bridge.parity_report"
-	paritySchemaVersion = "1.2"
+	parityKind                         = "chef.bridge.parity_report"
+	paritySchemaVersion                = "1.4"
+	parityCostModelRunnerBudgetV1      = "runner_budget_seconds_microunits_v1"
+	parityArtifactModeLogsOnly         = "logs-only"
+	parityArtifactModeContractRequired = "artifact-contract-required"
 )
 
 var (
@@ -57,9 +61,11 @@ type parityRecord struct {
 	OutcomeClass   domain.OutcomeClass `json:"outcome_class,omitempty"`
 	DurationMS     *int64              `json:"duration_ms"`
 	CostMicros     *int64              `json:"cost_micros"`
+	CostModel      string              `json:"cost_model"`
 	CacheState     string              `json:"cache_state"`
 	Stability      string              `json:"stability"`
 	ArtifactHashes map[string]string   `json:"artifact_hashes"`
+	ArtifactMode   string              `json:"artifact_mode,omitempty"`
 	LogComplete    *bool               `json:"log_complete"`
 }
 
@@ -83,6 +89,7 @@ func (k parityKey) sortString() string {
 
 type parityEntry struct {
 	Key                      parityKey `json:"key"`
+	CostModel                string    `json:"cost_model,omitempty"`
 	IncumbentOutcome         string    `json:"incumbent_outcome,omitempty"`
 	OrchestratorOutcome      string    `json:"orchestrator_outcome,omitempty"`
 	OrchestratorOutcomeClass string    `json:"orchestrator_outcome_class,omitempty"`
@@ -258,6 +265,7 @@ func validateParityRecord(record parityRecord) error {
 		"event_type":  record.EventType,
 		"injection":   record.Injection,
 		"outcome":     record.Outcome,
+		"cost_model":  record.CostModel,
 		"cache_state": record.CacheState,
 		"stability":   record.Stability,
 	} {
@@ -274,6 +282,19 @@ func validateParityRecord(record parityRecord) error {
 	if !headSHARe.MatchString(record.HeadSHA) {
 		return fmt.Errorf("head_sha must be 40 lowercase hex characters")
 	}
+	if err := validateParityClassifiedFields(record); err != nil {
+		return err
+	}
+	if err := validateParityMeasurements(record); err != nil {
+		return err
+	}
+	if err := validateParityArtifacts(record.ArtifactHashes); err != nil {
+		return err
+	}
+	return validateParityArtifactMode(record)
+}
+
+func validateParityClassifiedFields(record parityRecord) error {
 	if !oneOf(record.EventType, "pull_request", "push", "merge_group") {
 		return fmt.Errorf("event_type %q is unsupported", record.EventType)
 	}
@@ -297,10 +318,17 @@ func validateParityRecord(record parityRecord) error {
 	if !oneOf(record.Stability, "stable", "flaky", "unknown") {
 		return fmt.Errorf("stability %q is unsupported", record.Stability)
 	}
-	if err := validateParityMeasurements(record); err != nil {
-		return err
+	return nil
+}
+
+func validateParityArtifactMode(record parityRecord) error {
+	if !oneOf(record.ArtifactMode, "", parityArtifactModeLogsOnly, parityArtifactModeContractRequired) {
+		return fmt.Errorf("artifact_mode %q is unsupported", record.ArtifactMode)
 	}
-	return validateParityArtifacts(record.ArtifactHashes)
+	if record.ArtifactMode == parityArtifactModeLogsOnly && len(record.ArtifactHashes) != 0 {
+		return fmt.Errorf("artifact_mode logs-only requires empty artifact_hashes")
+	}
+	return nil
 }
 
 func validateParityMeasurements(record parityRecord) error {
@@ -315,6 +343,19 @@ func validateParityMeasurements(record parityRecord) error {
 	}
 	if *record.CostMicros < 0 {
 		return fmt.Errorf("cost_micros must not be negative")
+	}
+	if record.CostModel != parityCostModelRunnerBudgetV1 {
+		return fmt.Errorf("cost_model %q is unsupported", record.CostModel)
+	}
+	if *record.CostMicros%1000000 != 0 {
+		return fmt.Errorf("cost_micros must be an exact integer number of budget seconds in micro-units")
+	}
+	seconds := *record.DurationMS / 1000
+	if *record.DurationMS%1000 != 0 {
+		seconds++
+	}
+	if seconds > math.MaxInt64/1000000 || seconds*1000000 != *record.CostMicros {
+		return fmt.Errorf("cost_micros must exactly equal ceiling(duration_ms/1000) budget seconds in micro-units")
 	}
 	if record.LogComplete == nil {
 		return fmt.Errorf("log_complete is required")
@@ -346,6 +387,10 @@ func validateParityOutcomeMapping(record parityRecord) error {
 	case domain.OutcomeClassFailed, domain.OutcomeClassInfraError, domain.OutcomeClassMissingEvidence:
 		if record.Outcome != "failure" && record.Outcome != "timed_out" {
 			return fmt.Errorf("outcome_class %q requires outcome failure or timed_out", record.OutcomeClass)
+		}
+	case domain.OutcomeClassTimedOut:
+		if record.Outcome != "timed_out" {
+			return fmt.Errorf("outcome_class %q requires outcome timed_out", record.OutcomeClass)
 		}
 	case domain.OutcomeClassSkipped, domain.OutcomeClassCancelled, domain.OutcomeClassSuperseded:
 		if record.Outcome != "cancelled" {
@@ -432,6 +477,8 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 		entry.Issues = append(entry.Issues, "missing_orchestrator")
 		return entry
 	}
+	entry.CostModel = orchestrator.CostModel
+	entry.Issues = append(entry.Issues, compareCostModelEvidence(incumbent, orchestrator)...)
 	entry.IncumbentOutcome = incumbent.Outcome
 	entry.OrchestratorOutcome = orchestrator.Outcome
 	entry.OrchestratorOutcomeClass = string(orchestrator.OutcomeClass)
@@ -454,7 +501,7 @@ func compareParityEntry(key parityKey, incumbent parityRecord, hasIncumbent bool
 	} else if !*orchestrator.LogComplete {
 		entry.Issues = append(entry.Issues, "log_incomplete")
 	}
-	entry.Issues = append(entry.Issues, compareArtifactHashes(incumbent.ArtifactHashes, orchestrator.ArtifactHashes)...)
+	entry.Issues = append(entry.Issues, compareArtifactEvidence(incumbent, orchestrator)...)
 	if regressionBeyondLimit(*incumbent.DurationMS, *orchestrator.DurationMS, limits.MaxDurationIncreasePercent) {
 		entry.Issues = append(entry.Issues, "duration_regression")
 	}
@@ -488,18 +535,37 @@ func compareParityStability(incumbent, orchestrator string) string {
 func hasUncomparableParityIssue(issues []string) bool {
 	for _, issue := range issues {
 		switch issue {
-		case "uncomparable_incumbent_log", "stability_unclassified", "flaky_incumbent", "flaky_orchestrator", "flaky_both", "artifact_evidence_missing":
+		case "uncomparable_incumbent_log", "stability_unclassified", "flaky_incumbent", "flaky_orchestrator", "flaky_both", "artifact_evidence_missing", "artifact_mode_mismatch", "cost_model_mismatch":
 			return true
 		}
 	}
 	return false
 }
 
-func compareArtifactHashes(incumbent, orchestrator map[string]string) []string {
-	if len(incumbent) == 0 && len(orchestrator) == 0 {
-		// Two empty artifact maps prove nothing; never read as parity.
-		return []string{"artifact_evidence_missing"}
+func compareCostModelEvidence(incumbent, orchestrator parityRecord) []string {
+	if incumbent.CostModel != orchestrator.CostModel {
+		return []string{"cost_model_mismatch"}
 	}
+	return nil
+}
+
+func compareArtifactEvidence(incumbent, orchestrator parityRecord) []string {
+	issues := []string{}
+	if incumbent.ArtifactMode != orchestrator.ArtifactMode {
+		issues = append(issues, "artifact_mode_mismatch")
+	}
+	if len(incumbent.ArtifactHashes) == 0 && len(orchestrator.ArtifactHashes) == 0 {
+		if incumbent.ArtifactMode == parityArtifactModeLogsOnly && orchestrator.ArtifactMode == parityArtifactModeLogsOnly {
+			return dedupeIssues(issues)
+		}
+		// Without an explicit logs-only artifact contract, two empty artifact
+		// maps prove nothing; never read them as parity.
+		return dedupeIssues(append(issues, "artifact_evidence_missing"))
+	}
+	return append(issues, compareArtifactHashes(incumbent.ArtifactHashes, orchestrator.ArtifactHashes)...)
+}
+
+func compareArtifactHashes(incumbent, orchestrator map[string]string) []string {
 	issues := []string{}
 	for name, incumbentHash := range incumbent {
 		orchestratorHash, ok := orchestrator[name]

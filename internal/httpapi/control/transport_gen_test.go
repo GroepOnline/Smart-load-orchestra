@@ -192,6 +192,15 @@ func (f strictFixture) ListExclusiveLease(_ context.Context, _ ListExclusiveLeas
 func (f strictFixture) CreateExclusiveLease(_ context.Context, _ CreateExclusiveLeaseRequestObject) (CreateExclusiveLeaseResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) AcquireExclusiveLease(_ context.Context, _ AcquireExclusiveLeaseRequestObject) (AcquireExclusiveLeaseResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RenewExclusiveLease(_ context.Context, _ RenewExclusiveLeaseRequestObject) (RenewExclusiveLeaseResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) ReleaseExclusiveLease(_ context.Context, _ ReleaseExclusiveLeaseRequestObject) (ReleaseExclusiveLeaseResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) DeleteExclusiveLease(_ context.Context, _ DeleteExclusiveLeaseRequestObject) (DeleteExclusiveLeaseResponseObject, error) {
 	return nil, f.err
 }
@@ -232,6 +241,18 @@ func (f strictFixture) PutWebhookDestination(_ context.Context, _ PutWebhookDest
 	return nil, f.err
 }
 func (f strictFixture) PauseSystem(_ context.Context, _ PauseSystemRequestObject) (PauseSystemResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) ApproveSystem(_ context.Context, _ ApproveSystemRequestObject) (ApproveSystemResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RejectSystem(_ context.Context, _ RejectSystemRequestObject) (RejectSystemResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) ApproveRegistration(_ context.Context, _ ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {
+	return nil, f.err
+}
+func (f strictFixture) RejectRegistration(_ context.Context, _ RejectRegistrationRequestObject) (RejectRegistrationResponseObject, error) {
 	return nil, f.err
 }
 func (f strictFixture) ResumeSystem(_ context.Context, _ ResumeSystemRequestObject) (ResumeSystemResponseObject, error) {
@@ -1051,6 +1072,46 @@ func TestStrictTransportResponses(t *testing.T) {
 				return CreateExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 201, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease201JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLease503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/acquire", "AcquireExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return AcquireExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"DELETE", "/v1/control/exclusive-leases/m0", "DeleteExclusiveLease", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return DeleteExclusiveLease204Response{}, nil
@@ -1169,6 +1230,116 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/exclusive-leases/m0", "PutExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 204, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease204Response{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLease503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/release", "ReleaseExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ReleaseExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLease503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/exclusive-leases/m0/renew", "RenewExclusiveLease", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RenewExclusiveLeasedefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/jobs", "ListJob", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -2104,6 +2275,116 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/quotas/m0", "PutTenantQuota", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutTenantQuotadefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistration503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/approve", "ApproveRegistration", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveRegistrationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistration503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/registrations/m0/reject", "RejectRegistration", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectRegistrationdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/rules", "ListRule", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -3296,6 +3577,61 @@ func TestStrictTransportResponses(t *testing.T) {
 				return PutSystemdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystem503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/approve", "ApproveSystem", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return ApproveSystemdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"POST", "/v1/control/systems/m0/drain", "DrainSystem", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return DrainSystem202JSONResponse{}, nil
@@ -3414,6 +3750,61 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"GET", "/v1/control/systems/m0/pricing", "GetSystemPricing", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return GetSystemPricingdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 412, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem412ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 428, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem428ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystem503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/systems/m0/reject", "RejectSystem", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return RejectSystemdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/control/systems/m0/resume", "ResumeSystem", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -3923,6 +4314,12 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"CreateExclusiveLease/malformed_json", "POST", "/v1/control/exclusive-leases", "{", "", ""},
 		{"CreateExclusiveLease/duplicate_Idempotency-Key", "POST", "/v1/control/exclusive-leases", "{}", "Idempotency-Key", ""},
 		{"CreateExclusiveLease/missing_Idempotency-Key", "POST", "/v1/control/exclusive-leases", "{}", "", "Idempotency-Key"},
+		{"AcquireExclusiveLease/malformed_json", "POST", "/v1/control/exclusive-leases/acquire", "{", "", ""},
+		{"RenewExclusiveLease/malformed_json", "POST", "/v1/control/exclusive-leases/m0/renew", "{", "", ""},
+		{"RenewExclusiveLease/duplicate_If-Match", "POST", "/v1/control/exclusive-leases/m0/renew", "{}", "If-Match", ""},
+		{"RenewExclusiveLease/missing_If-Match", "POST", "/v1/control/exclusive-leases/m0/renew", "{}", "", "If-Match"},
+		{"ReleaseExclusiveLease/duplicate_If-Match", "POST", "/v1/control/exclusive-leases/m0/release", "{}", "If-Match", ""},
+		{"ReleaseExclusiveLease/missing_If-Match", "POST", "/v1/control/exclusive-leases/m0/release", "{}", "", "If-Match"},
 		{"DeleteExclusiveLease/duplicate_If-Match", "DELETE", "/v1/control/exclusive-leases/m0", "{}", "If-Match", ""},
 		{"DeleteExclusiveLease/missing_If-Match", "DELETE", "/v1/control/exclusive-leases/m0", "{}", "", "If-Match"},
 		{"PutExclusiveLease/malformed_json", "PUT", "/v1/control/exclusive-leases/m0", "{", "", ""},
@@ -3946,6 +4343,23 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutWebhookDestination/missing_If-Match", "PUT", "/v1/control/webhooks/out/m0", "{}", "", "If-Match"},
 		{"PauseSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/pause", "{}", "Idempotency-Key", ""},
 		{"PauseSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/pause", "{}", "", "Idempotency-Key"},
+		{"ApproveSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/approve", "{}", "Idempotency-Key", ""},
+		{"ApproveSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/approve", "{}", "", "Idempotency-Key"},
+		{"ApproveSystem/duplicate_If-Match", "POST", "/v1/control/systems/m0/approve", "{}", "If-Match", ""},
+		{"ApproveSystem/missing_If-Match", "POST", "/v1/control/systems/m0/approve", "{}", "", "If-Match"},
+		{"RejectSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/reject", "{}", "Idempotency-Key", ""},
+		{"RejectSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/reject", "{}", "", "Idempotency-Key"},
+		{"RejectSystem/duplicate_If-Match", "POST", "/v1/control/systems/m0/reject", "{}", "If-Match", ""},
+		{"RejectSystem/missing_If-Match", "POST", "/v1/control/systems/m0/reject", "{}", "", "If-Match"},
+		{"ApproveRegistration/malformed_json", "POST", "/v1/control/registrations/m0/approve", "{", "", ""},
+		{"ApproveRegistration/duplicate_Idempotency-Key", "POST", "/v1/control/registrations/m0/approve", "{}", "Idempotency-Key", ""},
+		{"ApproveRegistration/missing_Idempotency-Key", "POST", "/v1/control/registrations/m0/approve", "{}", "", "Idempotency-Key"},
+		{"ApproveRegistration/duplicate_If-Match", "POST", "/v1/control/registrations/m0/approve", "{}", "If-Match", ""},
+		{"ApproveRegistration/missing_If-Match", "POST", "/v1/control/registrations/m0/approve", "{}", "", "If-Match"},
+		{"RejectRegistration/duplicate_Idempotency-Key", "POST", "/v1/control/registrations/m0/reject", "{}", "Idempotency-Key", ""},
+		{"RejectRegistration/missing_Idempotency-Key", "POST", "/v1/control/registrations/m0/reject", "{}", "", "Idempotency-Key"},
+		{"RejectRegistration/duplicate_If-Match", "POST", "/v1/control/registrations/m0/reject", "{}", "If-Match", ""},
+		{"RejectRegistration/missing_If-Match", "POST", "/v1/control/registrations/m0/reject", "{}", "", "If-Match"},
 		{"ResumeSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/resume", "{}", "Idempotency-Key", ""},
 		{"ResumeSystem/missing_Idempotency-Key", "POST", "/v1/control/systems/m0/resume", "{}", "", "Idempotency-Key"},
 		{"DrainSystem/duplicate_Idempotency-Key", "POST", "/v1/control/systems/m0/drain", "{}", "Idempotency-Key", ""},
@@ -4099,6 +4513,120 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !CacheStoreSchemaVersionN10.Valid() {
 		t.Errorf("CacheStoreSchemaVersionN10 should be valid")
 	}
+	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationMode should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1 should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventEventType should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventEventTypeMergeGroup.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypeMergeGroup should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventEventTypePullRequest.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypePullRequest should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventEventTypePush.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventEventTypePush should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventExecutionSemantics should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventSelectorState should be rejected")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateSTATIC.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateSTATIC should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN should be valid")
+	}
+	if !DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if DecisionTraceImpactInputsToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsComponents should be rejected")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsComponentsClippy.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsComponentsClippy should be valid")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsComponentsRustfmt.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsComponentsRustfmt should be valid")
+	}
+	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainGo should be valid")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainNode should be valid")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainPython should be valid")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainRust.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainRust should be valid")
+	}
+	if !DecisionTraceImpactInputsToolchainRequirementsToolchainUv.Valid() {
+		t.Errorf("DecisionTraceImpactInputsToolchainRequirementsToolchainUv should be valid")
+	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
 	}
@@ -4144,6 +4672,120 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !JobHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobHandoffModeJitEphemeral should be valid")
 	}
+	if JobImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT should be valid")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT.Valid() {
+		t.Errorf("JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT should be valid")
+	}
+	if JobImpactSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventClassificationMode should be rejected")
+	}
+	if !JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if JobImpactSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid JobImpactSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !JobImpactSourceEventClassificationSchemaVersionN1.Valid() {
+		t.Errorf("JobImpactSourceEventClassificationSchemaVersionN1 should be valid")
+	}
+	if JobImpactSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventEventType should be rejected")
+	}
+	if !JobImpactSourceEventEventTypeMergeGroup.Valid() {
+		t.Errorf("JobImpactSourceEventEventTypeMergeGroup should be valid")
+	}
+	if !JobImpactSourceEventEventTypePullRequest.Valid() {
+		t.Errorf("JobImpactSourceEventEventTypePullRequest should be valid")
+	}
+	if !JobImpactSourceEventEventTypePush.Valid() {
+		t.Errorf("JobImpactSourceEventEventTypePush should be valid")
+	}
+	if JobImpactSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventExecutionSemantics should be rejected")
+	}
+	if !JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT should be valid")
+	}
+	if !JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if JobImpactSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactSourceEventSelectorState should be rejected")
+	}
+	if !JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateMISSINGRUNSON.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateMISSINGRUNSON should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateSTATIC.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateSTATIC should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateUNKNOWN.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateUNKNOWN should be valid")
+	}
+	if !JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if JobImpactToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactToolchainRequirementsComponents should be rejected")
+	}
+	if !JobImpactToolchainRequirementsComponentsClippy.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsComponentsClippy should be valid")
+	}
+	if !JobImpactToolchainRequirementsComponentsRustfmt.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsComponentsRustfmt should be valid")
+	}
+	if JobImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid JobImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !JobImpactToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainGo should be valid")
+	}
+	if !JobImpactToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainNode should be valid")
+	}
+	if !JobImpactToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainPython should be valid")
+	}
+	if !JobImpactToolchainRequirementsToolchainRust.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainRust should be valid")
+	}
+	if !JobImpactToolchainRequirementsToolchainUv.Valid() {
+		t.Errorf("JobImpactToolchainRequirementsToolchainUv should be valid")
+	}
 	if JobSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid JobSchemaVersion should be rejected")
 	}
@@ -4188,6 +4830,120 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !JobAdmissionHandoffModeJitEphemeral.Valid() {
 		t.Errorf("JobAdmissionHandoffModeJitEphemeral should be valid")
+	}
+	if JobAdmissionImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT should be valid")
+	}
+	if JobAdmissionImpactSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventClassificationMode should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if JobAdmissionImpactSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventClassificationSchemaVersionN1.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventClassificationSchemaVersionN1 should be valid")
+	}
+	if JobAdmissionImpactSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventEventType should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventEventTypeMergeGroup.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventEventTypeMergeGroup should be valid")
+	}
+	if !JobAdmissionImpactSourceEventEventTypePullRequest.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventEventTypePullRequest should be valid")
+	}
+	if !JobAdmissionImpactSourceEventEventTypePush.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventEventTypePush should be valid")
+	}
+	if JobAdmissionImpactSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventExecutionSemantics should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT should be valid")
+	}
+	if !JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if JobAdmissionImpactSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactSourceEventSelectorState should be rejected")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateSTATIC.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateSTATIC should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateUNKNOWN.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateUNKNOWN should be valid")
+	}
+	if !JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if JobAdmissionImpactToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactToolchainRequirementsComponents should be rejected")
+	}
+	if !JobAdmissionImpactToolchainRequirementsComponentsClippy.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsComponentsClippy should be valid")
+	}
+	if !JobAdmissionImpactToolchainRequirementsComponentsRustfmt.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsComponentsRustfmt should be valid")
+	}
+	if JobAdmissionImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid JobAdmissionImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainGo should be valid")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainNode should be valid")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainPython should be valid")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainRust.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainRust should be valid")
+	}
+	if !JobAdmissionImpactToolchainRequirementsToolchainUv.Valid() {
+		t.Errorf("JobAdmissionImpactToolchainRequirementsToolchainUv should be valid")
 	}
 	if JobAdmissionState("m0-invalid").Valid() {
 		t.Errorf("invalid JobAdmissionState should be rejected")
@@ -4503,6 +5259,33 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !SystemStatusUnhealthy.Valid() {
 		t.Errorf("SystemStatusUnhealthy should be valid")
+	}
+	if SystemToolchainCapabilitiesComponentProbesComponent("m0-invalid").Valid() {
+		t.Errorf("invalid SystemToolchainCapabilitiesComponentProbesComponent should be rejected")
+	}
+	if !SystemToolchainCapabilitiesComponentProbesComponentClippy.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesComponentProbesComponentClippy should be valid")
+	}
+	if !SystemToolchainCapabilitiesComponentProbesComponentRustfmt.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesComponentProbesComponentRustfmt should be valid")
+	}
+	if SystemToolchainCapabilitiesToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid SystemToolchainCapabilitiesToolchain should be rejected")
+	}
+	if !SystemToolchainCapabilitiesToolchainGo.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainGo should be valid")
+	}
+	if !SystemToolchainCapabilitiesToolchainNode.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainNode should be valid")
+	}
+	if !SystemToolchainCapabilitiesToolchainPython.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainPython should be valid")
+	}
+	if !SystemToolchainCapabilitiesToolchainRust.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainRust should be valid")
+	}
+	if !SystemToolchainCapabilitiesToolchainUv.Valid() {
+		t.Errorf("SystemToolchainCapabilitiesToolchainUv should be valid")
 	}
 	if TenantQuotaSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid TenantQuotaSchemaVersion should be rejected")

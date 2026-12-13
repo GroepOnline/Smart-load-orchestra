@@ -30,8 +30,8 @@ func parityOutcomeClass(outcome string) domain.OutcomeClass {
 
 func parityFixtureRecord(id, outcome string) parityRecord {
 	complete := true
-	duration := int64(1000)
-	cost := int64(2000)
+	duration := int64(10000)
+	cost := int64(10000000)
 	return parityRecord{
 		EventID:        id,
 		Repo:           testRepo,
@@ -46,6 +46,7 @@ func parityFixtureRecord(id, outcome string) parityRecord {
 		OutcomeClass:   parityOutcomeClass(outcome),
 		DurationMS:     &duration,
 		CostMicros:     &cost,
+		CostModel:      parityCostModelRunnerBudgetV1,
 		CacheState:     "hit",
 		Stability:      "stable",
 		ArtifactHashes: map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)},
@@ -79,8 +80,8 @@ func decodeParityReport(t *testing.T, stdout string) parityReport {
 func TestParityReportMatchingRecords(t *testing.T) {
 	incumbent := parityFixtureRecord("event-1", "success")
 	orchestrator := incumbent
-	orchestrator.DurationMS = int64Pointer(1100)
-	orchestrator.CostMicros = int64Pointer(2200)
+	orchestrator.DurationMS = int64Pointer(11000)
+	orchestrator.CostMicros = int64Pointer(11000000)
 	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
 	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
 
@@ -99,8 +100,33 @@ func TestParityReportMatchingRecords(t *testing.T) {
 	if report.Totals.Compared != 1 || report.Totals.Matches != 1 || report.Totals.Failures != 0 {
 		t.Fatalf("totals = %+v", report.Totals)
 	}
-	if report.Entries[0].DurationDeltaMS != 100 || report.Entries[0].CostDeltaMicros != 200 {
+	if report.Entries[0].DurationDeltaMS != 1000 || report.Entries[0].CostDeltaMicros != 1000000 {
 		t.Fatalf("entry = %+v", report.Entries[0])
+	}
+}
+
+func TestParityReportLogsOnlyArtifactFreeRecords(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	incumbent.ArtifactHashes = map[string]string{}
+	incumbent.ArtifactMode = parityArtifactModeLogsOnly
+	incumbent.CacheState = "disabled"
+	orchestrator := incumbent
+	orchestrator.DurationMS = int64Pointer(10500)
+	orchestrator.CostMicros = int64Pointer(11000000)
+	incumbentPath := writeParityRecords(t, "incumbent.jsonl", incumbent)
+	orchestratorPath := writeParityRecords(t, "orchestrator.jsonl", orchestrator)
+
+	code, out, errOut := invoke(t, []string{
+		"parity-report", "--incumbent", incumbentPath, "--orchestrator", orchestratorPath,
+		"--max-duration-increase-percent", "10", "--max-cost-increase-percent", "10",
+		"--orchestrator-release", "fixture-release",
+	}, nil)
+	if code != 0 {
+		t.Fatalf("logs-only parity code=%d stderr=%q", code, errOut)
+	}
+	report := decodeParityReport(t, out)
+	if report.GoNoGo != "go" || report.Totals.Matches != 1 || report.Totals.Uncomparable != 0 || len(report.Entries[0].Issues) != 0 {
+		t.Fatalf("logs-only report = %+v", report)
 	}
 }
 
@@ -136,8 +162,8 @@ func TestCompareParityEvidenceFailures(t *testing.T) {
 	orchestrator.ArtifactHashes = map[string]string{}
 	complete := false
 	orchestrator.LogComplete = &complete
-	orchestrator.DurationMS = int64Pointer(1111)
-	orchestrator.CostMicros = int64Pointer(2223)
+	orchestrator.DurationMS = int64Pointer(11501)
+	orchestrator.CostMicros = int64Pointer(12000000)
 	report := compareParity(
 		map[parityKey]parityRecord{incumbent.key(): incumbent},
 		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
@@ -237,6 +263,8 @@ func TestParityOutcomeClassMapping(t *testing.T) {
 		{domain.OutcomeClassInfraError, "timed_out", true},
 		{domain.OutcomeClassInfraError, "failure", true},
 		{domain.OutcomeClassMissingEvidence, "timed_out", true},
+		{domain.OutcomeClassTimedOut, "timed_out", true},
+		{domain.OutcomeClassTimedOut, "failure", false},
 		{domain.OutcomeClassSkipped, "cancelled", true},
 		{domain.OutcomeClassCancelled, "cancelled", true},
 		{domain.OutcomeClassSuperseded, "cancelled", true},
@@ -249,6 +277,27 @@ func TestParityOutcomeClassMapping(t *testing.T) {
 		if (err == nil) != tt.valid {
 			t.Fatalf("class=%s outcome=%s err=%v, want valid=%v", tt.class, tt.outcome, err, tt.valid)
 		}
+	}
+}
+
+func TestValidateParityArtifactModes(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		mode      string
+		artifacts map[string]string
+	}{
+		{"legacy artifact evidence", "", map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)}},
+		{"explicit artifact contract", parityArtifactModeContractRequired, map[string]string{"test-log": "sha256:" + strings.Repeat("a", 64)}},
+		{"explicit logs-only", parityArtifactModeLogsOnly, map[string]string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			record := parityFixtureRecord("event-1", "success")
+			record.ArtifactMode = tt.mode
+			record.ArtifactHashes = tt.artifacts
+			if err := validateParityRecord(record); err != nil {
+				t.Fatalf("validateParityRecord() = %v", err)
+			}
+		})
 	}
 }
 
@@ -266,9 +315,15 @@ func TestLoadParityJSONLValidation(t *testing.T) {
 		{"blank line", "\n", "blank JSONL line"},
 		{"unknown field", strings.Replace(string(validRaw), `"event_id"`, `"unexpected":1,"event_id"`, 1), "unknown field"},
 		{"missing log complete", strings.Replace(string(validRaw), `,"log_complete":true`, "", 1), "log_complete is required"},
-		{"missing duration", strings.Replace(string(validRaw), `,"duration_ms":1000`, "", 1), "duration_ms is required"},
-		{"missing cost", strings.Replace(string(validRaw), `,"cost_micros":2000`, "", 1), "cost_micros is required"},
+		{"missing duration", strings.Replace(string(validRaw), `,"duration_ms":10000`, "", 1), "duration_ms is required"},
+		{"missing cost", strings.Replace(string(validRaw), `,"cost_micros":10000000`, "", 1), "cost_micros is required"},
+		{"missing cost model", strings.Replace(string(validRaw), `,"cost_model":"runner_budget_seconds_microunits_v1"`, "", 1), "cost_model must not be empty"},
+		{"bad cost model", strings.Replace(string(validRaw), `"cost_model":"runner_budget_seconds_microunits_v1"`, `"cost_model":"usd"`, 1), "cost_model"},
+		{"inexact occupancy cost", strings.Replace(string(validRaw), `"cost_micros":10000000`, `"cost_micros":10000001`, 1), "cost_micros must be an exact integer number of budget seconds"},
+		{"inconsistent budget cost", strings.Replace(string(validRaw), `"cost_micros":10000000`, `"cost_micros":11000000`, 1), "cost_micros must exactly equal ceiling(duration_ms/1000)"},
 		{"missing artifact hashes", strings.Replace(string(validRaw), `,"artifact_hashes":{"test-log":"sha256:`+strings.Repeat("a", 64)+`"}`, "", 1), "artifact_hashes is required"},
+		{"bad artifact mode", strings.Replace(string(validRaw), `"artifact_hashes"`, `"artifact_mode":"sometimes","artifact_hashes"`, 1), "artifact_mode"},
+		{"logs-only with artifacts", strings.Replace(string(validRaw), `"artifact_hashes"`, `"artifact_mode":"logs-only","artifact_hashes"`, 1), "logs-only requires empty artifact_hashes"},
 		{"missing stability", strings.Replace(string(validRaw), `,"stability":"stable"`, "", 1), "stability must not be empty"},
 		{"bad stability", strings.Replace(string(validRaw), `"stability":"stable"`, `"stability":"sometimes"`, 1), "stability"},
 		{"bad outcome class", strings.Replace(string(validRaw), `"outcome_class":"passed"`, `"outcome_class":"green"`, 1), "outcome_class"},
@@ -305,6 +360,26 @@ func TestCompareParityEmptyArtifactsAreUncomparable(t *testing.T) {
 	}
 	if !slices.Contains(entry.Issues, "artifact_evidence_missing") {
 		t.Fatalf("issues %v missing artifact_evidence_missing", entry.Issues)
+	}
+}
+
+func TestCompareParityArtifactModeMismatchIsUncomparable(t *testing.T) {
+	incumbent := parityFixtureRecord("event-1", "success")
+	incumbent.ArtifactHashes = map[string]string{}
+	incumbent.ArtifactMode = parityArtifactModeLogsOnly
+	orchestrator := incumbent
+	orchestrator.ArtifactMode = ""
+	report := compareParity(
+		map[parityKey]parityRecord{incumbent.key(): incumbent},
+		map[parityKey]parityRecord{orchestrator.key(): orchestrator},
+		parityLimits{MaxDurationIncreasePercent: 10, MaxCostIncreasePercent: 10},
+	)
+	entry := report.Entries[0]
+	if entry.Status != "uncomparable" || !slices.Contains(entry.Issues, "artifact_mode_mismatch") {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if report.Totals.Uncomparable != 1 || report.GoNoGo != "no-go" {
+		t.Fatalf("report = %+v", report)
 	}
 }
 

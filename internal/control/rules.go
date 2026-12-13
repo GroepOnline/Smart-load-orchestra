@@ -487,6 +487,17 @@ func toILBPool(p domain.Pool) ilb.PoolInput {
 	return ilb.PoolInput{ID: p.ID, Tiers: tiers}
 }
 
+func toolchainComponentNames(probes []domain.ToolchainComponentProbe) []string {
+	if len(probes) == 0 {
+		return nil
+	}
+	components := make([]string, 0, len(probes))
+	for _, probe := range probes {
+		components = append(components, probe.Component)
+	}
+	return components
+}
+
 func toILBSystem(sys domain.System) ilb.SystemInput {
 	res := ilb.Resources{CPUMillis: sys.Resources.CPUMillis, MemoryBytes: sys.Resources.MemoryBytes}
 	if sys.Resources.DiskBytes != nil {
@@ -504,6 +515,10 @@ func toILBSystem(sys domain.System) ilb.SystemInput {
 	if sys.MaxBurstStartsPerMinute != nil {
 		maxBurst = *sys.MaxBurstStartsPerMinute
 	}
+	toolchains := make([]ilb.ToolchainCapabilityInput, 0, len(sys.ToolchainCapabilities))
+	for _, capability := range sys.ToolchainCapabilities {
+		toolchains = append(toolchains, ilb.ToolchainCapabilityInput{Toolchain: capability.Toolchain, Version: capability.Version, Components: toolchainComponentNames(capability.ComponentProbes)})
+	}
 	return ilb.SystemInput{
 		ID:                      sys.ID,
 		PoolID:                  sys.PoolID,
@@ -514,6 +529,7 @@ func toILBSystem(sys domain.System) ilb.SystemInput {
 		SupportedIsolation:      slices.Clone(sys.SupportedIsolation),
 		HandoffModes:            modes,
 		Capabilities:            slices.Clone(sys.Capabilities),
+		ToolchainCapabilities:   toolchains,
 		BudgetRef:               budRef,
 		MaxBurstStartsPerMinute: maxBurst,
 	}
@@ -540,15 +556,23 @@ func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
 	if job.BudgetID != nil {
 		bud = *job.BudgetID
 	}
+	var requiredToolchains []ilb.ToolchainRequirementInput
+	if job.Impact != nil && len(job.Impact.ToolchainRequirements) != 0 {
+		requiredToolchains = make([]ilb.ToolchainRequirementInput, 0, len(job.Impact.ToolchainRequirements))
+		for _, requirement := range job.Impact.ToolchainRequirements {
+			requiredToolchains = append(requiredToolchains, ilb.ToolchainRequirementInput{Toolchain: requirement.Toolchain, VersionSpec: requirement.VersionSpec, Components: append([]string(nil), requirement.Components...)})
+		}
+	}
 	return ilb.JobInput{
-		ID:                job.ID,
-		PoolID:            job.PoolID,
-		SourceClass:       job.TrustTier,
-		RequiredIsolation: iso,
-		HandoffMode:       string(job.HandoffMode),
-		Resources:         ilbRes,
-		BudgetRef:         bud,
-		EstimatedUnits:    job.EstimatedUnits,
+		ID:                 job.ID,
+		PoolID:             job.PoolID,
+		SourceClass:        job.TrustTier,
+		RequiredIsolation:  iso,
+		RequiredToolchains: requiredToolchains,
+		HandoffMode:        string(job.HandoffMode),
+		Resources:          ilbRes,
+		BudgetRef:          bud,
+		EstimatedUnits:     job.EstimatedUnits,
 	}
 }
 

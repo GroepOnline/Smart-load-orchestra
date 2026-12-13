@@ -165,8 +165,24 @@ func translateDispatchStoreError(err error) error {
 	}
 }
 
+func translateAdmissionStoreError(err error) error {
+	switch {
+	case errors.Is(err, redisstore.ErrBudgetExceeded):
+		return tooManyRequests(ErrCodeBudgetExceeded, "budget exceeded", err)
+	case errors.Is(err, redisstore.ErrTenantQuotaExceeded):
+		return tooManyRequests(ErrCodeQuotaExceeded, "tenant quota exceeded", err)
+	case errors.Is(err, redisstore.ErrConcurrencyConflict):
+		return conflict(ErrCodeStateConflict, "workflow concurrency group is occupied", err)
+	default:
+		return nil
+	}
+}
+
 func translateStoreError(err error) error {
 	if mapped := translateDispatchStoreError(err); mapped != nil {
+		return mapped
+	}
+	if mapped := translateAdmissionStoreError(err); mapped != nil {
 		return mapped
 	}
 	switch {
@@ -188,10 +204,6 @@ func translateStoreError(err error) error {
 		return conflict(ErrCodeFenceMismatch, "fence token mismatch", err)
 	case errors.Is(err, redisstore.ErrNotHolder):
 		return forbidden("caller is not the lease holder")
-	case errors.Is(err, redisstore.ErrBudgetExceeded):
-		return tooManyRequests(ErrCodeBudgetExceeded, "budget exceeded", err)
-	case errors.Is(err, redisstore.ErrTenantQuotaExceeded):
-		return tooManyRequests(ErrCodeQuotaExceeded, "tenant quota exceeded", err)
 	case errors.Is(err, redisstore.ErrBadInput), errors.Is(err, redisstore.ErrKey):
 		return badRequest(err.Error(), err)
 	default:

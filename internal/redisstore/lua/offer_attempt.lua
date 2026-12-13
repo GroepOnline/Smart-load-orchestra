@@ -84,6 +84,10 @@ if att_state ~= false then
   return { assigned, existing_fence, existing_exp }
 end
 
+local pending_cancel_job = redis.call('HGET', KEYS[3], 'job')
+if pending_cancel_job ~= false and pending_cancel_job ~= job_id then
+  return redis.error_reply('ERR_ATTEMPT_CONFLICT')
+end
 if input_lease_exp <= now_ms then
   return redis.error_reply('ERR_BAD_INPUT')
 end

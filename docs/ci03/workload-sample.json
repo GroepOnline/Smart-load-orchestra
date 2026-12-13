@@ -1,12 +1,47 @@
 {
-  "catalog_version": "ci03-o1-o3/v2",
+  "admission_semantics": {
+    "catalog_role": "workload_inventory_only",
+    "event_semantics_duplicated": false,
+    "required_contract": "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION",
+    "runtime_authority": "ci-runners exact-head workflow trust/capability classification"
+  },
+  "catalog_version": "ci03-o1-o3/v3",
   "counts": {
-    "conditional": 0,
-    "go-candidate": 1,
+    "conditional": 1,
+    "go-candidate": 0,
     "no-go-excluded": 0,
     "review-gap": 0
   },
   "errors": [],
+  "required_source_repositories": [
+    "GroepOnline/ChefFactory",
+    "GroepOnline/Smart-load-orchestra",
+    "GroepOnline/agent-control-plane",
+    "GroepOnline/agent-runtime",
+    "GroepOnline/chef-hub",
+    "GroepOnline/chefbar",
+    "GroepOnline/chefgroep-auth",
+    "GroepOnline/chefgroep-commander",
+    "GroepOnline/chefgroep-edge",
+    "GroepOnline/chefgroep-fleet",
+    "GroepOnline/chefgroep-infra",
+    "GroepOnline/chefgroep-marketplace",
+    "GroepOnline/chefgroep-os",
+    "GroepOnline/chefgroep-share",
+    "GroepOnline/chefgroep-status",
+    "GroepOnline/chefgroep-vault",
+    "GroepOnline/chefgroep.nl",
+    "GroepOnline/ci-runners",
+    "GroepOnline/dsh-frontend",
+    "GroepOnline/dsh-home",
+    "GroepOnline/joep-brain",
+    "GroepOnline/kater-dev-tools",
+    "GroepOnline/opencodex",
+    "GroepOnline/pi-agent-orchestrator",
+    "GroepOnline/pi-wishcraft",
+    "GroepOnline/spoor",
+    "GroepOnline/tailscale-gitops"
+  ],
   "scope": "evidence snapshot only; no runtime cutover, deployment, secret, DNS, Cloudflare, or host mutation",
   "source_repositories": {
     "GroepOnline/.github": {
@@ -14,6 +49,168 @@
       "commit_sha": "bef4097a977d86942b4f14e778d627f1e130c76c",
       "ref_input": "origin/master",
       "tree_sha": "afaf7a0f67105723445a3b35043cf94c3992def4"
+    },
+    "GroepOnline/ChefFactory": {
+      "checkout": "ChefFactory",
+      "commit_sha": "3917d98ff2bef47cee4f1aa9c5fb460fceb91830",
+      "ref_input": "origin/main",
+      "tree_sha": "2f8948f85e1dee9d7102cd69c3164aedfc93085a"
+    },
+    "GroepOnline/Smart-load-orchestra": {
+      "checkout": "Smart-load-orchestra",
+      "commit_sha": "735f14d76a59154598e0e2db70d9e5932529fbdf",
+      "ref_input": "origin/main",
+      "tree_sha": "f4100b6c4c4503908ee2af381c24779d41434e01"
+    },
+    "GroepOnline/agent-control-plane": {
+      "checkout": "agent-control-plane",
+      "commit_sha": "f1c7df0d2a6de9184b684bde236187ce3844f6b9",
+      "ref_input": "origin/main",
+      "tree_sha": "e29573b9d3ded377dc431b74b3c81bc8d22f57bc"
+    },
+    "GroepOnline/agent-runtime": {
+      "checkout": "agent-runtime",
+      "commit_sha": "570be54604bc4c2a36e47c754ffa9c2c6bc07909",
+      "ref_input": "origin/main",
+      "tree_sha": "4fac6639520fe7860bdd95fb7b942c7a33b6884e"
+    },
+    "GroepOnline/chef-hub": {
+      "checkout": "chef-hub",
+      "commit_sha": "fb581348c438740c796693bacb80c9bcde942bd7",
+      "ref_input": "origin/main",
+      "tree_sha": "1ada41020f7cb065290efef931dc5b460f496edf"
+    },
+    "GroepOnline/chefbar": {
+      "checkout": "chefbar",
+      "commit_sha": "3f4e93bc5bbf0c183f3d31911576a0a24028b3ef",
+      "ref_input": "origin/main",
+      "tree_sha": "9084ddd26da30aca48340b838f434b6c011dd7eb"
+    },
+    "GroepOnline/chefgroep-auth": {
+      "checkout": "chefgroep-auth",
+      "commit_sha": "e037e45ab8285c9bcd19edbf1c884e02712215a0",
+      "ref_input": "origin/dev",
+      "tree_sha": "d45853cb2f75ae56170f8715bb31eeca2a3a2c39"
+    },
+    "GroepOnline/chefgroep-commander": {
+      "checkout": "chefgroep-commander",
+      "commit_sha": "37fc7596042e43b03985404ba711a4595050fd07",
+      "ref_input": "origin/main",
+      "tree_sha": "67aad61b788cfb767a72701a9fb6935e3a680dd2"
+    },
+    "GroepOnline/chefgroep-edge": {
+      "checkout": "chefgroep-edge",
+      "commit_sha": "6189459a6b2d8ae0ca8869b1cc1ff61e895015fa",
+      "ref_input": "origin/main",
+      "tree_sha": "38661fc6dcca910b98c05c61050a733cd69b544d"
+    },
+    "GroepOnline/chefgroep-fleet": {
+      "checkout": "chefgroep-fleet",
+      "commit_sha": "c84a6d0a76198ed8eb078feb0faf3435fe2c2a97",
+      "ref_input": "origin/main",
+      "tree_sha": "42df145683757a7f6e5f9c5f27f82420128541a9"
+    },
+    "GroepOnline/chefgroep-infra": {
+      "checkout": "chefgroep-infra",
+      "commit_sha": "b92e66b321ba500549a035241c78118c01f63c04",
+      "ref_input": "origin/main",
+      "tree_sha": "4e62a35a5e1d45ef04369087158a17cdb2643ea1"
+    },
+    "GroepOnline/chefgroep-marketplace": {
+      "checkout": "chefgroep-marketplace",
+      "commit_sha": "9e09ffb0fde4721166c95d0bf0c7346edda39f6e",
+      "ref_input": "origin/main",
+      "tree_sha": "126d6bfbc81d9ddf06fd097b33a679790bf27e71"
+    },
+    "GroepOnline/chefgroep-os": {
+      "checkout": "chefgroep-os",
+      "commit_sha": "e3617e252cac985aecbd47ff5988d6be034088f7",
+      "ref_input": "origin/main",
+      "tree_sha": "f03f5d5b9023b76362677e4cdd9c8b0a18ad9889"
+    },
+    "GroepOnline/chefgroep-share": {
+      "checkout": "chefgroep-share",
+      "commit_sha": "7b0680446158ca5675192f85cda85c32ae90101a",
+      "ref_input": "origin/main",
+      "tree_sha": "8334b19b7a946c48a46ed2f4186a85b58682c85e"
+    },
+    "GroepOnline/chefgroep-status": {
+      "checkout": "chefgroep-status",
+      "commit_sha": "6a86c3657c92f85a23a9ec6783516266f80c158b",
+      "ref_input": "origin/main",
+      "tree_sha": "1b5ab1c6be618c8625b6ade731ae28f1ac53d10d"
+    },
+    "GroepOnline/chefgroep-vault": {
+      "checkout": "chefgroep-vault",
+      "commit_sha": "dbaa45094bfc208eb93f7549bcbbbb79c0523d2c",
+      "ref_input": "origin/main",
+      "tree_sha": "261168f758ef92a949eb0d3f458be676a1ca5da3"
+    },
+    "GroepOnline/chefgroep.nl": {
+      "checkout": "chefgroep-nl",
+      "commit_sha": "9305d136516d22c37131a88db9896807b4c2d16e",
+      "ref_input": "origin/main",
+      "tree_sha": "7bff8363f99e8fef0e4d695e1aed66100446248f"
+    },
+    "GroepOnline/ci-runners": {
+      "checkout": "ci-runners",
+      "commit_sha": "945c54a096c7641a03d98ced6e8fa37b8432e94c",
+      "ref_input": "origin/main",
+      "tree_sha": "c2bb7897ad33455c130862ebc2c08631aaf372a5"
+    },
+    "GroepOnline/dsh-frontend": {
+      "checkout": "dsh-frontend",
+      "commit_sha": "c6646ac6c9efb082d6889e235657ec678d455311",
+      "ref_input": "origin/main",
+      "tree_sha": "1865ba40762ca074c354e1e9460e832a7f852b93"
+    },
+    "GroepOnline/dsh-home": {
+      "checkout": "dsh-home",
+      "commit_sha": "98a6f50bcca8fb966a834c20a490f80426b41d48",
+      "ref_input": "origin/main",
+      "tree_sha": "f7e805c500ff5aea7e071386f364b3f5473301ff"
+    },
+    "GroepOnline/joep-brain": {
+      "checkout": "joep-brain",
+      "commit_sha": "56449badc89ed9941eb4d977b600e861617ebba3",
+      "ref_input": "origin/main",
+      "tree_sha": "25cb54d2221bb59d91f211e7224ff6e734a3e9fe"
+    },
+    "GroepOnline/kater-dev-tools": {
+      "checkout": "kater-dev-tools",
+      "commit_sha": "40b40ce30d1367d9fb9ec78d229067c45ac31ab6",
+      "ref_input": "origin/main",
+      "tree_sha": "92f8c25fa00694fceb2e54767d9a7b7f5cd1bf76"
+    },
+    "GroepOnline/opencodex": {
+      "checkout": "opencodex",
+      "commit_sha": "48019070b81695da9e3b2b6ada9948a72f5a9dc9",
+      "ref_input": "origin/main",
+      "tree_sha": "8baafc570f4b48135d4087660d42cadaeb5913c7"
+    },
+    "GroepOnline/pi-agent-orchestrator": {
+      "checkout": "pi-agent-orchestrator",
+      "commit_sha": "8ff9159bb31cb0a126a0f27597bb93b56e03f98d",
+      "ref_input": "origin/main",
+      "tree_sha": "cc51a85355aeb7cb4e15e720a94e61c8da906b21"
+    },
+    "GroepOnline/pi-wishcraft": {
+      "checkout": "pi-wishcraft",
+      "commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+      "ref_input": "origin/main",
+      "tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5"
+    },
+    "GroepOnline/spoor": {
+      "checkout": "spoor",
+      "commit_sha": "b5aec6fff806d2cd88f70f1cf585b1ed5f956aeb",
+      "ref_input": "origin/main",
+      "tree_sha": "e63745d524765240a7bed303095f3493733223cf"
+    },
+    "GroepOnline/tailscale-gitops": {
+      "checkout": "tailscale-gitops",
+      "commit_sha": "eb49a6c0ef334acff01b9b998c3eded7b7ad7d43",
+      "ref_input": "origin/main",
+      "tree_sha": "e93a9fe25b501c1497403bcd02acfb834bc30611"
     }
   },
   "workload_count": 1,
@@ -23,8 +220,9 @@
       "artifact": false,
       "cache": true,
       "container": false,
-      "fit": "go-candidate",
-      "gap": null,
+      "fit": "conditional",
+      "gap": "uses dependency/build cache; namespaced CacheStore isolation for tenant, repo, workflow and architecture must be proven before shadow execution",
+      "host_capabilities": [],
       "job_id": "ci",
       "job_name": "ci",
       "language": "go+node",
@@ -50,13 +248,30 @@
       "source_ref_input": "origin/master",
       "source_tree_sha": "afaf7a0f67105723445a3b35043cf94c3992def4",
       "timeout_minutes": 15,
+      "toolchain": [
+        {
+          "evidence": [
+            "workflow uses actions/setup-go"
+          ],
+          "min_version": "1.24",
+          "runtime": "go"
+        },
+        {
+          "evidence": [
+            "workflow uses actions/setup-node"
+          ],
+          "min_version": "22",
+          "runtime": "node"
+        }
+      ],
       "uses": [
         "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
         "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
         "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5"
       ],
       "workflow_name": "Shared CI",
-      "workflow_path": ".github/workflows/ci.yml"
+      "workflow_path": ".github/workflows/ci.yml",
+      "write_permissions": []
     }
   ]
 }

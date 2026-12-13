@@ -76,6 +76,96 @@ func seedBasicInfra(t *testing.T, h *testControlHarness) (domain.Pool, domain.Sy
 	return pool, sys, prf, src, prc
 }
 
+func TestSystemAdmissionLifecycleActions(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, onlineSys, _, _, _ := seedBasicInfra(t, h)
+
+	newPending := func(key string) domain.System {
+		t.Helper()
+		sys, _, err := h.svc.CreateSystem(ctx, MutateOptions{IdempotencyKey: key}, domain.System{
+			AdapterTypeID: onlineSys.AdapterTypeID, PoolID: pool.ID, Tier: 1,
+			Resources:          domain.Resources{CPUMillis: 4000, MemoryBytes: 4096},
+			SupportedIsolation: []string{"moby-rootless"},
+			HandoffModes:       []domain.HandoffMode{domain.HandoffJITEphemeral},
+			Capabilities:       []string{"linux"}, Labels: []string{"amd64"},
+			TrustPolicy: "trusted", MaxConcurrency: 1, Status: domain.SystemPending,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sys
+	}
+
+	pending := newPending("seed-pending-approve")
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-missing-precondition"}, pending.ID); err == nil {
+		t.Fatal("expected missing approval precondition to fail")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 428 {
+		t.Fatalf("missing approval precondition err=%v, want 428", err)
+	}
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-stale-precondition", Precondition: Precondition{IfMatch: ptrStr(`"rev-99"`)}}, pending.ID); err == nil {
+		t.Fatal("expected stale approval precondition to fail")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 412 {
+		t.Fatalf("stale approval precondition err=%v, want 412", err)
+	}
+	res, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, pending.ID)
+	if err != nil || res.State != string(domain.SystemOnline) {
+		t.Fatalf("ApproveSystem=%+v err=%v", res, err)
+	}
+	stored, _, err := h.svc.GetSystem(ctx, pending.ID)
+	if err != nil || stored.Status != domain.SystemOnline {
+		t.Fatalf("stored=%+v err=%v", stored, err)
+	}
+	events := h.store.outboxEvents("system.approve")
+	if len(events) != 1 || events[0].Data["reviewer"] != "reviewer-1" || events[0].Data["reviewed_revision"] != int64(1) || events[0].Data["resulting_revision"] != int64(2) {
+		t.Fatalf("approval events=%+v", events)
+	}
+	replayed, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, pending.ID)
+	if err != nil || replayed != res {
+		t.Fatalf("replayed=%+v first=%+v err=%v", replayed, res, err)
+	}
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, pending.ID); err == nil {
+		t.Fatal("expected same idempotency key with different revision evidence to conflict")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
+		t.Fatalf("idempotency/precondition mismatch err=%v, want 422", err)
+	}
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-again", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, pending.ID); err == nil {
+		t.Fatal("expected conflict when approving an online system with a new operation")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("approve online err=%v, want 409", err)
+	}
+
+	dryPending := newPending("seed-pending-dry")
+	dry, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-dry", DryRun: true, Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}}, dryPending.ID)
+	if err != nil || dry.State != string(domain.SystemOnline) {
+		t.Fatalf("dry ApproveSystem=%+v err=%v", dry, err)
+	}
+	stored, _, err = h.svc.GetSystem(ctx, dryPending.ID)
+	if err != nil || stored.Status != domain.SystemPending {
+		t.Fatalf("dry-run stored status=%q err=%v", stored.Status, err)
+	}
+
+	rejected := newPending("seed-pending-reject")
+	res, err = h.svc.RejectSystem(ctx, MutateOptions{IdempotencyKey: "reject-1", Precondition: Precondition{IfMatch: ptrStr(`"rev-1"`)}, Reviewer: "reviewer-1"}, rejected.ID)
+	if err != nil || res.State != string(domain.SystemRejected) {
+		t.Fatalf("RejectSystem=%+v err=%v", res, err)
+	}
+	stored, _, err = h.svc.GetSystem(ctx, rejected.ID)
+	if err != nil || stored.Status != domain.SystemRejected {
+		t.Fatalf("rejected stored=%+v err=%v", stored, err)
+	}
+	events = h.store.outboxEvents("system.reject")
+	if len(events) != 1 || events[0].Data["reviewer"] != "reviewer-1" || events[0].Data["reviewed_revision"] != int64(1) || events[0].Data["resulting_revision"] != int64(2) {
+		t.Fatalf("rejection events=%+v", events)
+	}
+	if _, err := h.svc.ApproveSystem(ctx, MutateOptions{IdempotencyKey: "approve-rejected", Precondition: Precondition{IfMatch: ptrStr(`"rev-2"`)}}, rejected.ID); err == nil {
+		t.Fatal("expected conflict when approving a rejected system")
+	} else if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("approve rejected err=%v, want 409", err)
+	}
+}
+
 func TestSystemActionsAndPricingSyncProposal(t *testing.T) {
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
 		d.Prober = stubProber{}
@@ -345,6 +435,9 @@ func TestShadowAndCanaryDispatchOfferAttempts(t *testing.T) {
 			}
 			if events := h.store.outboxEvents("attempt.offered"); len(events) != 1 {
 				t.Fatalf("attempt.offered events=%+v want exactly one dispatch event", events)
+			}
+			if due, ok := h.store.poolActions[pool.ID+":"+attempt.ID]; !ok || due < 0 {
+				t.Fatalf("pool lifecycle action due=%d ok=%v, want durable reconciliation obligation", due, ok)
 			}
 		})
 	}

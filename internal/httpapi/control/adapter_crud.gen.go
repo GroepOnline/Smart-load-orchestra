@@ -330,6 +330,9 @@ type exclusiveLeaseService interface {
 	GetExclusiveLease(ctx context.Context, id string) (domain.ExclusiveLease, int64, error)
 	PutExclusiveLease(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.ExclusiveLease) (domain.ExclusiveLease, int64, error)
 	DeleteExclusiveLease(ctx context.Context, id string, opts controlsvc.MutateOptions) error
+	AcquireWorkerLease(ctx context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error)
+	RenewWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error)
+	ReleaseWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions) error
 }
 
 var _ exclusiveLeaseService = (*controlsvc.Service)(nil)

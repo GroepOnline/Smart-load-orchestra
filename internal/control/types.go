@@ -184,9 +184,11 @@ type AuxStore interface {
 	SettleBudget(ctx context.Context, budgetID, reservationID string, actualUnits int64) (applied bool, spent int64, err error)
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
 	HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error)
-	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error
+	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
 	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
 	RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error
+	LoadJobConcurrencyState(ctx context.Context, repo, group string) (redisstore.JobConcurrencyState, error)
+	PromoteJobConcurrency(ctx context.Context, repo, group string) (string, error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;
@@ -211,6 +213,9 @@ type SystemProber interface {
 // dispatch. *redisstore.Store implements it; tests can substitute a fake.
 type AttemptOfferStore interface {
 	OfferAttempt(ctx context.Context, in redisstore.OfferAttemptInput, pin redisstore.Pin) (redisstore.OfferedAttempt, error)
+	EnqueueBudgetAction(ctx context.Context, poolID, attemptID string, dueAtMs int64, pin redisstore.Pin) error
+	RequestAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error)
+	ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin redisstore.Pin) (string, error)
 	HasPoolRuntimeState(ctx context.Context, poolID string) (bool, error)
 }
 

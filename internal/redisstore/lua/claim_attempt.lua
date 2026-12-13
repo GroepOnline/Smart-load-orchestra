@@ -6,6 +6,7 @@
 -- KEYS[2] = {pool:<pid>}:sys:<sid>  hash: status, err_streak
 -- KEYS[3] = {pool:<pid>}:att:<aid>  hash: state, kind, sys, fence, lease_exp, ...
 -- KEYS[4] = {pool:<pid>}:leases     zset: attempt_id -> lease_exp_ms
+-- KEYS[5] = {pool:<pid>}:budget_actions zset: attempt_id -> reconciliation due_ms
 -- ARGV[1] = now_ms         caller-supplied deterministic clock (no Lua TIME)
 -- ARGV[2] = lease_exp_ms   exact running-lease deadline protected in the budget slot
 -- ARGV[3] = sys_id         claiming system
@@ -33,7 +34,7 @@ end
 local base = strip_suffix(KEYS[1], ':ctr')
 if not base or not base:match('^%{[^{}]+%}$') or not sys_id or sys_id == '' or not aid or aid == ''
   or KEYS[2] ~= base .. ':sys:' .. sys_id or KEYS[3] ~= base .. ':att:' .. aid
-  or KEYS[4] ~= base .. ':leases' then
+  or KEYS[4] ~= base .. ':leases' or KEYS[5] ~= base .. ':budget_actions' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -85,5 +86,6 @@ redis.call('HSET', KEYS[3],
   'claim_request', claim_request)
 redis.call('HINCRBY', KEYS[3], 'revision', 1)
 redis.call('ZADD', KEYS[4], lease_exp, aid)
+redis.call('ZADD', KEYS[5], now_ms, aid)
 redis.call('HINCRBY', KEYS[1], 'inflight', 1)
 return { fence, lease_exp }

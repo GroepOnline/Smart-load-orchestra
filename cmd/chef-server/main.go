@@ -38,6 +38,7 @@ func run(ctx context.Context, args []string) error {
 	planes := flags.String("planes", "control,node,telemetry", "comma-separated planes")
 	listen := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty only validates planes and exits")
 	configDirFlag := flags.String("config-dir", "", "bootstrap config directory (env CHEF_BOOTSTRAP_CONFIG_DIR)")
+	bootstrapWriteFlag := flags.Bool("bootstrap-write", false, "write validated bootstrap config when the control plane has no ConfigRevision (env CHEF_BOOTSTRAP_WRITE)")
 	controlConfigFlag := flags.String("control-config", "", "control plane config file (env CHEF_CONTROL_CONFIG)")
 	schemaDirFlag := flags.String("schema-dir", "", "domain schema directory (env CHEF_SCHEMA_DIR)")
 	level := flags.String("log-level", "", "log level: debug, info, warn or error (env CHEF_LOG_LEVEL)")
@@ -73,7 +74,15 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listeners.Close()
 
-	handlers, err := buildPlaneHandlers(planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), observability.NewLogger(settings.level, os.Stderr), contract)
+	bootstrapWrite, err := bootstrapWriteEnabled(*bootstrapWriteFlag)
+	if err != nil {
+		return err
+	}
+	bootstrapDir := envOr(*configDirFlag, "CHEF_BOOTSTRAP_CONFIG_DIR")
+	if bootstrapDir == "" {
+		bootstrapDir = "configs/bootstrap"
+	}
+	handlers, err := buildPlaneHandlersWithBootstrap(ctx, planeList, envOr(*controlConfigFlag, "CHEF_CONTROL_CONFIG"), envOr(*schemaDirFlag, "CHEF_SCHEMA_DIR"), valkeyClient.DurabilityPin(), observability.NewLogger(settings.level, os.Stderr), controlPlaneBootstrapOptions{write: bootstrapWrite, dir: bootstrapDir, contract: contract}, contract)
 	if err != nil {
 		return err
 	}
@@ -94,6 +103,21 @@ func run(ctx context.Context, args []string) error {
 		profiler:    listeners.profiler,
 		pprofLn:     listeners.pprof,
 	})
+}
+
+func bootstrapWriteEnabled(flagValue bool) (bool, error) {
+	if flagValue {
+		return true, nil
+	}
+	raw := os.Getenv("CHEF_BOOTSTRAP_WRITE")
+	if raw == "" {
+		return false, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("invalid CHEF_BOOTSTRAP_WRITE %q: expected boolean", raw)
+	}
+	return value, nil
 }
 
 type observabilitySettings struct {

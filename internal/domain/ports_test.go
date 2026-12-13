@@ -62,6 +62,9 @@ type fakeExclusive struct{}
 func (fakeExclusive) Acquire(context.Context, string, string, int64, time.Time) (bool, error) {
 	return false, nil
 }
+func (fakeExclusive) AcquireNext(context.Context, string, string, time.Time) (int64, error) {
+	return 0, nil
+}
 func (fakeExclusive) Renew(context.Context, string, string, int64, time.Time) error { return nil }
 func (fakeExclusive) Release(context.Context, string, string, int64) error          { return nil }
 func (fakeExclusive) ReapExpired(context.Context, time.Time, int64) (int64, error) {

@@ -504,6 +504,120 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
+	if DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !INVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("INVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JOBEXPLICIT.Valid() {
+		t.Errorf("JOBEXPLICIT should be valid")
+	}
+	if !UNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("UNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !WORKFLOWEXPLICIT.Valid() {
+		t.Errorf("WORKFLOWEXPLICIT should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationMode should be rejected")
+	}
+	if !READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !N1.Valid() {
+		t.Errorf("N1 should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventEventType should be rejected")
+	}
+	if !MergeGroup.Valid() {
+		t.Errorf("MergeGroup should be valid")
+	}
+	if !PullRequest.Valid() {
+		t.Errorf("PullRequest should be valid")
+	}
+	if !Push.Valid() {
+		t.Errorf("Push should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventExecutionSemantics should be rejected")
+	}
+	if !CANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("CANDIDATEMERGEEVENT should be valid")
+	}
+	if !EXACTSOURCEEVENT.Valid() {
+		t.Errorf("EXACTSOURCEEVENT should be valid")
+	}
+	if !MIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("MIXEDEVENTSEMANTICS should be valid")
+	}
+	if !OPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("OPERATORDISPATCHEVENT should be valid")
+	}
+	if !REPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("REPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !REUSABLECALLEVENT.Valid() {
+		t.Errorf("REUSABLECALLEVENT should be valid")
+	}
+	if !SCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("SCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !TRUSTEDBASEEVENT.Valid() {
+		t.Errorf("TRUSTEDBASEEVENT should be valid")
+	}
+	if !UNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("UNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if DecisionTraceImpactInputsSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsSourceEventSelectorState should be rejected")
+	}
+	if !DYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("DYNAMICORUNRESOLVED should be valid")
+	}
+	if !MISSINGRUNSON.Valid() {
+		t.Errorf("MISSINGRUNSON should be valid")
+	}
+	if !STATIC.Valid() {
+		t.Errorf("STATIC should be valid")
+	}
+	if !UNKNOWN.Valid() {
+		t.Errorf("UNKNOWN should be valid")
+	}
+	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if DecisionTraceImpactInputsToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsComponents should be rejected")
+	}
+	if !Clippy.Valid() {
+		t.Errorf("Clippy should be valid")
+	}
+	if !Rustfmt.Valid() {
+		t.Errorf("Rustfmt should be valid")
+	}
+	if DecisionTraceImpactInputsToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid DecisionTraceImpactInputsToolchainRequirementsToolchain should be rejected")
+	}
+	if !Go.Valid() {
+		t.Errorf("Go should be valid")
+	}
+	if !Node.Valid() {
+		t.Errorf("Node should be valid")
+	}
+	if !Python.Valid() {
+		t.Errorf("Python should be valid")
+	}
+	if !Rust.Valid() {
+		t.Errorf("Rust should be valid")
+	}
+	if !Uv.Valid() {
+		t.Errorf("Uv should be valid")
+	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
 	}

@@ -2,11 +2,14 @@ package redisstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -595,33 +598,239 @@ func stampPayloadRevision(payload json.RawMessage, rev int64) (json.RawMessage, 
 	return json.RawMessage(out), nil
 }
 
-// CreateJobAdmission atomically admits a Job under tenant quota counters and creates its entity.
-func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
-	if tenantID == "" || admissionClass == "" {
+func jobConcurrencyKeyForIdentity(repo, group string) (string, error) {
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	if repo == "" || len(repo) > 256 || strings.TrimSpace(repo) != repo || group == "" || len(group) > 256 || strings.TrimSpace(group) != group {
+		return "", fmt.Errorf("%w: malformed workflow concurrency identity", ErrBadInput)
+	}
+	for _, r := range group {
+		if r < 0x20 || r > 0x7e {
+			return "", fmt.Errorf("%w: malformed workflow concurrency group", ErrBadInput)
+		}
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	return base + ":conc:" + hex.EncodeToString(sum[:]), nil
+}
+
+func jobConcurrencyScriptKey(payload json.RawMessage) (string, bool, error) {
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", false, err
+	}
+	noop := base + ":conc:none"
+	var job domain.Job
+	if err := json.Unmarshal(payload, &job); err != nil {
+		return "", false, fmt.Errorf("%w: decode job concurrency payload: %v", ErrBadInput, err)
+	}
+	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
+		return noop, false, nil
+	}
+	key, err := jobConcurrencyKeyForIdentity(job.Impact.Repo, job.Impact.SourceEvent.Concurrency.Group)
+	if err != nil {
+		return "", false, err
+	}
+	return key, true, nil
+}
+
+// JobConcurrencyPendingEntry is one FIFO waiting occupant of a workflow
+// concurrency group. The ordering is maintained atomically inside the control
+// slot; external callers must treat it as read-only evidence.
+type JobConcurrencyPendingEntry struct {
+	ID      string `json:"id"`
+	SinceMS int64  `json:"since_ms"`
+}
+
+// JobConcurrencyState is the control-plane occupancy projection for one
+// repository plus case-insensitively normalized workflow concurrency group.
+type JobConcurrencyState struct {
+	Holder  string
+	Pending []JobConcurrencyPendingEntry
+}
+
+func decodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, error) {
+	if raw == "" {
+		return []JobConcurrencyPendingEntry{}, nil
+	}
+	var pending []JobConcurrencyPendingEntry
+	if err := json.Unmarshal([]byte(raw), &pending); err != nil {
+		return nil, fmt.Errorf("%w: malformed workflow concurrency pending evidence", ErrConcurrencyConflict)
+	}
+	seen := make(map[string]struct{}, len(pending))
+	for _, entry := range pending {
+		if entry.ID == "" || entry.SinceMS < 0 || entry.SinceMS > 9007199254740991 {
+			return nil, fmt.Errorf("%w: malformed workflow concurrency pending entry", ErrConcurrencyConflict)
+		}
+		if _, duplicate := seen[entry.ID]; duplicate {
+			return nil, fmt.Errorf("%w: workflow concurrency pending evidence contains a duplicate occupant", ErrConcurrencyConflict)
+		}
+		seen[entry.ID] = struct{}{}
+	}
+	return pending, nil
+}
+
+// LoadJobConcurrencyState reads the durable occupancy state for one workflow
+// concurrency group. It is a point-in-time read used to prepare inputs; every
+// mutating admission or promotion remains validated atomically inside Lua.
+func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repo, group string) (JobConcurrencyState, error) {
+	key, err := jobConcurrencyKeyForIdentity(repo, group)
+	if err != nil {
+		return JobConcurrencyState{}, err
+	}
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return JobConcurrencyState{}, err
+	}
+	fields, err := c.HGetAll(ctx, key).Result()
+	if err != nil {
+		return JobConcurrencyState{}, fmt.Errorf("redisstore: load workflow concurrency state: %w", err)
+	}
+	pending, err := decodeJobConcurrencyPending(fields["pending"])
+	if err != nil {
+		return JobConcurrencyState{}, err
+	}
+	if holder, exists := fields["holder"]; exists && holder == "" {
+		return JobConcurrencyState{}, fmt.Errorf("%w: malformed workflow concurrency holder evidence", ErrConcurrencyConflict)
+	}
+	for _, entry := range pending {
+		if entry.ID == fields["holder"] {
+			return JobConcurrencyState{}, fmt.Errorf("%w: workflow concurrency holder is also pending", ErrConcurrencyConflict)
+		}
+	}
+	return JobConcurrencyState{Holder: fields["holder"], Pending: pending}, nil
+}
+
+// PromoteJobConcurrency atomically moves the oldest pending occupant into the
+// active holder position when the group has no active holder.
+func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repo, group string) (string, error) {
+	concurrencyKey, err := jobConcurrencyKeyForIdentity(repo, group)
+	if err != nil {
+		return "", err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concurrencyKey}, nil, s.writePin)
+	if err != nil {
+		return "", translateControl(err)
+	}
+	promoted, ok := reply.(string)
+	if !ok {
+		return "", fmt.Errorf("redisstore: malformed workflow concurrency promote reply %T %v", reply, reply)
+	}
+	return promoted, nil
+}
+
+func (s *EntityStore) jobConcurrencyKeyForExisting(ctx context.Context, entKey string) (string, bool, error) {
+	payload, _, err := s.loadDoc(ctx, entKey)
+	if err != nil {
+		return "", false, err
+	}
+	return jobConcurrencyScriptKey(payload)
+}
+
+func concurrencyScriptFlag(enabled bool) string {
+	if enabled {
+		return "1"
+	}
+	return ""
+}
+
+// JobSupersedeMutation is the exact non-terminal job cancellation payload that
+// must commit in the same single-slot transition as a replacement job admission.
+type JobSupersedeMutation struct {
+	ID       string `json:"id"`
+	IfMatch  int64  `json:"if_match"`
+	TenantID string `json:"tenant_id"`
+	Payload  string `json:"payload"`
+}
+
+func validateJobSupersedeMutations(tenantID, admittedID string, mutations []JobSupersedeMutation) error {
+	if tenantID == "" {
 		return ErrBadInput
 	}
-	if maxQueued < 0 || maxActive < 0 || superseded < 0 {
+	seen := make(map[string]struct{}, len(mutations))
+	for _, mutation := range mutations {
+		if mutation.ID == "" || mutation.ID == admittedID || mutation.TenantID != tenantID || mutation.IfMatch < 1 || mutation.IfMatch > math.MaxInt64-1 || mutation.Payload == "" {
+			return ErrBadInput
+		}
+		if _, ok := seen[mutation.ID]; ok {
+			return ErrBadInput
+		}
+		seen[mutation.ID] = struct{}{}
+		payloadID, err := extractPayloadID(json.RawMessage(mutation.Payload))
+		if err != nil {
+			return err
+		}
+		if payloadID != mutation.ID {
+			return ErrBadInput
+		}
+	}
+	return nil
+}
+
+func jobAdmissionScriptKeys(id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, error) {
+	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err != nil {
+		return nil, false, err
+	}
+	idxKey, err := EntityIndexKey(domain.KindJob)
+	if err != nil {
+		return nil, false, err
+	}
+	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
+	if err != nil {
+		return nil, false, err
+	}
+	concurrencyKey, concurrencyEnabled, err := jobConcurrencyScriptKey(payload)
+	if err != nil {
+		return nil, false, err
+	}
+	keys := []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey, concurrencyKey}
+	for _, mutation := range superseded {
+		mutationEntKey, err := EntitySlotKey(domain.KindJob, mutation.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		mutationConcurrencyKey, _, err := jobConcurrencyScriptKey(json.RawMessage(mutation.Payload))
+		if err != nil {
+			return nil, false, err
+		}
+		keys = append(keys, mutationEntKey, mutationConcurrencyKey)
+	}
+	return keys, concurrencyEnabled, nil
+}
+
+// CreateJobAdmission atomically admits a Job under tenant quota counters,
+// creates its entity and cancels every non-terminal superseded job in one transition.
+func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []JobSupersedeMutation) error {
+	if tenantID == "" || admissionClass == "" || maxQueued < 0 || maxActive < 0 {
 		return ErrBadInput
 	}
 	id, err := extractPayloadID(payload)
 	if err != nil {
 		return err
 	}
-	entKey, err := EntitySlotKey(domain.KindJob, id)
+	if err := validateJobSupersedeMutations(tenantID, id, superseded); err != nil {
+		return err
+	}
+	keys, concurrencyEnabled, err := jobAdmissionScriptKeys(id, payload, superseded)
 	if err != nil {
 		return err
 	}
-	idxKey, err := EntityIndexKey(domain.KindJob)
-	if err != nil {
-		return err
+	if superseded == nil {
+		superseded = []JobSupersedeMutation{}
 	}
-	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
+	supersededJSON, err := json.Marshal(superseded)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: encode supersede mutations: %v", ErrBadInput, err)
 	}
 	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey},
-		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, superseded},
+		keys,
+		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, string(supersededJSON), concurrencyScriptFlag(concurrencyEnabled)},
 		s.writePin)
 	return translateControl(err)
 }
@@ -646,9 +855,13 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 	if err != nil {
 		return 0, err
 	}
+	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, entKey)
+	if err != nil {
+		return 0, err
+	}
 	reply, err := s.pin.Run(ctx, ControlJobSave,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass},
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), concurrencyKey},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled)},
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -703,9 +916,14 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 	if err != nil {
 		return 0, err
 	}
+	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, keys[0])
+	if err != nil {
+		return 0, err
+	}
+	keys = append(keys, concurrencyKey)
 	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
 		keys,
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled)},
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -725,9 +943,14 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
+	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, keys[0])
+	if err != nil {
+		return err
+	}
+	keys = append(keys, concurrencyKey)
 	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
 		keys,
-		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
+		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled)},
 		s.writePin)
 	return translateControl(err)
 }
@@ -748,9 +971,13 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 	if err != nil {
 		return err
 	}
+	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, entKey)
+	if err != nil {
+		return err
+	}
 	_, err = s.pin.Run(ctx, ControlJobRemove,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey()},
-		[]any{id, ifMatch, tenantID, oldClass},
+		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), concurrencyKey},
+		[]any{id, ifMatch, tenantID, oldClass, concurrencyScriptFlag(concurrencyEnabled)},
 		s.writePin)
 	return translateControl(err)
 }

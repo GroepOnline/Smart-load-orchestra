@@ -80,6 +80,89 @@ func splitImpactTraces(traces []domain.DecisionTrace) (admission, placement []do
 	return admission, placement
 }
 
+func TestImpactAdmissionTracePreservesEmptyDependencyClosure(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	impact.DependencyClosure = []domain.ImpactDependency{}
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-empty-closure", impact)
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-empty-closure", TenantID: "t-impact"}, job); err != nil {
+		t.Fatalf("empty dependency closure admission: %v", err)
+	}
+	traces := listImpactTraces(t, h)
+	admissionTraces, _ := splitImpactTraces(traces)
+	if len(admissionTraces) != 1 || admissionTraces[0].Impact == nil {
+		t.Fatalf("admission traces=%+v want one impact explanation", admissionTraces)
+	}
+	if admissionTraces[0].Impact.Inputs.DependencyClosure == nil {
+		t.Fatalf("trace inputs lost empty dependency closure array: %+v", admissionTraces[0].Impact.Inputs.DependencyClosure)
+	}
+}
+
+func TestJobIdempotencyIgnoresImpactObservationEvidence(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeDropIfQueued)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlTestImpact(h.clock.Now().UTC())
+	impact.FreshnessRef = "refs/heads/main"
+	impact.SourceEvent = &domain.ImpactSourceEvent{
+		EventType:                "push",
+		Ref:                      "refs/heads/main",
+		WorkflowPath:             ".github/workflows/ci.yml",
+		WorkflowJobID:            "test",
+		WorkflowBlobSHA:          testImpactGitSHA('c'),
+		TriggerEvents:            []string{"push"},
+		ExecutionSemantics:       "EXACT_SOURCE_EVENT",
+		SelectorState:            "STATIC",
+		Selectors:                []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
+		TargetUntrustedEphemeral: true,
+		Capabilities: &domain.ImpactWorkflowCapabilities{
+			WritePermissions:     []string{},
+			PermissionResolution: "JOB_EXPLICIT",
+			SecretReferences:     []string{},
+		},
+		FindingCodes:                []string{},
+		ClassificationMode:          domain.ImpactWorkflowClassificationMode,
+		ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion,
+		ClassificationObservedAt:    h.clock.Now().UTC(),
+	}
+	first := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-idem", impact)
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-idem", TenantID: "t-impact"}, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	observedAgain := copyJobImpact(impact)
+	sourceAgain := *impact.SourceEvent
+	sourceAgain.ClassificationObservedAt = sourceAgain.ClassificationObservedAt.Add(time.Minute)
+	observedAgain.SourceEvent = &sourceAgain
+	observedAgain.ScannedAt = observedAgain.ScannedAt.Add(time.Minute)
+	observedAgain.CurrentHeadSHA = testImpactGitSHA('9')
+	observedAgain.FreshnessRef = "refs/heads/other"
+	replayed := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-idem", observedAgain)
+	got, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-idem", TenantID: "t-impact"}, replayed)
+	if err != nil {
+		t.Fatalf("observation-only idempotency replay rejected: %v", err)
+	}
+	if got.ID != created.ID {
+		t.Fatalf("observation-only replay job=%s want %s", got.ID, created.ID)
+	}
+
+	conflictImpact := copyJobImpact(impact)
+	conflictSource := *impact.SourceEvent
+	conflictImpact.SourceEvent = &conflictSource
+	conflictImpact.Command = "npm run build"
+	conflict := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-idem", conflictImpact)
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-impact-idem", TenantID: "t-impact"}, conflict); err == nil {
+		t.Fatal("changed workload identity replayed under the same idempotency key")
+	}
+}
+
 func TestImpactDedupeDropWritesReuseTrace(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
@@ -357,5 +440,38 @@ func TestCDAdmissionCannotBypassFreshnessThroughPut(t *testing.T) {
 	}, created)
 	if err == nil || !strings.Contains(err.Error(), "stale commit") {
 		t.Fatalf("stale cd put err=%v, want stale commit rejection", err)
+	}
+}
+
+func TestJobConcurrencyImmutable(t *testing.T) {
+	withConcurrency := func(repo, group string, cancel bool) *domain.JobImpact {
+		return &domain.JobImpact{
+			Repo: repo,
+			SourceEvent: &domain.ImpactSourceEvent{Concurrency: &domain.ImpactWorkflowConcurrency{
+				Group: group, CancelInProgress: cancel,
+			}},
+		}
+	}
+	jobWith := func(impact *domain.JobImpact) domain.Job { return domain.Job{Impact: impact} }
+	base := jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true))
+	if err := validateJobConcurrencyImmutable(base, jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true))); err != nil {
+		t.Fatalf("unchanged concurrency: %v", err)
+	}
+	for name, next := range map[string]domain.Job{
+		"group casing": jobWith(withConcurrency("GroepOnline/cloudflare", "deployment verifier ci-19", true)),
+		"cancel":       jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", false)),
+		"repo":         jobWith(withConcurrency("groepOnline/cloudflare", "Deployment verifier CI-19", true)),
+		"removed":      {},
+		"added from empty": {
+			Impact: withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true),
+		},
+	} {
+		prev := base
+		if name == "added from empty" {
+			prev = domain.Job{}
+		}
+		if err := validateJobConcurrencyImmutable(prev, next); err == nil || !strings.Contains(err.Error(), "immutable") {
+			t.Fatalf("%s err=%v, want immutable rejection", name, err)
+		}
 	}
 }

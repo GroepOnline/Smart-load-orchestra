@@ -227,8 +227,12 @@ func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, a
 	if err != nil {
 		return 0, 0, err
 	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return 0, 0, err
+	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
-		[]string{ctr, sys, att, leases},
+		[]string{ctr, sys, att, leases, actions},
 		[]any{s.nowMs(), leaseExpiresAt, sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
@@ -264,8 +268,12 @@ func (s *Store) RenewLeaseAt(ctx context.Context, poolID, sysID, attemptID strin
 	if err != nil {
 		return 0, err
 	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return 0, err
+	}
 	reply, err := s.pin.Run(ctx, RenewLease,
-		[]string{sys, att, leases},
+		[]string{sys, att, leases, actions},
 		[]any{s.nowMs(), leaseExpiresAt, fence, sysID, attemptID},
 		pin)
 	if err != nil {
@@ -316,29 +324,133 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 	return translate(err)
 }
 
+// CancelOfferedAttempt atomically cancels a never-claimed offer owned by the
+// exact job. It returns the state after the atomic decision: terminal states
+// are convergent facts, while claimed/running/reconciling are returned
+// unchanged so the caller can fail closed instead of fabricating usage.
+func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	leases, err := PoolLeasesKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	actions, err := PoolBudgetActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("job", jobID); err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions}, []any{s.nowMs(), attemptID, jobID}, pin)
+	if err != nil {
+		return "", translate(err)
+	}
+	state, ok := reply.(string)
+	if !ok || state == "" {
+		return "", fmt.Errorf("redisstore: malformed cancel reply %T %v", reply, reply)
+	}
+	return state, nil
+}
+
+// RequestAttemptCancellation records durable pending cancellation evidence
+// before the canonical Job mutation and queues reconciliation. Pending evidence
+// is deliberately invisible to runners and completion arbitration until
+// ActivateAttemptCancellation proves the canonical cancellation committed.
+func (s *Store) RequestAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "pending", pin)
+}
+
+// ActivateAttemptCancellation promotes committed canonical cancellation into
+// runner-visible same-slot evidence. A missing future offer retains the active
+// marker so offer creation cannot erase the cancellation race evidence.
+func (s *Store) ActivateAttemptCancellation(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+	return s.attemptCancellationMode(ctx, poolID, attemptID, jobID, "active", pin)
+}
+
+func (s *Store) attemptCancellationMode(ctx context.Context, poolID, attemptID, jobID, mode string, pin Pin) (string, error) {
+	ctr, err := PoolCtrKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	att, err := PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		return "", err
+	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return "", err
+	}
+	if err := checkID("job", jobID); err != nil {
+		return "", err
+	}
+	reply, err := s.pin.Run(ctx, RequestAttemptCancellation, []string{ctr, att, cancelActions}, []any{s.nowMs(), attemptID, jobID, mode}, pin)
+	if err != nil {
+		return "", translate(err)
+	}
+	state, ok := reply.(string)
+	if !ok || state == "" {
+		return "", fmt.Errorf("redisstore: malformed cancellation request reply %T %v", reply, reply)
+	}
+	return state, nil
+}
+
 // CompleteAttempt settles a held lease into a terminal outcome (fence-checked)
 // and atomically records measured usage plus the same-slot settlement intent.
-func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, measuredUsage, nil, pin)
+func (s *Store) CompleteAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, nil, nil, pin)
 }
 
 // CompleteAttemptWithLegacyBudget records the resolved Job budget only if the
 // attempt has no dispatch snapshot. An empty budget ID means no budget.
-func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, budgetID string, pin Pin) error {
-	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, measuredUsage, &budgetID, pin)
+func (s *Store) CompleteAttemptWithLegacyBudget(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, nil, nil, &budgetID, pin)
 }
 
-func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, measuredUsage int64, legacyBudgetID *string, pin Pin) error {
+// CompleteAttemptWithLegacyBudgetAndDuration additionally records exact
+// wall-clock duration evidence when the caller has impact-derived timing.
+func (s *Store) CompleteAttemptWithLegacyBudgetAndDuration(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, nil, &budgetID, pin)
+}
+
+// CompleteAttemptWithLegacyBudgetEvidence additionally records exact terminal
+// log-completeness evidence when the caller can attest it.
+func (s *Store) CompleteAttemptWithLegacyBudgetEvidence(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, budgetID string, pin Pin) error {
+	return s.completeAttempt(ctx, poolID, sysID, attemptID, fence, outcome, outcomeClass, reason, executorDigest, measuredUsage, measuredDurationMS, logComplete, &budgetID, pin)
+}
+
+func validateCompletionEvidence(measuredUsage int64, measuredDurationMS *int64, outcome Outcome, outcomeClass domain.OutcomeClass, executorDigest string, legacyBudgetID *string) error {
 	if measuredUsage < 0 || measuredUsage > 1<<53-1 || !outcomeClass.Valid() {
+		return ErrBadInput
+	}
+	if measuredDurationMS != nil && (*measuredDurationMS < 0 || *measuredDurationMS > 1<<53-1) {
+		return ErrBadInput
+	}
+	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
 		return ErrBadInput
 	}
 	if (outcome == OutcomeSucceeded || outcome == OutcomeFailed || outcome == OutcomeCancelled) && string(outcomeClass.TerminalAttemptState()) != string(outcome) {
 		return ErrOutcomeClassMismatch
 	}
 	if legacyBudgetID != nil && *legacyBudgetID != "" {
-		if err := checkID("budget", *legacyBudgetID); err != nil {
-			return err
-		}
+		return checkID("budget", *legacyBudgetID)
+	}
+	return nil
+}
+
+func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID string, fence int64, outcome Outcome, outcomeClass domain.OutcomeClass, reason string, executorDigest string, measuredUsage int64, measuredDurationMS *int64, logComplete *bool, legacyBudgetID *string, pin Pin) error {
+	if err := validateCompletionEvidence(measuredUsage, measuredDurationMS, outcome, outcomeClass, executorDigest, legacyBudgetID); err != nil {
+		return err
 	}
 	ctr, sys, att, leases, err := poolKeys(poolID, sysID, attemptID)
 	if err != nil {
@@ -348,13 +460,25 @@ func (s *Store) completeAttempt(ctx context.Context, poolID, sysID, attemptID st
 	if err != nil {
 		return err
 	}
+	cancelActions, err := PoolCancelActionsKey(poolID)
+	if err != nil {
+		return err
+	}
 	legacyBudget := ""
 	if legacyBudgetID != nil {
 		legacyBudget = *legacyBudgetID
 	}
+	measuredDuration := ""
+	if measuredDurationMS != nil {
+		measuredDuration = strconv.FormatInt(*measuredDurationMS, 10)
+	}
+	logCompleteRaw := ""
+	if logComplete != nil {
+		logCompleteRaw = strconv.FormatBool(*logComplete)
+	}
 	_, err = s.pin.Run(ctx, CompleteAttempt,
-		[]string{ctr, att, leases, sys, actions},
-		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget},
+		[]string{ctr, att, leases, sys, actions, cancelActions},
+		[]any{s.nowMs(), fence, sysID, attemptID, string(outcome), reason, measuredUsage, string(outcomeClass), legacyBudget, executorDigest, measuredDuration, logCompleteRaw},
 		pin)
 	return translate(err)
 }

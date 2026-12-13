@@ -18,22 +18,22 @@ import (
 
 // Defines values for AttemptHandoffMode.
 const (
-	Cd           AttemptHandoffMode = "cd"
-	ExternalCi   AttemptHandoffMode = "external-ci"
-	HttpBurst    AttemptHandoffMode = "http-burst"
-	JitEphemeral AttemptHandoffMode = "jit_ephemeral"
+	AttemptHandoffModeCd           AttemptHandoffMode = "cd"
+	AttemptHandoffModeExternalCi   AttemptHandoffMode = "external-ci"
+	AttemptHandoffModeHttpBurst    AttemptHandoffMode = "http-burst"
+	AttemptHandoffModeJitEphemeral AttemptHandoffMode = "jit_ephemeral"
 )
 
 // Valid indicates whether the value is a known member of the AttemptHandoffMode enum.
 func (e AttemptHandoffMode) Valid() bool {
 	switch e {
-	case Cd:
+	case AttemptHandoffModeCd:
 		return true
-	case ExternalCi:
+	case AttemptHandoffModeExternalCi:
 		return true
-	case HttpBurst:
+	case AttemptHandoffModeHttpBurst:
 		return true
-	case JitEphemeral:
+	case AttemptHandoffModeJitEphemeral:
 		return true
 	default:
 		return false
@@ -49,6 +49,7 @@ const (
 	AttemptOutcomeClassPassed          AttemptOutcomeClass = "passed"
 	AttemptOutcomeClassSkipped         AttemptOutcomeClass = "skipped"
 	AttemptOutcomeClassSuperseded      AttemptOutcomeClass = "superseded"
+	AttemptOutcomeClassTimedOut        AttemptOutcomeClass = "timed_out"
 )
 
 // Valid indicates whether the value is a known member of the AttemptOutcomeClass enum.
@@ -67,6 +68,8 @@ func (e AttemptOutcomeClass) Valid() bool {
 	case AttemptOutcomeClassSkipped:
 		return true
 	case AttemptOutcomeClassSuperseded:
+		return true
+	case AttemptOutcomeClassTimedOut:
 		return true
 	default:
 		return false
@@ -121,6 +124,261 @@ func (e AttemptState) Valid() bool {
 	}
 }
 
+// Defines values for AttemptJobHandoffMode.
+const (
+	AttemptJobHandoffModeCd           AttemptJobHandoffMode = "cd"
+	AttemptJobHandoffModeExternalCi   AttemptJobHandoffMode = "external-ci"
+	AttemptJobHandoffModeHttpBurst    AttemptJobHandoffMode = "http-burst"
+	AttemptJobHandoffModeJitEphemeral AttemptJobHandoffMode = "jit_ephemeral"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobHandoffMode enum.
+func (e AttemptJobHandoffMode) Valid() bool {
+	switch e {
+	case AttemptJobHandoffModeCd:
+		return true
+	case AttemptJobHandoffModeExternalCi:
+		return true
+	case AttemptJobHandoffModeHttpBurst:
+		return true
+	case AttemptJobHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventCapabilitiesPermissionResolution.
+const (
+	INVALIDEXPLICITPERMISSIONS AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JOBEXPLICIT                AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	UNKNOWNREPOSITORYDEFAULT   AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	WORKFLOWEXPLICIT           AttemptJobImpactSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventCapabilitiesPermissionResolution enum.
+func (e AttemptJobImpactSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case INVALIDEXPLICITPERMISSIONS:
+		return true
+	case JOBEXPLICIT:
+		return true
+	case UNKNOWNREPOSITORYDEFAULT:
+		return true
+	case WORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventClassificationMode.
+const (
+	READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION AttemptJobImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventClassificationMode enum.
+func (e AttemptJobImpactSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventClassificationSchemaVersion.
+const (
+	N1 AttemptJobImpactSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventClassificationSchemaVersion enum.
+func (e AttemptJobImpactSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventEventType.
+const (
+	MergeGroup  AttemptJobImpactSourceEventEventType = "merge_group"
+	PullRequest AttemptJobImpactSourceEventEventType = "pull_request"
+	Push        AttemptJobImpactSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventEventType enum.
+func (e AttemptJobImpactSourceEventEventType) Valid() bool {
+	switch e {
+	case MergeGroup:
+		return true
+	case PullRequest:
+		return true
+	case Push:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventExecutionSemantics.
+const (
+	CANDIDATEMERGEEVENT         AttemptJobImpactSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	EXACTSOURCEEVENT            AttemptJobImpactSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	MIXEDEVENTSEMANTICS         AttemptJobImpactSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	OPERATORDISPATCHEVENT       AttemptJobImpactSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	REPOSITORYEVENTREFUNKNOWN   AttemptJobImpactSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	REUSABLECALLEVENT           AttemptJobImpactSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	SCHEDULEDDEFAULTBRANCHEVENT AttemptJobImpactSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	TRUSTEDBASEEVENT            AttemptJobImpactSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	UNKNOWNEVENTSEMANTICS       AttemptJobImpactSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventExecutionSemantics enum.
+func (e AttemptJobImpactSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case CANDIDATEMERGEEVENT:
+		return true
+	case EXACTSOURCEEVENT:
+		return true
+	case MIXEDEVENTSEMANTICS:
+		return true
+	case OPERATORDISPATCHEVENT:
+		return true
+	case REPOSITORYEVENTREFUNKNOWN:
+		return true
+	case REUSABLECALLEVENT:
+		return true
+	case SCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case TRUSTEDBASEEVENT:
+		return true
+	case UNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactSourceEventSelectorState.
+const (
+	DYNAMICORUNRESOLVED     AttemptJobImpactSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	MISSINGRUNSON           AttemptJobImpactSourceEventSelectorState = "MISSING_RUNS_ON"
+	STATIC                  AttemptJobImpactSourceEventSelectorState = "STATIC"
+	UNKNOWN                 AttemptJobImpactSourceEventSelectorState = "UNKNOWN"
+	UNKNOWNREUSABLEWORKFLOW AttemptJobImpactSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactSourceEventSelectorState enum.
+func (e AttemptJobImpactSourceEventSelectorState) Valid() bool {
+	switch e {
+	case DYNAMICORUNRESOLVED:
+		return true
+	case MISSINGRUNSON:
+		return true
+	case STATIC:
+		return true
+	case UNKNOWN:
+		return true
+	case UNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactToolchainRequirementsComponents.
+const (
+	AttemptJobImpactToolchainRequirementsComponentsClippy  AttemptJobImpactToolchainRequirementsComponents = "clippy"
+	AttemptJobImpactToolchainRequirementsComponentsRustfmt AttemptJobImpactToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactToolchainRequirementsComponents enum.
+func (e AttemptJobImpactToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case AttemptJobImpactToolchainRequirementsComponentsClippy:
+		return true
+	case AttemptJobImpactToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobImpactToolchainRequirementsToolchain.
+const (
+	AttemptJobImpactToolchainRequirementsToolchainGo     AttemptJobImpactToolchainRequirementsToolchain = "go"
+	AttemptJobImpactToolchainRequirementsToolchainNode   AttemptJobImpactToolchainRequirementsToolchain = "node"
+	AttemptJobImpactToolchainRequirementsToolchainPython AttemptJobImpactToolchainRequirementsToolchain = "python"
+	AttemptJobImpactToolchainRequirementsToolchainRust   AttemptJobImpactToolchainRequirementsToolchain = "rust"
+	AttemptJobImpactToolchainRequirementsToolchainUv     AttemptJobImpactToolchainRequirementsToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobImpactToolchainRequirementsToolchain enum.
+func (e AttemptJobImpactToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case AttemptJobImpactToolchainRequirementsToolchainGo:
+		return true
+	case AttemptJobImpactToolchainRequirementsToolchainNode:
+		return true
+	case AttemptJobImpactToolchainRequirementsToolchainPython:
+		return true
+	case AttemptJobImpactToolchainRequirementsToolchainRust:
+		return true
+	case AttemptJobImpactToolchainRequirementsToolchainUv:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobToolchainBindingsComponentProbesComponent.
+const (
+	AttemptJobToolchainBindingsComponentProbesComponentClippy  AttemptJobToolchainBindingsComponentProbesComponent = "clippy"
+	AttemptJobToolchainBindingsComponentProbesComponentRustfmt AttemptJobToolchainBindingsComponentProbesComponent = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobToolchainBindingsComponentProbesComponent enum.
+func (e AttemptJobToolchainBindingsComponentProbesComponent) Valid() bool {
+	switch e {
+	case AttemptJobToolchainBindingsComponentProbesComponentClippy:
+		return true
+	case AttemptJobToolchainBindingsComponentProbesComponentRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AttemptJobToolchainBindingsToolchain.
+const (
+	AttemptJobToolchainBindingsToolchainGo     AttemptJobToolchainBindingsToolchain = "go"
+	AttemptJobToolchainBindingsToolchainNode   AttemptJobToolchainBindingsToolchain = "node"
+	AttemptJobToolchainBindingsToolchainPython AttemptJobToolchainBindingsToolchain = "python"
+	AttemptJobToolchainBindingsToolchainRust   AttemptJobToolchainBindingsToolchain = "rust"
+	AttemptJobToolchainBindingsToolchainUv     AttemptJobToolchainBindingsToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the AttemptJobToolchainBindingsToolchain enum.
+func (e AttemptJobToolchainBindingsToolchain) Valid() bool {
+	switch e {
+	case AttemptJobToolchainBindingsToolchainGo:
+		return true
+	case AttemptJobToolchainBindingsToolchainNode:
+		return true
+	case AttemptJobToolchainBindingsToolchainPython:
+		return true
+	case AttemptJobToolchainBindingsToolchainRust:
+		return true
+	case AttemptJobToolchainBindingsToolchainUv:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompletionOutcomeClass.
 const (
 	CompletionOutcomeClassCancelled       CompletionOutcomeClass = "cancelled"
@@ -130,6 +388,7 @@ const (
 	CompletionOutcomeClassPassed          CompletionOutcomeClass = "passed"
 	CompletionOutcomeClassSkipped         CompletionOutcomeClass = "skipped"
 	CompletionOutcomeClassSuperseded      CompletionOutcomeClass = "superseded"
+	CompletionOutcomeClassTimedOut        CompletionOutcomeClass = "timed_out"
 )
 
 // Valid indicates whether the value is a known member of the CompletionOutcomeClass enum.
@@ -148,6 +407,8 @@ func (e CompletionOutcomeClass) Valid() bool {
 	case CompletionOutcomeClassSkipped:
 		return true
 	case CompletionOutcomeClassSuperseded:
+		return true
+	case CompletionOutcomeClassTimedOut:
 		return true
 	default:
 		return false
@@ -375,15 +636,26 @@ type Accepted struct {
 
 // Attempt Single execution attempt of a job on an assigned runner system.
 type Attempt struct {
-	CreatedAt        time.Time          `json:"created_at"`
-	EstimatedUnits   int                `json:"estimated_units"`
+	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped.
+	CancelRequested *bool     `json:"cancel_requested,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	EstimatedUnits  int       `json:"estimated_units"`
+
+	// ExecutorDigest SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion.
+	ExecutorDigest   *string            `json:"executor_digest,omitempty"`
 	FenceToken       int                `json:"fence_token"`
 	HandoffMode      AttemptHandoffMode `json:"handoff_mode"`
 	Id               string             `json:"id"`
 	IsolationClass   string             `json:"isolation_class"`
 	JobId            string             `json:"job_id"`
 	LeaseExpiresAtMs int                `json:"lease_expires_at_ms"`
-	MeasuredUsage    *int               `json:"measured_usage,omitempty"`
+
+	// LogComplete Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Optional for legacy terminal attempts and absent before completion.
+	LogComplete *bool `json:"log_complete,omitempty"`
+
+	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
+	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int   `json:"measured_usage,omitempty"`
 
 	// OutcomeClass Semantic terminal outcome classification. Optional for legacy terminal attempts and absent before completion.
 	OutcomeClass  *AttemptOutcomeClass `json:"outcome_class,omitempty"`
@@ -406,11 +678,156 @@ type AttemptSchemaVersion string
 // AttemptState defines model for Attempt.State.
 type AttemptState string
 
-// Completion Attempt completion payload reporting process exit code, idempotency completion ID, and measured consumed units. Omitted measured_usage settles estimated_units.
+// AttemptJob Canonical execution identity exposed to the current attempt holder. It is read-only job metadata needed for exact local command derivation and repository materialization.
+type AttemptJob struct {
+	// CancelRequested Canonical control-plane cancellation request visible to the current lease holder when this read-only job response was assembled.
+	CancelRequested *bool                 `json:"cancel_requested,omitempty"`
+	HandoffMode     AttemptJobHandoffMode `json:"handoff_mode"`
+	Impact          struct {
+		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+		Command            string  `json:"command"`
+		CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+		DependencyClosure  []struct {
+			Digest string `json:"digest"`
+			Name   string `json:"name"`
+		} `json:"dependency_closure"`
+
+		// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+		ExecutionTimeoutSec *int    `json:"execution_timeout_sec,omitempty"`
+		FreshnessRef        *string `json:"freshness_ref,omitempty"`
+		HeadSha             string  `json:"head_sha"`
+		LockfileDigest      string  `json:"lockfile_digest"`
+		Platform            string  `json:"platform"`
+		PolicyDigest        string  `json:"policy_digest"`
+		Repo                string  `json:"repo"`
+
+		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+		RepositoryId       *int64    `json:"repository_id,omitempty"`
+		ScanFreshnessSec   int       `json:"scan_freshness_sec"`
+		ScannedAt          time.Time `json:"scanned_at"`
+		SecondaryCheckouts *[]struct {
+			FetchDepth   int64  `json:"fetch_depth"`
+			HeadSha      string `json:"head_sha"`
+			Path         string `json:"path"`
+			Repository   string `json:"repository"`
+			RepositoryId int64  `json:"repository_id"`
+			TreeSha      string `json:"tree_sha"`
+		} `json:"secondary_checkouts,omitempty"`
+		SourceEvent *struct {
+			Capabilities struct {
+				ActionsArtifactDependency   bool                                                        `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int                                                         `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool                                                        `json:"deploy_or_host_control_language"`
+				Environment                 bool                                                        `json:"environment"`
+				PermissionResolution        AttemptJobImpactSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+				PermissionScopeUnknown      bool                                                        `json:"permission_scope_unknown"`
+				ProvenanceAttestation       bool                                                        `json:"provenance_attestation"`
+				SecretReferences            []string                                                    `json:"secret_references"`
+				SecretsInherit              bool                                                        `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool                                                        `json:"sudo_or_docker_language"`
+				WritePermissions            []string                                                    `json:"write_permissions"`
+			} `json:"capabilities"`
+			ClassificationMode          AttemptJobImpactSourceEventClassificationMode          `json:"classification_mode"`
+			ClassificationObservedAt    time.Time                                              `json:"classification_observed_at"`
+			ClassificationSchemaVersion AttemptJobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+			Concurrency                 *struct {
+				CancelInProgress bool   `json:"cancel_in_progress"`
+				Group            string `json:"group"`
+			} `json:"concurrency,omitempty"`
+			EventType          AttemptJobImpactSourceEventEventType          `json:"event_type"`
+			ExecutionSemantics AttemptJobImpactSourceEventExecutionSemantics `json:"execution_semantics"`
+			FindingCodes       []string                                      `json:"finding_codes"`
+			PullNumber         *int                                          `json:"pull_number,omitempty"`
+			Ref                string                                        `json:"ref"`
+			SelectorState      AttemptJobImpactSourceEventSelectorState      `json:"selector_state"`
+			Selectors          []struct {
+				Group  *string  `json:"group"`
+				Labels []string `json:"labels"`
+			} `json:"selectors"`
+			TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+			TriggerEvents            []string `json:"trigger_events"`
+			WorkflowBlobSha          string   `json:"workflow_blob_sha"`
+			WorkflowJobId            string   `json:"workflow_job_id"`
+			WorkflowPath             string   `json:"workflow_path"`
+		} `json:"source_event,omitempty"`
+		ToolchainRequirements *[]struct {
+			Action string `json:"action"`
+
+			// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+			Components  *[]AttemptJobImpactToolchainRequirementsComponents `json:"components,omitempty"`
+			Toolchain   AttemptJobImpactToolchainRequirementsToolchain     `json:"toolchain"`
+			VersionSpec string                                             `json:"version_spec"`
+		} `json:"toolchain_requirements,omitempty"`
+		TreeSha         string `json:"tree_sha"`
+		UnknownChanges  bool   `json:"unknown_changes"`
+		WorkloadId      string `json:"workload_id"`
+		WorkloadVersion string `json:"workload_version"`
+	} `json:"impact"`
+	JobId             string `json:"job_id"`
+	ProfileId         string `json:"profile_id"`
+	SourceId          string `json:"source_id"`
+	ToolchainBindings *[]struct {
+		ComponentProbes *[]struct {
+			Component   AttemptJobToolchainBindingsComponentProbesComponent `json:"component"`
+			ProbeOutput string                                              `json:"probe_output"`
+		} `json:"component_probes,omitempty"`
+		ProbeOutput string                               `json:"probe_output"`
+		ProbedAt    time.Time                            `json:"probed_at"`
+		Toolchain   AttemptJobToolchainBindingsToolchain `json:"toolchain"`
+		Version     string                               `json:"version"`
+		VersionSpec string                               `json:"version_spec"`
+	} `json:"toolchain_bindings,omitempty"`
+	TrustTier string `json:"trust_tier"`
+}
+
+// AttemptJobHandoffMode defines model for AttemptJob.HandoffMode.
+type AttemptJobHandoffMode string
+
+// AttemptJobImpactSourceEventCapabilitiesPermissionResolution defines model for AttemptJob.Impact.SourceEvent.Capabilities.PermissionResolution.
+type AttemptJobImpactSourceEventCapabilitiesPermissionResolution string
+
+// AttemptJobImpactSourceEventClassificationMode defines model for AttemptJob.Impact.SourceEvent.ClassificationMode.
+type AttemptJobImpactSourceEventClassificationMode string
+
+// AttemptJobImpactSourceEventClassificationSchemaVersion defines model for AttemptJob.Impact.SourceEvent.ClassificationSchemaVersion.
+type AttemptJobImpactSourceEventClassificationSchemaVersion int
+
+// AttemptJobImpactSourceEventEventType defines model for AttemptJob.Impact.SourceEvent.EventType.
+type AttemptJobImpactSourceEventEventType string
+
+// AttemptJobImpactSourceEventExecutionSemantics defines model for AttemptJob.Impact.SourceEvent.ExecutionSemantics.
+type AttemptJobImpactSourceEventExecutionSemantics string
+
+// AttemptJobImpactSourceEventSelectorState defines model for AttemptJob.Impact.SourceEvent.SelectorState.
+type AttemptJobImpactSourceEventSelectorState string
+
+// AttemptJobImpactToolchainRequirementsComponents defines model for AttemptJob.Impact.ToolchainRequirements.Components.
+type AttemptJobImpactToolchainRequirementsComponents string
+
+// AttemptJobImpactToolchainRequirementsToolchain defines model for AttemptJob.Impact.ToolchainRequirements.Toolchain.
+type AttemptJobImpactToolchainRequirementsToolchain string
+
+// AttemptJobToolchainBindingsComponentProbesComponent defines model for AttemptJob.ToolchainBindings.ComponentProbes.Component.
+type AttemptJobToolchainBindingsComponentProbesComponent string
+
+// AttemptJobToolchainBindingsToolchain defines model for AttemptJob.ToolchainBindings.Toolchain.
+type AttemptJobToolchainBindingsToolchain string
+
+// Completion Attempt completion payload reporting process exit code, idempotency completion ID, measured consumed units, and optional exact wall-clock duration evidence. Omitted measured_usage settles estimated_units.
 type Completion struct {
-	CompletionId  string `json:"completion_id"`
-	ExitCode      int    `json:"exit_code"`
-	MeasuredUsage *int   `json:"measured_usage,omitempty"`
+	CompletionId string `json:"completion_id"`
+
+	// ExecutorDigest SHA-256 digest of the exact executor binary that completed the process. Optional for legacy runners and required by downstream exact local evidence projection.
+	ExecutorDigest *string `json:"executor_digest,omitempty"`
+	ExitCode       int     `json:"exit_code"`
+
+	// LogComplete Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Present for runners with exact log evidence; absent only for legacy runner compatibility. On terminal completion replay, omitting this field is a backwards-compatible non-mutating no-op; a conflicting non-empty value is rejected.
+	LogComplete *bool `json:"log_complete,omitempty"`
+
+	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Present only when the runner has exact impact-derived timing evidence; absent for legacy execution and before completion.
+	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int   `json:"measured_usage,omitempty"`
 
 	// OutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
 	OutcomeClass *CompletionOutcomeClass `json:"outcome_class,omitempty"`
@@ -479,7 +896,7 @@ type Problem struct {
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
 
-// Registration Runner node enrollment registration record awaiting or holding approval.
+// Registration Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.
 type Registration struct {
 	Capabilities []string  `json:"capabilities"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -632,6 +1049,9 @@ type ServerInterface interface {
 	// IssueAttemptCredentials Issue Attempt Credentials
 	// (POST /v1/node/attempts/{attId}/credentials)
 	IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params IssueAttemptCredentialsParams)
+	// GetAttemptJob Get Attempt Job
+	// (GET /v1/node/attempts/{attId}/job)
+	GetAttemptJob(w http.ResponseWriter, r *http.Request, attId string)
 	// RenewLease Renew Lease
 	// (POST /v1/node/attempts/{attId}/lease/renew)
 	RenewLease(w http.ResponseWriter, r *http.Request, attId string, params RenewLeaseParams)
@@ -889,6 +1309,32 @@ func (siw *ServerInterfaceWrapper) IssueAttemptCredentials(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.IssueAttemptCredentials(w, r, attId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAttemptJob operation middleware
+func (siw *ServerInterfaceWrapper) GetAttemptJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "attId" -------------
+	var attId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attId", r.PathValue("attId"), &attId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAttemptJob(w, r, attId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1437,6 +1883,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/node/{sysId}/channel", wrapper.OpenNodeChannel)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/{sysId}/heartbeat", wrapper.Heartbeat)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/{sysId}/leases/claim", wrapper.ClaimLease)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/node/attempts/{attId}/job", wrapper.GetAttemptJob)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/lease/renew", wrapper.RenewLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/credentials", wrapper.IssueAttemptCredentials)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/node/attempts/{attId}/artifacts/presign", wrapper.PresignArtifact)
@@ -1859,6 +2306,141 @@ type IssueAttemptCredentialsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response IssueAttemptCredentialsdefaultApplicationProblemPlusJSONResponse) VisitIssueAttemptCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJobRequestObject struct {
+	AttId string `json:"attId"`
+}
+
+type GetAttemptJobResponseObject interface {
+	VisitGetAttemptJobResponse(w http.ResponseWriter) error
+}
+
+type GetAttemptJob200JSONResponse AttemptJob
+
+func (response GetAttemptJob200JSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob400ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob401ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob403ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob404ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob409ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJob422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response GetAttemptJob422ApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAttemptJobdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetAttemptJobdefaultApplicationProblemPlusJSONResponse) VisitGetAttemptJobResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -2900,6 +3482,9 @@ type StrictServerInterface interface {
 	// IssueAttemptCredentials Issue Attempt Credentials
 	// (POST /v1/node/attempts/{attId}/credentials)
 	IssueAttemptCredentials(ctx context.Context, request IssueAttemptCredentialsRequestObject) (IssueAttemptCredentialsResponseObject, error)
+	// GetAttemptJob Get Attempt Job
+	// (GET /v1/node/attempts/{attId}/job)
+	GetAttemptJob(ctx context.Context, request GetAttemptJobRequestObject) (GetAttemptJobResponseObject, error)
 	// RenewLease Renew Lease
 	// (POST /v1/node/attempts/{attId}/lease/renew)
 	RenewLease(ctx context.Context, request RenewLeaseRequestObject) (RenewLeaseResponseObject, error)
@@ -3053,6 +3638,32 @@ func (sh *strictHandler) IssueAttemptCredentials(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueAttemptCredentialsResponseObject); ok {
 		if err := validResponse.VisitIssueAttemptCredentialsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAttemptJob operation middleware
+func (sh *strictHandler) GetAttemptJob(w http.ResponseWriter, r *http.Request, attId string) {
+	var request GetAttemptJobRequestObject
+
+	request.AttId = attId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAttemptJob(ctx, request.(GetAttemptJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAttemptJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAttemptJobResponseObject); ok {
+		if err := validResponse.VisitGetAttemptJobResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

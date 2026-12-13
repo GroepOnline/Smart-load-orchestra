@@ -194,6 +194,192 @@ func (e CacheStoreSchemaVersion) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
+const (
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT                DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT   DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT           DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution enum.
+func (e DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS:
+		return true
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT:
+		return true
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT:
+		return true
+	case DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationMode.
+const (
+	DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION DecisionTraceImpactInputsSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationMode enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationSchemaVersion.
+const (
+	DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1 DecisionTraceImpactInputsSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationSchemaVersion enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventClassificationSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventEventType.
+const (
+	DecisionTraceImpactInputsSourceEventEventTypeMergeGroup  DecisionTraceImpactInputsSourceEventEventType = "merge_group"
+	DecisionTraceImpactInputsSourceEventEventTypePullRequest DecisionTraceImpactInputsSourceEventEventType = "pull_request"
+	DecisionTraceImpactInputsSourceEventEventTypePush        DecisionTraceImpactInputsSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventEventType enum.
+func (e DecisionTraceImpactInputsSourceEventEventType) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventEventTypeMergeGroup:
+		return true
+	case DecisionTraceImpactInputsSourceEventEventTypePullRequest:
+		return true
+	case DecisionTraceImpactInputsSourceEventEventTypePush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventExecutionSemantics.
+const (
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT         DecisionTraceImpactInputsSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS         DecisionTraceImpactInputsSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT       DecisionTraceImpactInputsSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN   DecisionTraceImpactInputsSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT           DecisionTraceImpactInputsSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT DecisionTraceImpactInputsSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS       DecisionTraceImpactInputsSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventExecutionSemantics enum.
+func (e DecisionTraceImpactInputsSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsCANDIDATEMERGEEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsEXACTSOURCEEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsOPERATORDISPATCHEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsREUSABLECALLEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsTRUSTEDBASEEVENT:
+		return true
+	case DecisionTraceImpactInputsSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventSelectorState.
+const (
+	DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED     DecisionTraceImpactInputsSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON           DecisionTraceImpactInputsSourceEventSelectorState = "MISSING_RUNS_ON"
+	DecisionTraceImpactInputsSourceEventSelectorStateSTATIC                  DecisionTraceImpactInputsSourceEventSelectorState = "STATIC"
+	DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN                 DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN"
+	DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventSelectorState enum.
+func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsSourceEventSelectorStateDYNAMICORUNRESOLVED:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateMISSINGRUNSON:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateSTATIC:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWN:
+		return true
+	case DecisionTraceImpactInputsSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsComponents.
+const (
+	DecisionTraceImpactInputsToolchainRequirementsComponentsClippy  DecisionTraceImpactInputsToolchainRequirementsComponents = "clippy"
+	DecisionTraceImpactInputsToolchainRequirementsComponentsRustfmt DecisionTraceImpactInputsToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsComponents enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsToolchainRequirementsComponentsClippy:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
+const (
+	DecisionTraceImpactInputsToolchainRequirementsToolchainGo     DecisionTraceImpactInputsToolchainRequirementsToolchain = "go"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainNode   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainPython DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainRust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainUv     DecisionTraceImpactInputsToolchainRequirementsToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainGo:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainNode:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainPython:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainRust:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainUv:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactReuseDecision.
 const (
 	DecisionTraceImpactReuseDecisionDropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
@@ -284,6 +470,192 @@ func (e JobHandoffMode) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactSourceEventCapabilitiesPermissionResolution.
+const (
+	JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT                JobImpactSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT   JobImpactSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT           JobImpactSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventCapabilitiesPermissionResolution enum.
+func (e JobImpactSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS:
+		return true
+	case JobImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT:
+		return true
+	case JobImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT:
+		return true
+	case JobImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventClassificationMode.
+const (
+	JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION JobImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventClassificationMode enum.
+func (e JobImpactSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case JobImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventClassificationSchemaVersion.
+const (
+	JobImpactSourceEventClassificationSchemaVersionN1 JobImpactSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventClassificationSchemaVersion enum.
+func (e JobImpactSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case JobImpactSourceEventClassificationSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventEventType.
+const (
+	JobImpactSourceEventEventTypeMergeGroup  JobImpactSourceEventEventType = "merge_group"
+	JobImpactSourceEventEventTypePullRequest JobImpactSourceEventEventType = "pull_request"
+	JobImpactSourceEventEventTypePush        JobImpactSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventEventType enum.
+func (e JobImpactSourceEventEventType) Valid() bool {
+	switch e {
+	case JobImpactSourceEventEventTypeMergeGroup:
+		return true
+	case JobImpactSourceEventEventTypePullRequest:
+		return true
+	case JobImpactSourceEventEventTypePush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventExecutionSemantics.
+const (
+	JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT         JobImpactSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT            JobImpactSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS         JobImpactSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT       JobImpactSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN   JobImpactSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT           JobImpactSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT JobImpactSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT            JobImpactSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS       JobImpactSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventExecutionSemantics enum.
+func (e JobImpactSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case JobImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS:
+		return true
+	case JobImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN:
+		return true
+	case JobImpactSourceEventExecutionSemanticsREUSABLECALLEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT:
+		return true
+	case JobImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactSourceEventSelectorState.
+const (
+	JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED     JobImpactSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	JobImpactSourceEventSelectorStateMISSINGRUNSON           JobImpactSourceEventSelectorState = "MISSING_RUNS_ON"
+	JobImpactSourceEventSelectorStateSTATIC                  JobImpactSourceEventSelectorState = "STATIC"
+	JobImpactSourceEventSelectorStateUNKNOWN                 JobImpactSourceEventSelectorState = "UNKNOWN"
+	JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW JobImpactSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactSourceEventSelectorState enum.
+func (e JobImpactSourceEventSelectorState) Valid() bool {
+	switch e {
+	case JobImpactSourceEventSelectorStateDYNAMICORUNRESOLVED:
+		return true
+	case JobImpactSourceEventSelectorStateMISSINGRUNSON:
+		return true
+	case JobImpactSourceEventSelectorStateSTATIC:
+		return true
+	case JobImpactSourceEventSelectorStateUNKNOWN:
+		return true
+	case JobImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactToolchainRequirementsComponents.
+const (
+	JobImpactToolchainRequirementsComponentsClippy  JobImpactToolchainRequirementsComponents = "clippy"
+	JobImpactToolchainRequirementsComponentsRustfmt JobImpactToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsComponents enum.
+func (e JobImpactToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case JobImpactToolchainRequirementsComponentsClippy:
+		return true
+	case JobImpactToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobImpactToolchainRequirementsToolchain.
+const (
+	JobImpactToolchainRequirementsToolchainGo     JobImpactToolchainRequirementsToolchain = "go"
+	JobImpactToolchainRequirementsToolchainNode   JobImpactToolchainRequirementsToolchain = "node"
+	JobImpactToolchainRequirementsToolchainPython JobImpactToolchainRequirementsToolchain = "python"
+	JobImpactToolchainRequirementsToolchainRust   JobImpactToolchainRequirementsToolchain = "rust"
+	JobImpactToolchainRequirementsToolchainUv     JobImpactToolchainRequirementsToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsToolchain enum.
+func (e JobImpactToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case JobImpactToolchainRequirementsToolchainGo:
+		return true
+	case JobImpactToolchainRequirementsToolchainNode:
+		return true
+	case JobImpactToolchainRequirementsToolchainPython:
+		return true
+	case JobImpactToolchainRequirementsToolchainRust:
+		return true
+	case JobImpactToolchainRequirementsToolchainUv:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobSchemaVersion.
 const (
 	JobSchemaVersionN10 JobSchemaVersion = "1.0"
@@ -350,6 +722,192 @@ func (e JobAdmissionHandoffMode) Valid() bool {
 	case JobAdmissionHandoffModeHttpBurst:
 		return true
 	case JobAdmissionHandoffModeJitEphemeral:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventCapabilitiesPermissionResolution.
+const (
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT                JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT   JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT           JobAdmissionImpactSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventCapabilitiesPermissionResolution enum.
+func (e JobAdmissionImpactSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS:
+		return true
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionJOBEXPLICIT:
+		return true
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionUNKNOWNREPOSITORYDEFAULT:
+		return true
+	case JobAdmissionImpactSourceEventCapabilitiesPermissionResolutionWORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventClassificationMode.
+const (
+	JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION JobAdmissionImpactSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventClassificationMode enum.
+func (e JobAdmissionImpactSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventClassificationModeREADONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventClassificationSchemaVersion.
+const (
+	JobAdmissionImpactSourceEventClassificationSchemaVersionN1 JobAdmissionImpactSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventClassificationSchemaVersion enum.
+func (e JobAdmissionImpactSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventClassificationSchemaVersionN1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventEventType.
+const (
+	JobAdmissionImpactSourceEventEventTypeMergeGroup  JobAdmissionImpactSourceEventEventType = "merge_group"
+	JobAdmissionImpactSourceEventEventTypePullRequest JobAdmissionImpactSourceEventEventType = "pull_request"
+	JobAdmissionImpactSourceEventEventTypePush        JobAdmissionImpactSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventEventType enum.
+func (e JobAdmissionImpactSourceEventEventType) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventEventTypeMergeGroup:
+		return true
+	case JobAdmissionImpactSourceEventEventTypePullRequest:
+		return true
+	case JobAdmissionImpactSourceEventEventTypePush:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventExecutionSemantics.
+const (
+	JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT         JobAdmissionImpactSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT            JobAdmissionImpactSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS         JobAdmissionImpactSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT       JobAdmissionImpactSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN   JobAdmissionImpactSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT           JobAdmissionImpactSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT JobAdmissionImpactSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT            JobAdmissionImpactSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS       JobAdmissionImpactSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventExecutionSemantics enum.
+func (e JobAdmissionImpactSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventExecutionSemanticsCANDIDATEMERGEEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsEXACTSOURCEEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsMIXEDEVENTSEMANTICS:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsOPERATORDISPATCHEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsREPOSITORYEVENTREFUNKNOWN:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsREUSABLECALLEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsSCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsTRUSTEDBASEEVENT:
+		return true
+	case JobAdmissionImpactSourceEventExecutionSemanticsUNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactSourceEventSelectorState.
+const (
+	JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED     JobAdmissionImpactSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON           JobAdmissionImpactSourceEventSelectorState = "MISSING_RUNS_ON"
+	JobAdmissionImpactSourceEventSelectorStateSTATIC                  JobAdmissionImpactSourceEventSelectorState = "STATIC"
+	JobAdmissionImpactSourceEventSelectorStateUNKNOWN                 JobAdmissionImpactSourceEventSelectorState = "UNKNOWN"
+	JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW JobAdmissionImpactSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactSourceEventSelectorState enum.
+func (e JobAdmissionImpactSourceEventSelectorState) Valid() bool {
+	switch e {
+	case JobAdmissionImpactSourceEventSelectorStateDYNAMICORUNRESOLVED:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateMISSINGRUNSON:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateSTATIC:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateUNKNOWN:
+		return true
+	case JobAdmissionImpactSourceEventSelectorStateUNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactToolchainRequirementsComponents.
+const (
+	JobAdmissionImpactToolchainRequirementsComponentsClippy  JobAdmissionImpactToolchainRequirementsComponents = "clippy"
+	JobAdmissionImpactToolchainRequirementsComponentsRustfmt JobAdmissionImpactToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsComponents enum.
+func (e JobAdmissionImpactToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case JobAdmissionImpactToolchainRequirementsComponentsClippy:
+		return true
+	case JobAdmissionImpactToolchainRequirementsComponentsRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactToolchainRequirementsToolchain.
+const (
+	JobAdmissionImpactToolchainRequirementsToolchainGo     JobAdmissionImpactToolchainRequirementsToolchain = "go"
+	JobAdmissionImpactToolchainRequirementsToolchainNode   JobAdmissionImpactToolchainRequirementsToolchain = "node"
+	JobAdmissionImpactToolchainRequirementsToolchainPython JobAdmissionImpactToolchainRequirementsToolchain = "python"
+	JobAdmissionImpactToolchainRequirementsToolchainRust   JobAdmissionImpactToolchainRequirementsToolchain = "rust"
+	JobAdmissionImpactToolchainRequirementsToolchainUv     JobAdmissionImpactToolchainRequirementsToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsToolchain enum.
+func (e JobAdmissionImpactToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case JobAdmissionImpactToolchainRequirementsToolchainGo:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainNode:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainPython:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainRust:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainUv:
 		return true
 	default:
 		return false
@@ -824,6 +1382,51 @@ func (e SystemStatus) Valid() bool {
 	}
 }
 
+// Defines values for SystemToolchainCapabilitiesComponentProbesComponent.
+const (
+	SystemToolchainCapabilitiesComponentProbesComponentClippy  SystemToolchainCapabilitiesComponentProbesComponent = "clippy"
+	SystemToolchainCapabilitiesComponentProbesComponentRustfmt SystemToolchainCapabilitiesComponentProbesComponent = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesComponentProbesComponent enum.
+func (e SystemToolchainCapabilitiesComponentProbesComponent) Valid() bool {
+	switch e {
+	case SystemToolchainCapabilitiesComponentProbesComponentClippy:
+		return true
+	case SystemToolchainCapabilitiesComponentProbesComponentRustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SystemToolchainCapabilitiesToolchain.
+const (
+	SystemToolchainCapabilitiesToolchainGo     SystemToolchainCapabilitiesToolchain = "go"
+	SystemToolchainCapabilitiesToolchainNode   SystemToolchainCapabilitiesToolchain = "node"
+	SystemToolchainCapabilitiesToolchainPython SystemToolchainCapabilitiesToolchain = "python"
+	SystemToolchainCapabilitiesToolchainRust   SystemToolchainCapabilitiesToolchain = "rust"
+	SystemToolchainCapabilitiesToolchainUv     SystemToolchainCapabilitiesToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesToolchain enum.
+func (e SystemToolchainCapabilitiesToolchain) Valid() bool {
+	switch e {
+	case SystemToolchainCapabilitiesToolchainGo:
+		return true
+	case SystemToolchainCapabilitiesToolchainNode:
+		return true
+	case SystemToolchainCapabilitiesToolchainPython:
+		return true
+	case SystemToolchainCapabilitiesToolchainRust:
+		return true
+	case SystemToolchainCapabilitiesToolchainUv:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantQuotaSchemaVersion.
 const (
 	TenantQuotaSchemaVersionN10 TenantQuotaSchemaVersion = "1.0"
@@ -1008,23 +1611,85 @@ type DecisionTrace struct {
 	Impact       *struct {
 		IdentitySha256 string `json:"identity_sha256"`
 		Inputs         struct {
-			Command           string  `json:"command"`
-			CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-			DependencyClosure []struct {
+			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+			Command            string  `json:"command"`
+			CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+			DependencyClosure  []struct {
 				Digest string `json:"digest"`
 				Name   string `json:"name"`
 			} `json:"dependency_closure"`
-			HeadSha          string    `json:"head_sha"`
-			LockfileDigest   string    `json:"lockfile_digest"`
-			Platform         string    `json:"platform"`
-			PolicyDigest     string    `json:"policy_digest"`
-			Repo             string    `json:"repo"`
-			ScanFreshnessSec int       `json:"scan_freshness_sec"`
-			ScannedAt        time.Time `json:"scanned_at"`
-			TreeSha          string    `json:"tree_sha"`
-			UnknownChanges   bool      `json:"unknown_changes"`
-			WorkloadId       string    `json:"workload_id"`
-			WorkloadVersion  string    `json:"workload_version"`
+
+			// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+			ExecutionTimeoutSec *int    `json:"execution_timeout_sec,omitempty"`
+			FreshnessRef        *string `json:"freshness_ref,omitempty"`
+			HeadSha             string  `json:"head_sha"`
+			LockfileDigest      string  `json:"lockfile_digest"`
+			Platform            string  `json:"platform"`
+			PolicyDigest        string  `json:"policy_digest"`
+			Repo                string  `json:"repo"`
+
+			// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+			RepositoryId       *int64    `json:"repository_id,omitempty"`
+			ScanFreshnessSec   int       `json:"scan_freshness_sec"`
+			ScannedAt          time.Time `json:"scanned_at"`
+			SecondaryCheckouts *[]struct {
+				FetchDepth   int64  `json:"fetch_depth"`
+				HeadSha      string `json:"head_sha"`
+				Path         string `json:"path"`
+				Repository   string `json:"repository"`
+				RepositoryId int64  `json:"repository_id"`
+				TreeSha      string `json:"tree_sha"`
+			} `json:"secondary_checkouts,omitempty"`
+			SourceEvent *struct {
+				Capabilities struct {
+					ActionsArtifactDependency   bool                                                                 `json:"actions_artifact_dependency"`
+					ActionsArtifactStepCount    int                                                                  `json:"actions_artifact_step_count"`
+					DeployOrHostControlLanguage bool                                                                 `json:"deploy_or_host_control_language"`
+					Environment                 bool                                                                 `json:"environment"`
+					PermissionResolution        DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+					PermissionScopeUnknown      bool                                                                 `json:"permission_scope_unknown"`
+					ProvenanceAttestation       bool                                                                 `json:"provenance_attestation"`
+					SecretReferences            []string                                                             `json:"secret_references"`
+					SecretsInherit              bool                                                                 `json:"secrets_inherit"`
+					SudoOrDockerLanguage        bool                                                                 `json:"sudo_or_docker_language"`
+					WritePermissions            []string                                                             `json:"write_permissions"`
+				} `json:"capabilities"`
+				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
+				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
+				ClassificationSchemaVersion DecisionTraceImpactInputsSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+				Concurrency                 *struct {
+					CancelInProgress bool   `json:"cancel_in_progress"`
+					Group            string `json:"group"`
+				} `json:"concurrency,omitempty"`
+				EventType          DecisionTraceImpactInputsSourceEventEventType          `json:"event_type"`
+				ExecutionSemantics DecisionTraceImpactInputsSourceEventExecutionSemantics `json:"execution_semantics"`
+				FindingCodes       []string                                               `json:"finding_codes"`
+				PullNumber         *int                                                   `json:"pull_number,omitempty"`
+				Ref                string                                                 `json:"ref"`
+				SelectorState      DecisionTraceImpactInputsSourceEventSelectorState      `json:"selector_state"`
+				Selectors          []struct {
+					Group  *string  `json:"group"`
+					Labels []string `json:"labels"`
+				} `json:"selectors"`
+				TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+				TriggerEvents            []string `json:"trigger_events"`
+				WorkflowBlobSha          string   `json:"workflow_blob_sha"`
+				WorkflowJobId            string   `json:"workflow_job_id"`
+				WorkflowPath             string   `json:"workflow_path"`
+			} `json:"source_event,omitempty"`
+			ToolchainRequirements *[]struct {
+				Action string `json:"action"`
+
+				// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+				Components  *[]DecisionTraceImpactInputsToolchainRequirementsComponents `json:"components,omitempty"`
+				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain     `json:"toolchain"`
+				VersionSpec string                                                      `json:"version_spec"`
+			} `json:"toolchain_requirements,omitempty"`
+			TreeSha         string `json:"tree_sha"`
+			UnknownChanges  bool   `json:"unknown_changes"`
+			WorkloadId      string `json:"workload_id"`
+			WorkloadVersion string `json:"workload_version"`
 		} `json:"inputs"`
 		Reason           string                           `json:"reason"`
 		ReuseDecision    DecisionTraceImpactReuseDecision `json:"reuse_decision"`
@@ -1040,13 +1705,37 @@ type DecisionTrace struct {
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
 
+// DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
+type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
+
+// DecisionTraceImpactInputsSourceEventClassificationMode defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationMode.
+type DecisionTraceImpactInputsSourceEventClassificationMode string
+
+// DecisionTraceImpactInputsSourceEventClassificationSchemaVersion defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationSchemaVersion.
+type DecisionTraceImpactInputsSourceEventClassificationSchemaVersion int
+
+// DecisionTraceImpactInputsSourceEventEventType defines model for DecisionTrace.Impact.Inputs.SourceEvent.EventType.
+type DecisionTraceImpactInputsSourceEventEventType string
+
+// DecisionTraceImpactInputsSourceEventExecutionSemantics defines model for DecisionTrace.Impact.Inputs.SourceEvent.ExecutionSemantics.
+type DecisionTraceImpactInputsSourceEventExecutionSemantics string
+
+// DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
+type DecisionTraceImpactInputsSourceEventSelectorState string
+
+// DecisionTraceImpactInputsToolchainRequirementsComponents defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Components.
+type DecisionTraceImpactInputsToolchainRequirementsComponents string
+
+// DecisionTraceImpactInputsToolchainRequirementsToolchain defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Toolchain.
+type DecisionTraceImpactInputsToolchainRequirementsToolchain string
+
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
 
 // DecisionTraceSchemaVersion defines model for DecisionTrace.SchemaVersion.
 type DecisionTraceSchemaVersion string
 
-// ExclusiveLease Exclusive deployment serialization lock for a deploy target key.
+// ExclusiveLease Exclusive serialization lock for a deployment target or singleton worker duty key.
 type ExclusiveLease struct {
 	CreatedAt     time.Time                   `json:"created_at"`
 	ExpiresAt     time.Time                   `json:"expires_at"`
@@ -1061,6 +1750,18 @@ type ExclusiveLease struct {
 
 // ExclusiveLeaseSchemaVersion defines model for ExclusiveLease.SchemaVersion.
 type ExclusiveLeaseSchemaVersion string
+
+// ExclusiveLeaseAcquisition Non-idempotent worker singleton lease acquisition request using a server-side TTL.
+type ExclusiveLeaseAcquisition struct {
+	HolderId string `json:"holder_id"`
+	Key      string `json:"key"`
+	TtlMs    int64  `json:"ttl_ms"`
+}
+
+// ExclusiveLeaseRenewal Worker singleton lease renewal request using a server-side TTL.
+type ExclusiveLeaseRenewal struct {
+	TtlMs int64 `json:"ttl_ms"`
+}
 
 // ExecutionProfile Workload execution profile specifying isolation order, resources, and secrets.
 type ExecutionProfile struct {
@@ -1099,23 +1800,85 @@ type Job struct {
 	Id             string         `json:"id"`
 	IdempotencyKey string         `json:"idempotency_key"`
 	Impact         *struct {
-		Command           string  `json:"command"`
-		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-		DependencyClosure []struct {
+		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+		Command            string  `json:"command"`
+		CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+		DependencyClosure  []struct {
 			Digest string `json:"digest"`
 			Name   string `json:"name"`
 		} `json:"dependency_closure"`
-		HeadSha          string    `json:"head_sha"`
-		LockfileDigest   string    `json:"lockfile_digest"`
-		Platform         string    `json:"platform"`
-		PolicyDigest     string    `json:"policy_digest"`
-		Repo             string    `json:"repo"`
-		ScanFreshnessSec int       `json:"scan_freshness_sec"`
-		ScannedAt        time.Time `json:"scanned_at"`
-		TreeSha          string    `json:"tree_sha"`
-		UnknownChanges   bool      `json:"unknown_changes"`
-		WorkloadId       string    `json:"workload_id"`
-		WorkloadVersion  string    `json:"workload_version"`
+
+		// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+		ExecutionTimeoutSec *int    `json:"execution_timeout_sec,omitempty"`
+		FreshnessRef        *string `json:"freshness_ref,omitempty"`
+		HeadSha             string  `json:"head_sha"`
+		LockfileDigest      string  `json:"lockfile_digest"`
+		Platform            string  `json:"platform"`
+		PolicyDigest        string  `json:"policy_digest"`
+		Repo                string  `json:"repo"`
+
+		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+		RepositoryId       *int64    `json:"repository_id,omitempty"`
+		ScanFreshnessSec   int       `json:"scan_freshness_sec"`
+		ScannedAt          time.Time `json:"scanned_at"`
+		SecondaryCheckouts *[]struct {
+			FetchDepth   int64  `json:"fetch_depth"`
+			HeadSha      string `json:"head_sha"`
+			Path         string `json:"path"`
+			Repository   string `json:"repository"`
+			RepositoryId int64  `json:"repository_id"`
+			TreeSha      string `json:"tree_sha"`
+		} `json:"secondary_checkouts,omitempty"`
+		SourceEvent *struct {
+			Capabilities struct {
+				ActionsArtifactDependency   bool                                                 `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int                                                  `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool                                                 `json:"deploy_or_host_control_language"`
+				Environment                 bool                                                 `json:"environment"`
+				PermissionResolution        JobImpactSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+				PermissionScopeUnknown      bool                                                 `json:"permission_scope_unknown"`
+				ProvenanceAttestation       bool                                                 `json:"provenance_attestation"`
+				SecretReferences            []string                                             `json:"secret_references"`
+				SecretsInherit              bool                                                 `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool                                                 `json:"sudo_or_docker_language"`
+				WritePermissions            []string                                             `json:"write_permissions"`
+			} `json:"capabilities"`
+			ClassificationMode          JobImpactSourceEventClassificationMode          `json:"classification_mode"`
+			ClassificationObservedAt    time.Time                                       `json:"classification_observed_at"`
+			ClassificationSchemaVersion JobImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+			Concurrency                 *struct {
+				CancelInProgress bool   `json:"cancel_in_progress"`
+				Group            string `json:"group"`
+			} `json:"concurrency,omitempty"`
+			EventType          JobImpactSourceEventEventType          `json:"event_type"`
+			ExecutionSemantics JobImpactSourceEventExecutionSemantics `json:"execution_semantics"`
+			FindingCodes       []string                               `json:"finding_codes"`
+			PullNumber         *int                                   `json:"pull_number,omitempty"`
+			Ref                string                                 `json:"ref"`
+			SelectorState      JobImpactSourceEventSelectorState      `json:"selector_state"`
+			Selectors          []struct {
+				Group  *string  `json:"group"`
+				Labels []string `json:"labels"`
+			} `json:"selectors"`
+			TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+			TriggerEvents            []string `json:"trigger_events"`
+			WorkflowBlobSha          string   `json:"workflow_blob_sha"`
+			WorkflowJobId            string   `json:"workflow_job_id"`
+			WorkflowPath             string   `json:"workflow_path"`
+		} `json:"source_event,omitempty"`
+		ToolchainRequirements *[]struct {
+			Action string `json:"action"`
+
+			// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+			Components  *[]JobImpactToolchainRequirementsComponents `json:"components,omitempty"`
+			Toolchain   JobImpactToolchainRequirementsToolchain     `json:"toolchain"`
+			VersionSpec string                                      `json:"version_spec"`
+		} `json:"toolchain_requirements,omitempty"`
+		TreeSha         string `json:"tree_sha"`
+		UnknownChanges  bool   `json:"unknown_changes"`
+		WorkloadId      string `json:"workload_id"`
+		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
 	PoolId            string `json:"pool_id"`
 	Priority          int    `json:"priority"`
@@ -1137,6 +1900,30 @@ type Job struct {
 // JobHandoffMode defines model for Job.HandoffMode.
 type JobHandoffMode string
 
+// JobImpactSourceEventCapabilitiesPermissionResolution defines model for Job.Impact.SourceEvent.Capabilities.PermissionResolution.
+type JobImpactSourceEventCapabilitiesPermissionResolution string
+
+// JobImpactSourceEventClassificationMode defines model for Job.Impact.SourceEvent.ClassificationMode.
+type JobImpactSourceEventClassificationMode string
+
+// JobImpactSourceEventClassificationSchemaVersion defines model for Job.Impact.SourceEvent.ClassificationSchemaVersion.
+type JobImpactSourceEventClassificationSchemaVersion int
+
+// JobImpactSourceEventEventType defines model for Job.Impact.SourceEvent.EventType.
+type JobImpactSourceEventEventType string
+
+// JobImpactSourceEventExecutionSemantics defines model for Job.Impact.SourceEvent.ExecutionSemantics.
+type JobImpactSourceEventExecutionSemantics string
+
+// JobImpactSourceEventSelectorState defines model for Job.Impact.SourceEvent.SelectorState.
+type JobImpactSourceEventSelectorState string
+
+// JobImpactToolchainRequirementsComponents defines model for Job.Impact.ToolchainRequirements.Components.
+type JobImpactToolchainRequirementsComponents string
+
+// JobImpactToolchainRequirementsToolchain defines model for Job.Impact.ToolchainRequirements.Toolchain.
+type JobImpactToolchainRequirementsToolchain string
+
 // JobSchemaVersion defines model for Job.SchemaVersion.
 type JobSchemaVersion string
 
@@ -1150,23 +1937,85 @@ type JobAdmission struct {
 	HandoffMode    JobAdmissionHandoffMode `json:"handoff_mode"`
 	IdempotencyKey string                  `json:"idempotency_key"`
 	Impact         *struct {
-		Command           string  `json:"command"`
-		CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-		DependencyClosure []struct {
+		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+		Command            string  `json:"command"`
+		CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+		DependencyClosure  []struct {
 			Digest string `json:"digest"`
 			Name   string `json:"name"`
 		} `json:"dependency_closure"`
-		HeadSha          string    `json:"head_sha"`
-		LockfileDigest   string    `json:"lockfile_digest"`
-		Platform         string    `json:"platform"`
-		PolicyDigest     string    `json:"policy_digest"`
-		Repo             string    `json:"repo"`
-		ScanFreshnessSec int       `json:"scan_freshness_sec"`
-		ScannedAt        time.Time `json:"scanned_at"`
-		TreeSha          string    `json:"tree_sha"`
-		UnknownChanges   bool      `json:"unknown_changes"`
-		WorkloadId       string    `json:"workload_id"`
-		WorkloadVersion  string    `json:"workload_version"`
+
+		// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+		ExecutionTimeoutSec *int    `json:"execution_timeout_sec,omitempty"`
+		FreshnessRef        *string `json:"freshness_ref,omitempty"`
+		HeadSha             string  `json:"head_sha"`
+		LockfileDigest      string  `json:"lockfile_digest"`
+		Platform            string  `json:"platform"`
+		PolicyDigest        string  `json:"policy_digest"`
+		Repo                string  `json:"repo"`
+
+		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+		RepositoryId       *int64    `json:"repository_id,omitempty"`
+		ScanFreshnessSec   int       `json:"scan_freshness_sec"`
+		ScannedAt          time.Time `json:"scanned_at"`
+		SecondaryCheckouts *[]struct {
+			FetchDepth   int64  `json:"fetch_depth"`
+			HeadSha      string `json:"head_sha"`
+			Path         string `json:"path"`
+			Repository   string `json:"repository"`
+			RepositoryId int64  `json:"repository_id"`
+			TreeSha      string `json:"tree_sha"`
+		} `json:"secondary_checkouts,omitempty"`
+		SourceEvent *struct {
+			Capabilities struct {
+				ActionsArtifactDependency   bool                                                          `json:"actions_artifact_dependency"`
+				ActionsArtifactStepCount    int                                                           `json:"actions_artifact_step_count"`
+				DeployOrHostControlLanguage bool                                                          `json:"deploy_or_host_control_language"`
+				Environment                 bool                                                          `json:"environment"`
+				PermissionResolution        JobAdmissionImpactSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+				PermissionScopeUnknown      bool                                                          `json:"permission_scope_unknown"`
+				ProvenanceAttestation       bool                                                          `json:"provenance_attestation"`
+				SecretReferences            []string                                                      `json:"secret_references"`
+				SecretsInherit              bool                                                          `json:"secrets_inherit"`
+				SudoOrDockerLanguage        bool                                                          `json:"sudo_or_docker_language"`
+				WritePermissions            []string                                                      `json:"write_permissions"`
+			} `json:"capabilities"`
+			ClassificationMode          JobAdmissionImpactSourceEventClassificationMode          `json:"classification_mode"`
+			ClassificationObservedAt    time.Time                                                `json:"classification_observed_at"`
+			ClassificationSchemaVersion JobAdmissionImpactSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+			Concurrency                 *struct {
+				CancelInProgress bool   `json:"cancel_in_progress"`
+				Group            string `json:"group"`
+			} `json:"concurrency,omitempty"`
+			EventType          JobAdmissionImpactSourceEventEventType          `json:"event_type"`
+			ExecutionSemantics JobAdmissionImpactSourceEventExecutionSemantics `json:"execution_semantics"`
+			FindingCodes       []string                                        `json:"finding_codes"`
+			PullNumber         *int                                            `json:"pull_number,omitempty"`
+			Ref                string                                          `json:"ref"`
+			SelectorState      JobAdmissionImpactSourceEventSelectorState      `json:"selector_state"`
+			Selectors          []struct {
+				Group  *string  `json:"group"`
+				Labels []string `json:"labels"`
+			} `json:"selectors"`
+			TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+			TriggerEvents            []string `json:"trigger_events"`
+			WorkflowBlobSha          string   `json:"workflow_blob_sha"`
+			WorkflowJobId            string   `json:"workflow_job_id"`
+			WorkflowPath             string   `json:"workflow_path"`
+		} `json:"source_event,omitempty"`
+		ToolchainRequirements *[]struct {
+			Action string `json:"action"`
+
+			// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+			Components  *[]JobAdmissionImpactToolchainRequirementsComponents `json:"components,omitempty"`
+			Toolchain   JobAdmissionImpactToolchainRequirementsToolchain     `json:"toolchain"`
+			VersionSpec string                                               `json:"version_spec"`
+		} `json:"toolchain_requirements,omitempty"`
+		TreeSha         string `json:"tree_sha"`
+		UnknownChanges  bool   `json:"unknown_changes"`
+		WorkloadId      string `json:"workload_id"`
+		WorkloadVersion string `json:"workload_version"`
 	} `json:"impact,omitempty"`
 	PoolId            string `json:"pool_id"`
 	Priority          int    `json:"priority"`
@@ -1186,6 +2035,30 @@ type JobAdmission struct {
 
 // JobAdmissionHandoffMode defines model for JobAdmission.HandoffMode.
 type JobAdmissionHandoffMode string
+
+// JobAdmissionImpactSourceEventCapabilitiesPermissionResolution defines model for JobAdmission.Impact.SourceEvent.Capabilities.PermissionResolution.
+type JobAdmissionImpactSourceEventCapabilitiesPermissionResolution string
+
+// JobAdmissionImpactSourceEventClassificationMode defines model for JobAdmission.Impact.SourceEvent.ClassificationMode.
+type JobAdmissionImpactSourceEventClassificationMode string
+
+// JobAdmissionImpactSourceEventClassificationSchemaVersion defines model for JobAdmission.Impact.SourceEvent.ClassificationSchemaVersion.
+type JobAdmissionImpactSourceEventClassificationSchemaVersion int
+
+// JobAdmissionImpactSourceEventEventType defines model for JobAdmission.Impact.SourceEvent.EventType.
+type JobAdmissionImpactSourceEventEventType string
+
+// JobAdmissionImpactSourceEventExecutionSemantics defines model for JobAdmission.Impact.SourceEvent.ExecutionSemantics.
+type JobAdmissionImpactSourceEventExecutionSemantics string
+
+// JobAdmissionImpactSourceEventSelectorState defines model for JobAdmission.Impact.SourceEvent.SelectorState.
+type JobAdmissionImpactSourceEventSelectorState string
+
+// JobAdmissionImpactToolchainRequirementsComponents defines model for JobAdmission.Impact.ToolchainRequirements.Components.
+type JobAdmissionImpactToolchainRequirementsComponents string
+
+// JobAdmissionImpactToolchainRequirementsToolchain defines model for JobAdmission.Impact.ToolchainRequirements.Toolchain.
+type JobAdmissionImpactToolchainRequirementsToolchain string
 
 // JobAdmissionState Optional redundant initial lifecycle input. Create accepts only queued or omission; all lifecycle transitions remain control-plane owned.
 type JobAdmissionState string
@@ -1292,6 +2165,12 @@ type RateCardSource string
 // RateCardUnit defines model for RateCard.Unit.
 type RateCardUnit string
 
+// RegistrationApproval Exact System binding evidence reviewed during registration approval.
+type RegistrationApproval struct {
+	SystemId       string `json:"system_id"`
+	SystemRevision int64  `json:"system_revision"`
+}
+
 // Rule Ordered routing and scoring rule evaluated against incoming jobs.
 type Rule struct {
 	AllowedIsolation []string               `json:"allowed_isolation"`
@@ -1386,14 +2265,25 @@ type System struct {
 		DiskBytes   *int `json:"disk_bytes,omitempty"`
 		MemoryBytes int  `json:"memory_bytes"`
 	} `json:"resources"`
-	Revision           int                 `json:"revision"`
-	SchemaVersion      SystemSchemaVersion `json:"schema_version"`
-	SecretRef          *string             `json:"secret_ref,omitempty"`
-	Status             SystemStatus        `json:"status"`
-	SupportedIsolation []string            `json:"supported_isolation"`
-	Tier               int                 `json:"tier"`
-	TrustPolicy        string              `json:"trust_policy"`
-	UpdatedAt          time.Time           `json:"updated_at"`
+	Revision              int                 `json:"revision"`
+	SchemaVersion         SystemSchemaVersion `json:"schema_version"`
+	SecretRef             *string             `json:"secret_ref,omitempty"`
+	Status                SystemStatus        `json:"status"`
+	SupportedIsolation    []string            `json:"supported_isolation"`
+	Tier                  int                 `json:"tier"`
+	ToolchainCapabilities *[]struct {
+		// ComponentProbes Exact optional Rust component version-probe readbacks.
+		ComponentProbes *[]struct {
+			Component   SystemToolchainCapabilitiesComponentProbesComponent `json:"component"`
+			ProbeOutput string                                              `json:"probe_output"`
+		} `json:"component_probes,omitempty"`
+		ProbeOutput string                               `json:"probe_output"`
+		ProbedAt    time.Time                            `json:"probed_at"`
+		Toolchain   SystemToolchainCapabilitiesToolchain `json:"toolchain"`
+		Version     string                               `json:"version"`
+	} `json:"toolchain_capabilities,omitempty"`
+	TrustPolicy string    `json:"trust_policy"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // SystemHandoffModes defines model for System.HandoffModes.
@@ -1404,6 +2294,12 @@ type SystemSchemaVersion string
 
 // SystemStatus defines model for System.Status.
 type SystemStatus string
+
+// SystemToolchainCapabilitiesComponentProbesComponent defines model for System.ToolchainCapabilities.ComponentProbes.Component.
+type SystemToolchainCapabilitiesComponentProbesComponent string
+
+// SystemToolchainCapabilitiesToolchain defines model for System.ToolchainCapabilities.Toolchain.
+type SystemToolchainCapabilitiesToolchain string
 
 // TenantQuota Per-tenant concurrency, queue depth, spend, and stream rate quotas.
 type TenantQuota struct {
@@ -1597,6 +2493,18 @@ type PutExclusiveLeaseParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// ReleaseExclusiveLeaseParams defines parameters for ReleaseExclusiveLease.
+type ReleaseExclusiveLeaseParams struct {
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// RenewExclusiveLeaseParams defines parameters for RenewExclusiveLease.
+type RenewExclusiveLeaseParams struct {
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
 // ListJobParams defines parameters for ListJob.
 type ListJobParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -1733,6 +2641,24 @@ type DeleteTenantQuotaParams struct {
 type PutTenantQuotaParams struct {
 	// DryRun Validate without persisting the operation.
 	DryRun *bool `form:"dry_run,omitempty" json:"dry_run,omitempty"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// ApproveRegistrationParams defines parameters for ApproveRegistration.
+type ApproveRegistrationParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
+// RejectRegistrationParams defines parameters for RejectRegistration.
+type RejectRegistrationParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
 
 	// IfMatch Strong revision ETag.
 	IfMatch string `json:"If-Match"`
@@ -1923,6 +2849,15 @@ type PutSystemParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// ApproveSystemParams defines parameters for ApproveSystem.
+type ApproveSystemParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
+}
+
 // DrainSystemParams defines parameters for DrainSystem.
 type DrainSystemParams struct {
 	// IdempotencyKey Replay-safe mutation key.
@@ -1933,6 +2868,15 @@ type DrainSystemParams struct {
 type PauseSystemParams struct {
 	// IdempotencyKey Replay-safe mutation key.
 	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// RejectSystemParams defines parameters for RejectSystem.
+type RejectSystemParams struct {
+	// IdempotencyKey Replay-safe mutation key.
+	IdempotencyKey string `json:"Idempotency-Key"`
+
+	// IfMatch Strong revision ETag.
+	IfMatch string `json:"If-Match"`
 }
 
 // ResumeSystemParams defines parameters for ResumeSystem.
@@ -2010,8 +2954,14 @@ type ImportConfigJSONRequestBody = ConfigBundle
 // CreateExclusiveLeaseJSONRequestBody defines body for CreateExclusiveLease for application/json ContentType.
 type CreateExclusiveLeaseJSONRequestBody = ExclusiveLease
 
+// AcquireExclusiveLeaseJSONRequestBody defines body for AcquireExclusiveLease for application/json ContentType.
+type AcquireExclusiveLeaseJSONRequestBody = ExclusiveLeaseAcquisition
+
 // PutExclusiveLeaseJSONRequestBody defines body for PutExclusiveLease for application/json ContentType.
 type PutExclusiveLeaseJSONRequestBody = ExclusiveLease
+
+// RenewExclusiveLeaseJSONRequestBody defines body for RenewExclusiveLease for application/json ContentType.
+type RenewExclusiveLeaseJSONRequestBody = ExclusiveLeaseRenewal
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobAdmission
@@ -2039,6 +2989,9 @@ type CreateTenantQuotaJSONRequestBody = TenantQuota
 
 // PutTenantQuotaJSONRequestBody defines body for PutTenantQuota for application/json ContentType.
 type PutTenantQuotaJSONRequestBody = TenantQuota
+
+// ApproveRegistrationJSONRequestBody defines body for ApproveRegistration for application/json ContentType.
+type ApproveRegistrationJSONRequestBody = RegistrationApproval
 
 // CreateRuleJSONRequestBody defines body for CreateRule for application/json ContentType.
 type CreateRuleJSONRequestBody = Rule
@@ -2147,6 +3100,9 @@ type ServerInterface interface {
 	// CreateExclusiveLease Create Exclusive Lease
 	// (POST /v1/control/exclusive-leases)
 	CreateExclusiveLease(w http.ResponseWriter, r *http.Request, params CreateExclusiveLeaseParams)
+	// AcquireExclusiveLease Acquire Worker Lease
+	// (POST /v1/control/exclusive-leases/acquire)
+	AcquireExclusiveLease(w http.ResponseWriter, r *http.Request)
 	// DeleteExclusiveLease Delete Exclusive Lease
 	// (DELETE /v1/control/exclusive-leases/{id})
 	DeleteExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params DeleteExclusiveLeaseParams)
@@ -2156,6 +3112,12 @@ type ServerInterface interface {
 	// PutExclusiveLease Put Exclusive Lease
 	// (PUT /v1/control/exclusive-leases/{id})
 	PutExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params PutExclusiveLeaseParams)
+	// ReleaseExclusiveLease Release Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/release)
+	ReleaseExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params ReleaseExclusiveLeaseParams)
+	// RenewExclusiveLease Renew Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/renew)
+	RenewExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params RenewExclusiveLeaseParams)
 	// ListJob List Job
 	// (GET /v1/control/jobs)
 	ListJob(w http.ResponseWriter, r *http.Request, params ListJobParams)
@@ -2228,6 +3190,12 @@ type ServerInterface interface {
 	// PutTenantQuota Put Tenant Quota
 	// (PUT /v1/control/quotas/{id})
 	PutTenantQuota(w http.ResponseWriter, r *http.Request, id string, params PutTenantQuotaParams)
+	// ApproveRegistration Approve Registration
+	// (POST /v1/control/registrations/{id}/approve)
+	ApproveRegistration(w http.ResponseWriter, r *http.Request, id string, params ApproveRegistrationParams)
+	// RejectRegistration Reject Registration
+	// (POST /v1/control/registrations/{id}/reject)
+	RejectRegistration(w http.ResponseWriter, r *http.Request, id string, params RejectRegistrationParams)
 	// ListRule List Rule
 	// (GET /v1/control/rules)
 	ListRule(w http.ResponseWriter, r *http.Request, params ListRuleParams)
@@ -2318,6 +3286,9 @@ type ServerInterface interface {
 	// PutSystem Put System
 	// (PUT /v1/control/systems/{id})
 	PutSystem(w http.ResponseWriter, r *http.Request, id string, params PutSystemParams)
+	// ApproveSystem Approve System
+	// (POST /v1/control/systems/{id}/approve)
+	ApproveSystem(w http.ResponseWriter, r *http.Request, id string, params ApproveSystemParams)
 	// DrainSystem Drain System
 	// (POST /v1/control/systems/{id}/drain)
 	DrainSystem(w http.ResponseWriter, r *http.Request, id string, params DrainSystemParams)
@@ -2327,6 +3298,9 @@ type ServerInterface interface {
 	// GetSystemPricing Get System Pricing
 	// (GET /v1/control/systems/{id}/pricing)
 	GetSystemPricing(w http.ResponseWriter, r *http.Request, id string)
+	// RejectSystem Reject System
+	// (POST /v1/control/systems/{id}/reject)
+	RejectSystem(w http.ResponseWriter, r *http.Request, id string, params RejectSystemParams)
 	// ResumeSystem Resume System
 	// (POST /v1/control/systems/{id}/resume)
 	ResumeSystem(w http.ResponseWriter, r *http.Request, id string, params ResumeSystemParams)
@@ -3268,6 +4242,20 @@ func (siw *ServerInterfaceWrapper) CreateExclusiveLease(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// AcquireExclusiveLease operation middleware
+func (siw *ServerInterfaceWrapper) AcquireExclusiveLease(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcquireExclusiveLease(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteExclusiveLease operation middleware
 func (siw *ServerInterfaceWrapper) DeleteExclusiveLease(w http.ResponseWriter, r *http.Request) {
 
@@ -3406,6 +4394,114 @@ func (siw *ServerInterfaceWrapper) PutExclusiveLease(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutExclusiveLease(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseExclusiveLease operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseExclusiveLease(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReleaseExclusiveLeaseParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseExclusiveLease(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenewExclusiveLease operation middleware
+func (siw *ServerInterfaceWrapper) RenewExclusiveLease(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RenewExclusiveLeaseParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewExclusiveLease(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4502,6 +5598,160 @@ func (siw *ServerInterfaceWrapper) PutTenantQuota(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutTenantQuota(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveRegistration operation middleware
+func (siw *ServerInterfaceWrapper) ApproveRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveRegistration(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectRegistration operation middleware
+func (siw *ServerInterfaceWrapper) RejectRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectRegistration(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5945,6 +7195,83 @@ func (siw *ServerInterfaceWrapper) PutSystem(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ApproveSystem operation middleware
+func (siw *ServerInterfaceWrapper) ApproveSystem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveSystemParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveSystem(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DrainSystem operation middleware
 func (siw *ServerInterfaceWrapper) DrainSystem(w http.ResponseWriter, r *http.Request) {
 
@@ -6070,6 +7397,83 @@ func (siw *ServerInterfaceWrapper) GetSystemPricing(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetSystemPricing(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectSystem operation middleware
+func (siw *ServerInterfaceWrapper) RejectSystem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectSystemParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectSystem(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6673,6 +8077,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/quotas/{id}", wrapper.PutTenantQuota)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/exclusive-leases", wrapper.ListExclusiveLease)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases", wrapper.CreateExclusiveLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases/acquire", wrapper.AcquireExclusiveLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}/renew", wrapper.RenewExclusiveLease)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}/release", wrapper.ReleaseExclusiveLease)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}", wrapper.DeleteExclusiveLease)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}", wrapper.GetExclusiveLease)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/exclusive-leases/{id}", wrapper.PutExclusiveLease)
@@ -6687,6 +8094,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.GetWebhookDestination)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/webhooks/out/{id}", wrapper.PutWebhookDestination)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/pause", wrapper.PauseSystem)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/approve", wrapper.ApproveSystem)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/reject", wrapper.RejectSystem)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/registrations/{id}/approve", wrapper.ApproveRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/registrations/{id}/reject", wrapper.RejectRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/resume", wrapper.ResumeSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/drain", wrapper.DrainSystem)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/systems/{id}/test", wrapper.TestSystem)
@@ -9431,6 +10842,151 @@ func (response CreateExclusiveLeasedefaultApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type AcquireExclusiveLeaseRequestObject struct {
+	Body *AcquireExclusiveLeaseJSONRequestBody
+}
+
+type AcquireExclusiveLeaseResponseObject interface {
+	VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error
+}
+
+type AcquireExclusiveLease201ResponseHeaders struct {
+	ETag *string
+}
+
+type AcquireExclusiveLease201JSONResponse struct {
+	Body    ExclusiveLease
+	Headers AcquireExclusiveLease201ResponseHeaders
+}
+
+func (response AcquireExclusiveLease201JSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease400ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease401ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease403ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease409ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease422ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLease503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response AcquireExclusiveLease503ApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcquireExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AcquireExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitAcquireExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteExclusiveLeaseRequestObject struct {
 	Id     string `json:"id"`
 	Params DeleteExclusiveLeaseParams
@@ -9842,6 +11398,379 @@ type PutExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PutExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitPutExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLeaseRequestObject struct {
+	Id     string `json:"id"`
+	Params ReleaseExclusiveLeaseParams
+}
+
+type ReleaseExclusiveLeaseResponseObject interface {
+	VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error
+}
+
+type ReleaseExclusiveLease204Response struct {
+}
+
+func (response ReleaseExclusiveLease204Response) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ReleaseExclusiveLease400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease400ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease401ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease403ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease404ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease409ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease412ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease422ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease428ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLease503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ReleaseExclusiveLease503ApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReleaseExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitReleaseExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLeaseRequestObject struct {
+	Id     string `json:"id"`
+	Params RenewExclusiveLeaseParams
+	Body   *RenewExclusiveLeaseJSONRequestBody
+}
+
+type RenewExclusiveLeaseResponseObject interface {
+	VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error
+}
+
+type RenewExclusiveLease200ResponseHeaders struct {
+	ETag *string
+}
+
+type RenewExclusiveLease200JSONResponse struct {
+	Body    ExclusiveLease
+	Headers RenewExclusiveLease200ResponseHeaders
+}
+
+func (response RenewExclusiveLease200JSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease400ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease401ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease403ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease404ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease409ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease412ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease422ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease428ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLease503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RenewExclusiveLease503ApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenewExclusiveLeasedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RenewExclusiveLeasedefaultApplicationProblemPlusJSONResponse) VisitRenewExclusiveLeaseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -13145,6 +15074,375 @@ type PutTenantQuotadefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PutTenantQuotadefaultApplicationProblemPlusJSONResponse) VisitPutTenantQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistrationRequestObject struct {
+	Id     string `json:"id"`
+	Params ApproveRegistrationParams
+	Body   *ApproveRegistrationJSONRequestBody
+}
+
+type ApproveRegistrationResponseObject interface {
+	VisitApproveRegistrationResponse(w http.ResponseWriter) error
+}
+
+type ApproveRegistration202JSONResponse Accepted
+
+func (response ApproveRegistration202JSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration400ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration401ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration403ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration404ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration409ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration412ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration422ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration428ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistration503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveRegistration503ApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveRegistrationdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ApproveRegistrationdefaultApplicationProblemPlusJSONResponse) VisitApproveRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistrationRequestObject struct {
+	Id     string `json:"id"`
+	Params RejectRegistrationParams
+}
+
+type RejectRegistrationResponseObject interface {
+	VisitRejectRegistrationResponse(w http.ResponseWriter) error
+}
+
+type RejectRegistration202JSONResponse Accepted
+
+func (response RejectRegistration202JSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration400ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration401ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration403ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration404ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration409ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration412ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration422ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration428ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistration503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RejectRegistration503ApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectRegistrationdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RejectRegistrationdefaultApplicationProblemPlusJSONResponse) VisitRejectRegistrationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -17343,6 +19641,190 @@ func (response PutSystemdefaultApplicationProblemPlusJSONResponse) VisitPutSyste
 	return err
 }
 
+type ApproveSystemRequestObject struct {
+	Id     string `json:"id"`
+	Params ApproveSystemParams
+}
+
+type ApproveSystemResponseObject interface {
+	VisitApproveSystemResponse(w http.ResponseWriter) error
+}
+
+type ApproveSystem202JSONResponse Accepted
+
+func (response ApproveSystem202JSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem400ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem401ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem403ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem404ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem409ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem412ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem422ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem428ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystem503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ApproveSystem503ApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSystemdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ApproveSystemdefaultApplicationProblemPlusJSONResponse) VisitApproveSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DrainSystemRequestObject struct {
 	Id     string `json:"id"`
 	Params DrainSystemParams
@@ -17739,6 +20221,190 @@ type GetSystemPricingdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetSystemPricingdefaultApplicationProblemPlusJSONResponse) VisitGetSystemPricingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystemRequestObject struct {
+	Id     string `json:"id"`
+	Params RejectSystemParams
+}
+
+type RejectSystemResponseObject interface {
+	VisitRejectSystemResponse(w http.ResponseWriter) error
+}
+
+type RejectSystem202JSONResponse Accepted
+
+func (response RejectSystem202JSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem400ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem401ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem403ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem404ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem409ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem412ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem422ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem428ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystem503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response RejectSystem503ApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSystemdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RejectSystemdefaultApplicationProblemPlusJSONResponse) VisitRejectSystemResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -19061,6 +21727,9 @@ type StrictServerInterface interface {
 	// CreateExclusiveLease Create Exclusive Lease
 	// (POST /v1/control/exclusive-leases)
 	CreateExclusiveLease(ctx context.Context, request CreateExclusiveLeaseRequestObject) (CreateExclusiveLeaseResponseObject, error)
+	// AcquireExclusiveLease Acquire Worker Lease
+	// (POST /v1/control/exclusive-leases/acquire)
+	AcquireExclusiveLease(ctx context.Context, request AcquireExclusiveLeaseRequestObject) (AcquireExclusiveLeaseResponseObject, error)
 	// DeleteExclusiveLease Delete Exclusive Lease
 	// (DELETE /v1/control/exclusive-leases/{id})
 	DeleteExclusiveLease(ctx context.Context, request DeleteExclusiveLeaseRequestObject) (DeleteExclusiveLeaseResponseObject, error)
@@ -19070,6 +21739,12 @@ type StrictServerInterface interface {
 	// PutExclusiveLease Put Exclusive Lease
 	// (PUT /v1/control/exclusive-leases/{id})
 	PutExclusiveLease(ctx context.Context, request PutExclusiveLeaseRequestObject) (PutExclusiveLeaseResponseObject, error)
+	// ReleaseExclusiveLease Release Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/release)
+	ReleaseExclusiveLease(ctx context.Context, request ReleaseExclusiveLeaseRequestObject) (ReleaseExclusiveLeaseResponseObject, error)
+	// RenewExclusiveLease Renew Worker Lease
+	// (POST /v1/control/exclusive-leases/{id}/renew)
+	RenewExclusiveLease(ctx context.Context, request RenewExclusiveLeaseRequestObject) (RenewExclusiveLeaseResponseObject, error)
 	// ListJob List Job
 	// (GET /v1/control/jobs)
 	ListJob(ctx context.Context, request ListJobRequestObject) (ListJobResponseObject, error)
@@ -19142,6 +21817,12 @@ type StrictServerInterface interface {
 	// PutTenantQuota Put Tenant Quota
 	// (PUT /v1/control/quotas/{id})
 	PutTenantQuota(ctx context.Context, request PutTenantQuotaRequestObject) (PutTenantQuotaResponseObject, error)
+	// ApproveRegistration Approve Registration
+	// (POST /v1/control/registrations/{id}/approve)
+	ApproveRegistration(ctx context.Context, request ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error)
+	// RejectRegistration Reject Registration
+	// (POST /v1/control/registrations/{id}/reject)
+	RejectRegistration(ctx context.Context, request RejectRegistrationRequestObject) (RejectRegistrationResponseObject, error)
 	// ListRule List Rule
 	// (GET /v1/control/rules)
 	ListRule(ctx context.Context, request ListRuleRequestObject) (ListRuleResponseObject, error)
@@ -19232,6 +21913,9 @@ type StrictServerInterface interface {
 	// PutSystem Put System
 	// (PUT /v1/control/systems/{id})
 	PutSystem(ctx context.Context, request PutSystemRequestObject) (PutSystemResponseObject, error)
+	// ApproveSystem Approve System
+	// (POST /v1/control/systems/{id}/approve)
+	ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error)
 	// DrainSystem Drain System
 	// (POST /v1/control/systems/{id}/drain)
 	DrainSystem(ctx context.Context, request DrainSystemRequestObject) (DrainSystemResponseObject, error)
@@ -19241,6 +21925,9 @@ type StrictServerInterface interface {
 	// GetSystemPricing Get System Pricing
 	// (GET /v1/control/systems/{id}/pricing)
 	GetSystemPricing(ctx context.Context, request GetSystemPricingRequestObject) (GetSystemPricingResponseObject, error)
+	// RejectSystem Reject System
+	// (POST /v1/control/systems/{id}/reject)
+	RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error)
 	// ResumeSystem Resume System
 	// (POST /v1/control/systems/{id}/resume)
 	ResumeSystem(ctx context.Context, request ResumeSystemRequestObject) (ResumeSystemResponseObject, error)
@@ -19889,6 +22576,37 @@ func (sh *strictHandler) CreateExclusiveLease(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// AcquireExclusiveLease operation middleware
+func (sh *strictHandler) AcquireExclusiveLease(w http.ResponseWriter, r *http.Request) {
+	var request AcquireExclusiveLeaseRequestObject
+
+	var body AcquireExclusiveLeaseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcquireExclusiveLease(ctx, request.(AcquireExclusiveLeaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcquireExclusiveLease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcquireExclusiveLeaseResponseObject); ok {
+		if err := validResponse.VisitAcquireExclusiveLeaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteExclusiveLease operation middleware
 func (sh *strictHandler) DeleteExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params DeleteExclusiveLeaseParams) {
 	var request DeleteExclusiveLeaseRequestObject
@@ -19969,6 +22687,67 @@ func (sh *strictHandler) PutExclusiveLease(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutExclusiveLeaseResponseObject); ok {
 		if err := validResponse.VisitPutExclusiveLeaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReleaseExclusiveLease operation middleware
+func (sh *strictHandler) ReleaseExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params ReleaseExclusiveLeaseParams) {
+	var request ReleaseExclusiveLeaseRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReleaseExclusiveLease(ctx, request.(ReleaseExclusiveLeaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReleaseExclusiveLease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReleaseExclusiveLeaseResponseObject); ok {
+		if err := validResponse.VisitReleaseExclusiveLeaseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenewExclusiveLease operation middleware
+func (sh *strictHandler) RenewExclusiveLease(w http.ResponseWriter, r *http.Request, id string, params RenewExclusiveLeaseParams) {
+	var request RenewExclusiveLeaseRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body RenewExclusiveLeaseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RenewExclusiveLease(ctx, request.(RenewExclusiveLeaseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenewExclusiveLease")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenewExclusiveLeaseResponseObject); ok {
+		if err := validResponse.VisitRenewExclusiveLeaseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -20660,6 +23439,67 @@ func (sh *strictHandler) PutTenantQuota(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutTenantQuotaResponseObject); ok {
 		if err := validResponse.VisitPutTenantQuotaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveRegistration operation middleware
+func (sh *strictHandler) ApproveRegistration(w http.ResponseWriter, r *http.Request, id string, params ApproveRegistrationParams) {
+	var request ApproveRegistrationRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body ApproveRegistrationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveRegistration(ctx, request.(ApproveRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveRegistrationResponseObject); ok {
+		if err := validResponse.VisitApproveRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectRegistration operation middleware
+func (sh *strictHandler) RejectRegistration(w http.ResponseWriter, r *http.Request, id string, params RejectRegistrationParams) {
+	var request RejectRegistrationRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectRegistration(ctx, request.(RejectRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectRegistrationResponseObject); ok {
+		if err := validResponse.VisitRejectRegistrationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -21545,6 +24385,33 @@ func (sh *strictHandler) PutSystem(w http.ResponseWriter, r *http.Request, id st
 	}
 }
 
+// ApproveSystem operation middleware
+func (sh *strictHandler) ApproveSystem(w http.ResponseWriter, r *http.Request, id string, params ApproveSystemParams) {
+	var request ApproveSystemRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveSystem(ctx, request.(ApproveSystemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveSystem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveSystemResponseObject); ok {
+		if err := validResponse.VisitApproveSystemResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DrainSystem operation middleware
 func (sh *strictHandler) DrainSystem(w http.ResponseWriter, r *http.Request, id string, params DrainSystemParams) {
 	var request DrainSystemRequestObject
@@ -21618,6 +24485,33 @@ func (sh *strictHandler) GetSystemPricing(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetSystemPricingResponseObject); ok {
 		if err := validResponse.VisitGetSystemPricingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectSystem operation middleware
+func (sh *strictHandler) RejectSystem(w http.ResponseWriter, r *http.Request, id string, params RejectSystemParams) {
+	var request RejectSystemRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectSystem(ctx, request.(RejectSystemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectSystem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectSystemResponseObject); ok {
+		if err := validResponse.VisitRejectSystemResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

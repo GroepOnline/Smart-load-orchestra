@@ -249,22 +249,19 @@ func getControlJSON(ctx context.Context, command, target string, client *httpcli
 	return out, nil
 }
 
-// postControlJSON posts one JSON payload to a control-plane endpoint with the
-// shared bridge HTTP identity, auth header and bounded/redacted response
-// handling. Errors written to stderr are redacted before they leave the process.
-func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
+func sendControlMutationJSON(ctx context.Context, command, method, target string, payload any, configure func(*http.Request), client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
 	rawPayload, err := json.Marshal(payload)
 	if err != nil {
 		warn(stderr, "chef-bridge %s: encode control request body: %v\n", command, err)
 		return controlResponse{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(rawPayload))
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(rawPayload))
 	if err != nil {
 		warn(stderr, "chef-bridge %s: build control request: %v\n", command, err)
 		return controlResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", idempotencyKey)
+	configure(req)
 	token := os.Getenv(envAuthToken)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -287,6 +284,25 @@ func postControlJSON(ctx context.Context, command, target string, payload any, i
 	}
 	out.body = redact(string(raw), token)
 	return out, nil
+}
+
+// postControlJSON posts one JSON payload to a control-plane endpoint with the
+// shared bridge HTTP identity, auth header and bounded/redacted response
+// handling. Errors written to stderr are redacted before they leave the process.
+func postControlJSON(ctx context.Context, command, target string, payload any, idempotencyKey string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
+	return sendControlMutationJSON(ctx, command, http.MethodPost, target, payload, func(req *http.Request) {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
+	}, client, stderr)
+}
+
+// putControlJSON replaces one control-plane entity under its exact strong
+// revision precondition. PUT mutations derive their replay identity on the
+// server from the If-Match revision plus payload, so no Idempotency-Key is
+// part of this contract.
+func putControlJSON(ctx context.Context, command, target string, payload any, ifMatch string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
+	return sendControlMutationJSON(ctx, command, http.MethodPut, target, payload, func(req *http.Request) {
+		req.Header.Set("If-Match", ifMatch)
+	}, client, stderr)
 }
 
 // sendDispatch posts the dry-run body and fills the response fields of report.

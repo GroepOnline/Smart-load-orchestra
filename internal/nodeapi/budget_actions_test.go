@@ -24,6 +24,29 @@ func (p *budgetActionPoolPages) Scan(_ context.Context, _ domain.EntityKind, cur
 	return nil, "", nil
 }
 
+func TestValidateOfferedCancellationStateBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		state     string
+		wantDone  bool
+		wantError bool
+	}{
+		{name: "exact offered cancellation is fulfilled", state: string(domain.AttemptCancelled), wantDone: true},
+		{name: "terminal success conflicts", state: string(domain.AttemptSucceeded), wantDone: true, wantError: true},
+		{name: "claim race continues activation", state: string(domain.AttemptClaimed)},
+		{name: "running race continues activation", state: string(domain.AttemptRunning)},
+		{name: "reconciling race continues activation", state: string(domain.AttemptReconciling)},
+		{name: "unsupported state fails closed", state: string(domain.AttemptOffered), wantDone: true, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			done, err := validateOfferedCancellationState("a1", tc.state)
+			if done != tc.wantDone || (err != nil) != tc.wantError {
+				t.Fatalf("state=%q done=%v err=%v, want done=%v error=%v", tc.state, done, err, tc.wantDone, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestReconcileBudgetActionsAdvancesPastMalformedPool(t *testing.T) {
 	env := newNodeTestEnv(t)
 	pages := &budgetActionPoolPages{EntityStore: env.entities}
@@ -85,7 +108,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	}
 	// Commit only the terminal pool transition, as if the node process crashed
 	// before making any budget-slot write or sending the HTTP response.
-	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, redisstore.Pin{}); err != nil {
+	if err := env.store.CompleteAttempt(ctx, poolID, sysID, completed.ID, completed.FenceToken, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, redisstore.Pin{}); err != nil {
 		t.Fatal(err)
 	}
 	// A crash after the pool claim but before promotion leaves an ordinary

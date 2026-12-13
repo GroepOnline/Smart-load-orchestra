@@ -159,26 +159,30 @@ type memStore struct {
 		prop domain.SyncProposal
 		rev  int64
 	}
-	configRev      int64
-	configRevToken string
-	poolSys        map[string]string
-	poolSysRev     map[string]int64
-	poolSysEntity  map[string]domain.System
-	poolReserved   map[string]int64
-	poolSeq        map[string]int64
-	poolOffers     map[string]memPoolOffer
-	poolJobMeta    map[string]bool
-	budLimits      map[string]int64
-	budLimitRev    map[string]int64
-	budAccounts    map[string]*memBudgetAccount
-	leases         map[string]memLeaseEntry
-	outbox         []domain.Event
-	idem           map[string]memIdemEntry
-	jobAdm         map[string]map[string]int64
-	lifecycles     map[string]int64
-	journals       map[domain.EntityKind]map[string]json.RawMessage
-	journalPend    map[domain.EntityKind]map[string]bool
-	journalExpiry  map[domain.EntityKind]map[string]time.Time
+	configRev         int64
+	configRevToken    string
+	poolSys           map[string]string
+	poolSysRev        map[string]int64
+	poolSysEntity     map[string]domain.System
+	poolReserved      map[string]int64
+	poolSeq           map[string]int64
+	poolOffers        map[string]memPoolOffer
+	poolActions       map[string]int64
+	poolCancelPending map[string]bool
+	poolCancelActive  map[string]bool
+	poolJobMeta       map[string]bool
+	budLimits         map[string]int64
+	budLimitRev       map[string]int64
+	budAccounts       map[string]*memBudgetAccount
+	leases            map[string]memLeaseEntry
+	outbox            []domain.Event
+	idem              map[string]memIdemEntry
+	jobAdm            map[string]map[string]int64
+	jobConcurrency    map[string]redisstore.JobConcurrencyState
+	lifecycles        map[string]int64
+	journals          map[domain.EntityKind]map[string]json.RawMessage
+	journalPend       map[domain.EntityKind]map[string]bool
+	journalExpiry     map[domain.EntityKind]map[string]time.Time
 }
 
 func newMemStore(clock domain.Clock) *memStore {
@@ -191,23 +195,27 @@ func newMemStore(clock domain.Clock) *memStore {
 			prop domain.SyncProposal
 			rev  int64
 		}),
-		poolSys:       make(map[string]string),
-		poolSysRev:    make(map[string]int64),
-		poolSysEntity: make(map[string]domain.System),
-		poolReserved:  make(map[string]int64),
-		poolSeq:       make(map[string]int64),
-		poolOffers:    make(map[string]memPoolOffer),
-		poolJobMeta:   make(map[string]bool),
-		budLimits:     make(map[string]int64),
-		budLimitRev:   make(map[string]int64),
-		budAccounts:   make(map[string]*memBudgetAccount),
-		leases:        make(map[string]memLeaseEntry),
-		idem:          make(map[string]memIdemEntry),
-		jobAdm:        make(map[string]map[string]int64),
-		lifecycles:    make(map[string]int64),
-		journals:      make(map[domain.EntityKind]map[string]json.RawMessage),
-		journalPend:   make(map[domain.EntityKind]map[string]bool),
-		journalExpiry: make(map[domain.EntityKind]map[string]time.Time),
+		poolSys:           make(map[string]string),
+		poolSysRev:        make(map[string]int64),
+		poolSysEntity:     make(map[string]domain.System),
+		poolReserved:      make(map[string]int64),
+		poolSeq:           make(map[string]int64),
+		poolOffers:        make(map[string]memPoolOffer),
+		poolActions:       make(map[string]int64),
+		poolCancelPending: make(map[string]bool),
+		poolCancelActive:  make(map[string]bool),
+		poolJobMeta:       make(map[string]bool),
+		budLimits:         make(map[string]int64),
+		budLimitRev:       make(map[string]int64),
+		budAccounts:       make(map[string]*memBudgetAccount),
+		leases:            make(map[string]memLeaseEntry),
+		idem:              make(map[string]memIdemEntry),
+		jobAdm:            make(map[string]map[string]int64),
+		jobConcurrency:    make(map[string]redisstore.JobConcurrencyState),
+		lifecycles:        make(map[string]int64),
+		journals:          make(map[domain.EntityKind]map[string]json.RawMessage),
+		journalPend:       make(map[domain.EntityKind]map[string]bool),
+		journalExpiry:     make(map[domain.EntityKind]map[string]time.Time),
 	}
 }
 
@@ -520,15 +528,101 @@ func (m *memStore) moveJobAdmissionLocked(tenantID, oldClass, newClass string) {
 	}
 }
 
-func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive, superseded int64) error {
+func memJobConcurrencyKey(job domain.Job) (string, bool) {
+	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
+		return "", false
+	}
+	return strings.ToLower(job.Impact.Repo) + "\x00" + strings.ToLower(job.Impact.SourceEvent.Concurrency.Group), true
+}
+
+func decodeMemJobPayload(raw json.RawMessage) (domain.Job, error) {
+	var job domain.Job
+	if err := json.Unmarshal(raw, &job); err != nil {
+		return domain.Job{}, err
+	}
+	return job, nil
+}
+
+func copyJobConcurrencyState(state redisstore.JobConcurrencyState) redisstore.JobConcurrencyState {
+	state.Pending = append([]redisstore.JobConcurrencyPendingEntry{}, state.Pending...)
+	return state
+}
+
+func removeMemPendingJob(pending []redisstore.JobConcurrencyPendingEntry, id string) []redisstore.JobConcurrencyPendingEntry {
+	for i, entry := range pending {
+		if entry.ID == id {
+			return append(pending[:i], pending[i+1:]...)
+		}
+	}
+	return pending
+}
+
+func insertMemPendingJob(pending []redisstore.JobConcurrencyPendingEntry, entry redisstore.JobConcurrencyPendingEntry) []redisstore.JobConcurrencyPendingEntry {
+	return append(pending, entry)
+}
+
+func memPendingHas(pending []redisstore.JobConcurrencyPendingEntry, id string) bool {
+	for _, entry := range pending {
+		if entry.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *memStore) releaseJobConcurrencyKeyLocked(key, id string) {
+	state := copyJobConcurrencyState(m.jobConcurrency[key])
+	state.Pending = removeMemPendingJob(state.Pending, id)
+	if state.Holder == id {
+		if len(state.Pending) > 0 {
+			state.Holder = state.Pending[0].ID
+			state.Pending = state.Pending[1:]
+		} else {
+			state.Holder = ""
+		}
+	}
+	m.jobConcurrency[key] = state
+}
+
+func (m *memStore) releaseJobConcurrencyJobLocked(job domain.Job) {
+	if key, ok := memJobConcurrencyKey(job); ok {
+		m.releaseJobConcurrencyKeyLocked(key, job.ID)
+		return
+	}
+	for key := range m.jobConcurrency {
+		m.releaseJobConcurrencyKeyLocked(key, job.ID)
+	}
+}
+
+func (m *memStore) LoadJobConcurrencyState(_ context.Context, repo, group string) (redisstore.JobConcurrencyState, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var env struct {
-		ID string `json:"id"`
+	return copyJobConcurrencyState(m.jobConcurrency[strings.ToLower(repo)+"\x00"+strings.ToLower(group)]), nil
+}
+
+func (m *memStore) PromoteJobConcurrency(_ context.Context, repo, group string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := strings.ToLower(repo) + "\x00" + strings.ToLower(group)
+	state := copyJobConcurrencyState(m.jobConcurrency[key])
+	if state.Holder != "" || len(state.Pending) == 0 {
+		return "", nil
 	}
-	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" || tenantID == "" {
+	promoted := state.Pending[0].ID
+	state.Holder = promoted
+	state.Pending = state.Pending[1:]
+	m.jobConcurrency[key] = state
+	return promoted, nil
+}
+
+func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	admitted, err := decodeMemJobPayload(payload)
+	if err != nil || admitted.ID == "" || tenantID == "" {
 		return redisstore.ErrBadInput
 	}
+	env := struct{ ID string }{ID: admitted.ID}
 	if admissionClass != "queued" && admissionClass != "active" {
 		return redisstore.ErrBadInput
 	}
@@ -538,19 +632,133 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 	if _, exists := m.entities[domain.KindJob][env.ID]; exists {
 		return redisstore.ErrAlreadyExists
 	}
+	type supersedeEntry struct {
+		mutation redisstore.JobSupersedeMutation
+		entry    memEntry
+		oldClass string
+	}
+	concKey, concEnabled := memJobConcurrencyKey(admitted)
+	initialConc := redisstore.JobConcurrencyState{}
+	newCancel := false
+	if concEnabled {
+		initialConc = copyJobConcurrencyState(m.jobConcurrency[concKey])
+		newCancel = admitted.Impact.SourceEvent.Concurrency.CancelInProgress
+	}
+	entries := make([]supersedeEntry, 0, len(superseded))
+	entryByID := make(map[string]supersedeEntry, len(superseded))
+	supersededQueued := int64(0)
+	supersededActive := int64(0)
+	seen := make(map[string]struct{}, len(superseded))
+	for _, mutation := range superseded {
+		if mutation.ID == "" || mutation.ID == env.ID || mutation.TenantID != tenantID || mutation.IfMatch < 1 || mutation.Payload == "" {
+			return redisstore.ErrBadInput
+		}
+		if _, duplicate := seen[mutation.ID]; duplicate {
+			return redisstore.ErrBadInput
+		}
+		seen[mutation.ID] = struct{}{}
+		entry, exists := m.entities[domain.KindJob][mutation.ID]
+		if !exists {
+			return redisstore.ErrNotFound
+		}
+		if entry.rev != mutation.IfMatch {
+			return redisstore.ErrRevisionMismatch
+		}
+		oldJob, err := decodeMemJobPayload(entry.payload)
+		if err != nil {
+			return redisstore.ErrBadInput
+		}
+		newJob, err := decodeMemJobPayload(json.RawMessage(mutation.Payload))
+		if err != nil {
+			return redisstore.ErrBadInput
+		}
+		if oldJob.ID != mutation.ID || oldJob.TenantID != tenantID ||
+			(oldJob.State != domain.JobQueued && oldJob.State != domain.JobDispatching && oldJob.State != domain.JobRunning && oldJob.State != domain.JobReconciling) ||
+			newJob.ID != mutation.ID || newJob.TenantID != tenantID || newJob.State != domain.JobCancelled || newJob.Revision != mutation.IfMatch+1 {
+			return redisstore.ErrRevisionMismatch
+		}
+		oldConcurrencyKey, oldHasConcurrency := memJobConcurrencyKey(oldJob)
+		mutationConcurrencyKey, mutationHasConcurrency := memJobConcurrencyKey(newJob)
+		oldCancelInProgress := false
+		if oldHasConcurrency {
+			oldCancelInProgress = oldJob.Impact.SourceEvent.Concurrency.CancelInProgress
+		}
+		mutationCancelInProgress := false
+		if mutationHasConcurrency {
+			mutationCancelInProgress = newJob.Impact.SourceEvent.Concurrency.CancelInProgress
+		}
+		if oldHasConcurrency != mutationHasConcurrency || oldConcurrencyKey != mutationConcurrencyKey || oldCancelInProgress != mutationCancelInProgress {
+			return redisstore.ErrRevisionMismatch
+		}
+		oldClass := jobAdmissionClass(oldJob.State)
+		switch oldClass {
+		case "queued":
+			supersededQueued++
+		case "active":
+			supersededActive++
+		}
+		item := supersedeEntry{mutation: mutation, entry: entry, oldClass: oldClass}
+		if oldHasConcurrency {
+			mutationConc := copyJobConcurrencyState(m.jobConcurrency[oldConcurrencyKey])
+			isHolder := mutationConc.Holder == mutation.ID
+			isPending := memPendingHas(mutationConc.Pending, mutation.ID)
+			if !isHolder && !isPending {
+				return redisstore.ErrConcurrencyConflict
+			}
+			if concEnabled && oldConcurrencyKey == concKey && isHolder && !newCancel {
+				return redisstore.ErrConcurrencyConflict
+			}
+		}
+		entries = append(entries, item)
+		entryByID[mutation.ID] = item
+	}
+	if concEnabled {
+		for _, pending := range initialConc.Pending {
+			if _, ok := entryByID[pending.ID]; !ok {
+				return redisstore.ErrConcurrencyConflict
+			}
+		}
+		if initialConc.Holder != "" && newCancel {
+			if _, ok := entryByID[initialConc.Holder]; !ok {
+				return redisstore.ErrConcurrencyConflict
+			}
+		}
+	}
 	counts := m.jobAdmissionCounts(tenantID)
-	effectiveQueued := counts["queued"] - superseded
+	effectiveQueued := counts["queued"] - supersededQueued
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
-	if maxActive > 0 && counts["active"] >= maxActive {
+	effectiveActive := counts["active"] - supersededActive
+	if effectiveActive < 0 {
+		effectiveActive = 0
+	}
+	if maxActive > 0 && effectiveActive >= maxActive {
 		return redisstore.ErrTenantQuotaExceeded
 	}
 	if admissionClass == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
 		return redisstore.ErrTenantQuotaExceeded
 	}
+	for _, item := range entries {
+		m.entities[domain.KindJob][item.mutation.ID] = memEntry{rev: item.mutation.IfMatch + 1, payload: append(json.RawMessage(nil), item.mutation.Payload...), lifecycle: item.entry.lifecycle}
+		if item.oldClass != "none" {
+			m.moveJobAdmissionLocked(tenantID, item.oldClass, "none")
+		}
+		if oldJob, err := decodeMemJobPayload(item.entry.payload); err == nil {
+			m.releaseJobConcurrencyJobLocked(oldJob)
+		}
+	}
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(domain.KindJob, env.ID)}
 	counts[admissionClass]++
+	if concEnabled {
+		state := copyJobConcurrencyState(m.jobConcurrency[concKey])
+		if initialConc.Holder != "" || len(initialConc.Pending) > 0 {
+			state.Pending = insertMemPendingJob(state.Pending, redisstore.JobConcurrencyPendingEntry{ID: env.ID, SinceMS: m.clock.Now().UnixMilli()})
+		} else {
+			state.Holder = env.ID
+		}
+		m.jobConcurrency[concKey] = state
+	}
 	m.writes++
 	return nil
 }
@@ -561,12 +769,11 @@ func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, 
 	if ifMatch < 1 {
 		return 0, redisstore.ErrPreconditionRequired
 	}
-	var env struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" || tenantID == "" {
+	job, err := decodeMemJobPayload(payload)
+	if err != nil || job.ID == "" || tenantID == "" {
 		return 0, redisstore.ErrBadInput
 	}
+	env := struct{ ID string }{ID: job.ID}
 	ent, ok := m.entities[domain.KindJob][env.ID]
 	if !ok {
 		return 0, redisstore.ErrNotFound
@@ -577,6 +784,9 @@ func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, 
 	next := ifMatch + 1
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
+	if newClass == "none" {
+		m.releaseJobConcurrencyJobLocked(job)
+	}
 	m.writes++
 	return next, nil
 }
@@ -594,8 +804,11 @@ func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int6
 	if ent.rev != ifMatch {
 		return redisstore.ErrRevisionMismatch
 	}
+	job, _ := decodeMemJobPayload(ent.payload)
+	job.ID = id
 	delete(m.entities[domain.KindJob], id)
 	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
+	m.releaseJobConcurrencyJobLocked(job)
 	m.writes++
 	return nil
 }
@@ -609,12 +822,11 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	if tenantID == "" || mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
 		return 0, redisstore.ErrBadInput
 	}
-	var env struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(payload, &env); err != nil || env.ID == "" {
+	job, err := decodeMemJobPayload(payload)
+	if err != nil || job.ID == "" {
 		return 0, redisstore.ErrBadInput
 	}
+	env := struct{ ID string }{ID: job.ID}
 	ent, ok := m.entities[domain.KindJob][env.ID]
 	if !ok {
 		return 0, redisstore.ErrNotFound
@@ -628,6 +840,9 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	next := ifMatch + 1
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
+	if newClass == "none" {
+		m.releaseJobConcurrencyJobLocked(job)
+	}
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true
 	m.writes++
@@ -653,8 +868,11 @@ func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, i
 	if lifecycle != "" && ent.lifecycle != lifecycle {
 		return redisstore.ErrRevisionMismatch
 	}
+	job, _ := decodeMemJobPayload(ent.payload)
+	job.ID = id
 	delete(m.entities[domain.KindJob], id)
 	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
+	m.releaseJobConcurrencyJobLocked(job)
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true
 	m.writes++
@@ -1019,6 +1237,44 @@ func (m *memStore) SettleBudget(_ context.Context, budgetID, reservationID strin
 	return true, account.spent, nil
 }
 
+func (m *memStore) EnqueueBudgetAction(_ context.Context, poolID, attemptID string, dueAtMs int64, _ redisstore.Pin) error {
+	if poolID == "" || attemptID == "" || dueAtMs < 0 {
+		return redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.poolActions[poolID+":"+attemptID] = dueAtMs
+	m.writes++
+	return nil
+}
+
+func (m *memStore) RequestAttemptCancellation(_ context.Context, poolID, attemptID, jobID string, _ redisstore.Pin) (string, error) {
+	if poolID == "" || attemptID == "" || jobID == "" {
+		return "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := poolID + ":" + attemptID
+	if !m.poolCancelActive[key] {
+		m.poolCancelPending[key] = true
+	}
+	m.writes++
+	return "missing", nil
+}
+
+func (m *memStore) ActivateAttemptCancellation(_ context.Context, poolID, attemptID, jobID string, _ redisstore.Pin) (string, error) {
+	if poolID == "" || attemptID == "" || jobID == "" {
+		return "", redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := poolID + ":" + attemptID
+	m.poolCancelActive[key] = true
+	delete(m.poolCancelPending, key)
+	m.writes++
+	return "missing", nil
+}
+
 func (m *memStore) HasPoolRuntimeState(_ context.Context, poolID string) (bool, error) {
 	if poolID == "" {
 		return false, redisstore.ErrBadInput
@@ -1134,6 +1390,20 @@ func (m *memStore) Acquire(_ context.Context, key, holderID string, fenceToken i
 	m.leases[key] = memLeaseEntry{holder: holderID, fence: fenceToken, lastFence: fenceToken, exp: expiresAt, state: "held"}
 	m.writes++
 	return true, nil
+}
+
+func (m *memStore) AcquireNext(_ context.Context, key, holderID string, expiresAt time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	cur := m.leases[key]
+	if cur.state == "held" && cur.exp.After(now) {
+		return 0, redisstore.ErrLeaseHeld
+	}
+	fence := cur.lastFence + 1
+	m.leases[key] = memLeaseEntry{holder: holderID, fence: fence, lastFence: fence, exp: expiresAt, state: "held"}
+	m.writes++
+	return fence, nil
 }
 
 func (m *memStore) Renew(_ context.Context, key, holderID string, fenceToken int64, expiresAt time.Time) error {
@@ -1435,7 +1705,7 @@ func persistJobFixtureForTenant(t *testing.T, h *testControlHarness, poolID, sou
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.store.CreateJobAdmission(context.Background(), raw, tenantID, jobAdmissionClass(state), 0, 0, 0); err != nil {
+	if err := h.store.CreateJobAdmission(context.Background(), raw, tenantID, jobAdmissionClass(state), 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	return job

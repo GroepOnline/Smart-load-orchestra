@@ -101,10 +101,10 @@ func runM7ScriptFlushAndZombieFence(t *testing.T, admin chaosHashes, store *redi
 	if err := store.AppendAttemptLogs(ctx, pool, system, zombie, zombieFence, 0, []string{"stale"}, 10, time.Minute, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie log write=%v; want fence mismatch", err)
 	}
-	if err := store.CompleteAttempt(ctx, pool, system, zombie, zombieFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "stale completion", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
+	if err := store.CompleteAttempt(ctx, pool, system, zombie, zombieFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "stale completion", "", 1, pin); !errors.Is(err, redisstore.ErrFenceMismatch) {
 		t.Fatalf("zombie completion=%v; want fence mismatch", err)
 	}
-	if err := store.CompleteAttempt(ctx, pool, system, next, newFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "replacement completed", 1, pin); err != nil {
+	if err := store.CompleteAttempt(ctx, pool, system, next, newFence, redisstore.OutcomeSucceeded, domain.OutcomeClassPassed, "replacement completed", "", 1, pin); err != nil {
 		t.Fatal(err)
 	}
 	successor, err := admin.HGetAll(ctx, nextKey).Result()

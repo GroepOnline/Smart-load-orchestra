@@ -48,6 +48,10 @@
       "type": "integer",
       "minimum": 1
     },
+    "cancel_requested": {
+      "type": "boolean",
+      "description": "Canonical control-plane cancellation request visible to the current lease holder when this claim or renewal response was assembled. It is asynchronous propagation evidence, not proof that runner work has already stopped."
+    },
     "handoff_mode": {
       "type": "string",
       "enum": [
@@ -69,6 +73,21 @@
       "type": "integer",
       "minimum": 0
     },
+    "measured_duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.",
+      "format": "int64"
+    },
+    "log_complete": {
+      "type": "boolean",
+      "description": "Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Optional for legacy terminal attempts and absent before completion."
+    },
+    "executor_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the exact executor binary reported at terminal completion. Optional for legacy terminal attempts and absent before completion."
+    },
     "state": {
       "type": "string",
       "enum": [
@@ -89,6 +108,7 @@
         "skipped",
         "cancelled",
         "superseded",
+        "timed_out",
         "infra_error",
         "missing_evidence"
       ],

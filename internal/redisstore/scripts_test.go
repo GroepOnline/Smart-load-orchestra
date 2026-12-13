@@ -41,6 +41,41 @@ func TestClaimAttemptLifecycle(t *testing.T) {
 	if got := env.hashField(t, ctr, "inflight"); got != "1" {
 		t.Fatalf("inflight=%q, want 1", got)
 	}
+	actions, _ := PoolBudgetActionsKey("p1")
+	if got := env.fake.zsets[actions]["a1"]; got != env.clock.Now().UnixMilli() {
+		t.Fatalf("claim lifecycle action due=%d, want %d", got, env.clock.Now().UnixMilli())
+	}
+}
+
+func TestAckLifecycleActionComparesObservedState(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a1", "offered", "jit_ephemeral")
+	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	actions, _ := PoolBudgetActionsKey("p1")
+
+	acked, err := env.store.AckLifecycleAction(ctx, "p1", "a1", "offered", Pin{})
+	if err != nil || acked {
+		t.Fatalf("stale offered ack=%v err=%v, want false nil", acked, err)
+	}
+	if _, ok := env.fake.zsets[actions]["a1"]; !ok {
+		t.Fatal("stale lifecycle acknowledgement removed a newer claim obligation")
+	}
+
+	acked, err = env.store.AckLifecycleAction(ctx, "p1", "a1", "claimed", Pin{})
+	if err != nil || !acked {
+		t.Fatalf("exact claimed ack=%v err=%v, want true nil", acked, err)
+	}
+	if _, ok := env.fake.zsets[actions]["a1"]; ok {
+		t.Fatal("exact lifecycle acknowledgement did not remove the obligation")
+	}
+
+	if _, err := env.store.AckLifecycleAction(ctx, "p1", "a1", "succeeded", Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("terminal observed state err=%v, want ErrBadInput", err)
+	}
 }
 
 func TestClaimAttemptRejects(t *testing.T) {
@@ -104,6 +139,20 @@ func TestRenewLeaseFencing(t *testing.T) {
 		}
 		if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "running" {
 			t.Fatalf("state=%q, want running", state)
+		}
+		actions, _ := PoolBudgetActionsKey("p1")
+		if got := env.fake.zsets[actions]["a1"]; got != env.clock.Now().UnixMilli() {
+			t.Fatalf("first renew lifecycle action due=%d, want %d", got, env.clock.Now().UnixMilli())
+		}
+		if err := env.store.AckBudgetAction(ctx, "p1", "a1", Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		env.clock.Advance(time.Second)
+		if _, err := env.store.RenewLease(ctx, "p1", "s1", "a1", fence, 45*time.Second, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := env.fake.zsets[actions]["a1"]; ok {
+			t.Fatal("steady-state heartbeat renewal requeued lifecycle reconciliation")
 		}
 	})
 
@@ -203,7 +252,7 @@ func TestCompleteAttempt(t *testing.T) {
 	}
 
 	t.Run("succeeded clears lease and streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,7 +272,7 @@ func TestCompleteAttempt(t *testing.T) {
 	})
 
 	t.Run("failed bumps streak", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, domain.OutcomeClassFailed, "oom", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a2", fence2, OutcomeFailed, domain.OutcomeClassFailed, "oom", "", 1, Pin{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +288,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a3", f3+1, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -247,7 +296,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("nil fence", func(t *testing.T) {
 		env.seedAttempt(t, "p1", "a4", "offered", "cd")
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a4", 1, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("err=%v, want ErrFenceMismatch", err)
 		}
@@ -259,7 +308,7 @@ func TestCompleteAttempt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), domain.OutcomeClassPassed, "", 1, Pin{})
+		err = env.store.CompleteAttempt(ctx, "p1", "s1", "a5", f5, Outcome("weird"), domain.OutcomeClassPassed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrBadOutcome) {
 			t.Fatalf("err=%v, want ErrBadOutcome", err)
 		}
@@ -267,7 +316,7 @@ func TestCompleteAttempt(t *testing.T) {
 
 	t.Run("exact terminal completion replay is idempotent", func(t *testing.T) {
 		before := env.hashField(t, ctr, "inflight")
-		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", 1, Pin{}); err != nil {
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{}); err != nil {
 			t.Fatalf("exact terminal replay err=%v, want nil", err)
 		}
 		if got := env.hashField(t, ctr, "inflight"); got != before {
@@ -275,8 +324,30 @@ func TestCompleteAttempt(t *testing.T) {
 		}
 	})
 
+	t.Run("terminal digest evidence is immutable but unknown retry is a no-op", func(t *testing.T) {
+		env.seedAttempt(t, "p1", "a6", "offered", "cd")
+		f6, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a6", time.Second, Pin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", digest, 1, Pin{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", "", 1, Pin{}); err != nil {
+			t.Fatalf("legacy terminal retry without digest err=%v, want idempotent no-op", err)
+		}
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", digest, 1, Pin{}); err != nil {
+			t.Fatalf("exact digest terminal replay err=%v, want nil", err)
+		}
+		conflicting := "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+		if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a6", f6, OutcomeSucceeded, domain.OutcomeClassPassed, "", conflicting, 1, Pin{}); !errors.Is(err, ErrAttemptState) {
+			t.Fatalf("conflicting digest err=%v, want ErrAttemptState", err)
+		}
+	})
+
 	t.Run("conflicting terminal completion rejects terminal state", func(t *testing.T) {
-		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "", 1, Pin{})
+		err := env.store.CompleteAttempt(ctx, "p1", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "", "", 1, Pin{})
 		if !errors.Is(err, ErrAttemptState) {
 			t.Fatalf("err=%v, want ErrAttemptState", err)
 		}
@@ -510,13 +581,18 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases}, []any{now, 1000, "s1", "a2"}},
-		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases}, []any{now, 1000, "s2", "a1"}},
-		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr}, []any{now, 1000, "s1", "a1"}},
-		{"renew aid", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s1", "a2"}},
-		{"renew sys", RenewLease, []string{sys, att, leases}, []any{now, 1000, 1, "s2", "a1"}},
-		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", ""}},
-		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", ""}},
+		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases, actions}, []any{now, 1000, "s1", "a2"}},
+		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases, actions}, []any{now, 1000, "s2", "a1"}},
+		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr, actions}, []any{now, 1000, "s1", "a1"}},
+		{"renew aid", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s1", "a2"}},
+		{"renew sys", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s2", "a1"}},
+		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr}, []any{now, 1000, "s1", "a1"}},
+		{"renew actions key", RenewLease, []string{sys, att, leases, ctr}, []any{now, 1000, 1, "s1", "a1"}},
+		{"lifecycle ack aid", ackLifecycleAction, []string{actions, att}, []any{"a2", "claimed"}},
+		{"lifecycle ack state", ackLifecycleAction, []string{actions, att}, []any{"a1", "succeeded"}},
+		{"lifecycle ack attempt key", ackLifecycleAction, []string{actions, actions}, []any{"a1", "claimed"}},
+		{"complete aid", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s1", "a2", "succeeded", "", 1, "passed", "", "", "", ""}},
+		{"complete sys", CompleteAttempt, []string{ctr, att, leases, sys, actions}, []any{now, 1, "s2", "a1", "succeeded", "", 1, "passed", "", "", "", ""}},
 		{"reap aid", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now, "a2"}},
 		{"reap arity", ReapExpiredLeases, []string{ctr, leases, actions, att}, []any{now}},
 		{"reap ctr key", ReapExpiredLeases, []string{leases, leases, att}, []any{now, "a1"}},
@@ -724,5 +800,144 @@ func TestLeaseBatchAndExpiryBoundary(t *testing.T) {
 		if err != nil || len(reaped) != 1 || reaped[0] != id {
 			t.Fatalf("reaped %v: %v", reaped, err)
 		}
+	}
+}
+
+func TestClaimAttemptWithRecoveryAndLegacyCompletionWrappers(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	if _, _, err := env.store.ClaimAttemptWithRecovery(ctx, "p1", "s1", "a_recovery", time.Second, "", Pin{}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("empty claim recovery request err=%v, want ErrBadInput", err)
+	}
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_recovery", "offered", "jit_ephemeral")
+	fence, leaseExpiresAt, err := env.store.ClaimAttemptWithRecovery(ctx, "p1", "s1", "a_recovery", time.Second, "request-a-recovery", Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fence < 1 || leaseExpiresAt <= env.clock.Now().UnixMilli() {
+		t.Fatalf("recovery claim fence=%d lease_exp=%d", fence, leaseExpiresAt)
+	}
+	if err := env.store.CompleteAttemptWithLegacyBudget(ctx, "p1", "s1", "a_recovery", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, "", Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := env.attemptField(t, "p1", "a_recovery", "state"); state != "succeeded" {
+		t.Fatalf("legacy completion wrapper state=%q, want succeeded", state)
+	}
+}
+
+func TestCompleteAttemptMeasuredDurationIsAtomicAndImmutable(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_duration", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_duration", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	duration := int64(1234)
+	budget := ""
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := env.attemptField(t, "p1", "a_duration", "measured_duration_ms"); got != "1234" {
+		t.Fatalf("measured_duration_ms=%q, want 1234", got)
+	}
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+		t.Fatalf("exact measured-duration replay must converge: %v", err)
+	}
+	conflicting := int64(1235)
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &conflicting, budget, Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("conflicting measured-duration replay err=%v, want ErrAttemptState", err)
+	}
+	if err := env.store.CompleteAttempt(ctx, "p1", "s1", "a_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("duration-removing legacy replay err=%v, want ErrAttemptState", err)
+	}
+}
+
+func TestCompleteAttemptLogCompletenessIsAtomicAndImmutable(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	budget := ""
+	for _, tc := range []struct {
+		name string
+		want bool
+	}{
+		{name: "complete", want: true},
+		{name: "incomplete", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attemptID := "a_log_" + tc.name
+			env.seedSystem(t, "p1", "s1", "online")
+			env.seedAttempt(t, "p1", attemptID, "offered", "jit_ephemeral")
+			fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", attemptID, time.Second, Pin{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			duration := int64(1234)
+			logComplete := tc.want
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &logComplete, budget, Pin{}); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := env.attemptField(t, "p1", attemptID, "log_complete"); got != strconv.FormatBool(tc.want) {
+				t.Fatalf("log_complete=%q, want %v", got, tc.want)
+			}
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &logComplete, budget, Pin{}); err != nil {
+				t.Fatalf("exact log-complete replay must converge: %v", err)
+			}
+			conflicting := !tc.want
+			if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &conflicting, budget, Pin{}); !errors.Is(err, ErrAttemptState) {
+				t.Fatalf("conflicting log-complete replay err=%v, want ErrAttemptState", err)
+			}
+			if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", attemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+				t.Fatalf("legacy replay without log evidence must converge without deleting it: %v", err)
+			}
+			if got, _ := env.attemptField(t, "p1", attemptID, "log_complete"); got != strconv.FormatBool(tc.want) {
+				t.Fatalf("legacy replay changed log_complete=%q, want preserved %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompleteAttemptRejectsPostTerminalLogEvidenceUpgrade(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_log_upgrade", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_log_upgrade", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	duration := int64(1234)
+	budget := ""
+	if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_log_upgrade", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, budget, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	logComplete := true
+	if err := env.store.CompleteAttemptWithLegacyBudgetEvidence(ctx, "p1", "s1", "a_log_upgrade", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 2, &duration, &logComplete, budget, Pin{}); !errors.Is(err, ErrAttemptState) {
+		t.Fatalf("post-terminal log evidence upgrade err=%v, want ErrAttemptState", err)
+	}
+	if got, _ := env.attemptField(t, "p1", "a_log_upgrade", "log_complete"); got != "" {
+		t.Fatalf("post-terminal upgrade stored log_complete=%q, want absent", got)
+	}
+}
+
+func TestCompleteAttemptRejectsInvalidMeasuredDurationBeforeLua(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	env.seedSystem(t, "p1", "s1", "online")
+	env.seedAttempt(t, "p1", "a_bad_duration", "offered", "jit_ephemeral")
+	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a_bad_duration", time.Second, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := ""
+	for _, duration := range []int64{-1, 1 << 53} {
+		if err := env.store.CompleteAttemptWithLegacyBudgetAndDuration(ctx, "p1", "s1", "a_bad_duration", fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, &duration, budget, Pin{}); !errors.Is(err, ErrBadInput) {
+			t.Fatalf("duration %d err=%v, want ErrBadInput", duration, err)
+		}
+	}
+	if got, _ := env.attemptField(t, "p1", "a_bad_duration", "state"); got != "claimed" {
+		t.Fatalf("invalid duration mutated attempt state to %q", got)
 	}
 }

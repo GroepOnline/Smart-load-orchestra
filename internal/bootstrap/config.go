@@ -28,6 +28,9 @@ type MappingConfig struct {
 	DefaultPool string `json:"default_pool"`
 	// StatusDispatch maps every source route status to a dispatch mode.
 	StatusDispatch map[string]string `json:"status_dispatch"`
+	// RouteDispatch optionally overrides the dispatch mode for one route id
+	// when its source status alone is insufficiently specific.
+	RouteDispatch map[string]string `json:"route_dispatch"`
 	// Weights, PsiThresholds, TierHysteresis, Preemption and
 	// BurstBudgetRef are the ILB scoring inputs of every imported rule.
 	Weights        map[string]float64 `json:"weights"`
@@ -65,6 +68,7 @@ type ProfileBinding struct {
 func LoadMappingConfig(data []byte) (MappingConfig, error) {
 	var cfg MappingConfig
 	dec := json.NewDecoder(bytesReader(data))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
 		return MappingConfig{}, importErr(fileMapping, "$", "", "invalid JSON: %v", err)
 	}
@@ -177,6 +181,11 @@ func (c MappingConfig) validateRouteRefs() error {
 	for status, mode := range c.StatusDispatch {
 		if !domain.DispatchMode(mode).Valid() {
 			return importErr(fileMapping, fmt.Sprintf("status_dispatch.%s", status), "", "invalid dispatch mode %q", mode)
+		}
+	}
+	for id, mode := range c.RouteDispatch {
+		if !domain.DispatchMode(mode).Valid() {
+			return importErr(fileMapping, fmt.Sprintf("route_dispatch.%s", id), "", "invalid dispatch mode %q", mode)
 		}
 	}
 	return nil

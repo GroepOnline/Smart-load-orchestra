@@ -60,6 +60,9 @@ def lower_first(value: str) -> str:
 def adapter_impl(name: str, plural: str) -> str:
     var = lower_first(name)
     create_opts = "mutationOptions(ctx, request.Params.IdempotencyKey, request.Params.DryRun)"
+    extra_service_methods = ""
+    if name == "ExclusiveLease":
+        extra_service_methods = "\n\tAcquireWorkerLease(ctx context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tRenewWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error)\n\tReleaseWorkerLease(ctx context.Context, id string, opts controlsvc.MutateOptions) error"
     if name in {"Job", "TenantQuota"}:
         create_opts = "mutationOptionsForTenant(ctx, request.Params.IdempotencyKey, request.Params.DryRun, domainBody.TenantID)"
     create_conversion = ""
@@ -86,7 +89,7 @@ type {var}Service interface {{
 	Create{name}(ctx context.Context, opts controlsvc.MutateOptions, item domain.{name}) (domain.{name}, int64, error)
 	Get{name}(ctx context.Context, id string) (domain.{name}, int64, error)
 	Put{name}(ctx context.Context, id string, opts controlsvc.MutateOptions, item domain.{name}) (domain.{name}, int64, error)
-	Delete{name}(ctx context.Context, id string, opts controlsvc.MutateOptions) error
+	Delete{name}(ctx context.Context, id string, opts controlsvc.MutateOptions) error{extra_service_methods}
 }}
 
 var _ {var}Service = (*controlsvc.Service)(nil)
@@ -204,6 +207,23 @@ def adapter_test(name: str, plural: str) -> str:
     if name == "Job":
         create_body_decl = f"\n\tcreateBody := {create_body_init}"
         create_body_var = "createBody"
+    extra_stub_methods = ""
+    if name == "ExclusiveLease":
+        extra_stub_methods = """
+func (s *stubExclusiveLeaseService) AcquireWorkerLease(_ context.Context, key, holderID string, ttlMS int64) (domain.ExclusiveLease, int64, error) {
+	return s.item, s.rev, s.err
+}
+func (s *stubExclusiveLeaseService) RenewWorkerLease(_ context.Context, id string, opts controlsvc.MutateOptions, ttlMS int64) (domain.ExclusiveLease, int64, error) {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.item, s.rev, s.err
+}
+func (s *stubExclusiveLeaseService) ReleaseWorkerLease(_ context.Context, id string, opts controlsvc.MutateOptions) error {
+	s.lastID = id
+	s.lastOpts = opts
+	return s.err
+}
+"""
     return f'''
 type stub{name}Service struct {{
 	page       controlsvc.ListPage[domain.{name}]
@@ -239,7 +259,7 @@ func (s *stub{name}Service) Delete{name}(_ context.Context, id string, opts cont
 	s.lastOpts = opts
 	return s.err
 }}
-
+{extra_stub_methods}
 func Test{name}TransportCRUDMapping(t *testing.T) {{
 	stub := &stub{name}Service{{
 		page: controlsvc.ListPage[domain.{name}]{{Items: []domain.{name}{{{{}}}}, NextCursor: "next"}},

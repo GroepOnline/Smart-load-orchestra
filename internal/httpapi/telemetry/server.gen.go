@@ -18,6 +18,192 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
+const (
+	INVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
+	JOBEXPLICIT                DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "JOB_EXPLICIT"
+	UNKNOWNREPOSITORYDEFAULT   DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "UNKNOWN_REPOSITORY_DEFAULT"
+	WORKFLOWEXPLICIT           DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "WORKFLOW_EXPLICIT"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution enum.
+func (e DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution) Valid() bool {
+	switch e {
+	case INVALIDEXPLICITPERMISSIONS:
+		return true
+	case JOBEXPLICIT:
+		return true
+	case UNKNOWNREPOSITORYDEFAULT:
+		return true
+	case WORKFLOWEXPLICIT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationMode.
+const (
+	READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION DecisionTraceImpactInputsSourceEventClassificationMode = "READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationMode enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationMode) Valid() bool {
+	switch e {
+	case READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventClassificationSchemaVersion.
+const (
+	N1 DecisionTraceImpactInputsSourceEventClassificationSchemaVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventClassificationSchemaVersion enum.
+func (e DecisionTraceImpactInputsSourceEventClassificationSchemaVersion) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventEventType.
+const (
+	MergeGroup  DecisionTraceImpactInputsSourceEventEventType = "merge_group"
+	PullRequest DecisionTraceImpactInputsSourceEventEventType = "pull_request"
+	Push        DecisionTraceImpactInputsSourceEventEventType = "push"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventEventType enum.
+func (e DecisionTraceImpactInputsSourceEventEventType) Valid() bool {
+	switch e {
+	case MergeGroup:
+		return true
+	case PullRequest:
+		return true
+	case Push:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventExecutionSemantics.
+const (
+	CANDIDATEMERGEEVENT         DecisionTraceImpactInputsSourceEventExecutionSemantics = "CANDIDATE_MERGE_EVENT"
+	EXACTSOURCEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "EXACT_SOURCE_EVENT"
+	MIXEDEVENTSEMANTICS         DecisionTraceImpactInputsSourceEventExecutionSemantics = "MIXED_EVENT_SEMANTICS"
+	OPERATORDISPATCHEVENT       DecisionTraceImpactInputsSourceEventExecutionSemantics = "OPERATOR_DISPATCH_EVENT"
+	REPOSITORYEVENTREFUNKNOWN   DecisionTraceImpactInputsSourceEventExecutionSemantics = "REPOSITORY_EVENT_REF_UNKNOWN"
+	REUSABLECALLEVENT           DecisionTraceImpactInputsSourceEventExecutionSemantics = "REUSABLE_CALL_EVENT"
+	SCHEDULEDDEFAULTBRANCHEVENT DecisionTraceImpactInputsSourceEventExecutionSemantics = "SCHEDULED_DEFAULT_BRANCH_EVENT"
+	TRUSTEDBASEEVENT            DecisionTraceImpactInputsSourceEventExecutionSemantics = "TRUSTED_BASE_EVENT"
+	UNKNOWNEVENTSEMANTICS       DecisionTraceImpactInputsSourceEventExecutionSemantics = "UNKNOWN_EVENT_SEMANTICS"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventExecutionSemantics enum.
+func (e DecisionTraceImpactInputsSourceEventExecutionSemantics) Valid() bool {
+	switch e {
+	case CANDIDATEMERGEEVENT:
+		return true
+	case EXACTSOURCEEVENT:
+		return true
+	case MIXEDEVENTSEMANTICS:
+		return true
+	case OPERATORDISPATCHEVENT:
+		return true
+	case REPOSITORYEVENTREFUNKNOWN:
+		return true
+	case REUSABLECALLEVENT:
+		return true
+	case SCHEDULEDDEFAULTBRANCHEVENT:
+		return true
+	case TRUSTEDBASEEVENT:
+		return true
+	case UNKNOWNEVENTSEMANTICS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsSourceEventSelectorState.
+const (
+	DYNAMICORUNRESOLVED     DecisionTraceImpactInputsSourceEventSelectorState = "DYNAMIC_OR_UNRESOLVED"
+	MISSINGRUNSON           DecisionTraceImpactInputsSourceEventSelectorState = "MISSING_RUNS_ON"
+	STATIC                  DecisionTraceImpactInputsSourceEventSelectorState = "STATIC"
+	UNKNOWN                 DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN"
+	UNKNOWNREUSABLEWORKFLOW DecisionTraceImpactInputsSourceEventSelectorState = "UNKNOWN_REUSABLE_WORKFLOW"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsSourceEventSelectorState enum.
+func (e DecisionTraceImpactInputsSourceEventSelectorState) Valid() bool {
+	switch e {
+	case DYNAMICORUNRESOLVED:
+		return true
+	case MISSINGRUNSON:
+		return true
+	case STATIC:
+		return true
+	case UNKNOWN:
+		return true
+	case UNKNOWNREUSABLEWORKFLOW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsComponents.
+const (
+	Clippy  DecisionTraceImpactInputsToolchainRequirementsComponents = "clippy"
+	Rustfmt DecisionTraceImpactInputsToolchainRequirementsComponents = "rustfmt"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsComponents enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsComponents) Valid() bool {
+	switch e {
+	case Clippy:
+		return true
+	case Rustfmt:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionTraceImpactInputsToolchainRequirementsToolchain.
+const (
+	Go     DecisionTraceImpactInputsToolchainRequirementsToolchain = "go"
+	Node   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
+	Python DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
+	Rust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
+	Uv     DecisionTraceImpactInputsToolchainRequirementsToolchain = "uv"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
+func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
+	switch e {
+	case Go:
+		return true
+	case Node:
+		return true
+	case Python:
+		return true
+	case Rust:
+		return true
+	case Uv:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactReuseDecision.
 const (
 	DropIfQueued    DecisionTraceImpactReuseDecision = "drop_if_queued"
@@ -328,23 +514,85 @@ type DecisionTrace struct {
 	Impact       *struct {
 		IdentitySha256 string `json:"identity_sha256"`
 		Inputs         struct {
-			Command           string  `json:"command"`
-			CurrentHeadSha    *string `json:"current_head_sha,omitempty"`
-			DependencyClosure []struct {
+			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
+			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
+			Command            string  `json:"command"`
+			CurrentHeadSha     *string `json:"current_head_sha,omitempty"`
+			DependencyClosure  []struct {
 				Digest string `json:"digest"`
 				Name   string `json:"name"`
 			} `json:"dependency_closure"`
-			HeadSha          string    `json:"head_sha"`
-			LockfileDigest   string    `json:"lockfile_digest"`
-			Platform         string    `json:"platform"`
-			PolicyDigest     string    `json:"policy_digest"`
-			Repo             string    `json:"repo"`
-			ScanFreshnessSec int       `json:"scan_freshness_sec"`
-			ScannedAt        time.Time `json:"scanned_at"`
-			TreeSha          string    `json:"tree_sha"`
-			UnknownChanges   bool      `json:"unknown_changes"`
-			WorkloadId       string    `json:"workload_id"`
-			WorkloadVersion  string    `json:"workload_version"`
+
+			// ExecutionTimeoutSec Exact portable workflow job execution timeout in seconds. Absent means no workflow-configured timeout.
+			ExecutionTimeoutSec *int    `json:"execution_timeout_sec,omitempty"`
+			FreshnessRef        *string `json:"freshness_ref,omitempty"`
+			HeadSha             string  `json:"head_sha"`
+			LockfileDigest      string  `json:"lockfile_digest"`
+			Platform            string  `json:"platform"`
+			PolicyDigest        string  `json:"policy_digest"`
+			Repo                string  `json:"repo"`
+
+			// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+			RepositoryId       *int64    `json:"repository_id,omitempty"`
+			ScanFreshnessSec   int       `json:"scan_freshness_sec"`
+			ScannedAt          time.Time `json:"scanned_at"`
+			SecondaryCheckouts *[]struct {
+				FetchDepth   int64  `json:"fetch_depth"`
+				HeadSha      string `json:"head_sha"`
+				Path         string `json:"path"`
+				Repository   string `json:"repository"`
+				RepositoryId int64  `json:"repository_id"`
+				TreeSha      string `json:"tree_sha"`
+			} `json:"secondary_checkouts,omitempty"`
+			SourceEvent *struct {
+				Capabilities struct {
+					ActionsArtifactDependency   bool                                                                 `json:"actions_artifact_dependency"`
+					ActionsArtifactStepCount    int                                                                  `json:"actions_artifact_step_count"`
+					DeployOrHostControlLanguage bool                                                                 `json:"deploy_or_host_control_language"`
+					Environment                 bool                                                                 `json:"environment"`
+					PermissionResolution        DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution `json:"permission_resolution"`
+					PermissionScopeUnknown      bool                                                                 `json:"permission_scope_unknown"`
+					ProvenanceAttestation       bool                                                                 `json:"provenance_attestation"`
+					SecretReferences            []string                                                             `json:"secret_references"`
+					SecretsInherit              bool                                                                 `json:"secrets_inherit"`
+					SudoOrDockerLanguage        bool                                                                 `json:"sudo_or_docker_language"`
+					WritePermissions            []string                                                             `json:"write_permissions"`
+				} `json:"capabilities"`
+				ClassificationMode          DecisionTraceImpactInputsSourceEventClassificationMode          `json:"classification_mode"`
+				ClassificationObservedAt    time.Time                                                       `json:"classification_observed_at"`
+				ClassificationSchemaVersion DecisionTraceImpactInputsSourceEventClassificationSchemaVersion `json:"classification_schema_version"`
+				Concurrency                 *struct {
+					CancelInProgress bool   `json:"cancel_in_progress"`
+					Group            string `json:"group"`
+				} `json:"concurrency,omitempty"`
+				EventType          DecisionTraceImpactInputsSourceEventEventType          `json:"event_type"`
+				ExecutionSemantics DecisionTraceImpactInputsSourceEventExecutionSemantics `json:"execution_semantics"`
+				FindingCodes       []string                                               `json:"finding_codes"`
+				PullNumber         *int                                                   `json:"pull_number,omitempty"`
+				Ref                string                                                 `json:"ref"`
+				SelectorState      DecisionTraceImpactInputsSourceEventSelectorState      `json:"selector_state"`
+				Selectors          []struct {
+					Group  *string  `json:"group"`
+					Labels []string `json:"labels"`
+				} `json:"selectors"`
+				TargetUntrustedEphemeral bool     `json:"target_untrusted_ephemeral"`
+				TriggerEvents            []string `json:"trigger_events"`
+				WorkflowBlobSha          string   `json:"workflow_blob_sha"`
+				WorkflowJobId            string   `json:"workflow_job_id"`
+				WorkflowPath             string   `json:"workflow_path"`
+			} `json:"source_event,omitempty"`
+			ToolchainRequirements *[]struct {
+				Action string `json:"action"`
+
+				// Components Exact optional Rust component requirements. Only valid for the rust toolchain.
+				Components  *[]DecisionTraceImpactInputsToolchainRequirementsComponents `json:"components,omitempty"`
+				Toolchain   DecisionTraceImpactInputsToolchainRequirementsToolchain     `json:"toolchain"`
+				VersionSpec string                                                      `json:"version_spec"`
+			} `json:"toolchain_requirements,omitempty"`
+			TreeSha         string `json:"tree_sha"`
+			UnknownChanges  bool   `json:"unknown_changes"`
+			WorkloadId      string `json:"workload_id"`
+			WorkloadVersion string `json:"workload_version"`
 		} `json:"inputs"`
 		Reason           string                           `json:"reason"`
 		ReuseDecision    DecisionTraceImpactReuseDecision `json:"reuse_decision"`
@@ -359,6 +607,30 @@ type DecisionTrace struct {
 	ToSystemId     *string                    `json:"to_system_id"`
 	UpdatedAt      time.Time                  `json:"updated_at"`
 }
+
+// DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
+type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
+
+// DecisionTraceImpactInputsSourceEventClassificationMode defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationMode.
+type DecisionTraceImpactInputsSourceEventClassificationMode string
+
+// DecisionTraceImpactInputsSourceEventClassificationSchemaVersion defines model for DecisionTrace.Impact.Inputs.SourceEvent.ClassificationSchemaVersion.
+type DecisionTraceImpactInputsSourceEventClassificationSchemaVersion int
+
+// DecisionTraceImpactInputsSourceEventEventType defines model for DecisionTrace.Impact.Inputs.SourceEvent.EventType.
+type DecisionTraceImpactInputsSourceEventEventType string
+
+// DecisionTraceImpactInputsSourceEventExecutionSemantics defines model for DecisionTrace.Impact.Inputs.SourceEvent.ExecutionSemantics.
+type DecisionTraceImpactInputsSourceEventExecutionSemantics string
+
+// DecisionTraceImpactInputsSourceEventSelectorState defines model for DecisionTrace.Impact.Inputs.SourceEvent.SelectorState.
+type DecisionTraceImpactInputsSourceEventSelectorState string
+
+// DecisionTraceImpactInputsToolchainRequirementsComponents defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Components.
+type DecisionTraceImpactInputsToolchainRequirementsComponents string
+
+// DecisionTraceImpactInputsToolchainRequirementsToolchain defines model for DecisionTrace.Impact.Inputs.ToolchainRequirements.Toolchain.
+type DecisionTraceImpactInputsToolchainRequirementsToolchain string
 
 // DecisionTraceImpactReuseDecision defines model for DecisionTrace.Impact.ReuseDecision.
 type DecisionTraceImpactReuseDecision string
@@ -419,20 +691,29 @@ type ProblemCode string
 
 // RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
 type RuntimeAttempt struct {
-	CreatedAt        time.Time                   `json:"created_at"`
-	EstimatedUnits   int64                       `json:"estimated_units"`
-	FenceToken       int64                       `json:"fence_token"`
-	HandoffMode      RuntimeAttemptHandoffMode   `json:"handoff_mode"`
-	Id               string                      `json:"id"`
-	IsolationClass   string                      `json:"isolation_class"`
-	JobId            string                      `json:"job_id"`
-	LeaseExpiresAtMs *int64                      `json:"lease_expires_at_ms,omitempty"`
-	MeasuredUsage    *int64                      `json:"measured_usage,omitempty"`
-	Revision         int64                       `json:"revision"`
-	SchemaVersion    RuntimeAttemptSchemaVersion `json:"schema_version"`
-	State            RuntimeAttemptState         `json:"state"`
-	SystemId         string                      `json:"system_id"`
-	UpdatedAt        time.Time                   `json:"updated_at"`
+	CreatedAt      time.Time `json:"created_at"`
+	EstimatedUnits int64     `json:"estimated_units"`
+
+	// ExecutorDigest SHA-256 digest of the exact executor binary reported at completion. Absent for legacy attempts or attempts completed before this evidence field existed.
+	ExecutorDigest   *string                   `json:"executor_digest,omitempty"`
+	FenceToken       int64                     `json:"fence_token"`
+	HandoffMode      RuntimeAttemptHandoffMode `json:"handoff_mode"`
+	Id               string                    `json:"id"`
+	IsolationClass   string                    `json:"isolation_class"`
+	JobId            string                    `json:"job_id"`
+	LeaseExpiresAtMs *int64                    `json:"lease_expires_at_ms,omitempty"`
+
+	// LogComplete Exact runner attestation that all observed stdout/stderr log chunks were accepted into the ordered control-plane log before terminal completion, without bounded-buffer drops, output-copy loss or final flush failure. Optional for legacy terminal attempts and absent before completion.
+	LogComplete *bool `json:"log_complete,omitempty"`
+
+	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
+	MeasuredDurationMs *int64                      `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int64                      `json:"measured_usage,omitempty"`
+	Revision           int64                       `json:"revision"`
+	SchemaVersion      RuntimeAttemptSchemaVersion `json:"schema_version"`
+	State              RuntimeAttemptState         `json:"state"`
+	SystemId           string                      `json:"system_id"`
+	UpdatedAt          time.Time                   `json:"updated_at"`
 }
 
 // RuntimeAttemptHandoffMode defines model for RuntimeAttempt.HandoffMode.

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.chefgroep.online/build-exec/v1/registration.schema.json",
   "title": "Registration",
-  "description": "Runner node enrollment registration record awaiting or holding approval.",
+  "description": "Runner node enrollment registration record awaiting or holding control-plane approval. Node-plane enrollment never promotes itself or binds itself to a System; approval and exact System binding are separate control-plane decisions.",
   "type": "object",
   "properties": {
     "id": {

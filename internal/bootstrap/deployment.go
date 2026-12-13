@@ -35,6 +35,10 @@ func ValidateDeploymentContract(records []EntityRecord) error {
 	if err != nil {
 		return fmt.Errorf("decode pool: %w", err)
 	}
+	adapter, err := decodeEntity[domain.AdapterType](byStem[string(domain.KindAdapterType)])
+	if err != nil {
+		return fmt.Errorf("decode adapter type: %w", err)
+	}
 	system, err := decodeEntity[domain.System](byStem[string(domain.KindSystem)])
 	if err != nil {
 		return fmt.Errorf("decode system: %w", err)
@@ -45,6 +49,9 @@ func ValidateDeploymentContract(records []EntityRecord) error {
 	}
 	if system.PoolID != pool.ID {
 		return fmt.Errorf("system %s references missing pool %s", system.ID, system.PoolID)
+	}
+	if system.AdapterTypeID != adapter.ID {
+		return fmt.Errorf("system %s references missing adapter type %s", system.ID, system.AdapterTypeID)
 	}
 	if len(profile.PreferredIsolationOrder) == 0 {
 		return fmt.Errorf("execution profile %s preferred_isolation_order must not be empty", profile.ID)

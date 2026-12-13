@@ -3,6 +3,7 @@ package bootstrap_test
 import (
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -38,8 +39,57 @@ func importCanonical(t *testing.T) bootstrap.Result {
 	return result
 }
 
+func TestCIRunnersBootstrapMappingIsExplicitSeed(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/ci-runners/bootstrap-mapping.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := bootstrap.LoadMappingConfig(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDispatch := map[string]string{
+		"active_proven":               "live",
+		"admitted_unproven":           "canary",
+		"blocked_subscription_warned": "shadow",
+		"configured_unproven":         "shadow",
+		"planned_not_live":            "shadow",
+	}
+	for status, want := range wantDispatch {
+		if cfg.StatusDispatch[status] != want {
+			t.Errorf("status_dispatch.%s=%q, want %q", status, cfg.StatusDispatch[status], want)
+		}
+	}
+	for name, binding := range cfg.ProfileBindings {
+		if binding.Status != "pending" {
+			t.Errorf("profile_bindings.%s.status=%q, want pending until real system registration", name, binding.Status)
+		}
+	}
+	for _, route := range []string{
+		"commander-general-ci",
+		"commander-general-ci-fallback",
+		"generic-private-ci",
+		"commander-release-publish",
+		"cheffactory-full-publisher",
+		"company-deploy",
+		"vault-docker-ci",
+	} {
+		if cfg.RouteProfiles[route] == "" {
+			t.Errorf("route_profiles missing %s", route)
+		}
+	}
+	for _, route := range []string{"commander-general-ci", "commander-release-publish", "company-deploy", "cheffactory-full-publisher", "vault-docker-ci"} {
+		if cfg.RouteDispatch[route] != "shadow" {
+			t.Errorf("route_dispatch.%s=%q, want shadow quarantine", route, cfg.RouteDispatch[route])
+		}
+	}
+}
+
 func TestImportCanonicalSources(t *testing.T) {
 	result := importCanonical(t)
+	if len(result.AdapterTypes) != 3 {
+		t.Errorf("adapter types = %d, want 3", len(result.AdapterTypes))
+	}
 	if len(result.Pools) != 7 {
 		t.Errorf("pools = %d, want 7", len(result.Pools))
 	}
@@ -52,12 +102,22 @@ func TestImportCanonicalSources(t *testing.T) {
 	if len(result.Rules) != 7 {
 		t.Errorf("rules = %d, want 7", len(result.Rules))
 	}
+	adapterIDs := map[string]bool{}
+	for _, adapter := range result.AdapterTypes {
+		adapterIDs[adapter.ID] = true
+		if err := adapter.Validate(); err != nil {
+			t.Errorf("adapter type %s: %v", adapter.ID, err)
+		}
+	}
 	for _, pool := range result.Pools {
 		if err := pool.Validate(); err != nil {
 			t.Errorf("pool %s: %v", pool.ID, err)
 		}
 	}
 	for _, system := range result.Systems {
+		if !adapterIDs[system.AdapterTypeID] {
+			t.Errorf("system %s references missing adapter type %s", system.ID, system.AdapterTypeID)
+		}
 		if err := system.Validate(); err != nil {
 			t.Errorf("system %s: %v", system.ID, err)
 		}
@@ -120,6 +180,15 @@ func TestImportLosslessMapping(t *testing.T) {
 		}
 		if got := rule.When["runner_group"]; got != route.RunnerGroup {
 			t.Errorf("route %s: runner_group %v, want %s", route.ID, got, route.RunnerGroup)
+		}
+		if got := rule.When["runner_group_id"]; !reflect.DeepEqual(got, route.RunnerGroupID) {
+			t.Errorf("route %s: runner_group_id %#v, want %#v", route.ID, got, route.RunnerGroupID)
+		}
+		if got := rule.When["proof_runs"]; !reflect.DeepEqual(got, route.ProofRuns) {
+			t.Errorf("route %s: proof_runs %#v, want %#v", route.ID, got, route.ProofRuns)
+		}
+		if got := rule.When["fallback_for"]; !reflect.DeepEqual(got, route.FallbackFor) {
+			t.Errorf("route %s: fallback_for %#v, want %#v", route.ID, got, route.FallbackFor)
 		}
 		repos := toStrings(t, rule.When["repositories"])
 		if len(repos) != len(route.Repositories) {
@@ -366,10 +435,60 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			wantF:   "",
 		},
 		{
+			name:    "extra route profile entry",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"route_profiles": {`, `"route_profiles": {
+    "route-removed": "medium",`, 1)),
+			at:     importTime,
+			wantIn: "unknown route id",
+			wantF:  "",
+		},
+		{
+			name:    "extra pool tier entry",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"pool_tiers": {`, `"pool_tiers": {
+    "pool_removed": [{"tier": 1, "placement": "spread"}],`, 1)),
+			at:     importTime,
+			wantIn: "unknown route kind",
+			wantF:  "",
+		},
+		{
+			name:    "extra profile binding entry",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"profile_bindings": {`, `"profile_bindings": {
+    "profile_removed": {"pool": "external", "tier": 1, "status": "pending", "adapter": "node-daemon", "trust_policy": "UNTRUSTED_GENERIC", "handoff_modes": ["jit_ephemeral"], "supported_isolation": ["oci_arc_partial_pod"], "labels": ["x"], "timeout_sec": 60, "cache_policy": "none", "allowed_secret_refs": []},`, 1)),
+			at:     importTime,
+			wantIn: "unknown capacity profile",
+			wantF:  "",
+		},
+		{
+			name:    "extra route dispatch entry",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"status_dispatch": {`, `"route_dispatch": {"route-removed": "shadow"},
+  "status_dispatch": {`, 1)),
+			at:     importTime,
+			wantIn: "unknown route id",
+			wantF:  "",
+		},
+		{
+			name:    "invalid route dispatch mode",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"status_dispatch": {`, `"route_dispatch": {"route-live-primary": "stealth"},
+  "status_dispatch": {`, 1)),
+			at:     importTime,
+			wantIn: "invalid dispatch mode",
+			wantF:  "",
+		},
+		{
 			name:    "route without resolvable pool",
 			routing: routing,
 			policy:  policy,
-			mapping: []byte(strings.Replace(string(mapping), `"route-publish-pending": "external"`, `"route-publish-pending-x": "external"`, 1)),
+			mapping: []byte(strings.Replace(string(mapping), `"route-publish-pending": "external",`, "", 1)),
 			at:      importTime,
 			wantIn:  "matches no route definition",
 			wantF:   "",
@@ -382,6 +501,15 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			at:      importTime,
 			wantIn:  "route_profiles",
 			wantF:   "",
+		},
+		{
+			name:    "route profile missing from capacity policy",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"route-live-primary": "medium"`, `"route-live-primary": "does-not-exist"`, 1)),
+			at:      importTime,
+			wantIn:  "references unknown capacity profile",
+			wantF:   "id",
 		},
 		{
 			name:    "missing pool tiers",
@@ -498,6 +626,15 @@ func TestImportRejectsInvalidInput(t *testing.T) {
 			mapping: mapping,
 			at:      importTime,
 			wantIn:  "at least one profile is required",
+			wantF:   "",
+		},
+		{
+			name:    "unknown mapping field",
+			routing: routing,
+			policy:  policy,
+			mapping: []byte(strings.Replace(string(mapping), `"preemption": false`, `"preemption": false, "route_dispacth": {}`, 1)),
+			at:      importTime,
+			wantIn:  "unknown field",
 			wantF:   "",
 		},
 		{
@@ -668,6 +805,24 @@ func TestImportErrorFormatting(t *testing.T) {
 	}
 }
 
+func TestRouteDispatchOverridesStatusDefault(t *testing.T) {
+	routing := readFixture(t, "workflow-routing.json")
+	policy := readFixture(t, "dynamic-ci-capacity-policy.json")
+	mapping := string(readFixture(t, "bootstrap-mapping.json"))
+	mapping = strings.Replace(mapping, `"status_dispatch": {`, `"route_dispatch": {"route-live-primary": "shadow"},
+  "status_dispatch": {`, 1)
+	res, err := bootstrap.Import(routing, policy, []byte(mapping), importTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := findRule(t, res, "route-live-primary").Then["dispatch_mode"]; got != "shadow" {
+		t.Errorf("route-live-primary dispatch_mode=%v, want shadow", got)
+	}
+	if got := findRule(t, res, "route-live-fallback").Then["dispatch_mode"]; got != "live" {
+		t.Errorf("route-live-fallback dispatch_mode=%v, want status default live", got)
+	}
+}
+
 func TestDefaultPoolFallbackAndPoolMetadataSource(t *testing.T) {
 	routing := readFixture(t, "workflow-routing.json")
 	policy := readFixture(t, "dynamic-ci-capacity-policy.json")
@@ -710,6 +865,12 @@ func TestDefaultPoolFallbackAndPoolMetadataSource(t *testing.T) {
 	}
 	if meta["source"] != "scripts/render_example_scaleset.py" {
 		t.Errorf("pool_metadata[source] = %v, want scripts/render_example_scaleset.py", meta["source"])
+	}
+	if meta["authority"] != "NOT_ADMITTED_UNTIL_EXACT_HEAD_RUNTIME_JOB_CANARY" {
+		t.Errorf("pool_metadata[authority] = %v, want exact source authority", meta["authority"])
+	}
+	if meta["role"] != "proposed_native_rust_x64" {
+		t.Errorf("pool_metadata[role] = %v, want exact source role", meta["role"])
 	}
 }
 
@@ -826,20 +987,21 @@ func TestRuleExtrasImmutability(t *testing.T) {
 		t.Errorf("Result.Routing runner_name = %v, want example-oci-b-runner-def34", gotRunner)
 	}
 
-	// 3. Empty non-nil map isolation across rules sharing "external".
+	// 3. Metadata map isolation across rules sharing "external".
 	rDeploy := findRule(t, res, "route-deploy-reserved")
 	rDocker := findRule(t, res, "route-docker-planned")
 	deployMeta, ok := rDeploy.When["pool_metadata"].(map[string]any)
-	if !ok || deployMeta == nil || len(deployMeta) != 0 {
-		t.Fatalf("rDeploy pool_metadata = %#v, want non-nil empty map", rDeploy.When["pool_metadata"])
+	if !ok || deployMeta == nil || len(deployMeta) == 0 {
+		t.Fatalf("rDeploy pool_metadata = %#v, want non-nil source metadata", rDeploy.When["pool_metadata"])
 	}
 	dockerMeta, ok := rDocker.When["pool_metadata"].(map[string]any)
-	if !ok || dockerMeta == nil || len(dockerMeta) != 0 {
-		t.Fatalf("rDocker pool_metadata = %#v, want non-nil empty map", rDocker.When["pool_metadata"])
+	if !ok || dockerMeta == nil || len(dockerMeta) == 0 {
+		t.Fatalf("rDocker pool_metadata = %#v, want non-nil source metadata", rDocker.When["pool_metadata"])
 	}
+	dockerLen := len(dockerMeta)
 	deployMeta["k"] = "v"
-	if len(dockerMeta) != 0 {
-		t.Errorf("empty pool_metadata mutation leaked to sibling rule: %v", dockerMeta)
+	if len(dockerMeta) != dockerLen {
+		t.Errorf("pool_metadata mutation leaked to sibling rule: %v", dockerMeta)
 	}
 	if len(res.Policy.RouteDefinitions[6].Extra) != 0 {
 		t.Errorf("empty pool_metadata mutation leaked to Result.Policy: %v", res.Policy.RouteDefinitions[6].Extra)

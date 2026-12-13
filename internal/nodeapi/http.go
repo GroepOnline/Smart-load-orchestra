@@ -252,6 +252,20 @@ func (t *transport) ClaimLease(w http.ResponseWriter, r *http.Request, sysId str
 	writeRaw(w, status, out)
 }
 
+func (t *transport) GetAttemptJob(w http.ResponseWriter, r *http.Request, attId string) {
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	job, err := t.svc.GetAttemptJob(r.Context(), sub, attId)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
+
 func (t *transport) RenewLease(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.RenewLeaseParams) {
 	sub, err := principalSubject(r)
 	if err != nil {
@@ -296,11 +310,24 @@ func (t *transport) CompleteAttempt(w http.ResponseWriter, r *http.Request, attI
 		}
 		measuredUsage = &v
 	}
+	var measuredDurationMS *int64
+	if body.MeasuredDurationMs != nil {
+		v := *body.MeasuredDurationMs
+		if v < 0 || v > 1<<53-1 {
+			writeProblem(w, ErrUnprocessable)
+			return
+		}
+		measuredDurationMS = &v
+	}
 	outcomeClass := ""
 	if body.OutcomeClass != nil {
 		outcomeClass = string(*body.OutcomeClass)
 	}
-	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, measuredUsage, params.IdempotencyKey, raw)
+	executorDigest := ""
+	if body.ExecutorDigest != nil {
+		executorDigest = *body.ExecutorDigest
+	}
+	_, status, out, err := t.svc.CompleteAttemptWithOutcomeClass(r.Context(), sub, attId, params.XFenceToken, int64(body.ExitCode), outcomeClass, executorDigest, measuredUsage, measuredDurationMS, body.LogComplete, params.IdempotencyKey, raw)
 	if err != nil {
 		writeProblem(w, err)
 		return

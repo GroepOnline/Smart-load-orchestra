@@ -112,13 +112,26 @@ func TestRealValkey(t *testing.T) {
 	if fence != 1 || exp != clock.Now().UnixMilli()+20_000 {
 		t.Fatalf("fence=%d exp=%d", fence, exp)
 	}
+	actionsKey := mustPoolBudgetActionsKey(t, "rv")
+	if got, err := client.ZScore(ctx, actionsKey, "a1").Result(); err != nil || int64(got) != clock.Now().UnixMilli() {
+		t.Fatalf("claim lifecycle action score=%v err=%v, want %d", got, err, clock.Now().UnixMilli())
+	}
+	if acked, err := store.AckLifecycleAction(ctx, "rv", "a1", "offered", Pin{}); err != nil || acked {
+		t.Fatalf("stale offered lifecycle ack=%v err=%v, want false nil", acked, err)
+	}
+	if acked, err := store.AckLifecycleAction(ctx, "rv", "a1", "claimed", Pin{}); err != nil || !acked {
+		t.Fatalf("exact claimed lifecycle ack=%v err=%v, want true nil", acked, err)
+	}
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence, 45*time.Second, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 		t.Fatalf("real renew: %v", err)
+	}
+	if got, err := client.ZScore(ctx, actionsKey, "a1").Result(); err != nil || int64(got) != clock.Now().UnixMilli() {
+		t.Fatalf("first renew lifecycle action score=%v err=%v, want %d", got, err, clock.Now().UnixMilli())
 	}
 	if _, err := store.RenewLease(ctx, "rv", "s1", "a1", fence+9, time.Second, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("real stale renew: %v", err)
 	}
-	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "boom", 1, Pin{}); err != nil {
+	if err := store.CompleteAttempt(ctx, "rv", "s1", "a1", fence, OutcomeFailed, domain.OutcomeClassFailed, "boom", "", 1, Pin{}); err != nil {
 		t.Fatalf("real complete: %v", err)
 	}
 	if got := client.HGet(ctx, attKey, "state").Val(); got != "failed" {
@@ -129,6 +142,57 @@ func TestRealValkey(t *testing.T) {
 	}
 	if got := client.HGet(ctx, sysKey, "err_streak").Val(); got != "1" {
 		t.Fatalf("err_streak=%q", got)
+	}
+
+	cancelKey, _ := PoolAttemptKey("rv", "a-cancel")
+	cancelLease := clock.Now().Add(time.Minute).UnixMilli()
+	if err := client.HSet(ctx, cancelKey, "state", "offered", "kind", "cd", "job", "j-cancel", "sys", "s1", "capacity_reserved", "1", "lease_exp", cancelLease).Err(); err != nil {
+		t.Fatal(err)
+	}
+	ctrKey, _ := PoolCtrKey("rv")
+	if err := client.HSet(ctx, ctrKey, "reserved:s1", 1).Err(); err != nil {
+		t.Fatal(err)
+	}
+	leasesKey, _ := PoolLeasesKey("rv")
+	if err := client.ZAdd(ctx, leasesKey, redis.Z{Score: float64(cancelLease), Member: "a-cancel"}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.RequestAttemptCancellation(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	if err != nil || state != "offered" {
+		t.Fatalf("real cancellation request state=%q err=%v, want offered", state, err)
+	}
+	if got := client.HGet(ctx, cancelKey, "cancel_requested").Val(); got != "" {
+		t.Fatalf("pending cancellation was runner-visible before activation: %q", got)
+	}
+	state, err = store.ActivateAttemptCancellation(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	if err != nil || state != "offered" {
+		t.Fatalf("real cancellation activation state=%q err=%v, want offered", state, err)
+	}
+	if got := client.HGet(ctx, cancelKey, "cancel_requested").Val(); got != "1" {
+		t.Fatalf("real cancellation marker=%q", got)
+	}
+	cancelActionsKey, err := PoolCancelActionsKey("rv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ZScore(ctx, cancelActionsKey, "a-cancel").Err(); err != nil {
+		t.Fatalf("real cancellation propagation obligation missing: %v", err)
+	}
+	state, err = store.CancelOfferedAttempt(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	if err != nil || state != "cancelled" {
+		t.Fatalf("real cancellation state=%q err=%v, want cancelled", state, err)
+	}
+	if got := client.HGet(ctx, cancelKey, "outcome_reason").Val(); got != "canonical_job_cancelled" {
+		t.Fatalf("real cancellation reason=%q", got)
+	}
+	if got := client.HGet(ctx, ctrKey, "reserved:s1").Val(); got != "0" {
+		t.Fatalf("real cancellation reserved capacity=%q", got)
+	}
+	if err := client.ZScore(ctx, actionsKey, "a-cancel").Err(); err != nil {
+		t.Fatalf("real cancellation did not queue reconciliation: %v", err)
+	}
+	if err := client.ZScore(ctx, cancelActionsKey, "a-cancel").Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("real fulfilled cancellation obligation err=%v, want redis.Nil", err)
 	}
 
 	if _, _, err := store.BudgetReserve(ctx, "rb", "r1", 30, time.Minute, Pin{}); err != nil {
@@ -198,9 +262,9 @@ func TestRealValkey(t *testing.T) {
 	}{
 		"reap":     {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a9"}},
 		"strays":   {ReapExpiredLeases, []string{ctr, leases, mustPoolBudgetActionsKey(t, "rv"), att3}, []any{now, "a3", "a9"}},
-		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases}, []any{now, 1000, "s1", "a9"}},
-		"renew":    {RenewLease, []string{sys, att3, leases}, []any{now, 1000, 1, "s9", "a3"}},
-		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, ""}},
+		"claim":    {ClaimAttempt, []string{ctr, sys, att3, leases, actionsKey}, []any{now, 1000, "s1", "a9"}},
+		"renew":    {RenewLease, []string{sys, att3, leases, actionsKey}, []any{now, 1000, 1, "s9", "a3"}},
+		"complete": {CompleteAttempt, []string{ctr, att3, leases, sys, mustPoolBudgetActionsKey(t, "rv")}, []any{now, 1, "s1", "a9", "failed", "", 1, "failed", "", "", "", ""}},
 	} {
 		if _, err := store.pin.Run(ctx, call.script, call.keys, call.args, Pin{}); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("real %s shape mismatch err=%v, want ErrBadInput", name, err)
@@ -234,13 +298,13 @@ func TestRealValkey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence+1, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, budget, Pin{}); !errors.Is(err, ErrFenceMismatch) {
 			t.Fatalf("stale completion = %v, want fence mismatch", err)
 		}
 		if err := client.HGet(ctx, att, "budget_id").Err(); !errors.Is(err, redis.Nil) {
 			t.Fatalf("stale completion wrote a budget snapshot: %v", err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, budget, Pin{Local: 1, Timeout: 2 * time.Second}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
@@ -252,7 +316,7 @@ func TestRealValkey(t *testing.T) {
 		if err := store.AckBudgetAction(ctx, pool, attempt, Pin{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, "changed", Pin{}); err != nil {
+		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, "changed", Pin{}); err != nil {
 			t.Fatal(err)
 		}
 		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
@@ -290,7 +354,7 @@ func TestRealValkey(t *testing.T) {
 				t.Fatalf("monotonic expiry=%d want=%d err=%v", got, expiry, err)
 			}
 			if id == completed {
-				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", 1, pin); err != nil {
+				if err := store.CompleteAttempt(ctx, pool, "s1", id, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, pin); err != nil {
 					t.Fatal(err)
 				}
 			}

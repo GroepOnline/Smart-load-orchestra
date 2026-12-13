@@ -357,6 +357,18 @@ func optionalRuntimeInt(fields map[string]string, name string, minimum int64) (*
 	return &v, nil
 }
 
+func optionalRuntimeBool(fields map[string]string, name string) (*bool, error) {
+	raw := fields[name]
+	if raw == "" {
+		return nil, nil
+	}
+	if raw != "true" && raw != "false" {
+		return nil, fmt.Errorf("telemetryapi: runtime attempt invalid %s", name)
+	}
+	v := raw == "true"
+	return &v, nil
+}
+
 func runtimeTime(ms int64) time.Time {
 	if ms <= 0 {
 		return time.Time{}
@@ -446,17 +458,40 @@ func (s *Service) GetAttempt(ctx context.Context, attemptID string) (telemetryht
 	if !out.HandoffMode.Valid() || !out.State.Valid() || out.IsolationClass == "" {
 		return telemetryhttp.RuntimeAttempt{}, fmt.Errorf("telemetryapi: runtime attempt invalid state or mode")
 	}
+	if err := applyRuntimeAttemptOptionalEvidence(fields, &out); err != nil {
+		return telemetryhttp.RuntimeAttempt{}, err
+	}
+	return out, nil
+}
+
+func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetryhttp.RuntimeAttempt) error {
 	lease, err := optionalRuntimeInt(fields, "lease_exp", 1)
 	if err != nil {
-		return telemetryhttp.RuntimeAttempt{}, err
+		return err
 	}
 	out.LeaseExpiresAtMs = lease
 	measured, err := optionalRuntimeInt(fields, "measured_usage", 0)
 	if err != nil {
-		return telemetryhttp.RuntimeAttempt{}, err
+		return err
 	}
 	out.MeasuredUsage = measured
-	return out, nil
+	measuredDuration, err := optionalRuntimeInt(fields, "measured_duration_ms", 0)
+	if err != nil {
+		return err
+	}
+	out.MeasuredDurationMs = measuredDuration
+	logComplete, err := optionalRuntimeBool(fields, "log_complete")
+	if err != nil {
+		return err
+	}
+	out.LogComplete = logComplete
+	if digest := fields["executor_digest"]; digest != "" {
+		if !domain.ValidSHA256Digest(digest) {
+			return fmt.Errorf("telemetryapi: runtime attempt invalid executor_digest")
+		}
+		out.ExecutorDigest = &digest
+	}
+	return nil
 }
 
 func (s *Service) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (page[telemetryhttp.LogRecord], error) {

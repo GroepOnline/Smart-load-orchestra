@@ -30,6 +30,9 @@ func (f strictFixture) Heartbeat(_ context.Context, _ HeartbeatRequestObject) (H
 func (f strictFixture) ClaimLease(_ context.Context, _ ClaimLeaseRequestObject) (ClaimLeaseResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) GetAttemptJob(_ context.Context, _ GetAttemptJobRequestObject) (GetAttemptJobResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) RenewLease(_ context.Context, _ RenewLeaseRequestObject) (RenewLeaseResponseObject, error) {
 	return nil, f.err
 }
@@ -170,6 +173,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"POST", "/v1/node/attempts/m0/credentials", "IssueAttemptCredentials", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return IssueAttemptCredentialsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob200JSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 404, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob404ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJob422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"GET", "/v1/node/attempts/m0/job", "GetAttemptJob", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return GetAttemptJobdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"POST", "/v1/node/attempts/m0/lease/renew", "RenewLease", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -595,17 +638,17 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if AttemptHandoffMode("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptHandoffMode should be rejected")
 	}
-	if !Cd.Valid() {
-		t.Errorf("Cd should be valid")
+	if !AttemptHandoffModeCd.Valid() {
+		t.Errorf("AttemptHandoffModeCd should be valid")
 	}
-	if !ExternalCi.Valid() {
-		t.Errorf("ExternalCi should be valid")
+	if !AttemptHandoffModeExternalCi.Valid() {
+		t.Errorf("AttemptHandoffModeExternalCi should be valid")
 	}
-	if !HttpBurst.Valid() {
-		t.Errorf("HttpBurst should be valid")
+	if !AttemptHandoffModeHttpBurst.Valid() {
+		t.Errorf("AttemptHandoffModeHttpBurst should be valid")
 	}
-	if !JitEphemeral.Valid() {
-		t.Errorf("JitEphemeral should be valid")
+	if !AttemptHandoffModeJitEphemeral.Valid() {
+		t.Errorf("AttemptHandoffModeJitEphemeral should be valid")
 	}
 	if AttemptOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptOutcomeClass should be rejected")
@@ -630,6 +673,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !AttemptOutcomeClassSuperseded.Valid() {
 		t.Errorf("AttemptOutcomeClassSuperseded should be valid")
+	}
+	if !AttemptOutcomeClassTimedOut.Valid() {
+		t.Errorf("AttemptOutcomeClassTimedOut should be valid")
 	}
 	if AttemptSchemaVersion("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptSchemaVersion should be rejected")
@@ -661,6 +707,162 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptStateSucceeded.Valid() {
 		t.Errorf("AttemptStateSucceeded should be valid")
 	}
+	if AttemptJobHandoffMode("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobHandoffMode should be rejected")
+	}
+	if !AttemptJobHandoffModeCd.Valid() {
+		t.Errorf("AttemptJobHandoffModeCd should be valid")
+	}
+	if !AttemptJobHandoffModeExternalCi.Valid() {
+		t.Errorf("AttemptJobHandoffModeExternalCi should be valid")
+	}
+	if !AttemptJobHandoffModeHttpBurst.Valid() {
+		t.Errorf("AttemptJobHandoffModeHttpBurst should be valid")
+	}
+	if !AttemptJobHandoffModeJitEphemeral.Valid() {
+		t.Errorf("AttemptJobHandoffModeJitEphemeral should be valid")
+	}
+	if AttemptJobImpactSourceEventCapabilitiesPermissionResolution("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventCapabilitiesPermissionResolution should be rejected")
+	}
+	if !INVALIDEXPLICITPERMISSIONS.Valid() {
+		t.Errorf("INVALIDEXPLICITPERMISSIONS should be valid")
+	}
+	if !JOBEXPLICIT.Valid() {
+		t.Errorf("JOBEXPLICIT should be valid")
+	}
+	if !UNKNOWNREPOSITORYDEFAULT.Valid() {
+		t.Errorf("UNKNOWNREPOSITORYDEFAULT should be valid")
+	}
+	if !WORKFLOWEXPLICIT.Valid() {
+		t.Errorf("WORKFLOWEXPLICIT should be valid")
+	}
+	if AttemptJobImpactSourceEventClassificationMode("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventClassificationMode should be rejected")
+	}
+	if !READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION.Valid() {
+		t.Errorf("READONLYEXACTWORKFLOWCLASSIFICATIONNOADMISSION should be valid")
+	}
+	if AttemptJobImpactSourceEventClassificationSchemaVersion(-1).Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventClassificationSchemaVersion should be rejected")
+	}
+	if !N1.Valid() {
+		t.Errorf("N1 should be valid")
+	}
+	if AttemptJobImpactSourceEventEventType("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventEventType should be rejected")
+	}
+	if !MergeGroup.Valid() {
+		t.Errorf("MergeGroup should be valid")
+	}
+	if !PullRequest.Valid() {
+		t.Errorf("PullRequest should be valid")
+	}
+	if !Push.Valid() {
+		t.Errorf("Push should be valid")
+	}
+	if AttemptJobImpactSourceEventExecutionSemantics("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventExecutionSemantics should be rejected")
+	}
+	if !CANDIDATEMERGEEVENT.Valid() {
+		t.Errorf("CANDIDATEMERGEEVENT should be valid")
+	}
+	if !EXACTSOURCEEVENT.Valid() {
+		t.Errorf("EXACTSOURCEEVENT should be valid")
+	}
+	if !MIXEDEVENTSEMANTICS.Valid() {
+		t.Errorf("MIXEDEVENTSEMANTICS should be valid")
+	}
+	if !OPERATORDISPATCHEVENT.Valid() {
+		t.Errorf("OPERATORDISPATCHEVENT should be valid")
+	}
+	if !REPOSITORYEVENTREFUNKNOWN.Valid() {
+		t.Errorf("REPOSITORYEVENTREFUNKNOWN should be valid")
+	}
+	if !REUSABLECALLEVENT.Valid() {
+		t.Errorf("REUSABLECALLEVENT should be valid")
+	}
+	if !SCHEDULEDDEFAULTBRANCHEVENT.Valid() {
+		t.Errorf("SCHEDULEDDEFAULTBRANCHEVENT should be valid")
+	}
+	if !TRUSTEDBASEEVENT.Valid() {
+		t.Errorf("TRUSTEDBASEEVENT should be valid")
+	}
+	if !UNKNOWNEVENTSEMANTICS.Valid() {
+		t.Errorf("UNKNOWNEVENTSEMANTICS should be valid")
+	}
+	if AttemptJobImpactSourceEventSelectorState("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactSourceEventSelectorState should be rejected")
+	}
+	if !DYNAMICORUNRESOLVED.Valid() {
+		t.Errorf("DYNAMICORUNRESOLVED should be valid")
+	}
+	if !MISSINGRUNSON.Valid() {
+		t.Errorf("MISSINGRUNSON should be valid")
+	}
+	if !STATIC.Valid() {
+		t.Errorf("STATIC should be valid")
+	}
+	if !UNKNOWN.Valid() {
+		t.Errorf("UNKNOWN should be valid")
+	}
+	if !UNKNOWNREUSABLEWORKFLOW.Valid() {
+		t.Errorf("UNKNOWNREUSABLEWORKFLOW should be valid")
+	}
+	if AttemptJobImpactToolchainRequirementsComponents("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactToolchainRequirementsComponents should be rejected")
+	}
+	if !AttemptJobImpactToolchainRequirementsComponentsClippy.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsComponentsClippy should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsComponentsRustfmt.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsComponentsRustfmt should be valid")
+	}
+	if AttemptJobImpactToolchainRequirementsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobImpactToolchainRequirementsToolchain should be rejected")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainGo.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainGo should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainNode.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainNode should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainPython.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainPython should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainRust.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainRust should be valid")
+	}
+	if !AttemptJobImpactToolchainRequirementsToolchainUv.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainUv should be valid")
+	}
+	if AttemptJobToolchainBindingsComponentProbesComponent("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobToolchainBindingsComponentProbesComponent should be rejected")
+	}
+	if !AttemptJobToolchainBindingsComponentProbesComponentClippy.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsComponentProbesComponentClippy should be valid")
+	}
+	if !AttemptJobToolchainBindingsComponentProbesComponentRustfmt.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsComponentProbesComponentRustfmt should be valid")
+	}
+	if AttemptJobToolchainBindingsToolchain("m0-invalid").Valid() {
+		t.Errorf("invalid AttemptJobToolchainBindingsToolchain should be rejected")
+	}
+	if !AttemptJobToolchainBindingsToolchainGo.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainGo should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainNode.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainNode should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainPython.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainPython should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainRust.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainRust should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainUv.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainUv should be valid")
+	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")
 	}
@@ -684,6 +886,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !CompletionOutcomeClassSuperseded.Valid() {
 		t.Errorf("CompletionOutcomeClassSuperseded should be valid")
+	}
+	if !CompletionOutcomeClassTimedOut.Valid() {
+		t.Errorf("CompletionOutcomeClassTimedOut should be valid")
 	}
 	if PresignRequestMethod("m0-invalid").Valid() {
 		t.Errorf("invalid PresignRequestMethod should be rejected")

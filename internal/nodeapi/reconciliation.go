@@ -37,6 +37,13 @@ func sameStringPtr(a, b *string) bool {
 	return *a == *b
 }
 
+func sameBoolPtr(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func sameJSONMap(a, b map[string]any) bool {
 	araw, aerr := json.Marshal(a)
 	braw, berr := json.Marshal(b)
@@ -78,17 +85,16 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 	if err := json.Unmarshal(raw, &canonical); err != nil {
 		return fmt.Errorf("nodeapi: decode canonical attempt %q: %w", att.ID, err)
 	}
+	if err := validateLifecycleAttemptIdentity(canonical, att); err != nil {
+		return err
+	}
 	if terminalAttemptState(canonical.State) {
-		if canonical.State != att.State || !sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) || !sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) {
+		if !sameTerminalAttemptEvidence(canonical, att) {
 			return fmt.Errorf("nodeapi: canonical attempt %q already has conflicting terminal evidence", att.ID)
 		}
 		return nil
 	}
-	canonical.State = att.State
-	class := *att.OutcomeClass
-	canonical.OutcomeClass = &class
-	measured := *att.MeasuredUsage
-	canonical.MeasuredUsage = &measured
+	copyTerminalAttemptEvidence(&canonical, att)
 	canonical.UpdatedAt = s.deps.Clock.Now().UTC()
 	if err := canonical.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical attempt %q reconciliation is invalid: %w", att.ID, err)
@@ -101,6 +107,74 @@ func (s *Service) reconcileCanonicalAttempt(ctx context.Context, att Attempt) er
 		return fmt.Errorf("nodeapi: save canonical attempt %q: %w", att.ID, err)
 	}
 	return nil
+}
+
+func sameTerminalAttemptEvidence(canonical domain.Attempt, att Attempt) bool {
+	return canonical.State == att.State &&
+		sameOutcomeClass(canonical.OutcomeClass, att.OutcomeClass) &&
+		sameInt64Ptr(canonical.MeasuredUsage, att.MeasuredUsage) &&
+		sameInt64Ptr(canonical.MeasuredDurationMS, att.MeasuredDurationMS) &&
+		sameBoolPtr(canonical.LogComplete, att.LogComplete) &&
+		sameStringPtr(canonical.ExecutorDigest, att.ExecutorDigest)
+}
+
+func copyTerminalAttemptEvidence(canonical *domain.Attempt, att Attempt) {
+	canonical.State = att.State
+	class := *att.OutcomeClass
+	canonical.OutcomeClass = &class
+	measured := *att.MeasuredUsage
+	canonical.MeasuredUsage = &measured
+	if att.MeasuredDurationMS != nil {
+		duration := *att.MeasuredDurationMS
+		canonical.MeasuredDurationMS = &duration
+	}
+	if att.LogComplete != nil {
+		logComplete := *att.LogComplete
+		canonical.LogComplete = &logComplete
+	}
+	if att.ExecutorDigest != nil {
+		digest := *att.ExecutorDigest
+		canonical.ExecutorDigest = &digest
+	}
+}
+
+func terminalJobEvent(state domain.AttemptState) (domain.JobEvent, error) {
+	switch state {
+	case domain.AttemptSucceeded:
+		return domain.JobSucceed, nil
+	case domain.AttemptFailed:
+		return domain.JobFail, nil
+	case domain.AttemptCancelled:
+		return domain.JobCancel, nil
+	default:
+		return "", fmt.Errorf("nodeapi: attempt state %q is not terminal", state)
+	}
+}
+
+func advanceJobTerminalLifecycle(job *domain.Job, att Attempt) error {
+	event, err := terminalJobEvent(att.State)
+	if err != nil {
+		return err
+	}
+	if att.State == domain.AttemptCancelled && att.claimedAtMs == 0 {
+		// Accept-lease expiry cancels an offered attempt before runner acceptance.
+		// Cancellation is legal directly from every nonterminal Job state.
+		return job.Apply(event)
+	}
+	if att.claimedAtMs == 0 {
+		return fmt.Errorf("nodeapi: terminal pool attempt %q lacks exact claim evidence", att.ID)
+	}
+	if job.State == domain.JobQueued {
+		if err := job.Apply(domain.JobDispatch); err != nil {
+			return err
+		}
+	}
+	if job.State == domain.JobDispatching {
+		if err := job.Apply(domain.JobAccept); err != nil {
+			return err
+		}
+	}
+	return job.Apply(event)
 }
 
 func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error {
@@ -122,7 +196,14 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 		}
 		return nil
 	}
-	job.State = expected
+	oldAdmissionClass := nodeJobAdmissionClass(job.State)
+	if err := advanceJobTerminalLifecycle(&job, att); err != nil {
+		return fmt.Errorf("nodeapi: replay canonical job %q terminal lifecycle to %q: %w", job.ID, expected, err)
+	}
+	if job.State != expected {
+		return fmt.Errorf("nodeapi: canonical job %q terminal lifecycle reached %q, want %q", job.ID, job.State, expected)
+	}
+	job.Revision = revision + 1
 	job.UpdatedAt = s.deps.Clock.Now().UTC()
 	if err := job.Validate(); err != nil {
 		return fmt.Errorf("nodeapi: canonical job %q reconciliation is invalid: %w", job.ID, err)
@@ -131,10 +212,29 @@ func (s *Service) reconcileCanonicalJob(ctx context.Context, att Attempt) error 
 	if err != nil {
 		return err
 	}
-	if _, err := s.deps.Entities.Save(ctx, domain.KindJob, updated, revision); err != nil {
+	saver, ok := s.deps.Entities.(jobAdmissionSaver)
+	if !ok {
+		return fmt.Errorf("nodeapi: entity store does not support atomic job admission reconciliation")
+	}
+	if _, err := saver.SaveJobAdmission(ctx, updated, revision, job.TenantID, oldAdmissionClass, nodeJobAdmissionClass(expected)); err != nil {
 		return fmt.Errorf("nodeapi: save canonical job %q: %w", job.ID, err)
 	}
 	return nil
+}
+
+type jobAdmissionSaver interface {
+	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
+}
+
+func nodeJobAdmissionClass(state domain.JobState) string {
+	switch state {
+	case domain.JobQueued:
+		return "queued"
+	case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+		return "active"
+	default:
+		return "none"
+	}
 }
 
 func (s *Service) shardFor(key string) int64 {
@@ -153,6 +253,15 @@ func (s *Service) emitAttemptCompleted(ctx context.Context, att Attempt) error {
 		"state":          string(att.State),
 		"outcome_class":  string(*att.OutcomeClass),
 		"measured_usage": *att.MeasuredUsage,
+	}
+	if att.MeasuredDurationMS != nil {
+		data["measured_duration_ms"] = *att.MeasuredDurationMS
+	}
+	if att.LogComplete != nil {
+		data["log_complete"] = *att.LogComplete
+	}
+	if att.ExecutorDigest != nil {
+		data["executor_digest"] = *att.ExecutorDigest
 	}
 	event := domain.Event{
 		Envelope: domain.Envelope{

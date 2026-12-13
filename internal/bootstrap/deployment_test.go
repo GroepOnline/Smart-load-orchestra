@@ -48,6 +48,22 @@ func TestDeploymentContractAcceptsCanonicalBootstrap(t *testing.T) {
 	}
 }
 
+func TestDeploymentContractRejectsMissingSystemAdapterType(t *testing.T) {
+	records, err := loadDeploymentBootstrap(t, filepath.Join(repoRoot, "configs", "bootstrap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered := make([]bootstrap.EntityRecord, 0, len(records))
+	for _, record := range records {
+		if record.Stem != "adapter-type" {
+			filtered = append(filtered, record)
+		}
+	}
+	if err := bootstrap.ValidateDeploymentContract(filtered); err == nil || !strings.Contains(err.Error(), "adapter type") {
+		t.Fatalf("err=%v; want missing adapter type rejection", err)
+	}
+}
+
 func TestDeploymentContractRejectsEmptyControlEndpoints(t *testing.T) {
 	dir := copyDeploymentBootstrap(t)
 	path := filepath.Join(dir, "platform-policy.json")

@@ -134,6 +134,13 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 	if err != nil {
 		return zero, 0, err
 	}
+	if next.State == domain.JobCancelled {
+		// See persistAdmittedJob: the pending cross-plane obligation must exist before
+		// the terminal control mutation can commit.
+		if err := s.enqueuePendingCancellationPropagation(ctx, prev); err != nil {
+			return zero, 0, err
+		}
+	}
 	newRev, err := store.SaveJobAdmissionWithJournal(ctx, raw, ifMatch, next.TenantID, jobAdmissionClass(prev.State), jobAdmissionClass(next.State), mutationID, journal, s.cfg.MutationJournalTTL, lifecycle)
 	if err != nil {
 		if errors.Is(err, redisstore.ErrRevisionMismatch) || errors.Is(err, redisstore.ErrNotFound) {
@@ -142,6 +149,9 @@ func executeJobPutMutation(ctx context.Context, s *Service, id string, ifMatch, 
 			}
 		}
 		return zero, 0, translateError(err)
+	}
+	if next.State == domain.JobCancelled {
+		s.activateCommittedCancellation(ctx, next)
 	}
 	if err := publishJournalEvent(ctx, s, store, domain.KindJob, entityMutationJournal{MutationID: mutationID, Event: ev}); err != nil {
 		return zero, 0, err

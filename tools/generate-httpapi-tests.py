@@ -154,7 +154,11 @@ def generate(source):
                 names.append(constant[1])
         if not names:
             continue
-        enum_lines.append(f'if {enum_type}("m0-invalid").Valid() {{t.Errorf("invalid {enum_type} should be rejected")}}')
+        type_match = re.search(rf'type {re.escape(enum_type)} (\w+)', source)
+        invalid_value = '"m0-invalid"'
+        if type_match and type_match.group(1) in {"int", "int32", "int64"}:
+            invalid_value = "-1"
+        enum_lines.append(f'if {enum_type}({invalid_value}).Valid() {{t.Errorf("invalid {enum_type} should be rejected")}}')
         enum_lines.extend(
             f'if !{name}.Valid() {{t.Errorf("{name} should be valid")}}'
             for name in names

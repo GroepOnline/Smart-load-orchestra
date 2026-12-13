@@ -7,25 +7,30 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 type fakeNodePlane struct {
-	mu           sync.Mutex
-	attempt      Attempt
-	heartbeats   int
-	renews       int
-	logs         []string
-	completed    *Completion
-	claimErr     error
-	appendErr    error
-	renewErr     error
-	disableRenew bool
+	mu               sync.Mutex
+	attempt          Attempt
+	heartbeats       int
+	renews           int
+	logs             []string
+	completed        *Completion
+	claimErr         error
+	appendErr        error
+	renewErr         error
+	disableRenew     bool
+	cancelAfterRenew int
 }
 
 func (f *fakeNodePlane) Heartbeat(context.Context, Heartbeat) error {
@@ -52,6 +57,9 @@ func (f *fakeNodePlane) RenewLease(_ context.Context, _ string, fence int64) (At
 	}
 	f.attempt.FenceToken = fence
 	f.attempt.LeaseExpiresAtMs = time.Now().Add(time.Hour).UnixMilli()
+	if f.cancelAfterRenew > 0 && f.renews >= f.cancelAfterRenew {
+		f.attempt.CancelRequested = true
+	}
 	return f.attempt, nil
 }
 func (f *fakeNodePlane) AppendLogs(_ context.Context, _ string, _ int64, offset int64, messages []string) error {
@@ -131,8 +139,15 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil {
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.MeasuredUsage != nil || node.completed.MeasuredDurationMS != nil || node.completed.LogComplete == nil || !*node.completed.LogComplete {
 		t.Fatalf("completion %+v", node.completed)
+	}
+	wantDigest, err := digestExecutor("/bin/sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node.completed.ExecutorDigest == nil || *node.completed.ExecutorDigest != *wantDigest {
+		t.Fatalf("executor digest=%v, want %s", node.completed.ExecutorDigest, *wantDigest)
 	}
 	joined := strings.Join(node.logs, "\n")
 	if !strings.Contains(joined, "out-one") || !strings.Contains(joined, "err-one") {
@@ -140,6 +155,65 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 	if node.heartbeats < 1 || node.renews < 1 {
 		t.Fatalf("heartbeats=%d renews=%d", node.heartbeats, node.renews)
+	}
+}
+
+func TestRunnerLogCompleteEvidenceRules(t *testing.T) {
+	clean := LogStats{CapacityBytes: 4096}
+	permanentFlush := &APIError{Status: http.StatusConflict}
+	for _, tc := range []struct {
+		name     string
+		waitErr  error
+		flushErr error
+		stats    LogStats
+		want     bool
+	}{
+		{name: "clean accepted logs", stats: clean, want: true},
+		{name: "buffer drop", stats: LogStats{CapacityBytes: 4096, DroppedBytes: 1, DroppedChunks: 1}, want: false},
+		{name: "permanent flush failure", flushErr: permanentFlush, stats: clean, want: false},
+		{name: "copy loss", waitErr: errCommandOutputCopy, stats: clean, want: false},
+		{name: "drain deadline", waitErr: errOutputDrainDeadline, stats: clean, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runnerLogComplete(tc.waitErr, tc.flushErr, tc.stats); got != tc.want {
+				t.Fatalf("runnerLogComplete=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAttemptRunnerBufferDropReportsIncompleteLogs(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'kept\n'"})
+	useSchedulerTolerantDrainMargin(runner)
+	runner.logbuf.Append(make([]byte, runner.cfg.Policy.OfflineLogBufferBytes+1))
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil || code != 0 {
+		t.Fatalf("run code=%d err=%v", code, err)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.LogComplete == nil || *node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exact log_complete=false", node.completed)
+	}
+}
+
+func TestAttemptRunnerPermanentFlushFailureReportsIncompleteLogs(t *testing.T) {
+	flushErr := &APIError{Status: http.StatusUnprocessableEntity}
+	node := &fakeNodePlane{appendErr: flushErr, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "printf 'lost\n'"})
+	useSchedulerTolerantDrainMargin(runner)
+	code, err := runner.Run(context.Background(), "att-test")
+	if code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if err == nil || !strings.Contains(err.Error(), "flush logs") {
+		t.Fatalf("run err=%v, want flush failure", err)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.LogComplete == nil || *node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exact log_complete=false", node.completed)
 	}
 }
 
@@ -180,7 +254,7 @@ func TestAttemptRunnerPostStartSetupFailureCompletesAttempt(t *testing.T) {
 	fenceEpoch := runner.fence.Arm(time.Now().Add(time.Hour).UnixMilli())
 	defer runner.fence.Disarm()
 
-	code, err := runner.finishStartedCommandFailure(context.Background(), cancel, cmd, pipes, "att-startfail", 7, fenceEpoch, errors.New("close writers failed"))
+	code, err := runner.finishStartedCommandFailure(context.Background(), cancel, cmd, pipes, "att-startfail", 7, fenceEpoch, fmt.Errorf("%w: close writers failed", errCommandOutputCopy))
 	if code != 126 {
 		t.Fatalf("exit code %d; want 126", code)
 	}
@@ -189,7 +263,7 @@ func TestAttemptRunnerPostStartSetupFailureCompletesAttempt(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 126 || node.completed.CompletionID != "att-startfail:start" || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 0 {
+	if node.completed == nil || node.completed.ExitCode != 126 || node.completed.CompletionID != "att-startfail:start" || node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage != 0 || node.completed.LogComplete == nil || *node.completed.LogComplete {
 		t.Fatalf("completion %+v", node.completed)
 	}
 }
@@ -323,13 +397,13 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 	}
 
 	fenceEpoch := fence.Arm(time.Now().Add(10 * time.Millisecond).UnixMilli())
-	done := make(chan error, 1)
+	done := make(chan commandWaitResult, 1)
 	var cancelOnce sync.Once
 	cancel := func() {
 		cancelOnce.Do(func() {
 			go func() {
 				time.Sleep(90 * time.Millisecond)
-				done <- errors.New("killed after fence")
+				done <- commandWaitResult{err: errors.New("killed after fence")}
 			}()
 		})
 	}
@@ -339,7 +413,7 @@ func TestAttemptRunnerSelfFenceStopsHeartbeatAndRenew(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pipes.closeFiles()
-	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch)
+	res := runner.waitForCommand(context.Background(), cancel, "att-fence", 7, hb, done, pipes, fenceEpoch, nil, time.Time{})
 	if !res.cancelledByFence {
 		t.Fatalf("expected cancelledByFence=true, got %+v", res)
 	}
@@ -564,6 +638,84 @@ func TestAttemptRunnerRenewConflictFencesAndStopsMutations(t *testing.T) {
 	}
 }
 
+func TestAttemptRunnerCompletesCancellationBeforeStart(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), CancelRequested: true}}
+	runner := newTestAttemptRunner(t, node, []string{"sh", "-c", `printf started > "$1"`, "sh", marker})
+	code, err := runner.Run(context.Background(), "att-cancel-before-start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit=%d, want cancellation 125", code)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("cancelled command started, stat err=%v", err)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	node.mu.Unlock()
+	if completed == nil || completed.ExitCode != 125 || completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassCancelled) {
+		t.Fatalf("completion=%+v, want cancelled exit 125", completed)
+	}
+	if completed.MeasuredUsage == nil || *completed.MeasuredUsage != 0 || completed.MeasuredDurationMS == nil || *completed.MeasuredDurationMS != 0 {
+		t.Fatalf("pre-start cancellation measurements=%v/%v, want exact zero", completed.MeasuredUsage, completed.MeasuredDurationMS)
+	}
+	if completed.LogComplete == nil || !*completed.LogComplete {
+		t.Fatalf("pre-start cancellation log_complete=%v, want exact true", completed.LogComplete)
+	}
+}
+
+func TestAttemptRunnerCancelsRunningCommandFromLeaseResponse(t *testing.T) {
+	node := &fakeNodePlane{cancelAfterRenew: 1, attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	prepare := func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{Argv: []string{"sh", "-c", "printf 'before-cancel\n'; sleep 5; printf 'after-cancel\n'"}, WallClockUsageStartedAt: time.Now()}, nil
+	}
+	policy := runnerTestPolicy()
+	fence, err := NewSelfFence(policy, realClock{}, func(FenceEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf, err := NewLogBuffer(policy.OfflineLogBufferBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewAttemptRunner(node, RunnerConfig{Policy: policy, Capacity: Capacity{CPUMillis: 1000, MemoryBytes: 1 << 20, DiskBytes: 1 << 20}, AvailableSlots: 1, Prepare: prepare}, fence, buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useSchedulerTolerantDrainMargin(runner)
+	started := time.Now()
+	code, err := runner.Run(context.Background(), "att-cancel-running")
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 125 {
+		t.Fatalf("exit=%d, want cancellation 125", code)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("cooperative cancellation took %s, want prompt process-group kill", elapsed)
+	}
+	node.mu.Lock()
+	completed := node.completed
+	logs := append([]string(nil), node.logs...)
+	node.mu.Unlock()
+	if completed == nil || completed.ExitCode != 125 || completed.OutcomeClass == nil || *completed.OutcomeClass != string(domain.OutcomeClassCancelled) {
+		t.Fatalf("completion=%+v, want cancelled exit 125", completed)
+	}
+	if completed.MeasuredUsage == nil || *completed.MeasuredUsage < 1 || completed.MeasuredDurationMS == nil || *completed.MeasuredDurationMS < 1 {
+		t.Fatalf("running cancellation measurements=%v/%v, want positive measured evidence", completed.MeasuredUsage, completed.MeasuredDurationMS)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "before-cancel") || strings.Contains(joined, "after-cancel") {
+		t.Fatalf("logs=%q, want pre-cancel output without post-cancel output", joined)
+	}
+	if completed.LogComplete == nil || !*completed.LogComplete {
+		t.Fatalf("running cancellation log_complete=%v, want exact true", completed.LogComplete)
+	}
+}
+
 type blockingHeartbeatNode struct {
 	fakeNodePlane
 	started chan struct{}
@@ -590,7 +742,7 @@ func TestTickLeaseUnblocksHeartbeatAtSelfFence(t *testing.T) {
 	go func() {
 		start := time.Now()
 		hb := Heartbeat{Capacity: runner.cfg.Capacity, AvailableSlots: runner.cfg.AvailableSlots}
-		_, _, fenced := runner.tickLease(context.Background(), "att-hang", 7, hb, fenceEpoch, 0)
+		_, _, fenced, _ := runner.tickLease(context.Background(), "att-hang", 7, hb, fenceEpoch, 0)
 		resultCh <- tickResult{fenced: fenced, elapsed: time.Since(start)}
 	}()
 
@@ -642,8 +794,8 @@ func TestAttemptRunnerOutputDrainIsBoundedWithInheritedPipes(t *testing.T) {
 	}
 	node.mu.Lock()
 	defer node.mu.Unlock()
-	if node.completed == nil || node.completed.ExitCode != 1 {
-		t.Fatalf("completion %+v", node.completed)
+	if node.completed == nil || node.completed.ExitCode != 1 || node.completed.LogComplete == nil || *node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exit 1 with exact log_complete=false", node.completed)
 	}
 }
 
@@ -705,13 +857,87 @@ func TestAttemptRunnerTransientPartitionStillDrainsAndCompletes(t *testing.T) {
 	if node.appendFails != 0 || node.completeFails != 0 {
 		t.Fatalf("expected every injected failure consumed, appendFails=%d completeFails=%d", node.appendFails, node.completeFails)
 	}
-	if node.completed == nil || node.completed.ExitCode != 0 {
-		t.Fatalf("completion %+v", node.completed)
+	if node.completed == nil || node.completed.ExitCode != 0 || node.completed.LogComplete == nil || !*node.completed.LogComplete {
+		t.Fatalf("completion %+v, want exit 0 with exact log_complete=true", node.completed)
 	}
 	if joined := strings.Join(node.logs, "\n"); !strings.Contains(joined, "kept-line") {
 		t.Fatalf("logs %q", joined)
 	}
 	if len(runner.logbuf.Snapshot()) != 0 {
 		t.Fatal("buffered logs must be drained after a successful flush")
+	}
+}
+
+func TestAttemptRunnerExecutionTimeoutCompletesTimedOut(t *testing.T) {
+	node := &fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
+	runner.cfg.Command = nil
+	runner.cfg.Prepare = func(context.Context, Attempt) (PreparedCommand, error) {
+		return PreparedCommand{
+			Argv:                    []string{"/bin/sh", "-c", "sleep 5"},
+			Timeout:                 100 * time.Millisecond,
+			WallClockUsageStartedAt: time.Now(),
+		}, nil
+	}
+	useSchedulerTolerantDrainMargin(runner)
+	started := time.Now()
+	code, err := runner.Run(context.Background(), "att-timeout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("timeout did not bound execution: elapsed=%s", elapsed)
+	}
+	if code != 124 {
+		t.Fatalf("exit code=%d, want timeout exit 124", code)
+	}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if node.completed == nil || node.completed.ExitCode != 124 || node.completed.OutcomeClass == nil || *node.completed.OutcomeClass != string(domain.OutcomeClassTimedOut) {
+		t.Fatalf("completion %+v, want exit 124 outcome timed_out", node.completed)
+	}
+	if node.completed.MeasuredUsage == nil || *node.completed.MeasuredUsage < 1 || *node.completed.MeasuredUsage > 3 {
+		t.Fatalf("timeout measured usage=%v, want bounded positive wall-clock seconds", node.completed.MeasuredUsage)
+	}
+	if node.completed.MeasuredDurationMS == nil || *node.completed.MeasuredDurationMS < 100 || *node.completed.MeasuredDurationMS > 3000 {
+		t.Fatalf("timeout measured duration=%v ms, want bounded positive wall-clock milliseconds", node.completed.MeasuredDurationMS)
+	}
+}
+
+func TestCeilDurationUnitsExactRounding(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		elapsed time.Duration
+		want    int64
+	}{
+		{elapsed: -time.Nanosecond, want: 0},
+		{elapsed: 0, want: 0},
+		{elapsed: time.Nanosecond, want: 1},
+		{elapsed: 999 * time.Millisecond, want: 1},
+		{elapsed: time.Second, want: 1},
+		{elapsed: time.Second + time.Nanosecond, want: 2},
+	} {
+		if got := ceilDurationUnits(tt.elapsed, time.Second); got != tt.want {
+			t.Errorf("ceilDurationUnits(%s, time.Second)=%d, want %d", tt.elapsed, got, tt.want)
+		}
+	}
+}
+
+func TestCeilDurationMillisecondsExactRounding(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		elapsed time.Duration
+		want    int64
+	}{
+		{elapsed: -time.Nanosecond, want: 0},
+		{elapsed: 0, want: 0},
+		{elapsed: time.Nanosecond, want: 1},
+		{elapsed: 999 * time.Microsecond, want: 1},
+		{elapsed: time.Millisecond, want: 1},
+		{elapsed: time.Millisecond + time.Nanosecond, want: 2},
+	} {
+		if got := ceilDurationUnits(tt.elapsed, time.Millisecond); got != tt.want {
+			t.Errorf("ceilDurationUnits(%s, time.Millisecond)=%d, want %d", tt.elapsed, got, tt.want)
+		}
 	}
 }

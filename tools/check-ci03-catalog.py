@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -26,6 +27,7 @@ CANONICAL_REPO_RE = re.compile(r"^GroepOnline/[^/\s]+$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 REQUIRED_MAPPING = {"pool_id", "profile_id", "handoff_mode", "isolation", "artifact_mode", "cache_mode", "budget"}
 FIT_CLASSES = {"go-candidate", "conditional", "no-go-excluded", "review-gap"}
+REQUIRED_COVERAGE_REGRESSION_REPOSITORIES = {"GroepOnline/spoor", "GroepOnline/pi-agent-orchestrator"}
 
 
 def strings(value):
@@ -53,9 +55,44 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def load_catalog(path):
+    catalog_path = Path(path)
+    catalog = json.loads(catalog_path.read_text())
+    if "workloads" in catalog:
+        return catalog
+    shards = catalog.get("workload_shards")
+    if not isinstance(shards, list) or not shards:
+        raise ValueError("catalog has neither workloads nor nonempty workload_shards")
+    rows = []
+    for index, shard in enumerate(shards):
+        if not isinstance(shard, dict):
+            raise ValueError(f"workload_shards[{index}] must be an object")
+        shard_name = shard.get("path")
+        if not isinstance(shard_name, str) or not shard_name:
+            raise ValueError(f"workload_shards[{index}] missing path")
+        shard_rel = Path(shard_name)
+        if shard_rel.is_absolute() or ".." in shard_rel.parts:
+            raise ValueError(f"workload_shards[{index}] path must stay inside the catalog directory")
+        shard_path = catalog_path.parent / shard_rel
+        payload = shard_path.read_bytes()
+        expected_sha256 = shard.get("sha256")
+        actual_sha256 = hashlib.sha256(payload).hexdigest()
+        if not isinstance(expected_sha256, str) or expected_sha256 != actual_sha256:
+            raise ValueError(f"workload shard {shard_name} sha256 mismatch: expected {expected_sha256}, got {actual_sha256}")
+        shard_rows = json.loads(payload)
+        if not isinstance(shard_rows, list):
+            raise ValueError(f"workload shard {shard_name} must contain a workload array")
+        if shard.get("workload_count") != len(shard_rows):
+            raise ValueError(f"workload shard {shard_name} workload_count {shard.get('workload_count')} does not match rows length {len(shard_rows)}")
+        rows.extend(shard_rows)
+    expanded = {key: value for key, value in catalog.items() if key != "workload_shards"}
+    expanded["workloads"] = rows
+    return expanded
+
+
 def validate(path, schema_path):
     errors = []
-    catalog = json.loads(Path(path).read_text())
+    catalog = load_catalog(path)
     schema = json.loads(Path(schema_path).read_text())
     for validation_error in jsonschema.Draft202012Validator(schema).iter_errors(catalog):
         errors.append(f"schema: {validation_error.json_path}: {validation_error.message}")
@@ -70,6 +107,16 @@ def validate(path, schema_path):
     if not isinstance(source_repositories, dict):
         errors.append("source_repositories must be an object")
         source_repositories = {}
+    required_coverage = catalog.get("required_source_repositories")
+    if not isinstance(required_coverage, list):
+        errors.append("required_source_repositories must be an array")
+        required_coverage = []
+    declared_but_missing = sorted(set(required_coverage) - set(source_repositories))
+    if declared_but_missing:
+        errors.append(f"required source repository coverage missing: {declared_but_missing}")
+    missing_regressions = sorted(REQUIRED_COVERAGE_REGRESSION_REPOSITORIES - set(required_coverage))
+    if missing_regressions:
+        errors.append(f"coverage regression repositories not declared required: {missing_regressions}")
     for repo, metadata in source_repositories.items():
         if not CANONICAL_REPO_RE.fullmatch(repo):
             errors.append(f"source repository key {repo!r} is not canonical GroepOnline/<repo> identity")
@@ -114,10 +161,28 @@ def validate(path, schema_path):
             value = workload.get(field)
             if isinstance(value, str) and not HEX40_RE.fullmatch(value):
                 errors.append(f"{label}: {field} is not exact lowercase hex SHA")
+        toolchain = workload.get("toolchain")
+        runtimes = []
+        if isinstance(toolchain, list):
+            for entry in toolchain:
+                if not isinstance(entry, dict):
+                    continue
+                runtime = entry.get("runtime")
+                if runtime in runtimes:
+                    errors.append(f"{label}: duplicate toolchain runtime {runtime}")
+                runtimes.append(runtime)
+                if not entry.get("evidence"):
+                    errors.append(f"{label}: toolchain runtime {runtime} lacks scan evidence")
+        if runtimes:
+            expected_language = "+".join(runtimes)
+            if workload.get("language") != expected_language:
+                errors.append(f"{label}: language does not match ordered toolchain runtimes")
         mapping = workload.get("orchestrator_mapping") or {}
         missing = sorted(REQUIRED_MAPPING - set(mapping))
         if missing:
             errors.append(f"{label}: missing mapping fields {missing}")
+        if runtimes and not str(mapping.get("profile_id") or "").startswith(f"profile-ci-{workload.get('language')}-"):
+            errors.append(f"{label}: profile_id does not encode the multi-runtime toolchain language")
         budget = mapping.get("budget") or {}
         if not budget.get("rate_card_id") or not isinstance(budget.get("estimated_units"), int) or budget.get("estimated_units", 0) <= 0:
             errors.append(f"{label}: invalid budget mapping")
@@ -127,6 +192,16 @@ def validate(path, schema_path):
             errors.append(f"{label}: go candidate must not carry a blocking gap")
         if workload.get("fit") == "go-candidate" and (workload.get("secret_ref_names") or workload.get("services") or workload.get("container")):
             errors.append(f"{label}: secret/service/container workload cannot be unconditional go")
+        if workload.get("fit") == "go-candidate" and (workload.get("write_permissions") or workload.get("host_capabilities")):
+            errors.append(f"{label}: write-permission or host-capability workload cannot be unconditional go")
+        if workload.get("fit") == "go-candidate" and (workload.get("artifact") or workload.get("cache")):
+            errors.append(f"{label}: artifact or cache workload cannot be unconditional go")
+        expected_artifact_mode = "artifact-contract-required" if workload.get("artifact") else "logs-only"
+        if mapping.get("artifact_mode") != expected_artifact_mode:
+            errors.append(f"{label}: artifact_mode does not match artifact evidence")
+        expected_cache_mode = "namespaced-cachestore-required" if workload.get("cache") else "no-cache"
+        if mapping.get("cache_mode") != expected_cache_mode:
+            errors.append(f"{label}: cache_mode does not match cache evidence")
         if workload.get("fit") == "go-candidate" and mapping.get("handoff_mode") == "long-running":
             errors.append(f"{label}: long-running service workload must be excluded")
         for text in strings(workload):

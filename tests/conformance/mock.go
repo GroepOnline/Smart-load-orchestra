@@ -20,14 +20,16 @@ import (
 // mockAttempt is the server-side lease record the reference implementation
 // mutates under the same fencing rules the Lua scripts enforce.
 type mockAttempt struct {
-	id            string
-	sysID         string
-	jobID         string
-	state         string
-	fence         int64
-	leaseExpiry   int64 // unix ms
-	revision      int64
-	measuredUsage *int64
+	id                 string
+	sysID              string
+	jobID              string
+	state              string
+	fence              int64
+	leaseExpiry        int64 // unix ms
+	revision           int64
+	measuredUsage      *int64
+	measuredDurationMS *int64
+	logComplete        *bool
 }
 
 type mockRegistration struct {
@@ -390,6 +392,12 @@ func (m *mockState) attemptJSON(a *mockAttempt) map[string]any {
 	if a.measuredUsage != nil {
 		body["measured_usage"] = *a.measuredUsage
 	}
+	if a.measuredDurationMS != nil {
+		body["measured_duration_ms"] = *a.measuredDurationMS
+	}
+	if a.logComplete != nil {
+		body["log_complete"] = *a.logComplete
+	}
 	return body
 }
 
@@ -427,6 +435,11 @@ func allowedKeys(obj map[string]any, allowed ...string) bool {
 
 func reqString(obj map[string]any, key string) (string, bool) {
 	v, ok := obj[key].(string)
+	return v, ok
+}
+
+func reqBool(obj map[string]any, key string) (bool, bool) {
+	v, ok := obj[key].(bool)
 	return v, ok
 }
 
@@ -532,7 +545,7 @@ func validLogs(obj map[string]any) bool {
 }
 
 func validCompletion(obj map[string]any) bool {
-	if !allowedKeys(obj, "exit_code", "completion_id", "measured_usage") {
+	if !allowedKeys(obj, "exit_code", "completion_id", "measured_usage", "measured_duration_ms", "log_complete") {
 		return false
 	}
 	if _, ok := reqInt(obj, "exit_code"); !ok {
@@ -541,6 +554,17 @@ func validCompletion(obj map[string]any) bool {
 	if raw, present := obj["measured_usage"]; present {
 		measured, ok := reqInt(map[string]any{"measured_usage": raw}, "measured_usage")
 		if !ok || measured < 0 || measured > 1<<53-1 {
+			return false
+		}
+	}
+	if raw, present := obj["measured_duration_ms"]; present {
+		duration, ok := reqInt(map[string]any{"measured_duration_ms": raw}, "measured_duration_ms")
+		if !ok || duration < 0 || duration > 1<<53-1 {
+			return false
+		}
+	}
+	if raw, present := obj["log_complete"]; present {
+		if _, ok := reqBool(map[string]any{"log_complete": raw}, "log_complete"); !ok {
 			return false
 		}
 	}
@@ -879,6 +903,14 @@ func (m *mockState) hComplete(w http.ResponseWriter, r *http.Request, params map
 			measured = 100 // The reference attempt's estimated units.
 		}
 		a.measuredUsage = &measured
+		if raw, present := obj["measured_duration_ms"]; present {
+			duration, _ := reqInt(map[string]any{"measured_duration_ms": raw}, "measured_duration_ms")
+			a.measuredDurationMS = &duration
+		}
+		if raw, present := obj["log_complete"]; present {
+			logComplete, _ := reqBool(map[string]any{"log_complete": raw}, "log_complete")
+			a.logComplete = &logComplete
+		}
 		if code == 0 {
 			a.state = "succeeded"
 		} else {

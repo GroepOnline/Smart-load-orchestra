@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // fakeServer is an in-process RESP2 endpoint. Its script engine mirrors the
@@ -605,6 +607,9 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 		}
 		return []any{att["sys"], atoi(att["fence"]), exp}, nil
 	}
+	if pendingJob, exists := att["job"]; exists && pendingJob != jobID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+	}
 	if leaseExp <= now {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
@@ -663,7 +668,7 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	sysID, aid := args[2], args[3]
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || exp <= now || sysID == "" || aid == "" || keys[1] != base+":sys:"+sysID ||
-		keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+		keys[2] != base+":att:"+aid || keys[3] != base+":leases" || keys[4] != base+":budget_actions" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[1]) {
@@ -705,6 +710,7 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["claim_request"] = claimRequest
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	f.zset(keys[3])[aid] = exp
+	f.zset(keys[4])[aid] = now
 	ctr["inflight"] = strconv.FormatInt(atoi(ctr["inflight"])+1, 10)
 	return []any{fence, exp}, nil
 }
@@ -713,7 +719,7 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	now, exp := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
 	base, ok := poolShapeBase(keys[2], ":leases")
-	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid {
+	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid || keys[3] != base+":budget_actions" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[0]) {
@@ -742,6 +748,9 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["renewed_ms"] = strconv.FormatInt(now, 10)
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	f.zset(keys[2])[aid] = exp
+	if state == "claimed" {
+		f.zset(keys[3])[aid] = now
+	}
 	return []any{exp}, nil
 }
 
@@ -807,19 +816,36 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 }
 
 func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 9 {
+	if len(keys) != 6 || len(args) != 12 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
 	outcomeClass := args[7]
 	legacyBudget := args[8]
+	executorDigest := args[9]
+	measuredDuration := args[10]
+	logComplete := args[11]
+	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
+		return nil, errReply("ERR_BAD_EXECUTOR_DIGEST")
+	}
 	measured, err := strconv.ParseInt(args[6], 10, 64)
 	if err != nil || measured < 0 || measured > 1<<53-1 {
 		return nil, errReply("ERR_BAD_MEASURED_USAGE")
 	}
+	measuredDurationRaw := ""
+	if measuredDuration != "" {
+		parsedDuration, durationErr := strconv.ParseInt(measuredDuration, 10, 64)
+		if durationErr != nil || parsedDuration < 0 || parsedDuration > 1<<53-1 {
+			return nil, errReply("ERR_BAD_MEASURED_DURATION")
+		}
+		measuredDurationRaw = strconv.FormatInt(parsedDuration, 10)
+	}
+	if logComplete != "" && logComplete != "true" && logComplete != "false" {
+		return nil, errReply("ERR_BAD_LOG_COMPLETE")
+	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if len(keys) != 5 || len(args) != 9 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
-		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" {
+	if len(keys) != 6 || len(args) != 12 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
+		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
@@ -844,24 +870,30 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	}
 	validClass := map[string]bool{
 		"passed": true, "failed": true, "skipped": true, "cancelled": true,
-		"superseded": true, "infra_error": true, "missing_evidence": true,
+		"superseded": true, "timed_out": true, "infra_error": true, "missing_evidence": true,
 	}
 	if !validClass[outcomeClass] {
 		return nil, errReply("ERR_BAD_OUTCOME_CLASS")
 	}
-	failedClass := outcomeClass == "failed" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
+	failedClass := outcomeClass == "failed" || outcomeClass == "timed_out" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
 	cancelledClass := outcomeClass == "skipped" || outcomeClass == "cancelled" || outcomeClass == "superseded"
 	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
 		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")
 	}
-	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass {
+	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass && att["measured_duration_ms"] == measuredDurationRaw && (logComplete == "" || att["log_complete"] == logComplete) && (executorDigest == "" || att["executor_digest"] == executorDigest) {
 		snapshotLegacyBudget()
 		att["budget_action"] = "settle"
 		f.zset(keys[4])[aid] = now
+		if outcomeClass == "cancelled" {
+			delete(f.zset(keys[5]), aid)
+		}
 		return outcome, nil
 	}
 	if state != "claimed" && state != "running" {
 		return nil, errReply("ERR_ATTEMPT_STATE")
+	}
+	if att["cancel_requested"] == "1" && outcomeClass != "cancelled" {
+		return nil, errReply("ERR_CANCELLATION_REQUIRED")
 	}
 	if _, ok := att["lease_exp"]; !ok {
 		return nil, errReply("ERR_NO_LEASE")
@@ -871,12 +903,24 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["outcome_reason"] = reason
 	att["outcome_class"] = outcomeClass
 	att["measured_usage"] = strconv.FormatInt(measured, 10)
+	if executorDigest != "" {
+		att["executor_digest"] = executorDigest
+	}
+	if measuredDurationRaw != "" {
+		att["measured_duration_ms"] = measuredDurationRaw
+	}
+	if logComplete != "" {
+		att["log_complete"] = logComplete
+	}
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	delete(att, "lease_exp")
 	delete(f.zset(keys[2]), aid)
 	snapshotLegacyBudget()
 	att["budget_action"] = "settle"
 	f.zset(keys[4])[aid] = now
+	if outcomeClass == "cancelled" {
+		delete(f.zset(keys[5]), aid)
+	}
 	ctr := f.hash(keys[0])
 	if att["capacity_reserved"] == "1" {
 		reservedField := "reserved:" + sysID
@@ -958,6 +1002,8 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 		}
 		if oldState == "offered" || ((oldState == "claimed" || oldState == "running") && att["budget_id"] != "") {
 			att["budget_action"] = "release"
+		}
+		if oldState == "offered" || oldState == "claimed" || oldState == "running" {
 			f.zset(keys[2])[aid] = now
 		}
 		delete(f.zset(keys[1]), aid)
@@ -1109,6 +1155,150 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{int64(1), int64(actual), spent, reserved}, nil
 }
 
+func mirrorEnqueueBudgetAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 2 || !strings.HasSuffix(keys[0], ":budget_actions") || !poolBasePattern.MatchString(strings.TrimSuffix(keys[0], ":budget_actions")) || checkID("attempt", args[0]) != nil {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	due := atoi(args[1])
+	if due < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if current, ok := f.zset(keys[0])[args[0]]; !ok || due < current {
+		f.zset(keys[0])[args[0]] = due
+	}
+	return int64(1), nil
+}
+
+func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now, aid, jobID, mode := atoi(args[0]), args[1], args[2], args[3]
+	if mode != "pending" && mode != "active" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":cancel_actions" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	att := f.hash(keys[1])
+	state, exists := att["state"]
+	if !exists {
+		if existingJob, hasJob := att["job"]; hasJob && existingJob != jobID {
+			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		}
+		dirty := false
+		if mode == "active" {
+			if att["cancel_requested"] != "1" {
+				att["job"] = jobID
+				att["cancel_requested"] = "1"
+				delete(att, "cancel_pending")
+				dirty = true
+			}
+		} else if att["cancel_requested"] != "1" && att["cancel_pending"] != "1" {
+			att["job"] = jobID
+			att["cancel_pending"] = "1"
+			dirty = true
+		}
+		if dirty {
+			f.zset(keys[2])[aid] = now
+		}
+		return "missing", nil
+	}
+	if att["job"] != jobID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+	}
+	if state == "succeeded" || state == "failed" || state == "cancelled" {
+		return state, nil
+	}
+	if state != "offered" && state != "claimed" && state != "running" && state != "reconciling" {
+		return nil, errReply("ERR_ATTEMPT_STATE")
+	}
+	dirty := false
+	if mode == "active" {
+		if att["cancel_requested"] != "1" {
+			att["cancel_requested"] = "1"
+			delete(att, "cancel_pending")
+			att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
+			dirty = true
+		}
+	} else if att["cancel_requested"] != "1" && att["cancel_pending"] != "1" {
+		att["cancel_pending"] = "1"
+		dirty = true
+	}
+	if dirty {
+		f.zset(keys[2])[aid] = now
+	}
+	return state, nil
+}
+
+func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 5 || len(args) != 3 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	now, aid, jobID := atoi(args[0]), args[1], args[2]
+	base, ok := poolShapeBase(keys[0], ":ctr")
+	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" || keys[4] != base+":cancel_actions" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	att := f.hash(keys[1])
+	state, exists := att["state"]
+	if !exists {
+		return nil, errReply("ERR_NO_ATTEMPT")
+	}
+	if att["job"] != jobID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+	}
+	if state == "succeeded" || state == "failed" || state == "cancelled" {
+		return state, nil
+	}
+	if state != "offered" {
+		return state, nil
+	}
+	att["state"] = "cancelled"
+	att["completed_ms"] = strconv.FormatInt(now, 10)
+	att["outcome_reason"] = "canonical_job_cancelled"
+	att["outcome_class"] = "cancelled"
+	att["measured_usage"] = "0"
+	att["budget_action"] = "release"
+	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
+	delete(att, "lease_exp")
+	if att["capacity_reserved"] == "1" {
+		if holder := att["sys"]; holder != "" {
+			ctr := f.hash(keys[0])
+			key := "reserved:" + holder
+			if reserved := atoi(ctr[key]); reserved > 0 {
+				ctr[key] = strconv.FormatInt(reserved-1, 10)
+			}
+		}
+		delete(att, "capacity_reserved")
+	}
+	delete(f.zset(keys[2]), aid)
+	f.zset(keys[3])[aid] = now
+	delete(f.zset(keys[4]), aid)
+	return "cancelled", nil
+}
+
+func mirrorAckLifecycleAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[0], ":budget_actions")
+	observed := args[1]
+	if !ok || checkID("attempt", args[0]) != nil || keys[1] != base+":att:"+args[0] ||
+		(observed != "offered" && observed != "claimed" && observed != "running" && observed != "reconciling") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.zset(keys[0])[args[0]]; !ok {
+		return int64(0), nil
+	}
+	if f.hash(keys[1])["state"] != observed {
+		return int64(0), nil
+	}
+	delete(f.zset(keys[0]), args[0])
+	return int64(1), nil
+}
+
 func mirrorAckBudgetAction(f *fakeServer, keys, args []string) (any, *replyError) {
 	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
 		return int64(0), nil
@@ -1122,6 +1312,24 @@ func mirrorDeferBudgetAction(f *fakeServer, keys, args []string) (any, *replyErr
 		return int64(0), nil
 	}
 	f.zsets[keys[0]][args[0]] = atoi(args[1])
+	return int64(1), nil
+}
+
+func mirrorDeferCancellationAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 2 || !strings.HasSuffix(keys[0], ":cancel_actions") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return mirrorDeferBudgetAction(f, keys, args)
+}
+
+func mirrorAckCancellationAction(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 1 || !strings.HasSuffix(keys[0], ":cancel_actions") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
+		return int64(0), nil
+	}
+	delete(f.zsets[keys[0]], args[0])
 	return int64(1), nil
 }
 
@@ -1159,21 +1367,27 @@ func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 }
 
 var scriptImpls = map[string]scriptImpl{
-	"offer_attempt":              mirrorOffer,
-	"claim_attempt":              mirrorClaim,
-	"renew_lease":                mirrorRenew,
-	"complete_attempt":           mirrorComplete,
-	"heartbeat_system":           mirrorHeartbeatSystem,
-	"append_attempt_logs":        mirrorAppendAttemptLogs,
-	"reap_expired_leases":        mirrorReapLeases,
-	"budget_reserve":             mirrorReserve,
-	"budget_extend_reservation":  mirrorExtendReservation,
-	"budget_protect_reservation": mirrorProtectReservation,
-	"budget_release":             mirrorRelease,
-	"budget_settle":              mirrorSettle,
-	"ack_budget_action":          mirrorAckBudgetAction,
-	"retry_budget_action":        mirrorDeferBudgetAction,
-	"reap_expired_reservations":  mirrorReapResv,
+	"offer_attempt":                mirrorOffer,
+	"claim_attempt":                mirrorClaim,
+	"renew_lease":                  mirrorRenew,
+	"complete_attempt":             mirrorComplete,
+	"cancel_offered_attempt":       mirrorCancelOfferedAttempt,
+	"request_attempt_cancellation": mirrorRequestAttemptCancellation,
+	"heartbeat_system":             mirrorHeartbeatSystem,
+	"append_attempt_logs":          mirrorAppendAttemptLogs,
+	"reap_expired_leases":          mirrorReapLeases,
+	"budget_reserve":               mirrorReserve,
+	"budget_extend_reservation":    mirrorExtendReservation,
+	"budget_protect_reservation":   mirrorProtectReservation,
+	"budget_release":               mirrorRelease,
+	"budget_settle":                mirrorSettle,
+	"enqueue_budget_action":        mirrorEnqueueBudgetAction,
+	"ack_budget_action":            mirrorAckBudgetAction,
+	"ack_lifecycle_action":         mirrorAckLifecycleAction,
+	"retry_budget_action":          mirrorDeferBudgetAction,
+	"retry_cancellation_action":    mirrorDeferCancellationAction,
+	"ack_cancellation_action":      mirrorAckCancellationAction,
+	"reap_expired_reservations":    mirrorReapResv,
 }
 
 // --- shared test helpers ---

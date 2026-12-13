@@ -14,6 +14,7 @@ import (
 // Result is the lossless import output: the imported entity kinds in
 // deterministic order plus the parsed sources for provenance.
 type Result struct {
+	AdapterTypes      []domain.AdapterType      `json:"adapter_types"`
 	Pools             []domain.Pool             `json:"pools"`
 	Systems           []domain.System           `json:"systems"`
 	ExecutionProfiles []domain.ExecutionProfile `json:"execution_profiles"`
@@ -27,6 +28,7 @@ type Result struct {
 // entity id and encoding/json sorts object keys, so repeated imports of
 // identical sources produce byte-identical output.
 func (r Result) Marshal() ([]byte, error) {
+	slices.SortFunc(r.AdapterTypes, func(a, b domain.AdapterType) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.Pools, func(a, b domain.Pool) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.Systems, func(a, b domain.System) int { return strcmp(a.ID, b.ID) })
 	slices.SortFunc(r.ExecutionProfiles, func(a, b domain.ExecutionProfile) int { return strcmp(a.ID, b.ID) })
@@ -66,7 +68,14 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
+	if err := validateMappingCoverage(routing, policy, cfg); err != nil {
+		return Result{}, err
+	}
 
+	adapters, err := buildAdapterTypes(cfg, ms)
+	if err != nil {
+		return Result{}, err
+	}
 	poolIDs, pools, err := buildPools(policy, cfg, ms)
 	if err != nil {
 		return Result{}, err
@@ -84,6 +93,7 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 		return Result{}, err
 	}
 	return Result{
+		AdapterTypes:      adapters,
 		Pools:             pools,
 		Systems:           systems,
 		ExecutionProfiles: profiles,
@@ -91,6 +101,130 @@ func Import(routingData, policyData, mappingData []byte, at time.Time) (Result, 
 		Routing:           routing,
 		Policy:            policy,
 	}, nil
+}
+
+// validateMappingCoverage rejects stale or accidental mapping entries that do
+// not refer to the exact source inventory being imported. Missing entries are
+// checked where entities are built; this check closes the opposite direction so
+// an old route/profile/pool name cannot hide silently in a hand-maintained file.
+func validateMappingCoverage(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfig) error {
+	routeIDs := map[string]bool{}
+	for _, route := range routing.Routes {
+		routeIDs[route.ID] = true
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.RouteProfiles)) {
+		if !routeIDs[id] {
+			return importErr(fileMapping, fmt.Sprintf("route_profiles.%s", id), "", "unknown route id in workflow routing")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.RoutePools)) {
+		if !routeIDs[id] {
+			return importErr(fileMapping, fmt.Sprintf("route_pools.%s", id), "", "unknown route id in workflow routing")
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.RouteDispatch)) {
+		if !routeIDs[id] {
+			return importErr(fileMapping, fmt.Sprintf("route_dispatch.%s", id), "", "unknown route id in workflow routing")
+		}
+	}
+	routeKinds := map[string]bool{}
+	for _, def := range policy.RouteDefinitions {
+		routeKinds[def.Kind] = true
+	}
+	for _, kind := range slices.Sorted(maps.Keys(cfg.PoolTiers)) {
+		if !routeKinds[kind] {
+			return importErr(fileMapping, fmt.Sprintf("pool_tiers.%s", kind), "", "unknown route kind in capacity policy")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.ProfileBindings)) {
+		if _, ok := policy.Profiles[name]; !ok {
+			return importErr(fileMapping, fmt.Sprintf("profile_bindings.%s", name), "", "unknown capacity profile")
+		}
+	}
+	return nil
+}
+
+// ConfigBundle is the canonical control-plane configuration transfer shape
+// for the entity subset produced by Import.
+type ConfigBundle struct {
+	Resources []json.RawMessage `json:"resources"`
+}
+
+// MarshalConfigBundle renders imported entities in control-plane ConfigBundle
+// order. Adapter types precede pools, systems, execution profiles and rules so
+// every local reference introduced by this import appears before its consumer.
+func (r Result) MarshalConfigBundle() ([]byte, error) {
+	if _, err := r.Marshal(); err != nil {
+		return nil, fmt.Errorf("canonicalize import result: %w", err)
+	}
+	resources := make([]json.RawMessage, 0, len(r.AdapterTypes)+len(r.Pools)+len(r.Systems)+len(r.ExecutionProfiles)+len(r.Rules))
+	appendResource := func(value any) error {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("marshal config bundle resource: %w", err)
+		}
+		resources = append(resources, json.RawMessage(raw))
+		return nil
+	}
+	for _, adapter := range r.AdapterTypes {
+		if err := appendResource(adapter); err != nil {
+			return nil, err
+		}
+	}
+	for _, pool := range r.Pools {
+		if err := appendResource(pool); err != nil {
+			return nil, err
+		}
+	}
+	for _, system := range r.Systems {
+		if err := appendResource(system); err != nil {
+			return nil, err
+		}
+	}
+	for _, profile := range r.ExecutionProfiles {
+		if err := appendResource(profile); err != nil {
+			return nil, err
+		}
+	}
+	for _, rule := range r.Rules {
+		if err := appendResource(rule); err != nil {
+			return nil, err
+		}
+	}
+	return json.MarshalIndent(ConfigBundle{Resources: resources}, "", "  ")
+}
+
+// buildAdapterTypes creates the adapter registrations referenced by imported
+// Systems. The adapter name is validated mapping configuration; the empty
+// config schema preserves the current declarative node/runner contract without
+// inventing adapter-specific settings.
+func buildAdapterTypes(cfg MappingConfig, ms int64) ([]domain.AdapterType, error) {
+	names := map[string]bool{}
+	for _, binding := range cfg.ProfileBindings {
+		names[binding.Adapter] = true
+	}
+	ordered := make([]string, 0, len(names))
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	slices.Sort(ordered)
+	adapters := make([]domain.AdapterType, 0, len(ordered))
+	for _, name := range ordered {
+		id, err := deterministicID(domain.KindAdapterType, name, ms)
+		if err != nil {
+			return nil, err
+		}
+		adapter := domain.AdapterType{
+			Envelope:     envelope(id, ms),
+			Name:         domain.AdapterName(name),
+			ConfigSchema: map[string]any{},
+		}
+		if err := adapter.Validate(); err != nil {
+			return nil, importErr(fileMapping, "profile_bindings", "adapter", "imported adapter type %q is invalid: %v", name, err)
+		}
+		adapters = append(adapters, adapter)
+	}
+	return adapters, nil
 }
 
 // buildPools creates one Pool per source route definition, named after the
@@ -270,7 +404,14 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 			return nil, importErr(fileRouting, path, "id",
 				"mapping config has no route_profiles entry for route %q", route.ID)
 		}
-		mode, ok := cfg.StatusDispatch[route.Status]
+		if _, ok := policy.Profiles[profileName]; !ok {
+			return nil, importErr(fileRouting, path, "id",
+				"mapping config route_profiles.%s references unknown capacity profile %q", route.ID, profileName)
+		}
+		mode, ok := cfg.RouteDispatch[route.ID]
+		if !ok {
+			mode, ok = cfg.StatusDispatch[route.Status]
+		}
 		if !ok {
 			return nil, importErr(fileRouting, path, "status",
 				"mapping config has no status_dispatch entry for status %q", route.Status)
@@ -291,13 +432,16 @@ func buildRules(routing WorkflowRouting, policy CapacityPolicy, cfg MappingConfi
 		rules = append(rules, domain.Rule{
 			Envelope: envelope(id, ms),
 			When: map[string]any{
-				"route_id":      route.ID,
-				"labels":        slices.Clone(route.Labels),
-				"repositories":  slices.Clone(route.Repositories),
-				"runner_group":  route.RunnerGroup,
-				"trust_class":   route.TrustClass,
-				"route_extras":  cloneExtras(route.Extra),
-				"pool_metadata": poolDefinitionExtras(policy, poolName),
+				"route_id":        route.ID,
+				"labels":          slices.Clone(route.Labels),
+				"repositories":    slices.Clone(route.Repositories),
+				"runner_group":    route.RunnerGroup,
+				"runner_group_id": route.RunnerGroupID,
+				"proof_runs":      slices.Clone(route.ProofRuns),
+				"fallback_for":    route.FallbackFor,
+				"trust_class":     route.TrustClass,
+				"route_extras":    cloneExtras(route.Extra),
+				"pool_metadata":   poolDefinitionMetadata(policy, poolName),
 			},
 			Then: map[string]any{
 				"pool":          poolName,
@@ -357,13 +501,29 @@ func resolvePoolName(route Route, policy CapacityPolicy, cfg MappingConfig, pool
 		"route %q matches no route definition and no route_pools override or default_pool is configured", route.ID)
 }
 
-// poolDefinitionExtras returns a deep copy of the non-consumed fields of the
-// named source route definition, preserving its full record on every joined rule.
-func poolDefinitionExtras(policy CapacityPolicy, poolName string) map[string]any {
+// poolDefinitionMetadata returns a deep copy of the complete source route
+// definition, preserving both typed governance fields and unconsumed extras on
+// every joined rule.
+func poolDefinitionMetadata(policy CapacityPolicy, poolName string) map[string]any {
 	for i := range policy.RouteDefinitions {
-		if policy.RouteDefinitions[i].Kind == poolName {
-			return cloneExtras(policy.RouteDefinitions[i].Extra)
+		def := policy.RouteDefinitions[i]
+		if def.Kind != poolName {
+			continue
 		}
+		meta := cloneExtras(def.Extra)
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["kind"] = def.Kind
+		meta["group"] = def.Group
+		meta["labels"] = slices.Clone(def.Labels)
+		meta["role"] = def.Role
+		meta["authority"] = def.Authority
+		meta["selection"] = def.Selection
+		meta["resource_profile"] = def.ResourceProfile
+		meta["architecture"] = def.Architecture
+		meta["trust_class"] = def.TrustClass
+		return meta
 	}
 	return nil
 }

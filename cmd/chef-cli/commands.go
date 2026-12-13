@@ -150,9 +150,9 @@ var dryRunPUTPaths = regexp.MustCompile(`^/v1/control/(policy|config/import|` +
 	`(pools|systems|profiles|cache-stores|secret-refs|rules|jobs|sources|budgets|quotas|exclusive-leases|approvals|webhooks/out)/[A-Za-z0-9_-]+)$`)
 
 func supportsDryRunPUT(path string) bool {
-	// Literal routes shadow the rule ID template; neither supports a dry-run PUT.
+	// Literal routes shadow the lease/rule templates; none supports a dry-run PUT.
 	switch path {
-	case "/v1/control/rules/order", "/v1/control/rules/evaluate":
+	case "/v1/control/rules/order", "/v1/control/rules/evaluate", "/v1/control/exclusive-leases/acquire":
 		return false
 	default:
 		return dryRunPUTPaths.MatchString(path)

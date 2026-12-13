@@ -18,23 +18,58 @@ func contractDigest(ch byte) string {
 }
 
 func contractImpact() *domain.JobImpact {
+	executionTimeoutSec := int64(600)
+	checkoutFetchDepth := int64(0)
 	return &domain.JobImpact{
-		WorkloadID:       "workload",
-		WorkloadVersion:  "1",
-		Repo:             "GroepOnline/chefgroep-status",
-		HeadSHA:          strings.Repeat("a", 40),
-		CurrentHeadSHA:   strings.Repeat("a", 40),
-		TreeSHA:          strings.Repeat("b", 40),
-		Command:          "npm test",
-		LockfileDigest:   contractDigest('c'),
-		Platform:         "linux/amd64",
-		PolicyDigest:     contractDigest('d'),
-		ScanFreshnessSec: 300,
-		ScannedAt:        time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
+		WorkloadID:          "workload",
+		WorkloadVersion:     "1",
+		Repo:                "GroepOnline/chefgroep-status",
+		RepositoryID:        1001,
+		HeadSHA:             strings.Repeat("a", 40),
+		CurrentHeadSHA:      strings.Repeat("a", 40),
+		FreshnessRef:        "refs/heads/main",
+		TreeSHA:             strings.Repeat("b", 40),
+		Command:             "npm test",
+		LockfileDigest:      contractDigest('c'),
+		Platform:            "linux/amd64",
+		PolicyDigest:        contractDigest('d'),
+		ScanFreshnessSec:    300,
+		ExecutionTimeoutSec: &executionTimeoutSec,
+		CheckoutFetchDepth:  &checkoutFetchDepth,
+		SecondaryCheckouts: []domain.ImpactSecondaryCheckout{
+			{Repository: "GroepOnline/design-system", RepositoryID: 1322419725, HeadSHA: "7a489b05d4d6de8e22e934dfa6368a86446dcf03", TreeSHA: strings.Repeat("e", 40), Path: ".design-system-validator", FetchDepth: 1},
+		},
+		ToolchainRequirements: []domain.ImpactToolchainRequirement{
+			{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"},
+			{Toolchain: domain.ToolchainRust, VersionSpec: "1.98.0", Action: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca", Components: []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}},
+			{Toolchain: domain.ToolchainUV, VersionSpec: "0.13.15", Action: "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"},
+		},
+		ScannedAt: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
 		DependencyClosure: []domain.ImpactDependency{
 			{Name: "node", Digest: contractDigest('e')},
 		},
 		UnknownChanges: true,
+		SourceEvent: &domain.ImpactSourceEvent{
+			EventType:                "push",
+			Ref:                      "refs/heads/main",
+			WorkflowPath:             ".github/workflows/ci.yml",
+			WorkflowJobID:            "test",
+			WorkflowBlobSHA:          strings.Repeat("c", 40),
+			TriggerEvents:            []string{"push"},
+			ExecutionSemantics:       "EXACT_SOURCE_EVENT",
+			SelectorState:            "STATIC",
+			Selectors:                []domain.ImpactWorkflowSelector{{Labels: []string{"chefgroep-ci-oci"}}},
+			TargetUntrustedEphemeral: true,
+			Capabilities: &domain.ImpactWorkflowCapabilities{
+				WritePermissions:     []string{},
+				PermissionResolution: "JOB_EXPLICIT",
+				SecretReferences:     []string{},
+			},
+			FindingCodes:                []string{},
+			ClassificationMode:          domain.ImpactWorkflowClassificationMode,
+			ClassificationSchemaVersion: domain.ImpactWorkflowClassificationSchemaVersion,
+			ClassificationObservedAt:    time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC),
+		},
 	}
 }
 
@@ -145,10 +180,11 @@ func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
 		"priority":10,"trust_tier":"trusted","handoff_mode":"cd","estimated_units":900,"idempotency_key":"github-workflow-job:org/repo:123:456:2",
 		"impact":{
 			"workload_id":"workload","workload_version":"1","repo":"GroepOnline/chefgroep-status",
-			"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tree_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","current_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","freshness_ref":"refs/heads/main","tree_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 			"command":"npm test","lockfile_digest":"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","platform":"linux/amd64",
-			"policy_digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","scan_freshness_sec":300,"scanned_at":"2026-11-27T12:00:00Z",
-			"dependency_closure":[{"name":"node","digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],"unknown_changes":true
+			"policy_digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","scan_freshness_sec":300,"execution_timeout_sec":600,"scanned_at":"2026-11-27T12:00:00Z",
+			"dependency_closure":[{"name":"node","digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}],"unknown_changes":true,
+			"source_event":{"event_type":"push","ref":"refs/heads/main","workflow_path":".github/workflows/ci.yml","workflow_job_id":"test","workflow_blob_sha":"cccccccccccccccccccccccccccccccccccccccc","trigger_events":["push"],"execution_semantics":"EXACT_SOURCE_EVENT","selector_state":"STATIC","selectors":[{"group":null,"labels":["chefgroep-ci-oci"]}],"target_untrusted_ephemeral":true,"capabilities":{"write_permissions":[],"permission_resolution":"JOB_EXPLICIT","permission_scope_unknown":false,"environment":false,"secret_references":[],"secrets_inherit":false,"deploy_or_host_control_language":false,"sudo_or_docker_language":false,"actions_artifact_dependency":false,"actions_artifact_step_count":0,"provenance_attestation":false},"finding_codes":[],"classification_mode":"READ_ONLY_EXACT_WORKFLOW_CLASSIFICATION_NO_ADMISSION","classification_schema_version":1,"classification_observed_at":"2026-12-10T22:00:00Z"}
 		}
 	}`)
 	var generated JobAdmission
@@ -162,8 +198,14 @@ func TestJobAdmissionOmitsServerOwnedEnvelopeAndPreservesImpact(t *testing.T) {
 	if converted.ID != "" || converted.SchemaVersion != "" || converted.Revision != 0 || !converted.CreatedAt.IsZero() || !converted.UpdatedAt.IsZero() || converted.State != "" {
 		t.Fatalf("admission conversion must leave server-owned envelope/state empty: %+v", converted)
 	}
-	if converted.Impact == nil || converted.Impact.WorkloadID != "workload" || len(converted.Impact.DependencyClosure) != 1 || converted.Impact.ScannedAt.IsZero() {
+	if converted.Impact == nil || converted.Impact.WorkloadID != "workload" || len(converted.Impact.DependencyClosure) != 1 || converted.Impact.ScannedAt.IsZero() || converted.Impact.ExecutionTimeoutSec == nil || *converted.Impact.ExecutionTimeoutSec != 600 {
 		t.Fatalf("admission impact conversion mismatch: %+v", converted.Impact)
+	}
+	if converted.Impact.SourceEvent == nil || converted.Impact.SourceEvent.WorkflowBlobSHA != strings.Repeat("c", 40) || converted.Impact.SourceEvent.ClassificationSchemaVersion != 1 || converted.Impact.SourceEvent.Capabilities == nil {
+		t.Fatalf("admission source-event conversion mismatch: %+v", converted.Impact.SourceEvent)
+	}
+	if err := domain.ValidateJobImpact(converted.Impact); err != nil {
+		t.Fatalf("admission source-event impact does not satisfy canonical validation: %v", err)
 	}
 
 	for _, tt := range []struct {

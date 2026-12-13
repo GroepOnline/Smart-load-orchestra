@@ -361,6 +361,34 @@ func TestEntityValidation(t *testing.T) {
 			a.MeasuredUsage = ptr(int64(3))
 			return a
 		}, true},
+		{"attempt terminal duration", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.MeasuredDurationMS = ptr(int64(3123))
+			return a
+		}, true},
+		{"attempt duration before terminal", func() validator {
+			a := validAttempt()
+			a.MeasuredDurationMS = ptr(int64(3123))
+			return a
+		}, false},
+		{"attempt terminal log completeness", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.LogComplete = ptr(false)
+			return a
+		}, true},
+		{"attempt log completeness before terminal", func() validator {
+			a := validAttempt()
+			a.LogComplete = ptr(true)
+			return a
+		}, false},
+		{"attempt negative duration", func() validator {
+			a := validAttempt()
+			a.State = AttemptSucceeded
+			a.MeasuredDurationMS = ptr(int64(-1))
+			return a
+		}, false},
 		{"attempt terminal outcome", func() validator {
 			a := validAttempt()
 			a.State = AttemptSucceeded
@@ -464,6 +492,12 @@ func TestEntityValidation(t *testing.T) {
 		{"lease valid", func() validator {
 			return &ExclusiveLease{
 				Envelope: env("exl"), Key: "deploy:prod:api",
+				HolderID: "h", FenceToken: 2, ExpiresAt: t0,
+			}
+		}, true},
+		{"worker lease valid", func() validator {
+			return &ExclusiveLease{
+				Envelope: env("exl"), Key: "worker:smart-ci-evidence:projection",
 				HolderID: "h", FenceToken: 2, ExpiresAt: t0,
 			}
 		}, true},

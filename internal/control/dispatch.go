@@ -27,30 +27,45 @@ type dispatchPlan struct {
 // work, because external-ci/http-burst/cd can have effects outside an ephemeral
 // shadow sandbox. Unknown or future modes fail closed without dispatch.
 func (s *Service) dispatchAcceptedJob(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) error {
+	_, err := s.dispatchAcceptedJobNewly(ctx, job, policy, impactDecision)
+	return err
+}
+
+// dispatchAcceptedJobNewly reports whether this invocation created the first
+// dispatch plan. Idempotent recovery still repairs evidence but is not new
+// workflow-concurrency dispatch work.
+func (s *Service) dispatchAcceptedJobNewly(ctx context.Context, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) (bool, error) {
 	dispatchMode := policy.DispatchMode
 	allowed := dispatchMode == domain.DispatchLive || dispatchMode == domain.DispatchCanary ||
 		(dispatchMode == domain.DispatchShadow && job.HandoffMode == domain.HandoffJITEphemeral)
 	if !allowed {
-		return nil
+		return false, nil
 	}
 	if policy.ID == "" {
-		return notFound("platform policy not configured", redisstore.ErrNotFound)
+		return false, notFound("platform policy not configured", redisstore.ErrNotFound)
 	}
 	attemptID := dispatchAttemptID(job.ID)
 	if recovered, ok, err := s.recoverDispatchPlan(ctx, job.ID, attemptID); err != nil {
-		return err
+		return false, err
 	} else if ok {
-		// A durable attempt already owns an offer. Replay only the final event.
-		return s.emitAttemptOffered(ctx, job.ID, recovered)
+		// A durable attempt already owns an offer. Recovery republishes the
+		// deterministic evidence and restores the durable lifecycle obligation.
+		return false, s.emitDispatchLifecycle(ctx, job, recovered)
 	}
 	if s.deps.Attempts == nil {
-		return fmt.Errorf("control: dispatch requires an attempt offer store")
+		return false, fmt.Errorf("control: dispatch requires an attempt offer store")
 	}
 	plan, err := s.prepareDispatch(ctx, job, policy, impactDecision)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.persistDispatch(ctx, job, plan)
+	if err := s.persistDispatch(ctx, job, plan); err != nil {
+		return false, err
+	}
+	if err := s.activateCancellationAfterDispatch(ctx, job.ID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func dispatchTraceID(jobID string) string {
@@ -243,10 +258,32 @@ func (s *Service) persistDispatch(ctx context.Context, job domain.Job, plan disp
 	if err := s.validateRawAndDomain(ctx, domain.KindAttempt, attemptRaw, plan.attempt.Validate); err != nil {
 		return err
 	}
-	if err := s.deps.Entities.Create(ctx, domain.KindAttempt, attemptRaw); err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
+	if err := s.createDispatchAttempt(ctx, plan, attemptRaw); err != nil {
+		return err
+	}
+	return s.emitDispatchLifecycle(ctx, job, plan)
+}
+
+func (s *Service) createDispatchAttempt(ctx context.Context, plan dispatchPlan, attemptRaw json.RawMessage) error {
+	err := s.deps.Entities.Create(ctx, domain.KindAttempt, attemptRaw)
+	if err != nil && !errors.Is(err, redisstore.ErrAlreadyExists) {
 		return translateError(err)
 	}
-	return s.emitAttemptOffered(ctx, job.ID, plan)
+	return nil
+}
+
+func (s *Service) emitDispatchLifecycle(ctx context.Context, job domain.Job, plan dispatchPlan) error {
+	if err := s.emitAttemptOffered(ctx, job.ID, plan); err != nil {
+		return err
+	}
+	return s.enqueueDispatchLifecycle(ctx, job, plan)
+}
+
+func (s *Service) enqueueDispatchLifecycle(ctx context.Context, job domain.Job, plan dispatchPlan) error {
+	if err := s.deps.Attempts.EnqueueBudgetAction(ctx, job.PoolID, plan.attempt.ID, s.nowUTC().UnixMilli(), s.deps.AttemptPin); err != nil {
+		return translateError(err)
+	}
+	return nil
 }
 
 func (s *Service) emitAttemptOffered(ctx context.Context, jobID string, plan dispatchPlan) error {

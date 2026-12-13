@@ -29,6 +29,10 @@ type customControlService interface {
 	ApproveSyncProposal(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.SyncProposal, error)
 	RejectSyncProposal(ctx context.Context, opts controlsvc.MutateOptions, id string) (domain.SyncProposal, error)
 	DrainSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
+	ApproveSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
+	RejectSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
+	ApproveRegistration(ctx context.Context, opts controlsvc.MutateOptions, id string, binding controlsvc.RegistrationBinding) (controlsvc.AcceptedResult, error)
+	RejectRegistration(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	PauseSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
 	GetSystemPricing(ctx context.Context, id string) (domain.RateCard, int64, error)
 	ResumeSystem(ctx context.Context, opts controlsvc.MutateOptions, id string) (controlsvc.AcceptedResult, error)
@@ -333,6 +337,42 @@ func (a *CustomTransport) DrainSystem(ctx context.Context, request DrainSystemRe
 		return nil, err
 	}
 	return DrainSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) ApproveSystem(ctx context.Context, request ApproveSystemRequestObject) (ApproveSystemResponseObject, error) {
+	result, err := a.svc.ApproveSystem(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
+	if err != nil {
+		return nil, err
+	}
+	return ApproveSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) RejectSystem(ctx context.Context, request RejectSystemRequestObject) (RejectSystemResponseObject, error) {
+	result, err := a.svc.RejectSystem(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
+	if err != nil {
+		return nil, err
+	}
+	return RejectSystem202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) ApproveRegistration(ctx context.Context, request ApproveRegistrationRequestObject) (ApproveRegistrationResponseObject, error) {
+	if request.Body == nil {
+		return nil, transportBadRequest("registration approval body is required")
+	}
+	binding := controlsvc.RegistrationBinding{SystemID: request.Body.SystemId, SystemRevision: request.Body.SystemRevision}
+	result, err := a.svc.ApproveRegistration(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id, binding)
+	if err != nil {
+		return nil, err
+	}
+	return ApproveRegistration202JSONResponse(acceptedBody(result)), nil
+}
+
+func (a *CustomTransport) RejectRegistration(ctx context.Context, request RejectRegistrationRequestObject) (RejectRegistrationResponseObject, error) {
+	result, err := a.svc.RejectRegistration(ctx, conditionalMutationOptionsWithKey(ctx, request.Params.IdempotencyKey, request.Params.IfMatch, nil), request.Id)
+	if err != nil {
+		return nil, err
+	}
+	return RejectRegistration202JSONResponse(acceptedBody(result)), nil
 }
 
 func (a *CustomTransport) PauseSystem(ctx context.Context, request PauseSystemRequestObject) (PauseSystemResponseObject, error) {

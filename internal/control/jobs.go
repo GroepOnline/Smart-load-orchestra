@@ -51,6 +51,9 @@ func (s *Service) PutJob(ctx context.Context, id string, opts MutateOptions, j d
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
 		return zero, 0, fmt.Errorf("control: decode existing job %q: %w", id, err)
 	}
+	if err := validateJobConcurrencyImmutable(prev, j); err != nil {
+		return zero, 0, err
+	}
 	j.ID = id
 	j.SchemaVersion = domain.SchemaV1
 	j.Revision = curRev + 1
@@ -170,30 +173,45 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 
 func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, policy domain.PlatformPolicy) (idemOutcome[domain.Job], error) {
 	var out idemOutcome[domain.Job]
-	existing, drop, superseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
-	if err != nil {
-		return out, err
-	}
-	if drop {
-		return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
-	}
 	maxQueued, maxActive, err := s.jobAdmissionLimits(ctx, job)
 	if err != nil {
 		return out, err
 	}
-	if opts.DryRun {
-		if err := s.checkJobAdmissionDryRun(ctx, job, int64(len(superseded)), maxQueued, maxActive); err != nil {
+	const maxConcurrencyAdmissionAttempts = 3
+	for attempt := 0; attempt < maxConcurrencyAdmissionAttempts; attempt++ {
+		existing, drop, dedupeSuperseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
+		if err != nil {
+			return out, err
+		}
+		if drop {
+			return idemOutcome[domain.Job]{Value: existing, Revision: existing.Revision, Status: 201}, nil
+		}
+		superseded, err := s.prepareWorkflowConcurrencySuperseded(ctx, job, dedupeSuperseded)
+		if err != nil {
+			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+				continue
+			}
+			return out, err
+		}
+		markWorkflowConcurrencySuperseded(impactDecision, superseded)
+		if opts.DryRun {
+			if err := s.checkJobAdmissionDryRun(ctx, job, superseded, maxQueued, maxActive); err != nil {
+				return out, err
+			}
+			return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+		}
+		if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
+			if retryableWorkflowConcurrencyAdmission(err) && attempt+1 < maxConcurrencyAdmissionAttempts {
+				continue
+			}
+			return out, err
+		}
+		if err := s.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision); err != nil {
 			return out, err
 		}
 		return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
 	}
-	if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
-		return out, err
-	}
-	if err := s.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision); err != nil {
-		return out, err
-	}
-	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
+	return out, workflowConcurrencyStateConflict("workflow concurrency admission did not converge")
 }
 
 func prepareJobCreateState(job *domain.Job) error {
@@ -209,6 +227,34 @@ func (s *Service) validateJobAdmission(ctx context.Context, raw json.RawMessage,
 		return err
 	}
 	return validateCDFreshness(job)
+}
+
+func validateJobConcurrencyImmutable(prev, next domain.Job) error {
+	prevConcurrency := jobConcurrencyEvidence(prev.Impact)
+	nextConcurrency := jobConcurrencyEvidence(next.Impact)
+	if prevConcurrency == nil && nextConcurrency == nil {
+		return nil
+	}
+	if !sameJobConcurrencyIdentity(prev.Impact, prevConcurrency, next.Impact, nextConcurrency) {
+		return unprocessable(ErrCodeUnprocessable, "workflow concurrency identity is immutable", nil)
+	}
+	return nil
+}
+
+func jobConcurrencyEvidence(impact *domain.JobImpact) *domain.ImpactWorkflowConcurrency {
+	if impact == nil || impact.SourceEvent == nil {
+		return nil
+	}
+	return impact.SourceEvent.Concurrency
+}
+
+func sameJobConcurrencyIdentity(prevImpact *domain.JobImpact, prevConcurrency *domain.ImpactWorkflowConcurrency, nextImpact *domain.JobImpact, nextConcurrency *domain.ImpactWorkflowConcurrency) bool {
+	if prevConcurrency == nil || nextConcurrency == nil || prevImpact == nil || nextImpact == nil {
+		return false
+	}
+	return prevImpact.Repo == nextImpact.Repo &&
+		prevConcurrency.Group == nextConcurrency.Group &&
+		prevConcurrency.CancelInProgress == nextConcurrency.CancelInProgress
 }
 
 func validateCDFreshness(job domain.Job) error {
@@ -238,14 +284,66 @@ func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job d
 	}); err != nil {
 		return err
 	}
-	return s.dispatchAcceptedJob(ctx, job, policy, impactDecision)
+	if workflowConcurrencyNonterminal(job.State) {
+		allowed, err := s.workflowConcurrencyDispatchAllowed(ctx, job)
+		if err != nil || !allowed {
+			return err
+		}
+		return s.dispatchAcceptedJob(ctx, job, policy, impactDecision)
+	}
+	return nil
+}
+
+func (s *Service) enqueuePendingCancellationPropagation(ctx context.Context, job domain.Job) error {
+	switch job.State {
+	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
+	default:
+		return nil
+	}
+	if s.deps.Attempts == nil {
+		return fmt.Errorf("control: cancellation propagation requires an attempt store")
+	}
+	if _, err := s.deps.Attempts.RequestAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin); err != nil {
+		return translateError(err)
+	}
+	return nil
+}
+
+func (s *Service) activateCommittedCancellation(ctx context.Context, job domain.Job) {
+	if job.State != domain.JobCancelled || s.deps.Attempts == nil {
+		return
+	}
+	// Pending pool evidence plus the canonical terminal mutation are already
+	// durable, so lifecycle recovery can perform this promotion after a crash or
+	// transient pool failure. Activation here is a latency optimization, not the
+	// correctness-bearing write, and must not turn a committed cancellation into
+	// a false client-visible failure.
+	_, _ = s.deps.Attempts.ActivateAttemptCancellation(ctx, job.PoolID, dispatchAttemptID(job.ID), job.ID, s.deps.AttemptPin)
 }
 
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
-	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, int64(len(superseded))); err != nil {
+	mutations, err := jobSupersedeMutations(superseded, s.nowUTC())
+	if err != nil {
+		return err
+	}
+	// Pool and control entities cannot share one atomic slot. Enqueue the
+	// pending-cancellation obligation before the canonical mutation: a crash or
+	// admission failure can leave a harmless obligation for an uncancelled job,
+	// but a successful cancellation can never lose its propagation evidence.
+	for _, existing := range superseded {
+		if err := s.enqueuePendingCancellationPropagation(ctx, existing); err != nil {
+			return err
+		}
+	}
+	if err := s.deps.Aux.CreateJobAdmission(ctx, raw, job.TenantID, jobAdmissionClass(job.State), maxQueued, maxActive, mutations); err != nil {
 		return translateError(err)
 	}
-	if err := s.cancelSupersededJobs(ctx, superseded); err != nil {
+	for _, existing := range superseded {
+		committed := existing
+		committed.State = domain.JobCancelled
+		s.activateCommittedCancellation(ctx, committed)
+	}
+	if err := s.emitSupersededJobEvents(ctx, superseded); err != nil {
 		return err
 	}
 	if err := s.deps.Aux.MarkPoolJobMeta(ctx, job.PoolID, job.ID); err != nil {
@@ -374,30 +472,44 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 	}
 }
 
-func (s *Service) cancelSupersededJobs(ctx context.Context, jobs []domain.Job) error {
-	for _, sup := range jobs {
-		if err := s.cancelSupersededJob(ctx, sup); err != nil {
+func jobSupersedeMutations(jobs []domain.Job, now time.Time) ([]redisstore.JobSupersedeMutation, error) {
+	mutations := make([]redisstore.JobSupersedeMutation, 0, len(jobs))
+	for _, existing := range jobs {
+		mutation, err := jobSupersedeMutation(existing, now)
+		if err != nil {
+			return nil, err
+		}
+		mutations = append(mutations, mutation)
+	}
+	return mutations, nil
+}
+
+func jobSupersedeMutation(existing domain.Job, now time.Time) (redisstore.JobSupersedeMutation, error) {
+	if err := existing.Apply(domain.JobCancel); err != nil {
+		return redisstore.JobSupersedeMutation{}, translateError(err)
+	}
+	ifMatch := existing.Revision
+	existing.Revision = ifMatch + 1
+	existing.UpdatedAt = now
+	raw, err := json.Marshal(existing)
+	if err != nil {
+		return redisstore.JobSupersedeMutation{}, err
+	}
+	return redisstore.JobSupersedeMutation{
+		ID:       existing.ID,
+		IfMatch:  ifMatch,
+		TenantID: existing.TenantID,
+		Payload:  string(raw),
+	}, nil
+}
+
+func (s *Service) emitSupersededJobEvents(ctx context.Context, jobs []domain.Job) error {
+	for _, existing := range jobs {
+		if err := s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID}); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *Service) cancelSupersededJob(ctx context.Context, existing domain.Job) error {
-	if err := existing.Apply(domain.JobCancel); err != nil {
-		return translateError(err)
-	}
-	prevRev := existing.Revision
-	existing.Revision = prevRev + 1
-	existing.UpdatedAt = s.nowUTC()
-	raw, err := json.Marshal(existing)
-	if err != nil {
-		return err
-	}
-	if _, err := s.deps.Aux.SaveJobAdmission(ctx, raw, prevRev, existing.TenantID, jobAdmissionClass(domain.JobQueued), jobAdmissionClass(existing.State)); err != nil {
-		return translateError(err)
-	}
-	return s.emitEvent(ctx, "job.superseded", existing.ID, nil, nil, map[string]any{"job_id": existing.ID})
 }
 
 func jobAdmissionClass(state domain.JobState) string {
@@ -428,19 +540,32 @@ func (s *Service) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQu
 	return quota.MaxQueuedJobs, quota.MaxConcurrentJobs, nil
 }
 
-func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, supersededQueued, maxQueued, maxActive int64) error {
+func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
 	queued, running, err := s.countTenantJobs(ctx, job.TenantID)
 	if err != nil {
 		return err
+	}
+	var supersededQueued, supersededActive int64
+	for _, existing := range superseded {
+		switch jobAdmissionClass(existing.State) {
+		case "queued":
+			supersededQueued++
+		case "active":
+			supersededActive++
+		}
 	}
 	effectiveQueued := queued - supersededQueued
 	if effectiveQueued < 0 {
 		effectiveQueued = 0
 	}
+	effectiveActive := running - supersededActive
+	if effectiveActive < 0 {
+		effectiveActive = 0
+	}
 	if maxQueued > 0 && effectiveQueued >= maxQueued {
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_queued_jobs (%d) exceeded", job.TenantID, maxQueued), nil)
 	}
-	if maxActive > 0 && running >= maxActive {
+	if maxActive > 0 && effectiveActive >= maxActive {
 		return tooManyRequests(ErrCodeQuotaExceeded, fmt.Sprintf("tenant %q max_concurrent_jobs (%d) exceeded", job.TenantID, maxActive), nil)
 	}
 	return nil

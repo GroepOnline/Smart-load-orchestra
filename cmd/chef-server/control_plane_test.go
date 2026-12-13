@@ -33,6 +33,10 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	if cfg.WAF.MaxEntries != 10000 {
 		t.Fatalf("WAF max entries decoded as %+v", cfg.WAF)
 	}
+	if len(cfg.Scopes.LeaseWrite) != 1 || cfg.Scopes.LeaseWrite[0] != "control:lease:deploy" ||
+		len(cfg.Scopes.WorkerLease) != 1 || cfg.Scopes.WorkerLease[0] != "control:lease:worker" {
+		t.Fatalf("lease scopes decoded as %+v", cfg.Scopes)
+	}
 	policy := controlILBPolicy(cfg)
 	if err := policy.Validate(); err != nil {
 		t.Fatal(err)

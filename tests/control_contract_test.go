@@ -29,6 +29,44 @@ func TestControlSchemaWriteContract(t *testing.T) {
 	}
 }
 
+func TestControlSystemAdmissionLifecycleContract(t *testing.T) {
+	doc := loadControlContract(t)
+	for _, step := range []struct{ path, method string }{
+		{"/v1/control/systems/{id}/approve", "post"},
+		{"/v1/control/systems/{id}/reject", "post"},
+	} {
+		op, exists := doc.Paths[step.path][step.method]
+		if !exists {
+			t.Fatalf("%s %s missing", step.method, step.path)
+		}
+		idempotencyRequired := false
+		ifMatchRequired := false
+		for _, param := range op.Parameters {
+			if param.Name == "Idempotency-Key" && param.In == "header" && param.Required {
+				idempotencyRequired = true
+			}
+			if param.Name == "If-Match" && param.In == "header" && param.Required {
+				ifMatchRequired = true
+			}
+		}
+		if !idempotencyRequired {
+			t.Errorf("%s %s does not require Idempotency-Key", step.method, step.path)
+		}
+		if !ifMatchRequired {
+			t.Errorf("%s %s does not require If-Match", step.method, step.path)
+		}
+		response := op.Responses["202"]
+		if ref := response.Content["application/json"].Schema.Ref; ref != "#/components/schemas/Accepted" {
+			t.Errorf("%s %s 202 uses %q; want Accepted", step.method, step.path, ref)
+		}
+		for _, status := range []string{"412", "428"} {
+			if _, exists := op.Responses[status]; !exists {
+				t.Errorf("%s %s missing conditional response %s", step.method, step.path, status)
+			}
+		}
+	}
+}
+
 func TestControlSyncProposalCanBeFollowed(t *testing.T) {
 	doc := loadControlContract(t)
 	proposal := doc.Components.Schemas["SyncProposal"]
