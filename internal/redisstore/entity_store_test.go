@@ -1010,6 +1010,75 @@ func TestValidateJobSupersedeMutationsBoundaries(t *testing.T) {
 	}
 }
 
+func TestJobConcurrencyKeyForExistingSelectsStoredOccupancyNamespace(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	for tcIndex, tc := range []struct {
+		name       string
+		exact      bool
+		legacy     bool
+		wantLegacy bool
+		wantErr    error
+	}{
+		{name: "unoccupied chooses exact"},
+		{name: "exact occupant chooses exact", exact: true},
+		{name: "legacy occupant chooses legacy", legacy: true, wantLegacy: true},
+		{name: "split occupant conflicts", exact: true, legacy: true, wantErr: ErrConcurrencyConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fmt.Sprintf("job_01ARZ3NDEKTSV4RRFFQ69G5FE%d", tcIndex)
+			group := "stored namespace " + tc.name
+			payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"impact":{"repository_id":1001,"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, id, group))
+			if err := env.entities.Create(ctx, domain.KindJob, payload); err != nil {
+				t.Fatal(err)
+			}
+			exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			legacyKey, err := legacyJobConcurrencyKeyForIdentity("GroepOnline/cloudflare", group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := env.pin.Cmdable(ctx, exactKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.exact {
+				if err := client.HSet(ctx, exactKey, "holder", id).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.legacy {
+				if err := client.HSet(ctx, legacyKey, "holder", id).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entKey, err := EntitySlotKey(domain.KindJob, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, enabled, err := env.entities.jobConcurrencyKeyForExisting(ctx, entKey)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err=%v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || !enabled {
+				t.Fatalf("enabled=%v err=%v", enabled, err)
+			}
+			want := exactKey
+			if tc.wantLegacy {
+				want = legacyKey
+			}
+			if got != want {
+				t.Fatalf("key=%q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FD2"
 	supersededID := "job_01ARZ3NDEKTSV4RRFFQ69G5FD3"
