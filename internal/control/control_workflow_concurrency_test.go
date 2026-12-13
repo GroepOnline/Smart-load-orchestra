@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"testing"
@@ -346,4 +347,77 @@ func TestWorkflowConcurrencyNormalizesGroupCase(t *testing.T) {
 	}
 	requireDispatchTraceExists(t, h, first.ID)
 	requireDispatchTraceMissing(t, h, second.ID)
+}
+
+func TestReconcileWorkflowConcurrencySkipsLegacyRepositoryIdentity(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	// A job admitted before exact repository ids carries name-keyed occupancy;
+	// CreateJob now rejects that shape, so the record is seeded directly.
+	legacy := controlImpactJob(pool.ID, src.ID, prf.ID, "legacy-cutover", controlConcurrencyImpact(h.clock.Now().UTC(), "workflow-legacy-cutover", false))
+	legacy.Impact.RepositoryID = 0
+	legacy.State = domain.JobQueued
+	id, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.ID = id
+	legacy.SchemaVersion = domain.SchemaV1
+	legacy.Revision = 1
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10)
+	if err != nil {
+		t.Fatalf("legacy repository identity aborted reconciliation: %v", err)
+	}
+	if dispatched != 0 {
+		t.Fatalf("dispatched=%d, want 0", dispatched)
+	}
+	stored, _, err := getEntity[domain.Job](ctx, h.svc, domain.KindJob, legacy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.JobQueued {
+		t.Fatalf("legacy job state=%s, want queued until the documented drain", stored.State)
+	}
+}
+
+func TestWorkflowConcurrencyDispatchWaitsForIdentityCutoverActivation(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	group := "workflow-cutover-activation"
+
+	h.store.jobConcurrencyActivated = false
+	queued := createControlConcurrencyJobWithRepositoryIdentity(t, h, pool.ID, src.ID, prf.ID, "cutover-unactivated", "GroepOnline/chefgroep-status", 1001, group, false)
+	requireDispatchTraceMissing(t, h, queued.ID)
+
+	dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dispatched != 0 {
+		t.Fatalf("dispatched=%d before cutover activation, want 0", dispatched)
+	}
+	requireDispatchTraceMissing(t, h, queued.ID)
+
+	h.store.jobConcurrencyActivated = true
+	dispatched, err = h.svc.ReconcileWorkflowConcurrency(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dispatched != 1 {
+		t.Fatalf("dispatched=%d after cutover activation, want 1", dispatched)
+	}
+	requireDispatchTraceExists(t, h, queued.ID)
 }

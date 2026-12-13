@@ -671,6 +671,31 @@ func decodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, erro
 	return pending, nil
 }
 
+// JobConcurrencyIdentityActivated reports whether the exact-repository-id
+// occupancy cutover is activated. Before activation no id-keyed dispatch may
+// run: a pre-identity name-keyed holder is invisible to the id-keyed occupancy,
+// so dispatch could otherwise run two jobs of the same repository/group at once.
+// The marker is written by the documented drain procedure, never by the service.
+func (s *EntityStore) JobConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return false, err
+	}
+	key := base + ":conc-id-activated"
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	raw, err := c.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("redisstore: read workflow concurrency activation: %w", err)
+	}
+	return strings.TrimSpace(raw) == "1", nil
+}
+
 // LoadJobConcurrencyState reads the durable occupancy state for one workflow
 // concurrency group. It is a point-in-time read used to prepare inputs; every
 // mutating admission or promotion remains validated atomically inside Lua.
