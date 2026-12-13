@@ -42,6 +42,7 @@ func contractImpact() *domain.JobImpact {
 		ToolchainRequirements: []domain.ImpactToolchainRequirement{
 			{Toolchain: domain.ToolchainNode, VersionSpec: "22", Action: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"},
 			{Toolchain: domain.ToolchainRust, VersionSpec: "1.98.0", Action: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca", Components: []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}},
+			{Toolchain: domain.ToolchainUV, VersionSpec: "0.13.15", Action: "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"},
 		},
 		ScannedAt: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC),
 		DependencyClosure: []domain.ImpactDependency{

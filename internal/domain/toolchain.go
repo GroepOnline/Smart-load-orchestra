@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -11,13 +12,14 @@ const (
 	ToolchainPython = "python"
 	ToolchainRust   = "rust"
 	ToolchainGo     = "go"
+	ToolchainUV     = "uv"
 
 	ToolchainComponentClippy  = "clippy"
 	ToolchainComponentRustfmt = "rustfmt"
 )
 
 func validToolchainName(name string) bool {
-	return name == ToolchainNode || name == ToolchainPython || name == ToolchainRust || name == ToolchainGo
+	return name == ToolchainNode || name == ToolchainPython || name == ToolchainRust || name == ToolchainGo || name == ToolchainUV
 }
 
 // ToolchainProbeCommand is the exact version probe shape shared by system
@@ -32,6 +34,8 @@ func ToolchainProbeCommand(toolchain string) ([]string, error) {
 		return []string{"rustc", "--version"}, nil
 	case ToolchainGo:
 		return []string{"go", "version"}, nil
+	case ToolchainUV:
+		return []string{"uv", "--version"}, nil
 	default:
 		return nil, fmt.Errorf("unsupported toolchain %q", toolchain)
 	}
@@ -151,7 +155,64 @@ func validToolchainProbeOutput(toolchain, version, output string) bool {
 		fields := strings.Fields(output)
 		return len(fields) == 4 && fields[0] == "go" && fields[1] == "version" && fields[2] == "go"+version && ValidGoToolchainTarget(fields[3])
 	}
+	if toolchain == ToolchainUV {
+		return ValidUVProbeOutput(version, output)
+	}
 	return output == toolchainProbeOutput(toolchain, version)
+}
+
+// ValidUVProbeOutput validates the exact `uv --version` first-line shape
+// documented by upstream uv: `uv <version> (<target>)` or
+// `uv <version> (<short commit> <date> <target>)`.
+func ValidUVProbeOutput(version, output string) bool {
+	prefix := "uv " + version + " ("
+	if !strings.HasPrefix(output, prefix) || !strings.HasSuffix(output, ")") {
+		return false
+	}
+	return validUVProbeMetadata(strings.TrimSuffix(strings.TrimPrefix(output, prefix), ")"))
+}
+
+func validUVProbeMetadata(metadata string) bool {
+	if validUVTargetTriple(metadata) {
+		return true
+	}
+	fields := strings.Split(metadata, " ")
+	if len(fields) != 3 || !validUVCommitHash(fields[0]) || !validUVCommitDate(fields[1]) {
+		return false
+	}
+	return validUVTargetTriple(fields[2])
+}
+
+func validUVTargetTriple(target string) bool {
+	if target == "" {
+		return false
+	}
+	for _, char := range target {
+		if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '_' && char != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validUVCommitHash(hash string) bool {
+	if len(hash) < 9 || len(hash) > 40 {
+		return false
+	}
+	for _, char := range hash {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validUVCommitDate(date string) bool {
+	if len(date) != len("2006-01-02") {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", date)
+	return err == nil
 }
 
 func validToolchainComponent(component string) bool {
@@ -230,6 +291,9 @@ func validPinnedToolchainAction(toolchain, action string) bool {
 	if toolchain == ToolchainRust {
 		prefix = "dtolnay/rust-toolchain@"
 	}
+	if toolchain == ToolchainUV {
+		prefix = "astral-sh/setup-uv@"
+	}
 	if !strings.HasPrefix(action, prefix) {
 		return false
 	}
@@ -239,7 +303,7 @@ func validPinnedToolchainAction(toolchain, action string) bool {
 
 func validateToolchainCapability(kind EntityKind, field string, capability ToolchainCapability, seen map[string]bool) error {
 	if !validToolchainName(capability.Toolchain) {
-		return invalid(kind, field+".toolchain", "must be node, python, rust or go")
+		return invalid(kind, field+".toolchain", "must be node, python, rust, go or uv")
 	}
 	if seen[capability.Toolchain] {
 		return invalid(kind, field+".toolchain", "must be unique per system")
@@ -275,7 +339,7 @@ func validateToolchainRequirements(kind EntityKind, field string, requirements [
 	for index, requirement := range requirements {
 		itemField := fmt.Sprintf("%s[%d]", field, index)
 		if !validToolchainName(requirement.Toolchain) {
-			return invalid(kind, itemField+".toolchain", "must be node, python, rust or go")
+			return invalid(kind, itemField+".toolchain", "must be node, python, rust, go or uv")
 		}
 		if seen[requirement.Toolchain] {
 			return invalid(kind, itemField+".toolchain", "must be unique per job")
@@ -284,7 +348,7 @@ func validateToolchainRequirements(kind EntityKind, field string, requirements [
 		if !validToolchainVersionSpec(requirement.VersionSpec) {
 			return invalid(kind, itemField+".version_spec", "must be an exact numeric major, major.minor or major.minor.patch version spec")
 		}
-		if (requirement.Toolchain == ToolchainRust || requirement.Toolchain == ToolchainGo) && !validExactToolchainVersion(requirement.VersionSpec) {
+		if (requirement.Toolchain == ToolchainRust || requirement.Toolchain == ToolchainGo || requirement.Toolchain == ToolchainUV) && !validExactToolchainVersion(requirement.VersionSpec) {
 			return invalid(kind, itemField+".version_spec", requirement.Toolchain+" toolchain requirements must be exact major.minor.patch versions")
 		}
 		if !validPinnedToolchainAction(requirement.Toolchain, requirement.Action) {
@@ -304,13 +368,13 @@ func ValidateToolchainBindings(bindings []ToolchainBinding) error {
 	for index, binding := range bindings {
 		field := fmt.Sprintf("toolchain_bindings[%d]", index)
 		if !validToolchainName(binding.Toolchain) || seen[binding.Toolchain] {
-			return fmt.Errorf("%s.toolchain must be unique node, python, rust or go", field)
+			return fmt.Errorf("%s.toolchain must be unique node, python, rust, go or uv", field)
 		}
 		seen[binding.Toolchain] = true
 		if !validToolchainVersionSpec(binding.VersionSpec) || !ToolchainVersionSatisfies(binding.VersionSpec, binding.Version) {
 			return fmt.Errorf("%s.version does not exactly satisfy version_spec", field)
 		}
-		if (binding.Toolchain == ToolchainRust || binding.Toolchain == ToolchainGo) && !validExactToolchainVersion(binding.VersionSpec) {
+		if (binding.Toolchain == ToolchainRust || binding.Toolchain == ToolchainGo || binding.Toolchain == ToolchainUV) && !validExactToolchainVersion(binding.VersionSpec) {
 			return fmt.Errorf("%s.version_spec must be an exact %s major.minor.patch version", field, binding.Toolchain)
 		}
 		if !validToolchainProbeOutput(binding.Toolchain, binding.Version, binding.ProbeOutput) {

@@ -25,14 +25,14 @@ func parseToolchainSelection(raw string) ([]string, error) {
 	for _, part := range parts {
 		toolchain := strings.TrimSpace(part)
 		switch toolchain {
-		case domain.ToolchainNode, domain.ToolchainPython, domain.ToolchainRust, domain.ToolchainGo:
+		case domain.ToolchainNode, domain.ToolchainPython, domain.ToolchainRust, domain.ToolchainGo, domain.ToolchainUV:
 			if seen[toolchain] {
 				return nil, fmt.Errorf("duplicate toolchain %q", toolchain)
 			}
 			seen[toolchain] = true
 			selection = append(selection, toolchain)
 		default:
-			return nil, fmt.Errorf("unsupported toolchain %q: want node, python, rust and/or go", part)
+			return nil, fmt.Errorf("unsupported toolchain %q: want node, python, rust, go and/or uv", part)
 		}
 	}
 	if len(selection) == 0 {
@@ -89,6 +89,12 @@ func exactVersionFromToolchainProbe(toolchain, output string) (string, error) {
 			return "", err
 		}
 		version = goVersion
+	case domain.ToolchainUV:
+		uvVersion, err := exactUVVersionFromProbe(output)
+		if err != nil {
+			return "", err
+		}
+		version = uvVersion
 	default:
 		return "", fmt.Errorf("unsupported toolchain %q", toolchain)
 	}
@@ -105,6 +111,21 @@ func exactGoVersionFromProbe(output string) (string, error) {
 		return "", fmt.Errorf("go probe output %q does not have the exact go version shape", output)
 	}
 	return strings.TrimPrefix(fields[2], "go"), nil
+}
+
+func exactUVVersionFromProbe(output string) (string, error) {
+	rest, ok := strings.CutPrefix(output, "uv ")
+	if !ok {
+		return "", fmt.Errorf("uv probe output %q does not have the uv prefix", output)
+	}
+	version, metadata, ok := strings.Cut(rest, " (")
+	if !ok || !strings.HasSuffix(metadata, ")") {
+		return "", fmt.Errorf("uv probe output %q does not have the exact parenthesized metadata shape", output)
+	}
+	if !domain.ValidUVProbeOutput(version, output) {
+		return "", fmt.Errorf("uv probe output %q does not have exact uv version metadata", output)
+	}
+	return version, nil
 }
 
 func probeToolchainCapabilities(ctx context.Context, toolchains []string, timeout time.Duration, rustComponents []string) ([]domain.ToolchainCapability, error) {
@@ -176,7 +197,7 @@ func parseRegisterToolchainsInvocation(args []string, stderr io.Writer) (registe
 	fs := pflag.NewFlagSet("register-toolchains", pflag.ContinueOnError)
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
-	toolchains := fs.String("toolchains", "node,python", "comma-separated exact toolchains to probe: node,python,rust,go")
+	toolchains := fs.String("toolchains", "node,python", "comma-separated exact toolchains to probe: node,python,rust,go,uv")
 	rustComponentsRaw := fs.String("rust-components", "", "comma-separated exact Rust components to probe when rust is selected: clippy,rustfmt")
 	probeTimeout := fs.Duration("probe-timeout", 0, "maximum duration for each toolchain probe (required)")
 	dryRun := fs.Bool("dry-run", false, "validate the System update without persisting it")

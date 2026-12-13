@@ -344,6 +344,34 @@ func TestJobImpactPrepareProbesExactToolchainReadback(t *testing.T) {
 	}
 }
 
+func TestJobImpactPrepareProbesExactUVToolchainReadback(t *testing.T) {
+	remoteBase, sha, tree := createExactGitRemote(t)
+	bin := t.TempDir()
+	probe := "#!/bin/sh\nprintf 'uv 0.13.15 (x86_64-unknown-linux-gnu)\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "uv"), []byte(probe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	impact := validPrepareImpact(sha, tree, "true")
+	impact.ToolchainRequirements = []domain.ImpactToolchainRequirement{{Toolchain: domain.ToolchainUV, VersionSpec: "0.13.15", Action: "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"}}
+	job := AttemptJob{JobID: "job_test", Impact: impact, ToolchainBindings: []domain.ToolchainBinding{{Toolchain: domain.ToolchainUV, VersionSpec: "0.13.15", Version: "0.13.15", ProbeOutput: "uv 0.13.15 (x86_64-unknown-linux-gnu)", ProbedAt: time.Unix(1700000000, 0).UTC()}}}
+	prepare, _ := newTestJobImpactPrepare(t, remoteBase, job)
+	prepared, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prepared.Cleanup(); err != nil {
+		t.Fatal(err)
+	}
+
+	job.ToolchainBindings[0].ProbeOutput = "uv 0.13.14 (x86_64-unknown-linux-gnu)"
+	prepare, _ = newTestJobImpactPrepare(t, remoteBase, job)
+	if _, err := prepare(context.Background(), Attempt{ID: "att_test", JobID: "job_test"}); err == nil {
+		t.Fatal("mismatched uv toolchain probe readback accepted")
+	}
+}
+
 func TestJobImpactPrepareRejectsMissingOrExtraToolchainBindings(t *testing.T) {
 	remoteBase, sha, tree := createExactGitRemote(t)
 	impact := validPrepareImpact(sha, tree, "true")

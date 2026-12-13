@@ -267,7 +267,7 @@ jobs:
 	if report.Workloads[0].Status != "portable_candidate" || report.Workloads[0].SelectorCommand != "python3 --version" || report.Workloads[0].WorkflowBlobSHA != gitBlobSHA1(portable) {
 		t.Fatalf("portable candidate evidence mismatch: %+v", report.Workloads[0])
 	}
-	if report.Workloads[1].Status != "binding_blocked" || !strings.Contains(report.Workloads[1].Blocker, "allowlisted toolchain setup") {
+	if report.Workloads[1].Status != "binding_blocked" || !strings.Contains(report.Workloads[1].Blocker, "unsupported modifiers or inputs") {
 		t.Fatalf("blocked evidence mismatch: %+v", report.Workloads[1])
 	}
 	if report.Workloads[2].Status != "resolution_unverified" {

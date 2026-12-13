@@ -833,6 +833,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !AttemptJobImpactToolchainRequirementsToolchainRust.Valid() {
 		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainRust should be valid")
 	}
+	if !AttemptJobImpactToolchainRequirementsToolchainUv.Valid() {
+		t.Errorf("AttemptJobImpactToolchainRequirementsToolchainUv should be valid")
+	}
 	if AttemptJobToolchainBindingsComponentProbesComponent("m0-invalid").Valid() {
 		t.Errorf("invalid AttemptJobToolchainBindingsComponentProbesComponent should be rejected")
 	}
@@ -856,6 +859,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	}
 	if !AttemptJobToolchainBindingsToolchainRust.Valid() {
 		t.Errorf("AttemptJobToolchainBindingsToolchainRust should be valid")
+	}
+	if !AttemptJobToolchainBindingsToolchainUv.Valid() {
+		t.Errorf("AttemptJobToolchainBindingsToolchainUv should be valid")
 	}
 	if CompletionOutcomeClass("m0-invalid").Valid() {
 		t.Errorf("invalid CompletionOutcomeClass should be rejected")

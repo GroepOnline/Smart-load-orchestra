@@ -103,7 +103,8 @@
               "node",
               "python",
               "rust",
-              "go"
+              "go",
+              "uv"
             ]
           },
           "version": {

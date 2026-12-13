@@ -691,13 +691,13 @@ func resolvePortableWorkflowGoVersionFile(path string, fileResolver portableWork
 	if parsed.Toolchain != nil {
 		return "", fmt.Errorf("workflow go version file %s carries a mutable toolchain directive", path)
 	}
-	if parsed.Go == nil || !validExactPortableGoVersion(parsed.Go.Version) {
+	if parsed.Go == nil || !validExactPortableVersion(parsed.Go.Version) {
 		return "", fmt.Errorf("workflow go version file %s does not declare exactly one exact major.minor.patch go directive", path)
 	}
 	return parsed.Go.Version, nil
 }
 
-func validExactPortableGoVersion(version string) bool {
+func validExactPortableVersion(version string) bool {
 	parts := strings.Split(version, ".")
 	if len(parts) != 3 {
 		return false
@@ -849,6 +849,9 @@ func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*do
 	if strings.HasPrefix(uses, "actions/setup-go@") {
 		return portableWorkflowGoToolchainStep(index, step, uses)
 	}
+	if strings.HasPrefix(uses, "astral-sh/setup-uv@") {
+		return portableWorkflowUVToolchainStep(index, step, uses)
+	}
 	toolchain := ""
 	inputName := ""
 	for _, candidate := range []struct {
@@ -882,6 +885,64 @@ func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*do
 	return &domain.ImpactToolchainRequirement{Toolchain: toolchain, VersionSpec: version, Action: uses}, "", true, nil
 }
 
+func portableWorkflowUVToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, bool, error) {
+	sha := strings.TrimPrefix(uses, "astral-sh/setup-uv@")
+	if !validSHA1Hex(sha) {
+		return nil, "", true, fmt.Errorf("workflow uv toolchain step %d is not pinned to a full commit SHA", index)
+	}
+	with, validShape := portableWorkflowUVToolchainStepShape(step)
+	if !validShape {
+		return nil, "", true, fmt.Errorf("workflow uv toolchain step %d has unsupported modifiers or inputs", index)
+	}
+	version := portableWorkflowExactScalarValue(with, "version")
+	if !validExactPortableVersion(version) {
+		return nil, "", true, fmt.Errorf("workflow uv toolchain step %d does not declare an exact numeric major.minor.patch version", index)
+	}
+	return &domain.ImpactToolchainRequirement{Toolchain: domain.ToolchainUV, VersionSpec: version, Action: uses}, "", true, nil
+}
+
+func portableWorkflowUVToolchainStepShape(step *yaml.Node) (*yaml.Node, bool) {
+	var with *yaml.Node
+	for i := 0; i+1 < len(step.Content); i += 2 {
+		key := step.Content[i].Value
+		switch key {
+		case "name", "uses":
+		case "with":
+			with = step.Content[i+1]
+		default:
+			return nil, false
+		}
+	}
+	if with == nil || with.Kind != yaml.MappingNode || len(with.Content) != 4 {
+		return nil, false
+	}
+	return with, portableWorkflowUVToolchainInputsExact(with)
+}
+
+func portableWorkflowUVToolchainInputsExact(with *yaml.Node) bool {
+	versionInputs := 0
+	cacheDisabled := false
+	for i := 0; i+1 < len(with.Content); i += 2 {
+		key := with.Content[i]
+		value := with.Content[i+1]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return false
+		}
+		switch key.Value {
+		case "version":
+			versionInputs++
+		case "enable-cache":
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" || value.Value != "false" {
+				return false
+			}
+			cacheDisabled = true
+		default:
+			return false
+		}
+	}
+	return versionInputs == 1 && cacheDisabled
+}
+
 func portableWorkflowGoToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, bool, error) {
 	sha := strings.TrimPrefix(uses, "actions/setup-go@")
 	if !validSHA1Hex(sha) {
@@ -898,7 +959,7 @@ func portableWorkflowGoToolchainStep(index int, step *yaml.Node, uses string) (*
 	}
 	requirement := &domain.ImpactToolchainRequirement{Toolchain: domain.ToolchainGo, Action: uses}
 	if version != "" {
-		if !validExactPortableGoVersion(version) {
+		if !validExactPortableVersion(version) {
 			return nil, "", true, fmt.Errorf("workflow go toolchain step %d does not declare an exact numeric major.minor.patch go-version", index)
 		}
 		requirement.VersionSpec = version

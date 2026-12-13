@@ -52,11 +52,11 @@ func installToolchainProbes(t *testing.T, nodeOutput, pythonOutput string) {
 }
 
 func TestParseToolchainSelection(t *testing.T) {
-	selection, err := parseToolchainSelection("node,python")
+	selection, err := parseToolchainSelection("node,python,uv")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(selection) != 2 || selection[0] != domain.ToolchainNode || selection[1] != domain.ToolchainPython {
+	if len(selection) != 3 || selection[0] != domain.ToolchainNode || selection[1] != domain.ToolchainPython || selection[2] != domain.ToolchainUV {
 		t.Fatalf("selection = %#v", selection)
 	}
 	for _, raw := range []string{"", "node,node", "ruby", "node, setup-python"} {
@@ -335,6 +335,29 @@ func TestProbeGoToolchainExact(t *testing.T) {
 		writeProbeExecutable(t, dir, "go", output)
 		if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainGo}, 2*time.Second, nil); err == nil {
 			t.Fatalf("go probe output %q accepted", output)
+		}
+	}
+}
+
+func TestProbeUVToolchainExact(t *testing.T) {
+	dir := t.TempDir()
+	writeProbeExecutable(t, dir, "uv", "uv 0.13.15 (x86_64-unknown-linux-gnu)")
+	t.Setenv("PATH", dir)
+	capabilities, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainUV}, 2*time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(capabilities) != 1 || capabilities[0].Version != "0.13.15" || capabilities[0].ProbeOutput != "uv 0.13.15 (x86_64-unknown-linux-gnu)" {
+		t.Fatalf("capabilities=%+v", capabilities)
+	}
+	writeProbeExecutable(t, dir, "uv", "uv 0.13.15 (012345678 2026-12-12 x86_64-unknown-linux-gnu)")
+	if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainUV}, 2*time.Second, nil); err != nil {
+		t.Fatalf("uv commit-metadata probe rejected: %v", err)
+	}
+	for _, output := range []string{"uv 0.13.15", "uv 0.13.15 x86_64-unknown-linux-gnu", "uv 0.13.15 (x86_64-unknown-linux-gnu) extra", "uv 0.13 (x86_64-unknown-linux-gnu)", "uv v0.13.15 (x86_64-unknown-linux-gnu)", "uv 0.13.15+1 (012345678 2026-12-12 x86_64-unknown-linux-gnu)", "uv 0.13.15 ()", "uv 0.13.15 (012345678 2026-12-12)"} {
+		writeProbeExecutable(t, dir, "uv", output)
+		if _, err := probeToolchainCapabilities(context.Background(), []string{domain.ToolchainUV}, 2*time.Second, nil); err == nil {
+			t.Fatalf("uv probe output %q accepted", output)
 		}
 	}
 }

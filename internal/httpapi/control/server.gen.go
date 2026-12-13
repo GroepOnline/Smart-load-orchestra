@@ -359,6 +359,7 @@ const (
 	DecisionTraceImpactInputsToolchainRequirementsToolchainNode   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
 	DecisionTraceImpactInputsToolchainRequirementsToolchainPython DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
 	DecisionTraceImpactInputsToolchainRequirementsToolchainRust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
+	DecisionTraceImpactInputsToolchainRequirementsToolchainUv     DecisionTraceImpactInputsToolchainRequirementsToolchain = "uv"
 )
 
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
@@ -371,6 +372,8 @@ func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
 	case DecisionTraceImpactInputsToolchainRequirementsToolchainPython:
 		return true
 	case DecisionTraceImpactInputsToolchainRequirementsToolchainRust:
+		return true
+	case DecisionTraceImpactInputsToolchainRequirementsToolchainUv:
 		return true
 	default:
 		return false
@@ -632,6 +635,7 @@ const (
 	JobImpactToolchainRequirementsToolchainNode   JobImpactToolchainRequirementsToolchain = "node"
 	JobImpactToolchainRequirementsToolchainPython JobImpactToolchainRequirementsToolchain = "python"
 	JobImpactToolchainRequirementsToolchainRust   JobImpactToolchainRequirementsToolchain = "rust"
+	JobImpactToolchainRequirementsToolchainUv     JobImpactToolchainRequirementsToolchain = "uv"
 )
 
 // Valid indicates whether the value is a known member of the JobImpactToolchainRequirementsToolchain enum.
@@ -644,6 +648,8 @@ func (e JobImpactToolchainRequirementsToolchain) Valid() bool {
 	case JobImpactToolchainRequirementsToolchainPython:
 		return true
 	case JobImpactToolchainRequirementsToolchainRust:
+		return true
+	case JobImpactToolchainRequirementsToolchainUv:
 		return true
 	default:
 		return false
@@ -887,6 +893,7 @@ const (
 	JobAdmissionImpactToolchainRequirementsToolchainNode   JobAdmissionImpactToolchainRequirementsToolchain = "node"
 	JobAdmissionImpactToolchainRequirementsToolchainPython JobAdmissionImpactToolchainRequirementsToolchain = "python"
 	JobAdmissionImpactToolchainRequirementsToolchainRust   JobAdmissionImpactToolchainRequirementsToolchain = "rust"
+	JobAdmissionImpactToolchainRequirementsToolchainUv     JobAdmissionImpactToolchainRequirementsToolchain = "uv"
 )
 
 // Valid indicates whether the value is a known member of the JobAdmissionImpactToolchainRequirementsToolchain enum.
@@ -899,6 +906,8 @@ func (e JobAdmissionImpactToolchainRequirementsToolchain) Valid() bool {
 	case JobAdmissionImpactToolchainRequirementsToolchainPython:
 		return true
 	case JobAdmissionImpactToolchainRequirementsToolchainRust:
+		return true
+	case JobAdmissionImpactToolchainRequirementsToolchainUv:
 		return true
 	default:
 		return false
@@ -1397,6 +1406,7 @@ const (
 	SystemToolchainCapabilitiesToolchainNode   SystemToolchainCapabilitiesToolchain = "node"
 	SystemToolchainCapabilitiesToolchainPython SystemToolchainCapabilitiesToolchain = "python"
 	SystemToolchainCapabilitiesToolchainRust   SystemToolchainCapabilitiesToolchain = "rust"
+	SystemToolchainCapabilitiesToolchainUv     SystemToolchainCapabilitiesToolchain = "uv"
 )
 
 // Valid indicates whether the value is a known member of the SystemToolchainCapabilitiesToolchain enum.
@@ -1409,6 +1419,8 @@ func (e SystemToolchainCapabilitiesToolchain) Valid() bool {
 	case SystemToolchainCapabilitiesToolchainPython:
 		return true
 	case SystemToolchainCapabilitiesToolchainRust:
+		return true
+	case SystemToolchainCapabilitiesToolchainUv:
 		return true
 	default:
 		return false

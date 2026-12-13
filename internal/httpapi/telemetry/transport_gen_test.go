@@ -615,6 +615,9 @@ func TestGeneratedEnumsAcceptDeclaredValues(t *testing.T) {
 	if !Rust.Valid() {
 		t.Errorf("Rust should be valid")
 	}
+	if !Uv.Valid() {
+		t.Errorf("Uv should be valid")
+	}
 	if DecisionTraceImpactReuseDecision("m0-invalid").Valid() {
 		t.Errorf("invalid DecisionTraceImpactReuseDecision should be rejected")
 	}

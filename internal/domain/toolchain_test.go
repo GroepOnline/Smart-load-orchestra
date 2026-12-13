@@ -143,6 +143,56 @@ func TestGoToolchainRequirementAndProbeAreExact(t *testing.T) {
 	}
 }
 
+func TestUVToolchainRequirementAndProbeAreExact(t *testing.T) {
+	impact := testJobImpact()
+	impact.ToolchainRequirements = []ImpactToolchainRequirement{{Toolchain: ToolchainUV, VersionSpec: "0.13.15", Action: "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951"}}
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("exact pinned uv toolchain requirement rejected: %v", err)
+	}
+	for _, version := range []string{"0.13", "latest", ">=0.13.7", "v0.13.15"} {
+		impact.ToolchainRequirements[0].VersionSpec = version
+		if err := ValidateJobImpact(impact); err == nil {
+			t.Fatalf("non-exact uv toolchain requirement %q accepted", version)
+		}
+	}
+	argv, err := ToolchainProbeCommand(ToolchainUV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(argv) != 2 || argv[0] != "uv" || argv[1] != "--version" {
+		t.Fatalf("uv probe argv=%q", argv)
+	}
+	system := validSystem()
+	system.ToolchainCapabilities = []ToolchainCapability{{Toolchain: ToolchainUV, Version: "0.13.15", ProbeOutput: "uv 0.13.15 (x86_64-unknown-linux-gnu)", ProbedAt: system.CreatedAt}}
+	if err := system.Validate(); err != nil {
+		t.Fatalf("exact uv system capability rejected: %v", err)
+	}
+	system.ToolchainCapabilities[0].ProbeOutput = "uv 0.13.15 (012345678 2026-12-12 x86_64-unknown-linux-gnu)"
+	if err := system.Validate(); err != nil {
+		t.Fatalf("exact uv commit-metadata capability rejected: %v", err)
+	}
+	for _, output := range []string{
+		"uv 0.13.15",
+		"uv 0.13.15 ",
+		"uv 0.13.15 x86_64-unknown-linux-gnu",
+		"uv 0.13.15 (x86_64-unknown-linux-gnu) extra",
+		"uv 0.13.15 (012345678 2026-12-12)",
+		"uv 0.13.15 (0123456 2026-12-12 x86_64-unknown-linux-gnu)",
+		"uv 0.13.15 (not hex 2026-12-12 x86_64-unknown-linux-gnu)",
+		"uv 0.13.15 (012345678 12-12-2026 x86_64-unknown-linux-gnu)",
+		"uv 0.13.15 (x86_64-unknown-linux-gnu",
+	} {
+		system.ToolchainCapabilities[0].ProbeOutput = output
+		if err := system.Validate(); err == nil {
+			t.Fatalf("malformed uv probe output %q accepted", output)
+		}
+	}
+	system.ToolchainCapabilities[0].ProbeOutput = "uv 0.13.16 (x86_64-unknown-linux-gnu)"
+	if err := system.Validate(); err == nil {
+		t.Fatal("mismatched uv probe readback accepted")
+	}
+}
+
 func TestRustToolchainComponentsBindExactProbeEvidence(t *testing.T) {
 	probedAt := time.Unix(1700000000, 0).UTC()
 	requirements := []ImpactToolchainRequirement{{

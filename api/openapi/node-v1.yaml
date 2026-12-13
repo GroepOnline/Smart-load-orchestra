@@ -977,12 +977,13 @@ components:
                       - python
                       - rust
                       - go
+                      - uv
                   version_spec:
                     type: string
                     pattern: ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$
                   action:
                     type: string
-                    pattern: ^(actions/setup-(node|python|go)|dtolnay/rust-toolchain)@[0-9a-f]{40}$
+                    pattern: ^(actions/setup-(node|python|go)|dtolnay/rust-toolchain|astral-sh/setup-uv)@[0-9a-f]{40}$
                   components:
                     type: array
                     items:
@@ -1242,6 +1243,7 @@ components:
                   - python
                   - rust
                   - go
+                  - uv
               version_spec:
                 type: string
                 pattern: ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){0,2}$

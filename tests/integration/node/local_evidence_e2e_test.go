@@ -56,6 +56,7 @@ type localEvidenceScenario struct {
 	toolchainNode        bool
 	toolchainRust        bool
 	toolchainGoMod       bool
+	toolchainUV          bool
 	checkoutFullHistory  bool
 	secondaryCheckout    bool
 	secondaryCheckoutSHA string
@@ -216,6 +217,9 @@ func localEvidenceWorkflowYAMLWithTrigger(scenario localEvidenceScenario, trigge
 	}
 	if scenario.toolchainGoMod {
 		toolchain += "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff\n        with:\n          go-version-file: go.mod\n          cache: false\n"
+	}
+	if scenario.toolchainUV {
+		toolchain += "      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951\n        with:\n          version: '0.13.15'\n          enable-cache: false\n"
 	}
 	checkoutDepth := ""
 	if scenario.checkoutFullHistory {
@@ -1685,6 +1689,23 @@ func TestLocalPullRequestGoModToolchainExecutesEndToEnd(t *testing.T) {
 	runLocalEvidenceScenario(t, scenario)
 }
 
+func installLocalEvidenceUVProbe(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "uv"), []byte("#!/bin/sh\nprintf 'uv 0.13.15 (x86_64-unknown-linux-gnu)\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestLocalPullRequestUVToolchainExecutesEndToEnd(t *testing.T) {
+	installLocalEvidenceUVProbe(t)
+	scenario := localEvidencePullRequestScenario()
+	scenario.toolchainUV = true
+	scenario.command = localEvidenceCommand + "; test \"$(uv --version)\" = \"uv 0.13.15 (x86_64-unknown-linux-gnu)\""
+	runLocalEvidenceScenario(t, scenario)
+}
+
 func TestLocalPullRequestSecondaryCheckoutExecutesEndToEnd(t *testing.T) {
 	scenario := localEvidencePullRequestScenario()
 	scenario.secondaryCheckout = true
@@ -3043,6 +3064,10 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 	} else if in.scenario.toolchainGoMod {
 		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainGo || impact.ToolchainRequirements[0].VersionSpec != "1.23.0" || impact.ToolchainRequirements[0].Action != "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff" {
 			t.Fatalf("canonical go toolchain requirements=%+v", impact.ToolchainRequirements)
+		}
+	} else if in.scenario.toolchainUV {
+		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainUV || impact.ToolchainRequirements[0].VersionSpec != "0.13.15" || impact.ToolchainRequirements[0].Action != "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951" {
+			t.Fatalf("canonical uv toolchain requirements=%+v", impact.ToolchainRequirements)
 		}
 	} else if in.scenario.toolchainRust {
 		if len(impact.ToolchainRequirements) != 1 || impact.ToolchainRequirements[0].Toolchain != domain.ToolchainRust || impact.ToolchainRequirements[0].VersionSpec != "1.98.0" || impact.ToolchainRequirements[0].Action != "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca" || !slices.Equal(impact.ToolchainRequirements[0].Components, []string{domain.ToolchainComponentClippy, domain.ToolchainComponentRustfmt}) {

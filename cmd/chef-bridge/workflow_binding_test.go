@@ -924,6 +924,101 @@ func TestEvaluatePortableWorkflowConcurrencyFailClosed(t *testing.T) {
 	}
 }
 
+func TestPortableWorkflowExecutionBindingDerivesExactUVToolchainVersion(t *testing.T) {
+	content := []byte(`jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.15'
+          enable-cache: false
+      - run: uv run --locked pytest
+`)
+	binding, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "uv run --locked pytest")
+	if err != nil {
+		t.Fatalf("pinned uv toolchain workflow rejected: %v", err)
+	}
+	if len(binding.ToolchainRequirements) != 1 {
+		t.Fatalf("requirements=%+v", binding.ToolchainRequirements)
+	}
+	requirement := binding.ToolchainRequirements[0]
+	if requirement.Toolchain != "uv" || requirement.VersionSpec != "0.13.15" || requirement.Action != "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951" {
+		t.Fatalf("requirement=%+v", requirement)
+	}
+}
+
+func TestPortableWorkflowExecutionBindingRejectsUnsupportedUVToolchainShapes(t *testing.T) {
+	base := `jobs:
+  test:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+%s      - run: uv run --locked pytest
+`
+	for name, step := range map[string]string{
+		"unpinned": `      - uses: astral-sh/setup-uv@v10
+        with:
+          version: '0.13.15'
+          enable-cache: false
+`,
+		"omitted version": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+`,
+		"latest version": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: latest
+          enable-cache: false
+`,
+		"partial version": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13'
+          enable-cache: false
+`,
+		"range version": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '>=0.13.7,<0.14.0'
+          enable-cache: false
+`,
+		"version file": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: pyproject.toml
+          enable-cache: false
+`,
+		"omitted cache": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.15'
+`,
+		"cache enabled": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.15'
+          enable-cache: true
+`,
+		"cache auto string": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.15'
+          enable-cache: auto
+`,
+		"extra input": `      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.13.15'
+          enable-cache: false
+          checksum: abc
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			content := []byte(fmt.Sprintf(base, step))
+			if _, err := derivePortableWorkflowExecutionBinding(content, gitBlobSHA1(content), "test", "uv run --locked pytest"); err == nil {
+				t.Fatal("unsupported uv toolchain shape accepted")
+			}
+		})
+	}
+}
+
 func TestPortableWorkflowExecutionBindingDerivesPinnedGoToolchainVersion(t *testing.T) {
 	content := []byte(`jobs:
   test:

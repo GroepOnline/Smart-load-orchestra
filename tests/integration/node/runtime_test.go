@@ -121,6 +121,7 @@ func seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t *testing.T, slots rediss
 			ToolchainCapabilities: []domain.ToolchainCapability{
 				{Toolchain: domain.ToolchainNode, Version: nodeVersion, ProbeOutput: "v" + nodeVersion, ProbedAt: now},
 				{Toolchain: domain.ToolchainGo, Version: "1.23.0", ProbeOutput: "go version go1.23.0 linux/amd64", ProbedAt: now},
+				{Toolchain: domain.ToolchainUV, Version: "0.13.15", ProbeOutput: "uv 0.13.15 (x86_64-unknown-linux-gnu)", ProbedAt: now},
 				{Toolchain: domain.ToolchainRust, Version: "1.98.0", ProbeOutput: "rustc 1.98.0 (012345678 2026-01-01)", ProbedAt: now, ComponentProbes: []domain.ToolchainComponentProbe{
 					{Component: domain.ToolchainComponentClippy, ProbeOutput: "clippy 0.1.98 (0123456789 2026-01-01)"},
 					{Component: domain.ToolchainComponentRustfmt, ProbeOutput: "rustfmt 1.8.0-stable (0123456789 2026-01-01)"},

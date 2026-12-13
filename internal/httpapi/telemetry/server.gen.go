@@ -183,6 +183,7 @@ const (
 	Node   DecisionTraceImpactInputsToolchainRequirementsToolchain = "node"
 	Python DecisionTraceImpactInputsToolchainRequirementsToolchain = "python"
 	Rust   DecisionTraceImpactInputsToolchainRequirementsToolchain = "rust"
+	Uv     DecisionTraceImpactInputsToolchainRequirementsToolchain = "uv"
 )
 
 // Valid indicates whether the value is a known member of the DecisionTraceImpactInputsToolchainRequirementsToolchain enum.
@@ -195,6 +196,8 @@ func (e DecisionTraceImpactInputsToolchainRequirementsToolchain) Valid() bool {
 	case Python:
 		return true
 	case Rust:
+		return true
+	case Uv:
 		return true
 	default:
 		return false
