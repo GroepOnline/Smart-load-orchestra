@@ -787,12 +787,76 @@ func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID in
 	return promoted, nil
 }
 
+func jobConcurrencyStateContains(state JobConcurrencyState, id string) bool {
+	if state.Holder == id {
+		return true
+	}
+	for _, entry := range state.Pending {
+		if entry.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *EntityStore) jobConcurrencyKeyContains(ctx context.Context, key, id string) (bool, error) {
+	c, err := s.pin.Cmdable(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	fields, err := c.HGetAll(ctx, key).Result()
+	if err != nil {
+		return false, fmt.Errorf("redisstore: load workflow concurrency occupant evidence: %w", err)
+	}
+	pending, err := decodeJobConcurrencyPending(fields["pending"])
+	if err != nil {
+		return false, err
+	}
+	if holder, exists := fields["holder"]; exists && holder == "" {
+		return false, fmt.Errorf("%w: malformed workflow concurrency holder evidence", ErrConcurrencyConflict)
+	}
+	return jobConcurrencyStateContains(JobConcurrencyState{Holder: fields["holder"], Pending: pending}, id), nil
+}
+
 func (s *EntityStore) jobConcurrencyKeyForExisting(ctx context.Context, entKey string) (string, bool, error) {
 	payload, _, err := s.loadDoc(ctx, entKey)
 	if err != nil {
 		return "", false, err
 	}
-	return jobConcurrencyScriptKey(payload)
+	canonicalKey, enabled, err := jobConcurrencyScriptKey(payload)
+	if err != nil || !enabled {
+		return canonicalKey, enabled, err
+	}
+	var job domain.Job
+	if err := json.Unmarshal(payload, &job); err != nil {
+		return "", false, fmt.Errorf("%w: decode job concurrency payload: %v", ErrBadInput, err)
+	}
+	if job.Impact.RepositoryID == 0 {
+		return canonicalKey, true, nil
+	}
+	legacyKey, err := legacyJobConcurrencyKeyForIdentity(job.Impact.Repo, job.Impact.SourceEvent.Concurrency.Group)
+	if err != nil {
+		return "", false, err
+	}
+	// Occupancy does not move between the exact and legacy namespaces during
+	// normal lifecycle execution; the startup migration is the only move and it
+	// closes lifecycle traffic while it runs. This read therefore selects the
+	// stable release namespace, while the mutation itself remains atomic in Lua.
+	exactMember, err := s.jobConcurrencyKeyContains(ctx, canonicalKey, job.ID)
+	if err != nil {
+		return "", false, err
+	}
+	legacyMember, err := s.jobConcurrencyKeyContains(ctx, legacyKey, job.ID)
+	if err != nil {
+		return "", false, err
+	}
+	if exactMember && legacyMember {
+		return "", false, fmt.Errorf("%w: workflow concurrency occupant exists in exact and legacy keys", ErrConcurrencyConflict)
+	}
+	if legacyMember {
+		return legacyKey, true, nil
+	}
+	return canonicalKey, true, nil
 }
 
 func concurrencyScriptFlag(enabled bool) string {

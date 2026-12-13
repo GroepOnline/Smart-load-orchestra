@@ -364,6 +364,40 @@ func TestRedisLegacyWorkflowConcurrencyLifecycleReleasesNameKeyedOccupancy(t *te
 	}
 }
 
+func TestRedisLegacyWorkflowConcurrencyLifecycleReleasesPositiveIdentityNameKeyedOccupancy(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE2"
+	repo, group := "GroepOnline/cloudflare", "legacy positive identity lifecycle release"
+	payload := func(state string, revision int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"repository_id":1001,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, jobID, revision, state, repo, group))
+	}
+	if err := entities.Create(ctx, domain.KindJob, payload("running", 1)); err != nil {
+		t.Fatal(err)
+	}
+	legacySum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	legacyKey := "{tenant:ctl-job}:conc:" + fmt.Sprintf("%x", legacySum[:])
+	if err := client.HSet(ctx, legacyKey, "holder", jobID).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := entities.RemoveJobAdmission(ctx, jobID, 1, "t1", "active"); err != nil {
+		t.Fatalf("positive-identity legacy delete: %v", err)
+	}
+	exists, err := client.HExists(ctx, legacyKey, "holder").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("positive-identity legacy name-keyed holder survived terminal lifecycle release")
+	}
+}
+
 func TestRedisJobAdmissionWorkflowConcurrencyConcurrentAdmission(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
