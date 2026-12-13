@@ -25,10 +25,12 @@ import platform
 import re
 import socket
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 FORMAT_MARKER = "<!-- format: learn-log v1 -->"
@@ -362,9 +364,30 @@ def load_or_init(path: Path, skeleton: str) -> str:
     return skeleton
 
 
+@contextmanager
+def locked_directory(path: Path):
+    # Replacing a file changes its inode. Lock the stable parent across the
+    # whole read/modify/replace, including first use by concurrent workers.
+    path.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as out:
+        tmp = Path(out.name)
+        try:
+            out.write(text)
+            out.flush()
+            if path.exists():
+                tmp.chmod(path.stat().st_mode & 0o777)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def split_learned(text: str) -> tuple[str, list[str], str, str]:
@@ -379,53 +402,37 @@ def split_learned(text: str) -> tuple[str, list[str], str, str]:
     return pre, entries, hbody, hend
 
 
-LEARNED_SECTIONS = ("## Active", "## History")
-
-
-def missing_sections(text: str) -> list[str]:
-    """Sections a learn-log v1 file needs before this CLI may rewrite it.
-
-    Both rewriting commands (`add-learning`, `prune`) rebuild the file from the
-    parsed sections. On a file without them the parse is empty, so rewriting
-    would drop whatever the author actually wrote — refuse instead.
-    """
-    return [section for section in LEARNED_SECTIONS if f"{section}\n" not in text]
+def learned_format_error(text: str) -> str | None:
+    """Reject ambiguous boundaries before any command can discard notes."""
+    for heading in ("## Active", "## History"):
+        if text.count(heading + "\n") != 1 or "\n" + heading + "\n" not in text:
+            return f"expected exactly one {heading} section"
+    if FORMAT_MARKER not in text:
+        return "missing learn-log v1 marker"
+    active, separator, history = text.split("## Active\n", 1)[1].partition("## History\n")
+    if not separator or "</details>" not in history:
+        return "invalid history section"
+    if active.strip() and not active.lstrip().startswith("- ["):
+        return "unrecognised notes in Active"
+    return None
 
 
 def refuse_unrecognised(path: Path, text: str) -> None:
-    missing = missing_sections(text)
-    if missing:
-        sys.exit(
-            f"cloud-agent-learn: {path.name} has no "
-            + " / ".join(repr(section) for section in missing)
-            + " section; refusing to rewrite unrecognised content — "
-            "migrate it to learn-log v1 first"
-        )
+    if error := learned_format_error(text):
+        sys.exit(f"cloud-agent-learn: refusing to rewrite {path.name}: {error}")
 
 
 def cmd_init(args: argparse.Namespace) -> None:
-    layers = LAYERS if args.layer == "all" else (args.layer,)
-    for layer in layers:
-        md = layer_md_dir(layer)
-        md.mkdir(parents=True, exist_ok=True)
-        cpath = md / "CHANGELOG.md"
-        lpath = md / "LEARNED.md"
-        if not cpath.exists():
-            src = None
-            if layer == "org":
-                tracked = tracked_org_dir()
-                if tracked and (tracked / "CHANGELOG.md").is_file():
-                    src = tracked / "CHANGELOG.md"
-            write(cpath, src.read_text(encoding="utf-8") if src else changelog_skeleton(layer))
-        if not lpath.exists():
-            src = None
-            if layer == "org":
-                tracked = tracked_org_dir()
-                if tracked and (tracked / "LEARNED.md").is_file():
-                    src = tracked / "LEARNED.md"
-            write(lpath, src.read_text(encoding="utf-8") if src else learned_skeleton(layer))
-        ops_path(layer).parent.mkdir(parents=True, exist_ok=True)
-        print(f"init {layer}: md={md} ops={ops_path(layer)}")
+    layer = args.layer
+    md = layer_md_dir(layer)
+    tracked = tracked_org_dir() if layer == "org" else None
+    for name, skeleton in (("CHANGELOG.md", changelog_skeleton), ("LEARNED.md", learned_skeleton)):
+        path = md / name
+        if not path.exists():
+            source = tracked / name if tracked else None
+            write(path, source.read_text(encoding="utf-8") if source and source.is_file() else skeleton(layer))
+    ops_path(layer).parent.mkdir(parents=True, exist_ok=True)
+    print(f"init {layer}: md={md} ops={ops_path(layer)}")
 
 
 def cmd_paths(args: argparse.Namespace) -> None:
@@ -465,13 +472,15 @@ def cmd_add_change(args: argparse.Namespace) -> None:
         )
     refuse_secrets(args.summary, args.why, ev)
     md = layer_md_dir(args.layer)
-    md.mkdir(parents=True, exist_ok=True)
     path = md / "CHANGELOG.md"
     text = load_or_init(path, changelog_skeleton(args.layer))
     entry = (
         f"\n## [{today()}] {args.summary.strip()}\n"
         f"Why: {args.why.strip()}\nEvidence: {ev}\n"
     )
+    if entry in text:
+        print(f"change already recorded in {path}")
+        return
     if FORMAT_MARKER in text:
         head, tail = text.split(FORMAT_MARKER, 1)
         text = head + FORMAT_MARKER + entry + tail
@@ -492,13 +501,15 @@ def cmd_add_learning(args: argparse.Namespace) -> None:
         )
     refuse_secrets(args.insight, src)
     md = layer_md_dir(args.layer)
-    md.mkdir(parents=True, exist_ok=True)
     path = md / "LEARNED.md"
     text = load_or_init(path, learned_skeleton(args.layer))
     entry = (
         f"- [{today()}] ({args.confidence}) {args.insight.strip()} — source: {src}\n"
     )
     refuse_unrecognised(path, text)
+    if "\n" + entry in text:
+        print(f"learning already recorded in {path}")
+        return
     head, tail = text.split("## Active\n", 1)
     rest = tail.lstrip("\n")
     # Keep the section break when Active is empty: the entry line already ends
@@ -573,15 +584,8 @@ def lint_layer(layer: str) -> list[str]:
         text = lpath.read_text(encoding="utf-8")
         if scan_secrets(text):
             errors.append(f"{layer} LEARNED.md: secret-like content (details omitted)")
-        if FORMAT_MARKER in text:
-            # A file that claims learn-log v1 and lacks a section would be
-            # refused by add-learning/prune at use time; the gate must say so
-            # now, not after someone's first attempt to record a lesson.
-            for section in missing_sections(text):
-                errors.append(
-                    f"{layer} LEARNED.md: declares learn-log v1 but has no "
-                    f"{section!r} section"
-                )
+        if error := learned_format_error(text):
+            errors.append(f"{layer} LEARNED.md: {error}")
         _pre, entries, _hbody, _hend = split_learned(text)
         if len(entries) > ACTIVE_CAP:
             errors.append(
@@ -765,7 +769,14 @@ def main() -> None:
     a.set_defaults(fn=cmd_external_status)
 
     args = p.parse_args()
-    args.fn(args)
+    if args.cmd not in {"init", "add-learning", "add-change", "prune"}:
+        args.fn(args)
+        return
+    layers = LAYERS if args.layer == "all" else (args.layer,)
+    for layer in layers:
+        args.layer = layer
+        with locked_directory(layer_md_dir(layer)):
+            args.fn(args)
 
 
 if __name__ == "__main__":

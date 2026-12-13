@@ -33,31 +33,33 @@ jobs:
     name: verify (amd64)
     outputs:
       coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
-    # Group-25 ARC pods cap ephemeral storage at 8Gi per pod (ci-runners
-    # pool/company-ci.yaml). A cold `go tool vacuum` build alone peaks at
-    # ~7.7 GiB (GOCACHE + GOTMPDIR + module cache), so the pod is evicted
-    # mid verify-openapi ("runner lost communication", 1GR-1303). Run on the
-    # repo-scoped persistent x86_64 listener weg54-slo-cluster, mirroring the
-    # arm64 lane. Private repo: no fork pull_request reaches it.
-    runs-on: [self-hosted, Linux, X64, slo-cluster]
+    # Forks (including missing head metadata) use disposable hosted VMs.
+    # Organization runner restrictions must independently enforce access.
+    runs-on: &amd64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","slo-cluster"]') }}
     timeout-minutes: 25
+    env:
+      EXPECTED_ARCH: amd64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      # Persistent listener: GOCACHE survives between jobs, and Actions cache
-      # entries would only add pressure on the repo cache quota.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Scope Go caches to this runner
+      - &scope-cache
+        name: Scope Go caches to this runner
+        if: runner.environment == 'self-hosted'
         run: |
           runner_work="$(dirname "$RUNNER_TEMP")"
           mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
           echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
           echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
-      - name: Keep Go cache inside runner disk budget
+      - &disk-budget
+        name: Keep Go cache inside runner disk budget
+        if: runner.environment == 'self-hosted'
         run: |
           avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
           if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
@@ -75,18 +77,22 @@ jobs:
             exit 1
           fi
           echo "available disk ${avail_mib} MiB before verification"
-      - name: Confirm native toolchain
+      - uses: ./.github/actions/test-python
+      - &compiler
+        name: Confirm native toolchain
         run: |
-          test "$(go env GOHOSTARCH)" = amd64
+          test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
           cc --version
       # Keep Go's multi-GiB build staging in the per-job temp dir, which the
       # runner clears after each job, instead of the shared host /tmp.
-      - name: Build release binaries
+      - &build
+        name: Build release binaries
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: make build
       # The testcontainers phase runs once, in verify-cluster.
-      - name: Run non-cluster verification phases
+      - &non-cluster
+        name: Run non-cluster verification phases
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
@@ -117,170 +123,61 @@ jobs:
 
   native-arm64:
     name: verify (arm64)
-    env:
-      # The lanes host runs twelve unisolated runner processes on twelve OCPUs;
-      # do not let each job compile/test as if it owns the whole host.
-      GOMAXPROCS: "2"
-    # Group 25 is x86_64-only and hosted ubuntu-24.04-arm is billing-blocked
-    # (Linear 1GR-136). The shared slo-arm64 label also matches legacy
-    # disk-constrained singletons, so require the capacity-tested lane fleet
-    # explicitly (private repo, secretless job, no fork PRs).
-    runs-on: [self-hosted, Linux, ARM64, slo-arm64, lanes-arm64]
+    runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 25
+    env:
+      EXPECTED_ARCH: arm64
+      GOMAXPROCS: "2"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      # Persistent listener: GOCACHE survives between jobs, and its ~2 GiB
-      # Actions cache entries evict the amd64 entry from the repo cache quota.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Scope Go caches to this runner
-        run: |
-          runner_work="$(dirname "$RUNNER_TEMP")"
-          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
-          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
-      - name: Keep Go cache inside runner disk budget
-        run: |
-          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
-            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
-            go clean -cache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
-            go clean -modcache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
-            exit 1
-          fi
-          echo "available disk ${avail_mib} MiB before verification"
-      - name: Confirm native toolchain
-        run: |
-          test "$(go env GOHOSTARCH)" = arm64
-          cc --version
-      - name: Build release binaries
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-        run: make build
-      # Match amd64: keep the native lane finite and run testcontainers in a
-      # separate parallel arm64 cluster job. Serializing both halves in one
-      # arm64 job exceeds the 25-minute job timeout on a cold lane even when
-      # every test passes.
-      - name: Run non-cluster verification phases
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-openapi verify-lint verify-unit-pbt-cov verify-security
+      - *checkout
+      - *setup-go
+      - *scope-cache
+      - *disk-budget
+      - uses: ./.github/actions/test-python
+      - *compiler
+      - *build
+      - *non-cluster
 
   verify-cluster:
     name: verify-cluster
-    # Testcontainers needs a Docker daemon, which the OCI ARC lane does not
-    # provide, and the hosted lane is billing-blocked (Linear 1GR-136).
-    # Interim lane: repo-scoped persistent listener weg54-slo-cluster
-    # (x86_64, docker-group access), recorded as a dated exception in the
-    # ci-runners inventory. Private repo: no fork pull_request reaches it.
-    runs-on: [self-hosted, Linux, X64, slo-cluster]
+    runs-on: *amd64
     timeout-minutes: 15
+    env:
+      EXPECTED_ARCH: amd64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      # Persistent listener: GOCACHE survives between jobs, and its ~2 GiB
-      # Actions cache entries evict the amd64 entry from the repo cache quota.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Scope Go caches to this runner
+      - *checkout
+      - *setup-go
+      - *scope-cache
+      - *disk-budget
+      - &docker
+        name: Confirm native Docker toolchain
         run: |
-          runner_work="$(dirname "$RUNNER_TEMP")"
-          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
-          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
-      - name: Keep Go cache inside runner disk budget
-        run: |
-          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
-            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
-            go clean -cache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
-            go clean -modcache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
-            exit 1
-          fi
-          echo "available disk ${avail_mib} MiB before verification"
-      - name: Confirm Docker toolchain
-        run: docker info --format '{{.ServerVersion}}'
-      - name: Run cumulative cluster integration (testcontainers)
+          test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
+          docker info --format '{{.ServerVersion}}'
+      - &cluster
+        name: Run cumulative cluster integration (testcontainers)
         env:
           GOTMPDIR: ${{ runner.temp }}
         run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
 
   verify-cluster-arm64:
     name: verify-cluster (arm64)
-    env:
-      GOMAXPROCS: "2"
     # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
     # lane hit the 25-minute cancellation boundary while tests were passing.
-    # The 12-instance lanes fleet can run this in parallel and still proves
-    # the same cluster phase on the native architecture. Keep the original
-    # 25-minute bound here too: a cold/contended lane can spend several
-    # minutes compiling the race-instrumented integration binaries before the
-    # first test starts, so 15 minutes can cancel a passing suite mid-run.
-    runs-on: [self-hosted, Linux, ARM64, slo-arm64, lanes-arm64]
+    # Keep the fork-isolated runner expression and the 25-minute bound: cold
+    # lanes can spend several minutes compiling race-instrumented binaries.
+    runs-on: *arm64
     timeout-minutes: 25
+    env:
+      EXPECTED_ARCH: arm64
+      GOMAXPROCS: "2"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Scope Go caches to this runner
-        run: |
-          runner_work="$(dirname "$RUNNER_TEMP")"
-          mkdir -p "$runner_work/.cache/go-build" "$runner_work/.cache/go-mod"
-          echo "GOCACHE=$runner_work/.cache/go-build" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$runner_work/.cache/go-mod" >> "$GITHUB_ENV"
-      - name: Keep Go cache inside runner disk budget
-        run: |
-          avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_CACHE_BUDGET_MIB" ]; then
-            echo "available disk ${avail_mib} MiB is below the ${VERIFY_RUNNER_CACHE_BUDGET_MIB} MiB verification budget; cleaning this runner's Go build cache"
-            go clean -cache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "available disk ${avail_mib} MiB remains low; cleaning this runner's Go module cache"
-            go clean -modcache
-            avail_mib="$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR == 2 { print $4 }')"
-          fi
-          if [ "$avail_mib" -lt "$VERIFY_RUNNER_MIN_FREE_MIB" ]; then
-            echo "::error::only ${avail_mib} MiB available after runner-scoped Go cache cleanup; runner disk pressure is outside the workflow cache"
-            exit 1
-          fi
-          echo "available disk ${avail_mib} MiB before verification"
-      - name: Confirm native Docker toolchain
-        run: |
-          test "$(go env GOHOSTARCH)" = arm64
-          docker info --format '{{.ServerVersion}}'
-      - name: Run cumulative cluster integration (testcontainers)
-        env:
-          GOTMPDIR: ${{ runner.temp }}
-        run: VERIFY_PROFILE="$VERIFY_PROFILE" make verify-cluster
+      - *checkout
+      - *setup-go
+      - *scope-cache
+      - *disk-budget
+      - *docker
+      - *cluster
 
   upload-coverage-go:
     name: upload-coverage (go)
@@ -315,7 +212,9 @@ jobs:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
     timeout-minutes: 5
-    if: ${{ always() }}
+    # A superseded PR must release its concurrency slot even while this job
+    # awaits a runner. Failed dependencies still reach the assertions below.
+    if: ${{ !cancelled() || failure() || github.event_name != 'pull_request' }}
     needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64]
     steps:
       - name: Require both architectures and both cluster lanes

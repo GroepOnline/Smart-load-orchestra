@@ -148,29 +148,29 @@ func (s *Service) executeCreateJob(ctx context.Context, opts MutateOptions, job 
 	if err := s.validateJobAdmission(ctx, raw, job); err != nil {
 		return out, err
 	}
-	dispatchMode, dedupePolicy, err := s.activeDispatchAndDedupe(ctx)
+	policy, err := s.admissionPolicy(ctx)
 	if err != nil {
 		return out, err
 	}
-	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != dispatchMode {
-		err := conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", dispatchMode, *opts.ExpectedDispatchMode), nil)
+	if opts.ExpectedDispatchMode != nil && *opts.ExpectedDispatchMode != policy.DispatchMode {
+		err := conflict(ErrCodeStateConflict, fmt.Sprintf("active dispatch mode %q does not match expected mode %q", policy.DispatchMode, *opts.ExpectedDispatchMode), nil)
 		if !recovering {
 			err = beforeSideEffects(err)
 		}
 		return out, err
 	}
 	eventID := sagaEventID(opts, "create:job", "")
-	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, dispatchMode, dedupePolicy); err != nil {
+	if recovered, ok, err := s.recoverCreatedJobOutcome(ctx, eventID, job.PoolID, assignedID, recovering, policy); err != nil {
 		return out, err
 	} else if ok {
 		return recovered, nil
 	}
-	return s.completeCreateJobAdmission(ctx, opts, job, raw, now, eventID, dispatchMode, dedupePolicy)
+	return s.completeCreateJobAdmission(ctx, opts, job, raw, now, eventID, policy)
 }
 
-func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, dispatchMode domain.DispatchMode, dedupePolicy domain.DedupePolicy) (idemOutcome[domain.Job], error) {
+func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOptions, job domain.Job, raw json.RawMessage, now time.Time, eventID string, policy domain.PlatformPolicy) (idemOutcome[domain.Job], error) {
 	var out idemOutcome[domain.Job]
-	existing, drop, superseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, dedupePolicy)
+	existing, drop, superseded, impactDecision, err := s.applyJobDedupe(ctx, opts, job, now, policy.DedupePolicy)
 	if err != nil {
 		return out, err
 	}
@@ -190,10 +190,7 @@ func (s *Service) completeCreateJobAdmission(ctx context.Context, opts MutateOpt
 	if err := s.persistAdmittedJob(ctx, raw, job, superseded, maxQueued, maxActive); err != nil {
 		return out, err
 	}
-	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
-		return out, err
-	}
-	if err := s.finalizeAcceptedJob(ctx, eventID, job.ID, job, dispatchMode, impactDecision); err != nil {
+	if err := s.finalizeAcceptedJob(ctx, eventID, job, policy, impactDecision); err != nil {
 		return out, err
 	}
 	return idemOutcome[domain.Job]{Value: job, Revision: 1, Status: 201}, nil
@@ -230,15 +227,18 @@ func validateCDFreshness(job domain.Job) error {
 	return nil
 }
 
-func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID, assignedID string, job domain.Job, dispatchMode domain.DispatchMode, impactDecision *impactDedupeDecision) error {
-	if err := s.emitEventWithID(ctx, eventID, "job.queued", assignedID, nil, nil, map[string]any{
-		"job_id":        assignedID,
+func (s *Service) finalizeAcceptedJob(ctx context.Context, eventID string, job domain.Job, policy domain.PlatformPolicy, impactDecision *impactDedupeDecision) error {
+	if err := s.persistImpactAdmissionTrace(ctx, job, impactDecision); err != nil {
+		return err
+	}
+	if err := s.emitEventWithID(ctx, eventID, "job.queued", job.ID, nil, nil, map[string]any{
+		"job_id":        job.ID,
 		"pool_id":       job.PoolID,
-		"dispatch_mode": string(dispatchMode),
+		"dispatch_mode": string(policy.DispatchMode),
 	}); err != nil {
 		return err
 	}
-	return s.dispatchAcceptedJob(ctx, job, dispatchMode, impactDecision)
+	return s.dispatchAcceptedJob(ctx, job, policy, impactDecision)
 }
 
 func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
@@ -254,40 +254,28 @@ func (s *Service) persistAdmittedJob(ctx context.Context, raw json.RawMessage, j
 	return nil
 }
 
-func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, dispatchMode domain.DispatchMode, dedupePolicy domain.DedupePolicy) (idemOutcome[domain.Job], bool, error) {
+func (s *Service) recoverCreatedJobOutcome(ctx context.Context, eventID, poolID, jobID string, recovering bool, policy domain.PlatformPolicy) (idemOutcome[domain.Job], bool, error) {
 	recovered, ok, err := s.recoverCreatedJob(ctx, poolID, jobID, recovering)
 	if err != nil || !ok {
 		return idemOutcome[domain.Job]{}, false, err
 	}
-	if err := s.emitEventWithID(ctx, eventID, "job.queued", jobID, nil, nil, map[string]any{
-		"job_id":        jobID,
-		"pool_id":       recovered.PoolID,
-		"dispatch_mode": string(dispatchMode),
-	}); err != nil {
-		return idemOutcome[domain.Job]{}, false, err
-	}
-	impactDecision := newImpactDedupeDecision(recovered, s.nowUTC(), dedupePolicy)
+	impactDecision := newImpactDedupeDecision(recovered, s.nowUTC(), policy.DedupePolicy)
 	if impactDecision != nil && impactDecision.reason == "no_queued_match" {
 		impactDecision.reason = "recovered_without_dedupe_context"
 	}
-	if err := s.persistImpactAdmissionTrace(ctx, recovered, impactDecision); err != nil {
-		return idemOutcome[domain.Job]{}, false, err
-	}
-	if err := s.dispatchAcceptedJob(ctx, recovered, dispatchMode, impactDecision); err != nil {
+	if err := s.finalizeAcceptedJob(ctx, eventID, recovered, policy, impactDecision); err != nil {
 		return idemOutcome[domain.Job]{}, false, err
 	}
 	return idemOutcome[domain.Job]{Value: recovered, Revision: recovered.Revision, Status: 201}, true, nil
 }
 
-func (s *Service) activeDispatchAndDedupe(ctx context.Context) (domain.DispatchMode, domain.DedupePolicy, error) {
+// Defaults can queue jobs, but only a configured policy supplies a dispatch TTL.
+func (s *Service) admissionPolicy(ctx context.Context) (domain.PlatformPolicy, error) {
 	pol, _, err := s.loadActivePolicy(ctx)
-	if err == nil {
-		return pol.DispatchMode, pol.DedupePolicy, nil
-	}
 	if ce, ok := AsControlError(err); ok && ce.Code == ErrCodeNotFound {
-		return s.cfg.DefaultDispatchMode, s.cfg.DefaultDedupePolicy, nil
+		return domain.PlatformPolicy{DispatchMode: s.cfg.DefaultDispatchMode, DedupePolicy: s.cfg.DefaultDedupePolicy}, nil
 	}
-	return "", "", err
+	return pol, err
 }
 
 func (s *Service) recoverCreatedJob(ctx context.Context, poolID, jobID string, recovering bool) (domain.Job, bool, error) {

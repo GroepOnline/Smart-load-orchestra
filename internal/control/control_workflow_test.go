@@ -361,7 +361,7 @@ func TestUnknownDispatchModeDoesNotOffer(t *testing.T) {
 				ID: deterministicEntityID(domain.KindJob, "unknown-mode", name), TenantID: "t-test", PoolID: pool.ID, SourceID: src.ID, ProfileID: prf.ID,
 				Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral, EstimatedUnits: 1,
 			}
-			if err := h.svc.dispatchAcceptedJob(ctx, job, mode, nil); err != nil {
+			if err := h.svc.dispatchAcceptedJob(ctx, job, domain.PlatformPolicy{DispatchMode: mode}, nil); err != nil {
 				t.Fatalf("unexpected dispatch error: %v", err)
 			}
 			if reserved := h.store.poolReserved[pool.ID+":"+sys.ID]; reserved != 0 || len(h.store.poolOffers) != 0 || len(h.store.outboxEvents("attempt.offered")) != 0 {
