@@ -2142,6 +2142,21 @@ type Problem struct {
 // ProblemCode defines model for Problem.Code.
 type ProblemCode string
 
+// PullRequestCancellation Exact pull_request cancellation identity.
+type PullRequestCancellation struct {
+	PullNumber   int64 `json:"pull_number"`
+	RepositoryId int64 `json:"repository_id"`
+}
+
+// PullRequestCancellationReport Exact evidence for one pull_request cancellation pass.
+type PullRequestCancellationReport struct {
+	AlreadyInactive int       `json:"already_inactive"`
+	Cancelled       int       `json:"cancelled"`
+	JobIds          *[]string `json:"job_ids,omitempty"`
+	Matched         int       `json:"matched"`
+	Scanned         int       `json:"scanned"`
+}
+
 // RateCard Provider billing rate card mapping execution units to cost.
 type RateCard struct {
 	CreatedAt      time.Time             `json:"created_at"`
@@ -2616,6 +2631,12 @@ type PutExecutionProfileParams struct {
 	IfMatch string `json:"If-Match"`
 }
 
+// CancelPullRequestJobsParams defines parameters for CancelPullRequestJobs.
+type CancelPullRequestJobsParams struct {
+	// IdempotencyKey Replay-safe mutation key. Replay returns the exact original cancellation report; recovery of an interrupted pass resumes with the same barrier holder.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // ListTenantQuotaParams defines parameters for ListTenantQuota.
 type ListTenantQuotaParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -2984,6 +3005,9 @@ type CreateExecutionProfileJSONRequestBody = ExecutionProfile
 // PutExecutionProfileJSONRequestBody defines body for PutExecutionProfile for application/json ContentType.
 type PutExecutionProfileJSONRequestBody = ExecutionProfile
 
+// CancelPullRequestJobsJSONRequestBody defines body for CancelPullRequestJobs for application/json ContentType.
+type CancelPullRequestJobsJSONRequestBody = PullRequestCancellation
+
 // CreateTenantQuotaJSONRequestBody defines body for CreateTenantQuota for application/json ContentType.
 type CreateTenantQuotaJSONRequestBody = TenantQuota
 
@@ -3175,6 +3199,9 @@ type ServerInterface interface {
 	// PutExecutionProfile Put Execution Profile
 	// (PUT /v1/control/profiles/{id})
 	PutExecutionProfile(w http.ResponseWriter, r *http.Request, id string, params PutExecutionProfileParams)
+	// CancelPullRequestJobs Cancel Pull Request Jobs
+	// (POST /v1/control/pull-request-cancellations)
+	CancelPullRequestJobs(w http.ResponseWriter, r *http.Request, params CancelPullRequestJobsParams)
 	// ListTenantQuota List Tenant Quota
 	// (GET /v1/control/quotas)
 	ListTenantQuota(w http.ResponseWriter, r *http.Request, params ListTenantQuotaParams)
@@ -5360,6 +5387,51 @@ func (siw *ServerInterfaceWrapper) PutExecutionProfile(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutExecutionProfile(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelPullRequestJobs operation middleware
+func (siw *ServerInterfaceWrapper) CancelPullRequestJobs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelPullRequestJobsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelPullRequestJobs(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8055,6 +8127,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/rules/{id}", wrapper.DeleteRule)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/rules/{id}", wrapper.GetRule)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/control/rules/{id}", wrapper.PutRule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/pull-request-cancellations", wrapper.CancelPullRequestJobs)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/control/jobs", wrapper.ListJob)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/control/jobs", wrapper.CreateJob)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/control/jobs/{id}", wrapper.DeleteJob)
@@ -14384,6 +14457,142 @@ type PutExecutionProfiledefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response PutExecutionProfiledefaultApplicationProblemPlusJSONResponse) VisitPutExecutionProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobsRequestObject struct {
+	Params CancelPullRequestJobsParams
+	Body   *CancelPullRequestJobsJSONRequestBody
+}
+
+type CancelPullRequestJobsResponseObject interface {
+	VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error
+}
+
+type CancelPullRequestJobs200JSONResponse PullRequestCancellationReport
+
+func (response CancelPullRequestJobs200JSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobs400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CancelPullRequestJobs400ApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobs401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CancelPullRequestJobs401ApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobs403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response CancelPullRequestJobs403ApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobs409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CancelPullRequestJobs409ApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobs422ApplicationProblemPlusJSONResponse struct {
+	UnprocessableApplicationProblemPlusJSONResponse
+}
+
+func (response CancelPullRequestJobs422ApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobs503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CancelPullRequestJobs503ApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelPullRequestJobsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CancelPullRequestJobsdefaultApplicationProblemPlusJSONResponse) VisitCancelPullRequestJobsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -21802,6 +22011,9 @@ type StrictServerInterface interface {
 	// PutExecutionProfile Put Execution Profile
 	// (PUT /v1/control/profiles/{id})
 	PutExecutionProfile(ctx context.Context, request PutExecutionProfileRequestObject) (PutExecutionProfileResponseObject, error)
+	// CancelPullRequestJobs Cancel Pull Request Jobs
+	// (POST /v1/control/pull-request-cancellations)
+	CancelPullRequestJobs(ctx context.Context, request CancelPullRequestJobsRequestObject) (CancelPullRequestJobsResponseObject, error)
 	// ListTenantQuota List Tenant Quota
 	// (GET /v1/control/quotas)
 	ListTenantQuota(ctx context.Context, request ListTenantQuotaRequestObject) (ListTenantQuotaResponseObject, error)
@@ -23293,6 +23505,39 @@ func (sh *strictHandler) PutExecutionProfile(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutExecutionProfileResponseObject); ok {
 		if err := validResponse.VisitPutExecutionProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelPullRequestJobs operation middleware
+func (sh *strictHandler) CancelPullRequestJobs(w http.ResponseWriter, r *http.Request, params CancelPullRequestJobsParams) {
+	var request CancelPullRequestJobsRequestObject
+
+	request.Params = params
+
+	var body CancelPullRequestJobsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelPullRequestJobs(ctx, request.(CancelPullRequestJobsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelPullRequestJobs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelPullRequestJobsResponseObject); ok {
+		if err := validResponse.VisitCancelPullRequestJobsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

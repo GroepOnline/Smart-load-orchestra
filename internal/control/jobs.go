@@ -544,6 +544,9 @@ func (s *Service) jobAdmissionLimits(ctx context.Context, job domain.Job) (maxQu
 }
 
 func (s *Service) checkJobAdmissionDryRun(ctx context.Context, job domain.Job, superseded []domain.Job, maxQueued, maxActive int64) error {
+	if err := validatePullRequestAdmissionDryRunBarrier(ctx, s, job); err != nil {
+		return err
+	}
 	queued, running, err := s.countTenantJobs(ctx, job.TenantID)
 	if err != nil {
 		return err

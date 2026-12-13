@@ -173,6 +173,8 @@ func translateAdmissionStoreError(err error) error {
 		return tooManyRequests(ErrCodeQuotaExceeded, "tenant quota exceeded", err)
 	case errors.Is(err, redisstore.ErrConcurrencyConflict):
 		return conflict(ErrCodeStateConflict, "workflow concurrency group is occupied", err)
+	case errors.Is(err, redisstore.ErrAdmissionBarrierHeld):
+		return conflict(ErrCodeStateConflict, "pull-request cancellation admission barrier is active", err)
 	default:
 		return nil
 	}

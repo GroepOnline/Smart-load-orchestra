@@ -295,16 +295,6 @@ func postControlJSON(ctx context.Context, command, target string, payload any, i
 	}, client, stderr)
 }
 
-// putControlJSON replaces one control-plane entity under its exact strong
-// revision precondition. PUT mutations derive their replay identity on the
-// server from the If-Match revision plus payload, so no Idempotency-Key is
-// part of this contract.
-func putControlJSON(ctx context.Context, command, target string, payload any, ifMatch string, client *httpclient.Client, stderr io.Writer) (controlResponse, error) {
-	return sendControlMutationJSON(ctx, command, http.MethodPut, target, payload, func(req *http.Request) {
-		req.Header.Set("If-Match", ifMatch)
-	}, client, stderr)
-}
-
 // sendDispatch posts the dry-run body and fills the response fields of report.
 func sendDispatch(opts dispatchOptions, job webhookJob, decision routeDecision, report *dispatchReport, stderr io.Writer) (int, error) {
 	payload := dispatchBody{

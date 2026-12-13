@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"sort"
 	"testing"
 	"time"
 
@@ -101,8 +105,8 @@ func TestDiscoveryReconciliationCancelsAbsentExactPullRequestJob(t *testing.T) {
 	if control.jobs[terminal.ID].State != domain.JobSucceeded {
 		t.Fatal("terminal job was cancelled")
 	}
-	if len(control.puts) != 2 {
-		t.Fatalf("puts=%+v", control.puts)
+	if len(control.puts) != 0 || len(control.orderingPosts) != 2 {
+		t.Fatalf("puts=%+v orderingPosts=%+v", control.puts, control.orderingPosts)
 	}
 }
 
@@ -187,5 +191,81 @@ func TestDiscoveryReconciliationSkipsRepositoriesOutsideCoverage(t *testing.T) {
 	}
 	if report.Considered != 0 || report.Ambiguous != 0 || report.Matched != 0 || len(control.puts) != 0 {
 		t.Fatalf("report=%+v puts=%+v", report, control.puts)
+	}
+}
+
+func TestDiscoveryReconciliationOrdersCancellationAgainstLateAdmission(t *testing.T) {
+	initial := reconciliationTestJob(t, "KA", domain.JobQueued, 7)
+	late := reconciliationTestJob(t, "KB", domain.JobQueued, 7)
+	jobs := map[string]domain.Job{initial.ID: initial}
+	orderingCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/jobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []domain.Job{initial}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/control/pull-request-cancellations":
+			orderingCalls++
+			jobs[late.ID] = late
+			ids := make([]string, 0, len(jobs))
+			for id := range jobs {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			cancelled := make([]string, 0, len(ids))
+			for _, id := range ids {
+				job := jobs[id]
+				if directJobCancellationActive(job.State) {
+					job.State = domain.JobCancelled
+					job.Revision++
+					jobs[id] = job
+					cancelled = append(cancelled, id)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"scanned": len(ids), "matched": len(cancelled), "cancelled": len(cancelled), "already_inactive": 0, "job_ids": cancelled})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	report, err := runDiscoveryReconciliation(t, reconciliationDiscoveryReport(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orderingCalls != 1 {
+		t.Fatalf("orderingCalls=%d", orderingCalls)
+	}
+	if jobs[initial.ID].State != domain.JobCancelled || jobs[late.ID].State != domain.JobCancelled {
+		t.Fatalf("jobs=%+v", jobs)
+	}
+	if report.Cancelled != 2 || len(report.JobIDs) != 2 || len(report.Items) != 2 {
+		t.Fatalf("late admission escaped reconciliation ordering: report=%+v", report)
+	}
+}
+
+func TestDiscoveryCancellationIdempotencyKeyBindsExactReportContent(t *testing.T) {
+	base := reconciliationDiscoveryReport(reconciliationPullCandidate(7, false))
+	base.ObservedAt = "2026-12-10T22:00:00Z"
+	first, err := discoveryCancellationIdempotencyKey("poll-github-private-internal", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := discoveryCancellationIdempotencyKey("poll-github-private-internal", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != again {
+		t.Fatalf("same report key changed: %q vs %q", first, again)
+	}
+	changed := reconciliationDiscoveryReport(reconciliationPullCandidate(7, false))
+	changed.ObservedAt = "2026-12-10T22:00:00Z"
+	changed.Repositories[0].Candidates[0].HeadSHA = testDirectTreeSHA
+	different, err := discoveryCancellationIdempotencyKey("poll-github-private-internal", changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if different == first {
+		t.Fatal("changed discovery report reused the same cancellation idempotency key")
 	}
 }

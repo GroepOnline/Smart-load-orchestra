@@ -1125,7 +1125,7 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !enabled || len(keys) != 8 {
+	if !enabled || len(keys) != 9 {
 		t.Fatalf("keys len=%d enabled=%v", len(keys), enabled)
 	}
 	if err := AssertSameSlot(keys); err != nil {
@@ -1139,5 +1139,139 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	}
 	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
 		t.Fatal("invalid superseded entity id accepted")
+	}
+}
+
+func TestEntityStorePullRequestCancellationReportRecovery(t *testing.T) {
+	f := newFakeServer(t)
+	ctx := context.Background()
+	cluster := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs: []string{f.addr},
+		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+		},
+	})
+	t.Cleanup(func() { _ = cluster.Close() })
+	entities, err := NewEntityStore(NewClusterPin(cluster), newTestClock(), Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := "pull-request-cancel:job_01KE5Q8600YP1F1M7WM20HANKA"
+	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 1001, 7, holder, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	report := json.RawMessage(`{"scanned":2,"matched":1,"cancelled":1,"job_ids":["job_01KE5Q8600YP1F1M7WM20HANKA"]}`)
+	released, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, holder, report, time.Minute)
+	if err != nil || !released {
+		t.Fatalf("release=%v err=%v", released, err)
+	}
+	got, ok, err := entities.LoadPullRequestCancellationReport(ctx, 1001, 7, holder)
+	if err != nil || !ok || string(got) != string(report) {
+		t.Fatalf("report ok=%v err=%v body=%s", ok, err, got)
+	}
+	active, err := entities.PullRequestAdmissionBarrierActive(ctx, 1001, 7)
+	if err != nil || active {
+		t.Fatalf("barrier active=%v err=%v after release", active, err)
+	}
+	if _, ok, err := entities.LoadPullRequestCancellationReport(ctx, 1001, 7, holder+"x"); err != nil || ok {
+		t.Fatalf("foreign holder report ok=%v err=%v", ok, err)
+	}
+	if released, err := entities.ReleasePullRequestAdmissionBarrier(ctx, 1001, 7, holder); err != nil || released {
+		t.Fatalf("repeat plain release released=%v err=%v, want inactive false", released, err)
+	}
+}
+
+func TestEntityStorePullRequestAdmissionBarrierValidation(t *testing.T) {
+	f := newFakeServer(t)
+	ctx := context.Background()
+	cluster := redis.NewClusterClient(&redis.ClusterOptions{
+		Addrs: []string{f.addr},
+		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+		},
+	})
+	t.Cleanup(func() { _ = cluster.Close() })
+	entities, err := NewEntityStore(NewClusterPin(cluster), newTestClock(), Pin{Local: 1, Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 0, 7, "holder", time.Minute); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("acquire invalid repository err=%v", err)
+	}
+	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 1001, 7, "", time.Minute); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("acquire empty holder err=%v", err)
+	}
+	if _, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, "", nil, 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("release empty holder err=%v", err)
+	}
+	if _, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, "holder", json.RawMessage(`{}`), 0); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("release report without ttl err=%v", err)
+	}
+	if _, ok, err := entities.LoadPullRequestCancellationReport(ctx, 1001, 0, "holder"); !errors.Is(err, ErrBadInput) || ok {
+		t.Fatalf("load invalid pull ok=%v err=%v", ok, err)
+	}
+	if _, err := entities.PullRequestAdmissionBarrierActive(ctx, 0, 7); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("active invalid repository err=%v", err)
+	}
+	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 1001, 7, "holder", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	barrierKey, err := PullRequestAdmissionBarrierKey(1001, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cluster.HSet(ctx, barrierKey, "expires_at_ms", "malformed").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entities.PullRequestAdmissionBarrierActive(ctx, 1001, 7); !errors.Is(err, ErrAdmissionBarrierHeld) {
+		t.Fatalf("malformed barrier expiry err=%v, want fail-closed holder error", err)
+	}
+}
+
+func TestPullRequestAdmissionBarrierScriptKeyBoundaries(t *testing.T) {
+	noop := "{tenant:ctl-job}:pr-cancel:none"
+	key, enabled, err := pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FE1"}`))
+	if err != nil || enabled || key != noop {
+		t.Fatalf("non-pull key=%q enabled=%v err=%v, want noop", key, enabled, err)
+	}
+	if _, _, err := pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{`)); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("malformed payload err=%v", err)
+	}
+	if _, _, err := pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{"impact":{"repository_id":0,"source_event":{"event_type":"pull_request","pull_number":7}}}`)); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("missing repository identity err=%v", err)
+	}
+	key, enabled, err = pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{"impact":{"repository_id":1001,"source_event":{"event_type":"pull_request","pull_number":7}}}`))
+	if err != nil || !enabled || key == noop {
+		t.Fatalf("pull key=%q enabled=%v err=%v, want exact barrier", key, enabled, err)
+	}
+	want, err := PullRequestAdmissionBarrierKey(1001, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != want {
+		t.Fatalf("pull key=%q, want %q", key, want)
+	}
+}
+
+func TestPullRequestCancellationKeyValidation(t *testing.T) {
+	if _, err := PullRequestAdmissionBarrierKey(0, 7); !errors.Is(err, ErrKey) {
+		t.Fatalf("barrier zero repository err=%v", err)
+	}
+	if _, err := PullRequestAdmissionBarrierKey(1001, 9007199254740992); !errors.Is(err, ErrKey) {
+		t.Fatalf("barrier unsafe pull err=%v", err)
+	}
+	if _, err := PullRequestCancellationReportKey(1001, 7, ""); !errors.Is(err, ErrKey) {
+		t.Fatalf("report empty holder err=%v", err)
+	}
+	first, err := PullRequestCancellationReportKey(1001, 7, "holder-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := PullRequestCancellationReportKey(1001, 7, "holder-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("distinct cancellation holders share one report key")
 	}
 }

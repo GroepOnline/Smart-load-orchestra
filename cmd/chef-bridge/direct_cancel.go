@@ -45,15 +45,19 @@ func controlJobsEndpoint(postTarget string) (string, error) {
 	return u.String(), nil
 }
 
-func controlJobEndpoint(jobsEndpoint, id string) (string, error) {
-	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
+func controlPullRequestCancellationsEndpoint(postTarget string) (string, error) {
+	jobsEndpoint, err := controlJobsEndpoint(postTarget)
+	if err != nil {
 		return "", err
 	}
 	u, err := url.Parse(jobsEndpoint)
 	if err != nil {
 		return "", err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/" + url.PathEscape(id)
+	if !strings.HasSuffix(u.Path, "/v1/control/jobs") {
+		return "", errors.New("direct lifecycle cancellation requires an exact control jobs endpoint")
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/v1/control/jobs") + "/v1/control/pull-request-cancellations"
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String(), nil
@@ -74,126 +78,12 @@ func controlJobsPageEndpoint(jobsEndpoint, cursor string) (string, error) {
 	return u.String(), nil
 }
 
-func directJobMatchesPullRequest(job domain.Job, event directTriggerEvent) bool {
-	if job.Impact == nil || job.Impact.SourceEvent == nil {
-		return false
-	}
-	source := job.Impact.SourceEvent
-	return source.EventType == "pull_request" &&
-		job.Impact.RepositoryID > 0 &&
-		event.RepositoryID > 0 &&
-		job.Impact.RepositoryID == event.RepositoryID &&
-		source.PullNumber == event.PullNumber
-}
-
 func directJobCancellationActive(state domain.JobState) bool {
 	switch state {
 	case domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
 		return true
 	default:
 		return false
-	}
-}
-
-func decodeControlJob(body string) (domain.Job, error) {
-	var job domain.Job
-	if err := json.Unmarshal([]byte(body), &job); err != nil {
-		return domain.Job{}, err
-	}
-	if err := job.Validate(); err != nil {
-		return domain.Job{}, err
-	}
-	return job, nil
-}
-
-func readControlJob(ctx context.Context, command, jobsEndpoint, id string, client *httpclient.Client, stderr io.Writer) (domain.Job, bool, error) {
-	endpoint, err := controlJobEndpoint(jobsEndpoint, id)
-	if err != nil {
-		return domain.Job{}, false, err
-	}
-	resp, err := getControlJSON(ctx, command, endpoint, client, stderr)
-	if err != nil || resp.truncated {
-		return domain.Job{}, false, fmt.Errorf("control job %q read is unverified", id)
-	}
-	if resp.status == http.StatusNotFound {
-		return domain.Job{}, false, nil
-	}
-	if resp.status != http.StatusOK {
-		return domain.Job{}, false, fmt.Errorf("control job %q read returned HTTP %d", id, resp.status)
-	}
-	job, err := decodeControlJob(resp.body)
-	if err != nil {
-		return domain.Job{}, false, fmt.Errorf("control job %q response is invalid: %w", id, err)
-	}
-	if job.ID != id {
-		return domain.Job{}, false, fmt.Errorf("control job %q read returned mismatched id %q", id, job.ID)
-	}
-	return job, true, nil
-}
-
-func validateControlJobCancellationResponse(resp controlResponse, current domain.Job) (bool, error) {
-	if resp.status != http.StatusOK {
-		return false, nil
-	}
-	updated, err := decodeControlJob(resp.body)
-	if err != nil || updated.ID != current.ID || updated.State != domain.JobCancelled || updated.Revision <= current.Revision {
-		return false, fmt.Errorf("control job %q cancellation response is invalid", current.ID)
-	}
-	return true, nil
-}
-
-func rereadControlJobForCancellation(ctx context.Context, command, jobsEndpoint string, current domain.Job, client *httpclient.Client, stderr io.Writer) (domain.Job, error) {
-	reread, found, err := readControlJob(ctx, command, jobsEndpoint, current.ID, client, stderr)
-	if err != nil {
-		return domain.Job{}, err
-	}
-	if !found {
-		return domain.Job{}, errJobCancellationTargetInactive
-	}
-	return reread, nil
-}
-
-var errJobCancellationTargetInactive = errors.New("control job cancellation target is already inactive")
-
-func cancelControlJob(ctx context.Context, command, jobsEndpoint string, initial domain.Job, client *httpclient.Client, stderr io.Writer) (bool, error) {
-	seenRevisions := map[int64]bool{}
-	current := initial
-	for {
-		if !directJobCancellationActive(current.State) {
-			return false, nil
-		}
-		if seenRevisions[current.Revision] {
-			return false, fmt.Errorf("control job %q cancellation made no revision progress", current.ID)
-		}
-		seenRevisions[current.Revision] = true
-		next := current
-		next.State = domain.JobCancelled
-		endpoint, err := controlJobEndpoint(jobsEndpoint, current.ID)
-		if err != nil {
-			return false, err
-		}
-		resp, err := putControlJSON(ctx, command, endpoint, next, fmt.Sprintf("\"rev-%d\"", current.Revision), client, stderr)
-		if err != nil || resp.truncated {
-			return false, fmt.Errorf("control job %q cancellation is unverified", current.ID)
-		}
-		accepted, err := validateControlJobCancellationResponse(resp, current)
-		if err != nil {
-			return false, err
-		}
-		if accepted {
-			return true, nil
-		}
-		if resp.status != http.StatusNotFound && resp.status != http.StatusConflict && resp.status != http.StatusPreconditionFailed {
-			return false, fmt.Errorf("control job %q cancellation returned HTTP %d", current.ID, resp.status)
-		}
-		reread, err := rereadControlJobForCancellation(ctx, command, jobsEndpoint, current, client, stderr)
-		if errors.Is(err, errJobCancellationTargetInactive) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		current = reread
 	}
 }
 
@@ -237,47 +127,59 @@ func listControlJobs(ctx context.Context, command, jobsEndpoint string, client *
 	return jobs, scanned, nil
 }
 
-func listDirectCancellationCandidates(ctx context.Context, command, jobsEndpoint string, event directTriggerEvent, client *httpclient.Client, stderr io.Writer) ([]domain.Job, int, error) {
-	jobs, scanned, err := listControlJobs(ctx, command, jobsEndpoint, client, stderr)
-	if err != nil {
-		return nil, 0, err
+func validateDirectCancellationReport(report directCancellationReport) error {
+	if report.Scanned < 0 || report.Matched < 0 || report.Cancelled < 0 || report.AlreadyInactive < 0 ||
+		report.Scanned < report.Matched || report.Cancelled > report.Matched || report.AlreadyInactive > report.Matched ||
+		report.Matched-report.Cancelled != report.AlreadyInactive || len(report.JobIDs) != report.Cancelled {
+		return errors.New("pull-request cancellation report is internally inconsistent")
 	}
-	var matches []domain.Job
-	for _, job := range jobs {
-		if directJobMatchesPullRequest(job, event) && directJobCancellationActive(job.State) {
-			matches = append(matches, job)
+	seen := map[string]bool{}
+	for _, id := range report.JobIDs {
+		if err := domain.ValidateEntityID(domain.KindJob, id); err != nil || seen[id] {
+			return errors.New("pull-request cancellation report contains invalid or duplicate job evidence")
 		}
+		seen[id] = true
 	}
-	sort.Slice(matches, func(i, j int) bool { return matches[i].ID < matches[j].ID })
-	return matches, scanned, nil
+	if !sort.StringsAreSorted(report.JobIDs) {
+		return errors.New("pull-request cancellation report job evidence is not deterministic")
+	}
+	return nil
+}
+
+func cancelPullRequestJobsThroughControl(ctx context.Context, command, postTarget string, repositoryID int64, pullNumber int, idempotencyKey string, client *httpclient.Client, stderr io.Writer) (directCancellationReport, error) {
+	var report directCancellationReport
+	if pullNumber <= 0 || repositoryID <= 0 || idempotencyKey == "" {
+		return report, errors.New("pull-request cancellation requires exact pull_request identity and a replay key")
+	}
+	endpoint, err := controlPullRequestCancellationsEndpoint(postTarget)
+	if err != nil {
+		return report, err
+	}
+	payload := struct {
+		RepositoryID int64 `json:"repository_id"`
+		PullNumber   int   `json:"pull_number"`
+	}{RepositoryID: repositoryID, PullNumber: pullNumber}
+	resp, err := sendControlMutationJSON(ctx, command, http.MethodPost, endpoint, payload, func(req *http.Request) { req.Header.Set("Idempotency-Key", idempotencyKey) }, client, stderr)
+	if err != nil || resp.truncated {
+		return report, errors.New("pull-request cancellation ordering is unverified")
+	}
+	if resp.status != http.StatusOK {
+		return report, fmt.Errorf("pull-request cancellation ordering returned HTTP %d", resp.status)
+	}
+	decoder := json.NewDecoder(strings.NewReader(resp.body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&report); err != nil {
+		return report, fmt.Errorf("pull-request cancellation response is invalid: %w", err)
+	}
+	if err := validateDirectCancellationReport(report); err != nil {
+		return directCancellationReport{}, err
+	}
+	return report, nil
 }
 
 func cancelDirectPullRequestJobs(ctx context.Context, command, postTarget string, event directTriggerEvent, client *httpclient.Client, stderr io.Writer) (directCancellationReport, error) {
-	var report directCancellationReport
-	if event.Event != "pull_request" || event.PullNumber <= 0 {
-		return report, errors.New("direct lifecycle cancellation requires exact pull_request identity")
+	if event.Event != "pull_request" {
+		return directCancellationReport{}, errors.New("direct lifecycle cancellation requires exact pull_request identity")
 	}
-	jobsEndpoint, err := controlJobsEndpoint(postTarget)
-	if err != nil {
-		return report, err
-	}
-	matches, scanned, err := listDirectCancellationCandidates(ctx, command, jobsEndpoint, event, client, stderr)
-	if err != nil {
-		return report, err
-	}
-	report.Scanned = scanned
-	report.Matched = len(matches)
-	for _, candidate := range matches {
-		cancelled, err := cancelControlJob(ctx, command, jobsEndpoint, candidate, client, stderr)
-		if err != nil {
-			return report, err
-		}
-		if cancelled {
-			report.Cancelled++
-			report.JobIDs = append(report.JobIDs, candidate.ID)
-		} else {
-			report.AlreadyInactive++
-		}
-	}
-	return report, nil
+	return cancelPullRequestJobsThroughControl(ctx, command, postTarget, event.RepositoryID, event.PullNumber, event.DeliveryID, client, stderr)
 }
