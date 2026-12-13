@@ -137,6 +137,41 @@ func (g *SingletonLeaseGuard) renew(ctx context.Context) error {
 	return nil
 }
 
+// renewUntilStop renews the lease every interval until stop closes or runCtx
+// ends. A renewal failure cancels runCtx and is reported, except when the
+// failure is this guard's own shutdown aborting an in-flight renewal: that
+// abort is not evidence of a lost lease.
+func (g *SingletonLeaseGuard) renewUntilStop(runCtx context.Context, stop <-chan struct{}, renewErr chan<- error, cancel context.CancelFunc) {
+	ticker := time.NewTicker(g.cfg.RenewInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-runCtx.Done():
+			return
+		case <-ticker.C:
+			if err := g.renew(runCtx); err != nil {
+				if stopping(stop) {
+					return
+				}
+				renewErr <- err
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func stopping(stop <-chan struct{}) bool {
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
+	}
+}
+
 // Run executes fn while continuously proving lease ownership. A renewal
 // failure observed while fn runs cancels fn and is returned, because GitHub
 // evidence mutation after losing the lease cannot be proven impossible. A
@@ -156,30 +191,7 @@ func (g *SingletonLeaseGuard) Run(ctx context.Context, fn func(context.Context) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(g.cfg.RenewInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-runCtx.Done():
-				return
-			case <-ticker.C:
-				if err := g.renew(runCtx); err != nil {
-					// Shutdown aborts an in-flight renewal on purpose; that abort
-					// is not evidence of a lost lease. Release still proves the
-					// lease after the workload returns.
-					select {
-					case <-stop:
-						return
-					default:
-					}
-					renewErr <- err
-					cancel()
-					return
-				}
-			}
-		}
+		g.renewUntilStop(runCtx, stop, renewErr, cancel)
 	}()
 	runResult := fn(runCtx)
 	close(stop)
