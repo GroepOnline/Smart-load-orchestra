@@ -355,25 +355,7 @@ func TestReconcileWorkflowConcurrencySkipsLegacyRepositoryIdentity(t *testing.T)
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 
-	// A job admitted before exact repository ids carries name-keyed occupancy;
-	// CreateJob now rejects that shape, so the record is seeded directly.
-	legacy := controlImpactJob(pool.ID, src.ID, prf.ID, "legacy-cutover", controlConcurrencyImpact(h.clock.Now().UTC(), "workflow-legacy-cutover", false))
-	legacy.Impact.RepositoryID = 0
-	legacy.State = domain.JobQueued
-	id, err := h.ids.NewEntityID(domain.KindJob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy.ID = id
-	legacy.SchemaVersion = domain.SchemaV1
-	legacy.Revision = 1
-	raw, err := json.Marshal(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.Create(ctx, domain.KindJob, raw); err != nil {
-		t.Fatal(err)
-	}
+	legacy := seedLegacyConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "legacy-cutover", "GroepOnline/chefgroep-status", "workflow-legacy-cutover")
 
 	dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10)
 	if err != nil {
@@ -391,15 +373,21 @@ func TestReconcileWorkflowConcurrencySkipsLegacyRepositoryIdentity(t *testing.T)
 	}
 }
 
-func TestWorkflowConcurrencyDispatchWaitsForIdentityCutoverActivation(t *testing.T) {
+func TestWorkflowConcurrencyDispatchWaitsForLegacyCutoverHolder(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	group := "workflow-cutover-activation"
+	group := "workflow-cutover-legacy-holder"
+	repo := "GroepOnline/chefgroep-status"
 
-	h.store.jobConcurrencyActivated = false
-	queued := createControlConcurrencyJobWithRepositoryIdentity(t, h, pool.ID, src.ID, prf.ID, "cutover-unactivated", "GroepOnline/chefgroep-status", 1001, group, false)
+	// A holder admitted by the previous release is still running under the
+	// name-keyed occupancy: the exact-id key cannot see it, so this group may
+	// not dispatch until that holder is terminal.
+	legacy := seedLegacyConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "cutover-legacy-holder", repo, group)
+	h.store.putLegacyJobConcurrency(repo, group, legacy.ID)
+
+	queued := createControlConcurrencyJobWithRepositoryIdentity(t, h, pool.ID, src.ID, prf.ID, "cutover-waiting", repo, 1001, group, false)
 	requireDispatchTraceMissing(t, h, queued.ID)
 
 	dispatched, err := h.svc.ReconcileWorkflowConcurrency(ctx, 10)
@@ -407,17 +395,56 @@ func TestWorkflowConcurrencyDispatchWaitsForIdentityCutoverActivation(t *testing
 		t.Fatal(err)
 	}
 	if dispatched != 0 {
-		t.Fatalf("dispatched=%d before cutover activation, want 0", dispatched)
+		t.Fatalf("dispatched=%d while a pre-identity holder is non-terminal, want 0", dispatched)
 	}
 	requireDispatchTraceMissing(t, h, queued.ID)
 
-	h.store.jobConcurrencyActivated = true
+	// The legacy holder finishing is the whole drain: the group dispatches
+	// again without any operator step.
+	holder, _, err := getEntity[domain.Job](ctx, h.svc, domain.KindJob, legacy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder.State = domain.JobSucceeded
+	raw, err := json.Marshal(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Save(ctx, domain.KindJob, raw, holder.Revision); err != nil {
+		t.Fatal(err)
+	}
 	dispatched, err = h.svc.ReconcileWorkflowConcurrency(ctx, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if dispatched != 1 {
-		t.Fatalf("dispatched=%d after cutover activation, want 1", dispatched)
+		t.Fatalf("dispatched=%d after the legacy holder finished, want 1", dispatched)
 	}
 	requireDispatchTraceExists(t, h, queued.ID)
+}
+
+// seedLegacyConcurrencyJob stages a queued Job in the pre-identity shape:
+// concurrency evidence plus repository name, but no exact repository id.
+// CreateJob rejects that shape now, so the record goes straight into the store.
+func seedLegacyConcurrencyJob(t *testing.T, h *testControlHarness, poolID, sourceID, profileID, key, repo, group string) domain.Job {
+	t.Helper()
+	job := controlImpactJob(poolID, sourceID, profileID, key, controlConcurrencyImpact(h.clock.Now().UTC(), group, false))
+	job.Impact.Repo = repo
+	job.Impact.RepositoryID = 0
+	job.State = domain.JobQueued
+	id, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.ID = id
+	job.SchemaVersion = domain.SchemaV1
+	job.Revision = 1
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(context.Background(), domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	return job
 }

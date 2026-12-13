@@ -16,14 +16,49 @@ func workflowConcurrencyStateConflict(detail string) error {
 	return conflict(ErrCodeStateConflict, detail, redisstore.ErrConcurrencyConflict)
 }
 
-func (s *Service) workflowConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
-	activated, err := s.deps.Aux.JobConcurrencyIdentityActivated(ctx)
+// workflowConcurrencyReconcilable reports whether one queued job may be
+// promoted and dispatched by the reconciler. A job admitted before exact
+// repository ids carries name-keyed occupancy the id-keyed key cannot address;
+// skipping it per job keeps one legacy entry from aborting the whole pass and
+// starving every other group.
+func (s *Service) workflowConcurrencyReconcilable(ctx context.Context, job domain.Job) (bool, error) {
+	evidence := jobConcurrencyEvidence(job.Impact)
+	if job.State != domain.JobQueued || evidence == nil || job.Impact == nil || job.Impact.RepositoryID <= 0 {
+		return false, nil
+	}
+	return s.workflowConcurrencyCutoverClear(ctx, job)
+}
+
+// workflowConcurrencyCutoverClear reports whether an id-keyed dispatch may run
+// for this job during the rename of the occupancy key from the mutable
+// repository name to the exact repository id. A pre-identity name-keyed holder
+// still admitted by the previous release is invisible to the id-keyed key, so
+// only that holder's own group waits; once it is terminal or missing the group
+// dispatches again without any operator step.
+func (s *Service) workflowConcurrencyCutoverClear(ctx context.Context, job domain.Job) (bool, error) {
+	if job.Impact == nil || job.Impact.Repo == "" {
+		return true, nil
+	}
+	evidence := jobConcurrencyEvidence(job.Impact)
+	if evidence == nil {
+		return true, nil
+	}
+	legacy, err := s.deps.Aux.LoadLegacyJobConcurrencyState(ctx, job.Impact.Repo, evidence.Group)
 	if err != nil {
 		return false, translateError(err)
 	}
-	return activated, nil
+	if legacy.Holder == "" {
+		return true, nil
+	}
+	holder, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, legacy.Holder)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !workflowConcurrencyNonterminal(holder.State), nil
 }
-
 func workflowConcurrencyKey(repositoryID int64, group string) string {
 	return strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
 }
@@ -129,8 +164,8 @@ func (s *Service) workflowConcurrencyDispatchAllowed(ctx context.Context, job do
 	if evidence == nil {
 		return true, nil
 	}
-	activated, err := s.workflowConcurrencyIdentityActivated(ctx)
-	if err != nil || !activated {
+	clear, err := s.workflowConcurrencyCutoverClear(ctx, job)
+	if err != nil || !clear {
 		return false, err
 	}
 	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
@@ -232,10 +267,6 @@ func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.J
 }
 
 func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
-	activated, err := s.workflowConcurrencyIdentityActivated(ctx)
-	if err != nil || !activated {
-		return false, err
-	}
 	holderID, err := s.workflowConcurrencyHolderForReconcile(ctx, repositoryID, group)
 	if err != nil {
 		return false, err
@@ -296,24 +327,20 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 			if dispatched >= limit {
 				break
 			}
-			evidence := jobConcurrencyEvidence(job.Impact)
-			if job.State != domain.JobQueued || evidence == nil || job.Impact == nil {
+			reconcilable, err := s.workflowConcurrencyReconcilable(ctx, job)
+			if err != nil {
+				return dispatched, err
+			}
+			if !reconcilable {
 				continue
 			}
-			if job.Impact.RepositoryID <= 0 {
-				// A job admitted before exact repository ids carries name-keyed
-				// occupancy that the id-keyed key cannot address. Skipping it
-				// per job keeps one legacy entry from aborting the whole pass
-				// and starving every other group; the documented cutover drain
-				// is what moves it.
-				continue
-			}
-			key := workflowConcurrencyKey(job.Impact.RepositoryID, evidence.Group)
+			group := jobConcurrencyEvidence(job.Impact).Group
+			key := workflowConcurrencyKey(job.Impact.RepositoryID, group)
 			if _, seen := seenGroups[key]; seen {
 				continue
 			}
 			seenGroups[key] = struct{}{}
-			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, job.Impact.RepositoryID, evidence.Group)
+			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, job.Impact.RepositoryID, group)
 			if err != nil {
 				return dispatched, err
 			}
