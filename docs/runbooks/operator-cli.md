@@ -228,6 +228,8 @@ The gate is fail-closed: without the activation marker the control plane dispatc
 
 Drain and activation for the control-job slot:
 
+The preferred activation path is the startup migration boundary in `workflow-concurrency-migration.md`: after the scan proves there is no unmigrated legacy occupancy, `chef-server` atomically writes both `{tenant:ctl-job}:conc-id-migration-complete` and `{tenant:ctl-job}:conc-id-activated`. Use the manual drain procedure below only for the exact identity release before that migration boundary is deployed, or as incident recovery under the same stop-the-writers conditions. Do not treat manual activation as a substitute for stopping old writers.
+
 1. Deploy this release with the gate closed (no marker).
 2. Let every pre-identity holder reach a terminal state. Cancel or delete every non-terminal pre-identity Job that must not continue; deleting an already terminal Job is not a substitute because its occupancy has already been released. New admissions may continue: they are id-keyed and stay queued.
 3. Prove that no pre-identity occupancy remains:

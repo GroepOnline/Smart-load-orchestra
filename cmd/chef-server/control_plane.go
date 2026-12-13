@@ -48,30 +48,32 @@ type controlPSILimits struct {
 }
 
 type controlPlaneFile struct {
-	SchemaVersion             int                     `json:"schema_version"`
-	IdempotencyInflightTTLMS  int64                   `json:"idempotency_inflight_ttl_ms"`
-	IdempotencyDoneTTLMS      int64                   `json:"idempotency_done_ttl_ms"`
-	MutationJournalTTLMS      int64                   `json:"mutation_journal_ttl_ms"`
-	MutationJournalIntervalMS int64                   `json:"mutation_journal_maintenance_interval_ms"`
-	MutationJournalBatchSize  int                     `json:"mutation_journal_maintenance_batch_size"`
-	DefaultPageLimit          int                     `json:"default_page_limit"`
-	TelemetryWSTicketTTLMS    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
-	TelemetryWSTicketTenant   string                  `json:"telemetry_ws_ticket_tenant"`
-	NodeWSTicketTTLMS         int64                   `json:"node_ws_ticket_ttl_ms"`
-	NodeWSTicketTenant        string                  `json:"node_ws_ticket_tenant"`
-	NodeReaperBatchSize       int                     `json:"node_reaper_batch_size"`
-	TelemetryStreamPollMS     int64                   `json:"telemetry_stream_poll_ms"`
-	WebhookDeliveryTimeoutMS  int64                   `json:"webhook_delivery_timeout_ms"`
-	MaxPageLimit              int                     `json:"max_page_limit"`
-	EventShardCount           int                     `json:"event_shard_count"`
-	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int                     `json:"approval_consume_max_retries"`
-	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
-	WAF                       struct {
+	SchemaVersion                             int                     `json:"schema_version"`
+	IdempotencyInflightTTLMS                  int64                   `json:"idempotency_inflight_ttl_ms"`
+	IdempotencyDoneTTLMS                      int64                   `json:"idempotency_done_ttl_ms"`
+	MutationJournalTTLMS                      int64                   `json:"mutation_journal_ttl_ms"`
+	MutationJournalIntervalMS                 int64                   `json:"mutation_journal_maintenance_interval_ms"`
+	MutationJournalBatchSize                  int                     `json:"mutation_journal_maintenance_batch_size"`
+	WorkflowConcurrencyMigrationScanBatchSize int                     `json:"workflow_concurrency_migration_scan_batch_size"`
+	WorkflowConcurrencyMigrationRetryMS       int64                   `json:"workflow_concurrency_migration_retry_ms"`
+	DefaultPageLimit                          int                     `json:"default_page_limit"`
+	TelemetryWSTicketTTLMS                    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
+	TelemetryWSTicketTenant                   string                  `json:"telemetry_ws_ticket_tenant"`
+	NodeWSTicketTTLMS                         int64                   `json:"node_ws_ticket_ttl_ms"`
+	NodeWSTicketTenant                        string                  `json:"node_ws_ticket_tenant"`
+	NodeReaperBatchSize                       int                     `json:"node_reaper_batch_size"`
+	TelemetryStreamPollMS                     int64                   `json:"telemetry_stream_poll_ms"`
+	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
+	MaxPageLimit                              int                     `json:"max_page_limit"`
+	EventShardCount                           int                     `json:"event_shard_count"`
+	DefaultDispatchMode                       string                  `json:"default_dispatch_mode"`
+	DefaultDedupePolicy                       string                  `json:"default_dedupe_policy"`
+	ApprovalRequiredActions                   []string                `json:"approval_required_actions"`
+	ApprovalReviewerScopes                    []string                `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes                 []string                `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries                 int                     `json:"approval_consume_max_retries"`
+	Scopes                                    controlhttp.ScopePolicy `json:"scopes"`
+	WAF                                       struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
@@ -118,6 +120,44 @@ type controlPlaneFile struct {
 	} `json:"ilb"`
 }
 
+func validateControlPlaneFile(cfg controlPlaneFile) error {
+	if cfg.SchemaVersion != 1 {
+		return fmt.Errorf("control plane config schema_version must be 1")
+	}
+	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
+		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
+	}
+	if cfg.WorkflowConcurrencyMigrationScanBatchSize < 1 {
+		return fmt.Errorf("control plane config workflow concurrency migration scan batch size must be positive")
+	}
+	if cfg.WorkflowConcurrencyMigrationRetryMS < 1 {
+		return fmt.Errorf("control plane config workflow concurrency migration retry must be positive")
+	}
+	if cfg.NodeReaperBatchSize < 1 {
+		return fmt.Errorf("control plane config node reaper batch size must be positive")
+	}
+	if cfg.WAF.MaxEntries < 1 {
+		return fmt.Errorf("control plane config waf max entries must be positive")
+	}
+	for _, action := range cfg.ApprovalRequiredActions {
+		if !domain.ApprovalAction(action).Valid() {
+			return fmt.Errorf("control plane config has invalid approval action %q", action)
+		}
+	}
+	// The control plane's critical writes (entities, leases, outbox,
+	// idempotency) must keep their WAITAOF DurabilityPin (AGENTS.md §4.1): a
+	// config that silently disables it fails closed here instead of degrading
+	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
+	// be exactly 1; standalone runs legitimately have no replicas.
+	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
+		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
+	}
+	if cfg.WAF.MaxEntries < 1 {
+		return fmt.Errorf("control plane config waf requires max_entries >= 1")
+	}
+	return nil
+}
+
 func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	var cfg controlPlaneFile
 	raw, err := os.ReadFile(path)
@@ -132,33 +172,8 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
 	}
-	if cfg.SchemaVersion != 1 {
-		return cfg, fmt.Errorf("control plane config schema_version must be 1")
-	}
-	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
-		return cfg, fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
-	}
-	if cfg.NodeReaperBatchSize < 1 {
-		return cfg, fmt.Errorf("control plane config node reaper batch size must be positive")
-	}
-	if cfg.WAF.MaxEntries < 1 {
-		return cfg, fmt.Errorf("control plane config waf max entries must be positive")
-	}
-	for _, action := range cfg.ApprovalRequiredActions {
-		if !domain.ApprovalAction(action).Valid() {
-			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
-		}
-	}
-	// The control plane's critical writes (entities, leases, outbox,
-	// idempotency) must keep their WAITAOF DurabilityPin (AGENTS.md §4.1): a
-	// config that silently disables it fails closed here instead of degrading
-	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
-	// be exactly 1; standalone runs legitimately have no replicas.
-	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
-		return cfg, fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
-	}
-	if cfg.WAF.MaxEntries < 1 {
-		return cfg, fmt.Errorf("control plane config waf requires max_entries >= 1")
+	if err := validateControlPlaneFile(cfg); err != nil {
+		return cfg, err
 	}
 	return cfg, nil
 }
@@ -198,6 +213,27 @@ func writeInitialBootstrapConfig(ctx context.Context, entities *redisstore.Entit
 		return fmt.Errorf("bootstrap first boot: %w", err)
 	}
 	return nil
+}
+
+func migrateLegacyWorkflowConcurrencyWithConfig(ctx context.Context, cfg controlPlaneFile, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
+	var report redisstore.JobConcurrencyMigrationReport
+	if pin == nil {
+		return report, fmt.Errorf("control plane requires a Valkey durability pin")
+	}
+	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
+	entities, err := redisstore.NewEntityStore(pin, systemClock{}, writePin)
+	if err != nil {
+		return report, err
+	}
+	return entities.MigrateLegacyJobConcurrency(ctx, cfg.WorkflowConcurrencyMigrationScanBatchSize)
+}
+
+func migrateLegacyWorkflowConcurrency(ctx context.Context, configPath string, pin redisstore.SlotClientProvider) (redisstore.JobConcurrencyMigrationReport, error) {
+	cfg, err := loadControlPlaneFile(configPath)
+	if err != nil {
+		return redisstore.JobConcurrencyMigrationReport{}, err
+	}
+	return migrateLegacyWorkflowConcurrencyWithConfig(ctx, cfg, pin)
 }
 
 func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string, pin redisstore.SlotClientProvider, bootstrapWrite controlPlaneBootstrapOptions) (*controlPlaneRuntime, error) {
@@ -305,6 +341,12 @@ func startMutationJournalMaintenance(ctx context.Context, logger *slog.Logger, h
 		return
 	}
 	runOnce := func() {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("control maintenance deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
 		if _, err := svc.PublishMutationJournals(ctx, batch); err != nil {
 			logger.Warn("mutation journal publish pass failed", "error", err)
 		}
@@ -342,6 +384,12 @@ func startNodeReaperMaintenance(ctx context.Context, logger *slog.Logger, handle
 		return
 	}
 	runOnce := func() {
+		if handlers.controlMigration != nil {
+			if err := handlers.controlMigration.incompleteErr(); err != nil {
+				logger.Warn("node maintenance deferred until legacy workflow concurrency migration completes", "error", err)
+				return
+			}
+		}
 		if _, err := svc.ReapExpiredLeases(ctx); err != nil {
 			logger.Warn("node lease reaper pass failed", "error", err)
 		}
@@ -611,15 +659,20 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
 }
 
+func defaultedControlPlaneConfigPath(controlConfig string) string {
+	if controlConfig == "" {
+		return "configs/control-plane.json"
+	}
+	return controlConfig
+}
+
 func buildPlaneHandlers(planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, contracts ...offlineContract) (planeHandlers, error) {
 	return buildPlaneHandlersWithBootstrap(context.Background(), planes, controlConfig, schemaDir, pin, logger, controlPlaneBootstrapOptions{}, contracts...)
 }
 
 func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, controlConfig, schemaDir string, pin redisstore.SlotClientProvider, logger *slog.Logger, bootstrapWrite controlPlaneBootstrapOptions, contracts ...offlineContract) (planeHandlers, error) {
 	var handlers planeHandlers
-	if controlConfig == "" {
-		controlConfig = "configs/control-plane.json"
-	}
+	controlConfig = defaultedControlPlaneConfigPath(controlConfig)
 	if schemaDir == "" {
 		schemaDir = "schemas"
 	}

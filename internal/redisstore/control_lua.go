@@ -50,6 +50,12 @@ var controlJobRemoveJournalLua string
 //go:embed lua/control_job_concurrency_promote.lua
 var controlJobConcurrencyPromoteLua string
 
+//go:embed lua/control_job_concurrency_migrate_legacy.lua
+var controlJobConcurrencyMigrateLegacyLua string
+
+//go:embed lua/control_job_concurrency_activate_migration.lua
+var controlJobConcurrencyActivateMigrationLua string
+
 //go:embed lua/control_rule_version_put.lua
 var controlRuleVersionPutLua string
 
@@ -123,6 +129,10 @@ var (
 	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
 	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
 	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
+	// ControlJobConcurrencyMigrateLegacy atomically merges legacy repository-name-keyed occupancy into exact repository-ID occupancy.
+	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", controlJobConcurrencyMigrateLegacyLua)
+	// ControlJobConcurrencyActivateMigration atomically publishes durable migration completion and exact-ID activation.
+	ControlJobConcurrencyActivateMigration = newScript("control_job_concurrency_activate_migration", controlJobConcurrencyActivateMigrationLua)
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
 	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
@@ -170,6 +180,8 @@ var ControlScripts = []*Script{
 	ControlJobSaveJournal,
 	ControlJobRemoveJournal,
 	ControlJobConcurrencyPromote,
+	ControlJobConcurrencyMigrateLegacy,
+	ControlJobConcurrencyActivateMigration,
 	ControlRuleVersionPut,
 	ControlExlAcquire,
 	ControlExlAcquireNext,

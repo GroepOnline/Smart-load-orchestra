@@ -713,7 +713,9 @@ func decodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, erro
 // occupancy cutover is activated. Before activation no id-keyed dispatch may
 // run: a pre-identity name-keyed holder is invisible to the id-keyed occupancy,
 // so dispatch could otherwise run two jobs of the same repository/group at once.
-// The marker is written by the documented drain procedure, never by the service.
+// The marker is written atomically with durable migration completion by the
+// startup migration boundary, after legacy occupancy has been moved or proven
+// absent and pre-boundary exact occupancy has been validated.
 func (s *EntityStore) JobConcurrencyIdentityActivated(ctx context.Context) (bool, error) {
 	base, err := TenantKey("ctl-job")
 	if err != nil {
