@@ -50,6 +50,12 @@ var controlJobRemoveJournalLua string
 //go:embed lua/control_job_concurrency_promote.lua
 var controlJobConcurrencyPromoteLua string
 
+//go:embed lua/control_job_concurrency_migrate_legacy.lua
+var controlJobConcurrencyMigrateLegacyLua string
+
+//go:embed lua/control_job_concurrency_activate_migration.lua
+var controlJobConcurrencyActivateMigrationLua string
+
 //go:embed lua/control_pr_admission_barrier_acquire.lua
 var controlPRAdmissionBarrierAcquireLua string
 
@@ -129,6 +135,10 @@ var (
 	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
 	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
 	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
+	// ControlJobConcurrencyMigrateLegacy atomically merges legacy repository-name-keyed occupancy into exact repository-ID occupancy.
+	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", controlJobConcurrencyMigrateLegacyLua)
+	// ControlJobConcurrencyActivateMigration atomically publishes durable migration completion and exact-ID activation.
+	ControlJobConcurrencyActivateMigration = newScript("control_job_concurrency_activate_migration", controlJobConcurrencyActivateMigrationLua)
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
 	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
@@ -180,6 +190,8 @@ var ControlScripts = []*Script{
 	ControlJobSaveJournal,
 	ControlJobRemoveJournal,
 	ControlJobConcurrencyPromote,
+	ControlJobConcurrencyMigrateLegacy,
+	ControlJobConcurrencyActivateMigration,
 	ControlPRAdmissionBarrierAcquire,
 	ControlPRAdmissionBarrierRelease,
 	ControlRuleVersionPut,

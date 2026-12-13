@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,9 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
@@ -29,6 +34,9 @@ func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
 	}
 	if cfg.MutationJournalTTLMS <= 0 || cfg.MutationJournalIntervalMS <= 0 || cfg.MutationJournalBatchSize <= 0 {
 		t.Fatalf("mutation journal maintenance decoded as %+v", cfg)
+	}
+	if cfg.WorkflowConcurrencyMigrationScanBatchSize <= 0 || cfg.WorkflowConcurrencyMigrationRetryMS <= 0 {
+		t.Fatalf("workflow concurrency migration config decoded as %+v", cfg)
 	}
 	if cfg.WAF.MaxEntries != 10000 {
 		t.Fatalf("WAF max entries decoded as %+v", cfg.WAF)
@@ -72,8 +80,27 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 		}
 		return path
 	}
+	if _, err := loadControlPlaneFile(filepath.Join(t.TempDir(), "missing.json")); err == nil {
+		t.Fatal("missing control plane config accepted")
+	}
+	trailingPath := filepath.Join(t.TempDir(), "control-plane.json")
+	if err := os.WriteFile(trailingPath, append(raw, ' ', '{', '}'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadControlPlaneFile(trailingPath); err == nil {
+		t.Fatal("trailing control plane config JSON accepted")
+	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["typo"] = true })); err == nil {
 		t.Fatal("unknown field accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["schema_version"] = 0 })); err == nil {
+		t.Fatal("invalid schema version accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["mutation_journal_maintenance_interval_ms"] = 0 })); err == nil {
+		t.Fatal("zero mutation journal interval accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["node_reaper_batch_size"] = 0 })); err == nil {
+		t.Fatal("zero node reaper batch size accepted")
 	}
 	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) { doc["approval_required_actions"] = []string{"bad"} })); err == nil {
 		t.Fatal("invalid approval action accepted")
@@ -95,6 +122,65 @@ func TestControlPlaneConfigRejectsUnknownFieldsAndBadApprovalAction(t *testing.T
 		doc["waf"].(map[string]any)["max_entries"] = 0
 	})); err == nil {
 		t.Fatal("zero WAF max entries accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["workflow_concurrency_migration_scan_batch_size"] = 0
+	})); err == nil {
+		t.Fatal("zero workflow concurrency migration scan batch accepted")
+	}
+	if _, err := loadControlPlaneFile(writeVariant(func(doc map[string]any) {
+		doc["workflow_concurrency_migration_retry_ms"] = 0
+	})); err == nil {
+		t.Fatal("zero workflow concurrency migration retry accepted")
+	}
+}
+
+func TestMigrateLegacyWorkflowConcurrencyFailsClosedWithoutValkey(t *testing.T) {
+	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:1")
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "")
+	t.Setenv("CHEF_REDIS_TLS_ENABLED", "false")
+	client, err := valkeyClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := migrateLegacyWorkflowConcurrency(ctx, filepath.Join("..", "..", "configs", "control-plane.json"), client.DurabilityPin()); err == nil {
+		t.Fatal("legacy workflow concurrency migration succeeded without Valkey")
+	}
+}
+
+type failingControlSlotPin struct{}
+
+func (failingControlSlotPin) Run(context.Context, *redisstore.Script, []string, []any, redisstore.Pin) (any, error) {
+	return nil, errFailingControlSlotPin
+}
+
+func (failingControlSlotPin) RangeByScore(context.Context, string, int64, int) ([]string, error) {
+	return nil, errFailingControlSlotPin
+}
+
+func (failingControlSlotPin) Cmdable(context.Context, string) (redis.Cmdable, error) {
+	return nil, errFailingControlSlotPin
+}
+
+var errFailingControlSlotPin = errors.New("injected control slot pin failure")
+
+func TestMigrateLegacyWorkflowConcurrencyInputErrors(t *testing.T) {
+	cfg, err := loadControlPlaneFile(filepath.Join("..", "..", "configs", "control-plane.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrateLegacyWorkflowConcurrencyWithConfig(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "Valkey durability pin") {
+		t.Fatalf("nil pin err=%v, want durability pin failure", err)
+	}
+	cfg.WaitAOF.TimeoutMS = 0
+	if _, err := migrateLegacyWorkflowConcurrencyWithConfig(context.Background(), cfg, failingControlSlotPin{}); err == nil {
+		t.Fatal("invalid migration write pin accepted")
+	}
+	if _, err := migrateLegacyWorkflowConcurrency(context.Background(), filepath.Join(t.TempDir(), "missing.json"), nil); err == nil {
+		t.Fatal("missing migration control-plane config accepted")
 	}
 }
 

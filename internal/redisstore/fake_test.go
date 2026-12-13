@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -32,10 +33,11 @@ type fakeServer struct {
 	scripts map[string]scriptImpl
 	loads   map[string]int
 	// test knobs
-	failWaitAOF bool
-	waitAOF     func(numLocal, numReplicas int, timeout int64) []int64
-	dropLoads   bool
-	onCommand   func(args []string)
+	commandError func(args []string) *replyError
+	failWaitAOF  bool
+	waitAOF      func(numLocal, numReplicas int, timeout int64) []int64
+	dropLoads    bool
+	onCommand    func(args []string)
 }
 
 type scriptImpl func(f *fakeServer, keys, args []string) (any, *replyError)
@@ -209,6 +211,11 @@ func (f *fakeServer) exec(args []string) any {
 	if f.onCommand != nil {
 		f.onCommand(args)
 	}
+	if f.commandError != nil {
+		if err := f.commandError(args); err != nil {
+			return err
+		}
+	}
 	switch name {
 	case "HELLO":
 		return errReply("ERR unsupported command 'HELLO'")
@@ -372,6 +379,60 @@ func (f *fakeServer) exec(args []string) any {
 			return int64(Slot(args[2]))
 		}
 		return errReply("ERR fake: unhandled CLUSTER subcommand")
+	case "SCAN":
+		if len(args) < 2 {
+			return errReply("ERR wrong number of arguments")
+		}
+		cursor := atoi(args[1])
+		pattern := "*"
+		count := int64(10)
+		for i := 2; i+1 < len(args); i += 2 {
+			switch strings.ToUpper(args[i]) {
+			case "MATCH":
+				pattern = args[i+1]
+			case "COUNT":
+				count = atoi(args[i+1])
+			default:
+				return errReply("ERR fake: unhandled SCAN option")
+			}
+		}
+		if cursor < 0 || count < 1 {
+			return errReply("ERR fake: invalid SCAN cursor or count")
+		}
+		all := map[string]struct{}{}
+		for key := range f.db {
+			all[key] = struct{}{}
+		}
+		for key := range f.zsets {
+			all[key] = struct{}{}
+		}
+		keys := make([]string, 0, len(all))
+		for key := range all {
+			matched, err := path.Match(pattern, key)
+			if err != nil {
+				return errReply("ERR fake: invalid SCAN pattern")
+			}
+			if matched {
+				keys = append(keys, key)
+			}
+		}
+		sort.Strings(keys)
+		if cursor > int64(len(keys)) {
+			return []any{"0", []any{}}
+		}
+		end := cursor + count
+		if end > int64(len(keys)) {
+			end = int64(len(keys))
+		}
+		batch := make([]any, 0, end-cursor)
+		for _, key := range keys[cursor:end] {
+			batch = append(batch, key)
+		}
+		next := int64(0)
+		if end < int64(len(keys)) {
+			next = end
+		}
+		return []any{strconv.FormatInt(next, 10), batch}
 	case "KEYS":
 		return []any{}
 	}

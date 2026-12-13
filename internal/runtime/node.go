@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -63,14 +64,15 @@ type NodeClientConfig struct {
 // decoding. Redirects are never followed so the bearer token cannot leak to a
 // different origin.
 type NodeClient struct {
-	endpoints   []string
-	sysID       string
-	token       string
-	maxResponse int64
-	timeout     time.Duration
-	version     string
-	client      doer
-	idem        func() (string, error)
+	endpoints     []string
+	sysID         string
+	token         string
+	maxResponse   int64
+	timeout       time.Duration
+	version       string
+	client        doer
+	idem          func() (string, error)
+	idemNamespace string
 }
 
 // NewNodeClient validates cfg and builds the client.
@@ -102,15 +104,20 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
+	idemNamespace, err := randomIdemKey()
+	if err != nil {
+		return nil, fmt.Errorf("runtime: idempotency namespace: %w", err)
+	}
 	return &NodeClient{
-		endpoints:   endpoints,
-		sysID:       cfg.SystemID,
-		token:       cfg.Token,
-		maxResponse: cfg.MaxResponseBytes,
-		timeout:     cfg.RequestTimeout,
-		version:     cfg.Version,
-		client:      hc,
-		idem:        randomIdemKey,
+		endpoints:     endpoints,
+		sysID:         cfg.SystemID,
+		token:         cfg.Token,
+		maxResponse:   cfg.MaxResponseBytes,
+		timeout:       cfg.RequestTimeout,
+		version:       cfg.Version,
+		client:        hc,
+		idem:          randomIdemKey,
+		idemNamespace: idemNamespace,
 	}, nil
 }
 
@@ -440,12 +447,24 @@ func (c *NodeClient) CompleteAttempt(ctx context.Context, attemptID string, fenc
 		return Attempt{}, err
 	}
 	var att Attempt
-	err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
-		completion, &att, http.StatusOK, &fenceToken)
+	err := c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
+		completion, &att, http.StatusOK, &fenceToken, completionIdempotencyKey(c.idemNamespace, attemptID, completion.CompletionID))
 	return att, err
 }
 
+// Completion retries continue after one client call returns. A client-local
+// random namespace keeps that logical completion stable without making its key
+// derivable by another runner from public attempt/completion identity.
+func completionIdempotencyKey(namespace, attemptID, completionID string) string {
+	sum := sha256.Sum256([]byte("node-complete\x00" + namespace + "\x00" + attemptID + "\x00" + completionID))
+	return hex.EncodeToString(sum[:])
+}
+
 func (c *NodeClient) do(ctx context.Context, method, path string, body any, out any, wantStatus int, fenceToken *int64) error {
+	return c.doWithIdempotencyKey(ctx, method, path, body, out, wantStatus, fenceToken, "")
+}
+
+func (c *NodeClient) doWithIdempotencyKey(ctx context.Context, method, path string, body any, out any, wantStatus int, fenceToken *int64, stableKey string) error {
 	// One budget for the whole call: the per-attempt client timeout bounds a
 	// single endpoint, this deadline bounds the fallback as a whole.
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -455,9 +474,13 @@ func (c *NodeClient) do(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return err
 	}
-	key, err := c.idem()
-	if err != nil {
-		return fmt.Errorf("runtime: idempotency key: %w", err)
+	key := stableKey
+	if key == "" {
+		var err error
+		key, err = c.idem()
+		if err != nil {
+			return fmt.Errorf("runtime: idempotency key: %w", err)
+		}
 	}
 	return c.roundTripDecode(ctx, method, path, raw, key, out, wantStatus, fenceToken)
 }

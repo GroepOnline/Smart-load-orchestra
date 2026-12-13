@@ -467,6 +467,40 @@ func TestNodeClientIdemKeysUnique(t *testing.T) {
 	}
 }
 
+func TestNodeClientCompletionIdempotencyKeyFollowsCompletionID(t *testing.T) {
+	ts := &testServer{status: http.StatusOK}
+	srv := httptest.NewServer(ts.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv)
+	completion := Completion{ExitCode: 0, CompletionID: "cmp_stable"}
+	for i := 0; i < 2; i++ {
+		if _, err := c.CompleteAttempt(context.Background(), "att_01", 7, completion); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.CompleteAttempt(context.Background(), "att_01", 7, Completion{ExitCode: 0, CompletionID: "cmp_other"}); err != nil {
+		t.Fatal(err)
+	}
+	independent := newTestClient(t, srv)
+	if _, err := independent.CompleteAttempt(context.Background(), "att_01", 7, completion); err != nil {
+		t.Fatal(err)
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if len(ts.requests) != 4 {
+		t.Fatalf("requests=%d, want 4", len(ts.requests))
+	}
+	if ts.requests[0].Idempotency == "" || ts.requests[0].Idempotency != ts.requests[1].Idempotency {
+		t.Fatalf("same completion id keys=%q,%q, want one stable replay key", ts.requests[0].Idempotency, ts.requests[1].Idempotency)
+	}
+	if ts.requests[2].Idempotency == "" || ts.requests[2].Idempotency == ts.requests[0].Idempotency {
+		t.Fatalf("different completion id key=%q must differ from %q", ts.requests[2].Idempotency, ts.requests[0].Idempotency)
+	}
+	if ts.requests[3].Idempotency == "" || ts.requests[3].Idempotency == ts.requests[0].Idempotency {
+		t.Fatalf("independent client key=%q must not be derivable from public completion identity %q", ts.requests[3].Idempotency, ts.requests[0].Idempotency)
+	}
+}
+
 func TestNodeClientNoRedirect(t *testing.T) {
 	ts := &testServer{
 		status: http.StatusFound,

@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,10 +141,49 @@ func clusterAttemptID(t *testing.T, base, operator string) string {
 	}
 }
 
-func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
+func TestM4ClusteredWorkflowConcurrencyMigrationAndRunnerBudgetEvidence(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
 	cluster := startSharedValkeyCluster(t)
 	requireProvisionedACLRoles(t, cluster)
+	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	clock := &integrationClock{now: time.Now().UTC()}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationCtx := t.Context()
+	freshReport, err := entities.MigrateLegacyJobConcurrency(migrationCtx, 100)
+	if err != nil {
+		t.Fatalf("fresh clustered migration activation: %v", err)
+	}
+	if freshReport != (redisstore.JobConcurrencyMigrationReport{}) {
+		t.Fatalf("fresh clustered migration report=%+v, want no scanned or migrated occupancy", freshReport)
+	}
+	for _, markerKey := range []string{"{tenant:ctl-job}:conc-id-migration-complete", "{tenant:ctl-job}:conc-id-activated"} {
+		value, err := client.Get(migrationCtx, markerKey).Result()
+		if err != nil || value != "1" {
+			t.Fatalf("fresh clustered migration marker %s=%q err=%v, want exact activation evidence", markerKey, value, err)
+		}
+	}
+	flushSharedValkeyCluster(t, cluster)
+	migrationJobID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, group := "GroepOnline/cloudflare", "clustered migration boundary"
+	migrationPayload := json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1,"tenant_id":"t1","state":"queued","impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, migrationJobID, repo, group))
+	if err := entities.Create(migrationCtx, domain.KindJob, migrationPayload); err != nil {
+		t.Fatal(err)
+	}
+	legacySum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	legacyKey := "{tenant:ctl-job}:conc:" + fmt.Sprintf("%x", legacySum[:])
+	if err := client.HSet(migrationCtx, legacyKey, "holder", migrationJobID).Err(); err != nil {
+		t.Fatal(err)
+	}
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID, budgetID := seedClusterRuntimeEntities(t, cluster)
 	addrs := cluster.addrs()
@@ -165,6 +205,27 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 		"CHEF_SELF_FENCE_MARGIN_MS":   "20",
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
+	migrationStatus, migrationBody, _ := harness.Request(t, http.MethodGet, base+"/v1/control/meta/capabilities", operator, "", nil)
+	if migrationStatus != http.StatusOK {
+		t.Fatalf("GET capabilities status=%d body=%s, want 200 after clustered startup migration", migrationStatus, migrationBody)
+	}
+	for _, markerKey := range []string{"{tenant:ctl-job}:conc-id-migration-complete", "{tenant:ctl-job}:conc-id-activated"} {
+		value, err := client.Get(migrationCtx, markerKey).Result()
+		if err != nil || value != "1" {
+			t.Fatalf("clustered migration marker %s=%q err=%v, want exact activation evidence", markerKey, value, err)
+		}
+	}
+	legacyExists, err := client.Exists(migrationCtx, legacyKey).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyExists != 0 {
+		t.Fatalf("legacy key %q still exists after clustered startup migration", legacyKey)
+	}
+	migrationState, err := entities.LoadJobConcurrencyState(migrationCtx, 1001, group)
+	if err != nil || migrationState.Holder != migrationJobID || len(migrationState.Pending) != 0 {
+		t.Fatalf("clustered migrated exact occupancy=%+v err=%v, want holder %s", migrationState, err, migrationJobID)
+	}
 	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-cluster","pool_id":%q,"source_id":%q,"profile_id":%q,"budget_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m4-cluster-job"}`, poolID, sourceID, profileID, budgetID)
 	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, http.Header{"Idempotency-Key": {"create-m4-cluster-job"}})
 	if status != http.StatusCreated {
@@ -197,7 +258,6 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	}
 
 	waitForClusterLog(t, base, operator, attemptID, "cluster-budget-ok")
-	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
 	mk := keyMaker(t)
 	attemptKey := mk(redisstore.PoolAttemptKey(poolID, attemptID))
 	attemptHash, err := client.HGetAll(t.Context(), attemptKey).Result()
@@ -214,7 +274,7 @@ func TestM4ClusteredValkeyRunnerBudgetEvidence(t *testing.T) {
 	reservationsKey := mk(redisstore.BudgetReservationsKey(budgetID))
 	settledKey := mk(redisstore.BudgetSettledKey(budgetID))
 	waitForAutomaticBudgetSettlement(t, client, budgetKey, reservationsKey, settledKey, attemptID, "1")
-	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), &integrationClock{now: time.Now().UTC()}, redisstore.Pin{})
+	entities, err = redisstore.NewEntityStore(redisstore.NewClusterPin(client), &integrationClock{now: time.Now().UTC()}, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}

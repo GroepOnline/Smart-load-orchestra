@@ -31,6 +31,34 @@ type finalJobScanGate struct {
 	releaseScan chan struct{}
 }
 
+type failNextJobMutationSave struct {
+	AuxStore
+	journal   jobMutationJournalStore
+	failures  int
+	saveCalls int
+}
+
+func (s *failNextJobMutationSave) EntityJournalPending(ctx context.Context, kind domain.EntityKind, mutationID string) (bool, error) {
+	return s.journal.EntityJournalPending(ctx, kind, mutationID)
+}
+
+func (s *failNextJobMutationSave) SaveJobAdmissionWithJournal(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	s.saveCalls++
+	if s.failures > 0 {
+		s.failures--
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	return s.journal.SaveJobAdmissionWithJournal(ctx, payload, ifMatch, tenantID, oldClass, newClass, mutationID, journal, journalTTL, lifecycle)
+}
+
+func (s *failNextJobMutationSave) RemoveJobAdmissionWithJournal(ctx context.Context, id string, ifMatch int64, tenantID, oldClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) error {
+	return s.journal.RemoveJobAdmissionWithJournal(ctx, id, ifMatch, tenantID, oldClass, mutationID, journal, journalTTL, lifecycle)
+}
+
+func (s *failNextJobMutationSave) CompleteEntityJournal(ctx context.Context, kind domain.EntityKind, mutationID string) error {
+	return s.journal.CompleteEntityJournal(ctx, kind, mutationID)
+}
+
 func (s *finalJobScanGate) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
 	items, next, err := s.EntityStore.Scan(ctx, kind, cursor, limit)
 	if kind == domain.KindJob && err == nil && next == "" {
@@ -134,6 +162,87 @@ func TestCancelPullRequestJobsCancelsExactActiveMatchesOnly(t *testing.T) {
 	}
 	if other.State != domain.JobQueued {
 		t.Fatalf("other pull state=%s, want untouched queued", other.State)
+	}
+}
+
+func TestCancelPullRequestJobRetriesRevisionConflictAndReleasesConcurrencyOccupancy(t *testing.T) {
+	var flaky *failNextJobMutationSave
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		journal, ok := d.Aux.(jobMutationJournalStore)
+		if !ok {
+			t.Fatal("test aux store does not implement job mutation journals")
+		}
+		flaky = &failNextJobMutationSave{AuxStore: d.Aux, journal: journal}
+		d.Aux = flaky
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlPullRequestImpact(h.clock.Now().UTC(), 1001, 7)
+	candidate := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-revision-race-pr", impact)
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-revision-race-pr", TenantID: "t-impact"}, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky.failures = 1
+	report, err := h.svc.CancelPullRequestJobs(ctx, 1001, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Cancelled != 1 || len(report.JobIDs) != 1 || report.JobIDs[0] != created.ID {
+		t.Fatalf("report=%+v, want exact cancellation after one revision conflict", report)
+	}
+	if flaky.saveCalls < 2 {
+		t.Fatalf("saveCalls=%d, want retry after revision conflict", flaky.saveCalls)
+	}
+	updated, _, err := h.svc.GetJob(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.State != domain.JobCancelled {
+		t.Fatalf("state=%s, want cancelled", updated.State)
+	}
+	state := controlConcurrencyState(t, h, 1001, "pull-request-cancel-test")
+	if state.Holder != "" || len(state.Pending) != 0 {
+		t.Fatalf("occupancy=%+v, cancellation must release workflow concurrency membership atomically", state)
+	}
+}
+
+func TestCancelPullRequestJobFailsClosedAfterRevisionRetryBudget(t *testing.T) {
+	var flaky *failNextJobMutationSave
+	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
+		journal, ok := d.Aux.(jobMutationJournalStore)
+		if !ok {
+			t.Fatal("test aux store does not implement job mutation journals")
+		}
+		flaky = &failNextJobMutationSave{AuxStore: d.Aux, journal: journal}
+		d.Aux = flaky
+	})
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	impact := controlPullRequestImpact(h.clock.Now().UTC(), 1001, 7)
+	candidate := controlImpactJob(pool.ID, src.ID, prf.ID, "logical-revision-exhausted-pr", impact)
+	created, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-revision-exhausted-pr", TenantID: "t-impact"}, candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky.failures = 3
+	_, err = h.svc.CancelPullRequestJobs(ctx, 1001, 7)
+	if ce, ok := AsControlError(err); !ok || ce.Code != ErrCodeStateConflict {
+		t.Fatalf("err=%v, want state conflict after bounded revision retries", err)
+	}
+	if flaky.saveCalls != 3 {
+		t.Fatalf("saveCalls=%d, want exactly the bounded retry budget", flaky.saveCalls)
+	}
+	updated, _, err := h.svc.GetJob(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.State != domain.JobQueued {
+		t.Fatalf("state=%s, persistent revision failure must fail closed without terminal mutation", updated.State)
 	}
 }
 

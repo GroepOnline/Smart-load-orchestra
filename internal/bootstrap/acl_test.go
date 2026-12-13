@@ -135,6 +135,34 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 	}
 }
 
+func TestCanonicalControlACLCoversWorkflowConcurrencyMigrationScan(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var control *redisstore.ACLRole
+	for i := range roles {
+		if roles[i].Name == "acl_control" {
+			control = &roles[i]
+		}
+	}
+	if control == nil {
+		t.Fatal("acl_control missing")
+	}
+	commands := aclTokenSet(control.Commands)
+	if !commands["+scan"] {
+		t.Fatal("acl_control lacks +scan required by workflow-concurrency migration")
+	}
+	keys := aclTokenSet(control.KeyPatterns)
+	if !keys["%RW~{tenant:*"] {
+		t.Fatal("acl_control lacks tenant keyspace required by workflow-concurrency migration")
+	}
+}
+
 func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	raw, err := os.ReadFile("../../configs/valkey-acl.json")
 	if err != nil {
