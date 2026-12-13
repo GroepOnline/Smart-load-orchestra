@@ -221,30 +221,45 @@ The canonical impact command is executed exactly as `sh -c <impact.command>` in 
 
 The durable occupancy key no longer derives from the mutable `owner/repo` display name but from the exact positive GitHub repository id:
 
-- id-keyed (authoritative): `{tenant:<tenantID>}:ctl-job:conc:<sha256("repository-id:<id>\x00"+lower(group))>`
-- pre-identity (drain only): `{tenant:<tenantID>}:ctl-job:conc:<sha256(lower(repo)+"\x00"+lower(group))>`
+- id-keyed (authoritative): `{tenant:ctl-job}:conc:<sha256("repository-id:<id>\x00"+lower(group))>`
+- pre-identity (drain only): `{tenant:ctl-job}:conc:<sha256(lower(repo)+"\x00"+lower(group))>`
 
 The gate is fail-closed: without the activation marker the control plane dispatches **nothing** that is id-keyed — the reconciler promotes no holder and an admitted Job stays `queued`. Admission itself keeps working. That is what makes a pre-identity name-keyed holder and an id-keyed holder of the same repository/group unable to run side by side.
 
-Drain and activation, per tenant:
+Drain and activation for the control-job slot:
 
 1. Deploy this release with the gate closed (no marker).
-2. Let every pre-identity holder reach a terminal state, or remove the terminal Job with `DELETE /v1/control/jobs/{id}`. New admissions may continue: they are id-keyed and stay queued.
+2. Let every pre-identity holder reach a terminal state. Cancel or delete every non-terminal pre-identity Job that must not continue; deleting an already terminal Job is not a substitute because its occupancy has already been released. New admissions may continue: they are id-keyed and stay queued.
 3. Prove that no pre-identity occupancy remains:
 
    ```sh
-   valkey-cli --scan --pattern '{tenant:<tenantID>}:ctl-job:conc:*' | while read -r key; do
+   valkey-cli --scan --pattern '{tenant:ctl-job}:conc:*' | while read -r key; do
      holder="$(valkey-cli hget "$key" holder)"
-     [ -n "$holder" ] || continue
-     echo "$key $holder"
+     pending="$(valkey-cli hget "$key" pending)"
+     [ -n "$holder" ] || [ -n "$pending" ] || continue
+     id="$holder"
+     if [ -z "$id" ]; then
+       id="$(printf '%s' "$pending" | jq -r '.[0].id // empty')"
+     fi
+     if [ -z "$id" ]; then
+       echo "$key UNREADABLE_OCCUPANT"
+       continue
+     fi
+     payload="$(valkey-cli hget "{tenant:ctl-job}:ent:$id" payload)"
+     repository_id="$(printf '%s' "$payload" | jq -r '.impact.repository_id // 0')"
+     group_lower="$(printf '%s' "$payload" | jq -r '(.impact.source_event.concurrency.group // "") | ascii_downcase')"
+     exact_digest="$(printf 'repository-id:%s\0%s' "$repository_id" "$group_lower" | sha256sum | awk '{print $1}')"
+     if [ "${key##*:conc:}" != "$exact_digest" ]; then
+       echo "$key PREIDENTITY_OR_CORRUPT occupant=$id"
+     fi
    done
    ```
 
-   A key with a holder whose Job payload has no positive `impact.repository_id` is pre-identity: settle it through step 2, after which the key is empty.
-4. Activate: `valkey-cli set '{tenant:<tenantID>}:ctl-job:conc-id-activated' 1`.
+   Any `PREIDENTITY_OR_CORRUPT` or `UNREADABLE_OCCUPANT` output blocks activation. Because occupancy keys are digests, a key listing alone is not proof: classify the key from the exact repository id and lowercase group in the occupant Job payload as above. An id-keyed key may contain queued post-cutover admissions and does not block activation. A pre-identity key must be settled through step 2, after which the key is empty.
+4. Activate: `valkey-cli set '{tenant:ctl-job}:conc-id-activated' 1`.
 5. The reconciler now dispatches the oldest waiting occupant per group; queued Jobs drain in FIFO order.
 
-Rollback: `valkey-cli del '{tenant:<tenantID>}:ctl-job:conc-id-activated'` closes the gate again. Running attempts finish through the normal lease and self-fence, and no new id-keyed dispatch starts.
+Rollback: `valkey-cli del '{tenant:ctl-job}:conc-id-activated'` closes the gate again. Running attempts finish through the normal lease and self-fence, and no new id-keyed dispatch starts.
 
 ## Workload catalog portable audit
 
