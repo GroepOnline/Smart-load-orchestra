@@ -311,21 +311,20 @@ func (r *AttemptRunner) tickLease(ctx context.Context, attemptID string, fenceTo
 	fenceCtx, cancel := contextUntilFence(ctx, fenceEpoch)
 	defer cancel()
 	cancelRequested := false
-	if err := r.node.Heartbeat(fenceCtx, hb); err == nil {
+	// Renewal is lease-critical; heartbeat and log work may be slow under load.
+	renewed, renewErr := r.node.RenewLease(fenceCtx, attemptID, fenceToken)
+	switch {
+	case renewErr == nil:
 		if fenceFired(fenceEpoch) {
 			return fenceEpoch, logOffset, true, false
 		}
-		renewed, err := r.node.RenewLease(fenceCtx, attemptID, fenceToken)
-		switch {
-		case err == nil:
-			if fenceFired(fenceEpoch) {
-				return fenceEpoch, logOffset, true, false
-			}
-			fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
-			cancelRequested = renewed.CancelRequested
-		case leaseConflict(err) || fenceFired(fenceEpoch):
-			return fenceEpoch, logOffset, true, false
-		}
+		fenceEpoch = r.fence.Arm(renewed.LeaseExpiresAtMs)
+		cancelRequested = renewed.CancelRequested
+	case leaseConflict(renewErr) || fenceFired(fenceEpoch):
+		return fenceEpoch, logOffset, true, false
+	}
+	if err := r.node.Heartbeat(fenceCtx, hb); err == nil && fenceFired(fenceEpoch) {
+		return fenceEpoch, logOffset, true, false
 	}
 	if fenceFired(fenceEpoch) {
 		return fenceEpoch, logOffset, true, false
