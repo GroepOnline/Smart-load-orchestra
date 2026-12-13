@@ -126,6 +126,9 @@ func (f strictFixture) GetRule(_ context.Context, _ GetRuleRequestObject) (GetRu
 func (f strictFixture) PutRule(_ context.Context, _ PutRuleRequestObject) (PutRuleResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) CancelPullRequestJobs(_ context.Context, _ CancelPullRequestJobsRequestObject) (CancelPullRequestJobsResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) ListJob(_ context.Context, _ ListJobRequestObject) (ListJobResponseObject, error) {
 	return nil, f.err
 }
@@ -2080,6 +2083,46 @@ func TestStrictTransportResponses(t *testing.T) {
 		{"PUT", "/v1/control/profiles/m0", "PutExecutionProfile", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return PutExecutionProfiledefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs200JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 409, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs409ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 422, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs422ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobs503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/control/pull-request-cancellations", "CancelPullRequestJobs", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return CancelPullRequestJobsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
 		{"GET", "/v1/control/quotas", "ListTenantQuota", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
@@ -4279,6 +4322,9 @@ func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 		{"PutRule/malformed_json", "PUT", "/v1/control/rules/m0", "{", "", ""},
 		{"PutRule/duplicate_If-Match", "PUT", "/v1/control/rules/m0", "{}", "If-Match", ""},
 		{"PutRule/missing_If-Match", "PUT", "/v1/control/rules/m0", "{}", "", "If-Match"},
+		{"CancelPullRequestJobs/malformed_json", "POST", "/v1/control/pull-request-cancellations", "{", "", ""},
+		{"CancelPullRequestJobs/duplicate_Idempotency-Key", "POST", "/v1/control/pull-request-cancellations", "{}", "Idempotency-Key", ""},
+		{"CancelPullRequestJobs/missing_Idempotency-Key", "POST", "/v1/control/pull-request-cancellations", "{}", "", "Idempotency-Key"},
 		{"CreateJob/malformed_json", "POST", "/v1/control/jobs", "{", "", ""},
 		{"CreateJob/duplicate_Idempotency-Key", "POST", "/v1/control/jobs", "{}", "Idempotency-Key", ""},
 		{"CreateJob/missing_Idempotency-Key", "POST", "/v1/control/jobs", "{}", "", "Idempotency-Key"},

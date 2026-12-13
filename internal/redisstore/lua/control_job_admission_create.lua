@@ -12,6 +12,7 @@
 -- KEYS[6] = {tenant:ctl-job}:conc:<sha256> (or :conc:none when unused)
 -- KEYS[7+2*i] = superseded job entity key
 -- KEYS[8+2*i] = superseded job concurrency key (or :conc:none)
+-- KEYS[#KEYS] = {tenant:ctl-job}:pr-cancel:<sha256> (or :pr-cancel:none when unused)
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
@@ -47,7 +48,7 @@ if not ok_superseded or type(superseded) ~= 'table' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local superseded_count = #superseded
-if #KEYS ~= 6 + superseded_count * 2 then
+if #KEYS ~= 7 + superseded_count * 2 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -208,11 +209,22 @@ end
 
 local base = strip_suffix(KEYS[2], ':idx')
 local conc_prefix = base and (base .. ':conc:') or ''
+local barrier_key = KEYS[#KEYS]
+local barrier_prefix = base and (base .. ':pr-cancel:') or ''
+local barrier_digest = barrier_key and string.sub(barrier_key, #barrier_prefix + 1) or ''
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
   KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or KEYS[5] ~= base .. ':life:' .. id or
   (concurrency_enabled == '' and KEYS[6] ~= base .. ':conc:none') or
-  (concurrency_enabled == '1' and (KEYS[6] == base .. ':conc:none' or string.sub(KEYS[6], 1, #conc_prefix) ~= conc_prefix)) then
+  (concurrency_enabled == '1' and (KEYS[6] == base .. ':conc:none' or string.sub(KEYS[6], 1, #conc_prefix) ~= conc_prefix)) or
+  (barrier_key ~= base .. ':pr-cancel:none' and
+    (string.sub(barrier_key, 1, #barrier_prefix) ~= barrier_prefix or #barrier_digest ~= 64 or not barrier_digest:match('^[0-9a-f]+$'))) then
   return redis.error_reply('ERR_BAD_INPUT')
+end
+if barrier_key ~= base .. ':pr-cancel:none' then
+  local barrier_expires = tonumber(redis.call('HGET', KEYS[#KEYS], 'expires_at_ms')) or 0
+  if barrier_expires > now_ms then
+    return redis.error_reply('ERR_PR_ADMISSION_BARRIER')
+  end
 end
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return redis.error_reply('ERR_ALREADY_EXISTS')

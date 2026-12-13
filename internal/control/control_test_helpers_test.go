@@ -126,6 +126,16 @@ type memLeaseEntry struct {
 	state     string
 }
 
+type memPullRequestAdmissionBarrier struct {
+	holder    string
+	expiresAt time.Time
+}
+
+type memPullRequestCancellationReport struct {
+	payload   json.RawMessage
+	expiresAt time.Time
+}
+
 type memPoolOffer struct {
 	jobID                  string
 	systemID               string
@@ -179,6 +189,8 @@ type memStore struct {
 	idem              map[string]memIdemEntry
 	jobAdm            map[string]map[string]int64
 	jobConcurrency    map[string]redisstore.JobConcurrencyState
+	prBarriers        map[string]memPullRequestAdmissionBarrier
+	prReports         map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
 	// constructor enables it so existing dispatch tests keep exercising the
 	// activated path, and the cutover tests turn it off explicitly.
@@ -216,6 +228,8 @@ func newMemStore(clock domain.Clock) *memStore {
 		idem:                    make(map[string]memIdemEntry),
 		jobAdm:                  make(map[string]map[string]int64),
 		jobConcurrency:          make(map[string]redisstore.JobConcurrencyState),
+		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
+		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
 		lifecycles:              make(map[string]int64),
 		journals:                make(map[domain.EntityKind]map[string]json.RawMessage),
@@ -661,6 +675,18 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 	}
 	if m.entities[domain.KindJob] == nil {
 		m.entities[domain.KindJob] = make(map[string]memEntry)
+	}
+	if admitted.Impact != nil && admitted.Impact.SourceEvent != nil && admitted.Impact.SourceEvent.EventType == "pull_request" {
+		if admitted.Impact.RepositoryID < 1 || admitted.Impact.SourceEvent.PullNumber < 1 {
+			return redisstore.ErrBadInput
+		}
+		barrierKey, err := redisstore.PullRequestAdmissionBarrierKey(admitted.Impact.RepositoryID, int64(admitted.Impact.SourceEvent.PullNumber))
+		if err != nil {
+			return redisstore.ErrBadInput
+		}
+		if barrier, ok := m.prBarriers[barrierKey]; ok && barrier.expiresAt.After(m.clock.Now()) {
+			return redisstore.ErrAdmissionBarrierHeld
+		}
 	}
 	if _, exists := m.entities[domain.KindJob][env.ID]; exists {
 		return redisstore.ErrAlreadyExists
@@ -1636,6 +1662,84 @@ func (m *memStore) Abort(_ context.Context, tenantID, scopedKey, reqHash string)
 		delete(m.idem, k)
 	}
 	return nil
+}
+
+func (m *memStore) AcquirePullRequestAdmissionBarrier(_ context.Context, repositoryID, pullNumber int64, holderID string, ttl time.Duration) (int64, error) {
+	key, err := redisstore.PullRequestAdmissionBarrierKey(repositoryID, pullNumber)
+	if err != nil || holderID == "" || ttl < time.Millisecond {
+		return 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	expiresAt := now.Add(ttl)
+	if cur, ok := m.prBarriers[key]; ok && cur.expiresAt.After(now) && cur.holder != holderID {
+		return 0, redisstore.ErrAdmissionBarrierHeld
+	}
+	m.prBarriers[key] = memPullRequestAdmissionBarrier{holder: holderID, expiresAt: expiresAt}
+	m.writes++
+	return expiresAt.UnixMilli(), nil
+}
+
+func (m *memStore) PullRequestAdmissionBarrierActive(_ context.Context, repositoryID, pullNumber int64) (bool, error) {
+	key, err := redisstore.PullRequestAdmissionBarrierKey(repositoryID, pullNumber)
+	if err != nil {
+		return false, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.prBarriers[key]
+	return ok && cur.expiresAt.After(m.clock.Now()), nil
+}
+
+func (m *memStore) ReleasePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string) (bool, error) {
+	return m.ReleasePullRequestAdmissionBarrierWithReport(ctx, repositoryID, pullNumber, holderID, nil, 0)
+}
+
+func (m *memStore) ReleasePullRequestAdmissionBarrierWithReport(_ context.Context, repositoryID, pullNumber int64, holderID string, report json.RawMessage, reportTTL time.Duration) (bool, error) {
+	key, err := redisstore.PullRequestAdmissionBarrierKey(repositoryID, pullNumber)
+	if err != nil || holderID == "" || (len(report) > 0 && reportTTL < time.Millisecond) {
+		return false, redisstore.ErrBadInput
+	}
+	reportKey, err := redisstore.PullRequestCancellationReportKey(repositoryID, pullNumber, holderID)
+	if err != nil {
+		return false, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.clock.Now()
+	cur, ok := m.prBarriers[key]
+	if !ok || !cur.expiresAt.After(now) {
+		delete(m.prBarriers, key)
+		return false, nil
+	}
+	if cur.holder != holderID {
+		return false, redisstore.ErrAdmissionBarrierHeld
+	}
+	if len(report) > 0 {
+		m.prReports[reportKey] = memPullRequestCancellationReport{payload: append(json.RawMessage(nil), report...), expiresAt: now.Add(reportTTL)}
+	}
+	delete(m.prBarriers, key)
+	m.writes++
+	return true, nil
+}
+
+func (m *memStore) LoadPullRequestCancellationReport(_ context.Context, repositoryID, pullNumber int64, holderID string) (json.RawMessage, bool, error) {
+	reportKey, err := redisstore.PullRequestCancellationReportKey(repositoryID, pullNumber, holderID)
+	if err != nil {
+		return nil, false, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.prReports[reportKey]
+	if !ok {
+		return nil, false, nil
+	}
+	if !cur.expiresAt.After(m.clock.Now()) {
+		delete(m.prReports, reportKey)
+		return nil, false, nil
+	}
+	return append(json.RawMessage(nil), cur.payload...), true, nil
 }
 
 type stubPricingSource struct {

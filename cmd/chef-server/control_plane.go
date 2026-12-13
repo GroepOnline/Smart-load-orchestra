@@ -48,30 +48,31 @@ type controlPSILimits struct {
 }
 
 type controlPlaneFile struct {
-	SchemaVersion             int                     `json:"schema_version"`
-	IdempotencyInflightTTLMS  int64                   `json:"idempotency_inflight_ttl_ms"`
-	IdempotencyDoneTTLMS      int64                   `json:"idempotency_done_ttl_ms"`
-	MutationJournalTTLMS      int64                   `json:"mutation_journal_ttl_ms"`
-	MutationJournalIntervalMS int64                   `json:"mutation_journal_maintenance_interval_ms"`
-	MutationJournalBatchSize  int                     `json:"mutation_journal_maintenance_batch_size"`
-	DefaultPageLimit          int                     `json:"default_page_limit"`
-	TelemetryWSTicketTTLMS    int64                   `json:"telemetry_ws_ticket_ttl_ms"`
-	TelemetryWSTicketTenant   string                  `json:"telemetry_ws_ticket_tenant"`
-	NodeWSTicketTTLMS         int64                   `json:"node_ws_ticket_ttl_ms"`
-	NodeWSTicketTenant        string                  `json:"node_ws_ticket_tenant"`
-	NodeReaperBatchSize       int                     `json:"node_reaper_batch_size"`
-	TelemetryStreamPollMS     int64                   `json:"telemetry_stream_poll_ms"`
-	WebhookDeliveryTimeoutMS  int64                   `json:"webhook_delivery_timeout_ms"`
-	MaxPageLimit              int                     `json:"max_page_limit"`
-	EventShardCount           int                     `json:"event_shard_count"`
-	DefaultDispatchMode       string                  `json:"default_dispatch_mode"`
-	DefaultDedupePolicy       string                  `json:"default_dedupe_policy"`
-	ApprovalRequiredActions   []string                `json:"approval_required_actions"`
-	ApprovalReviewerScopes    []string                `json:"approval_reviewer_scopes"`
-	ApprovalDeployKeyPrefixes []string                `json:"approval_deploy_key_prefixes"`
-	ApprovalConsumeMaxRetries int                     `json:"approval_consume_max_retries"`
-	Scopes                    controlhttp.ScopePolicy `json:"scopes"`
-	WAF                       struct {
+	SchemaVersion                       int                     `json:"schema_version"`
+	IdempotencyInflightTTLMS            int64                   `json:"idempotency_inflight_ttl_ms"`
+	PullRequestCancellationBarrierTTLMS int64                   `json:"pull_request_cancellation_barrier_ttl_ms"`
+	IdempotencyDoneTTLMS                int64                   `json:"idempotency_done_ttl_ms"`
+	MutationJournalTTLMS                int64                   `json:"mutation_journal_ttl_ms"`
+	MutationJournalIntervalMS           int64                   `json:"mutation_journal_maintenance_interval_ms"`
+	MutationJournalBatchSize            int                     `json:"mutation_journal_maintenance_batch_size"`
+	DefaultPageLimit                    int                     `json:"default_page_limit"`
+	TelemetryWSTicketTTLMS              int64                   `json:"telemetry_ws_ticket_ttl_ms"`
+	TelemetryWSTicketTenant             string                  `json:"telemetry_ws_ticket_tenant"`
+	NodeWSTicketTTLMS                   int64                   `json:"node_ws_ticket_ttl_ms"`
+	NodeWSTicketTenant                  string                  `json:"node_ws_ticket_tenant"`
+	NodeReaperBatchSize                 int                     `json:"node_reaper_batch_size"`
+	TelemetryStreamPollMS               int64                   `json:"telemetry_stream_poll_ms"`
+	WebhookDeliveryTimeoutMS            int64                   `json:"webhook_delivery_timeout_ms"`
+	MaxPageLimit                        int                     `json:"max_page_limit"`
+	EventShardCount                     int                     `json:"event_shard_count"`
+	DefaultDispatchMode                 string                  `json:"default_dispatch_mode"`
+	DefaultDedupePolicy                 string                  `json:"default_dedupe_policy"`
+	ApprovalRequiredActions             []string                `json:"approval_required_actions"`
+	ApprovalReviewerScopes              []string                `json:"approval_reviewer_scopes"`
+	ApprovalDeployKeyPrefixes           []string                `json:"approval_deploy_key_prefixes"`
+	ApprovalConsumeMaxRetries           int                     `json:"approval_consume_max_retries"`
+	Scopes                              controlhttp.ScopePolicy `json:"scopes"`
+	WAF                                 struct {
 		MaxBodyBytes      int64 `json:"max_body_bytes"`
 		RateLimitRequests int   `json:"rate_limit_requests"`
 		RateLimitWindowMS int64 `json:"rate_limit_window_ms"`
@@ -132,21 +133,31 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return cfg, fmt.Errorf("parse control plane config %s: trailing JSON data", path)
 	}
+	if err := validateControlPlaneFile(cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.SchemaVersion != 1 {
-		return cfg, fmt.Errorf("control plane config schema_version must be 1")
+		return fmt.Errorf("control plane config schema_version must be 1")
+	}
+	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
+		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
 	}
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
-		return cfg, fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
+		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
 	}
 	if cfg.NodeReaperBatchSize < 1 {
-		return cfg, fmt.Errorf("control plane config node reaper batch size must be positive")
+		return fmt.Errorf("control plane config node reaper batch size must be positive")
 	}
 	if cfg.WAF.MaxEntries < 1 {
-		return cfg, fmt.Errorf("control plane config waf max entries must be positive")
+		return fmt.Errorf("control plane config waf max entries must be positive")
 	}
 	for _, action := range cfg.ApprovalRequiredActions {
 		if !domain.ApprovalAction(action).Valid() {
-			return cfg, fmt.Errorf("control plane config has invalid approval action %q", action)
+			return fmt.Errorf("control plane config has invalid approval action %q", action)
 		}
 	}
 	// The control plane's critical writes (entities, leases, outbox,
@@ -155,12 +166,12 @@ func loadControlPlaneFile(path string) (controlPlaneFile, error) {
 	// to best-effort writes. redisstore.Pin caps numlocal at 1, so local must
 	// be exactly 1; standalone runs legitimately have no replicas.
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
-		return cfg, fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
+		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
 	if cfg.WAF.MaxEntries < 1 {
-		return cfg, fmt.Errorf("control plane config waf requires max_entries >= 1")
+		return fmt.Errorf("control plane config waf requires max_entries >= 1")
 	}
-	return cfg, nil
+	return nil
 }
 
 type controlPlaneBootstrapOptions struct {
@@ -250,18 +261,19 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		required[domain.ApprovalAction(action)] = true
 	}
 	svc, err := controlsvc.NewService(controlsvc.Config{
-		Planes:              []string{domain.Control},
-		SchemaCount:         len(domain.EntityKinds()),
-		IdemInflightTTL:     time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
-		IdemDoneTTL:         time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MutationJournalTTL:  time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
-		DefaultPageLimit:    cfg.DefaultPageLimit,
-		MaxPageLimit:        cfg.MaxPageLimit,
-		EventShardCount:     cfg.EventShardCount,
-		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
-		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:           controlILBPolicy(cfg),
+		Planes:                            []string{domain.Control},
+		SchemaCount:                       len(domain.EntityKinds()),
+		IdemInflightTTL:                   time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
+		IdemDoneTTL:                       time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MutationJournalTTL:                time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
+		DefaultPageLimit:                  cfg.DefaultPageLimit,
+		MaxPageLimit:                      cfg.MaxPageLimit,
+		EventShardCount:                   cfg.EventShardCount,
+		DefaultDispatchMode:               domain.DispatchMode(cfg.DefaultDispatchMode),
+		DefaultDedupePolicy:               domain.DedupePolicy(cfg.DefaultDedupePolicy),
+		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
+		ILBPolicy:                         controlILBPolicy(cfg),
+		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,

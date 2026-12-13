@@ -138,6 +138,11 @@ func (s *customStubService) ReceiveWebhook(_ context.Context, opts controlsvc.Mu
 	return controlsvc.AcceptedResult{ID: "evt_1", State: "accepted"}, nil
 }
 
+func (s *customStubService) CancelPullRequestJobsMutation(_ context.Context, opts controlsvc.MutateOptions, repositoryID, pullNumber int64) (controlsvc.PullRequestCancellationReport, error) {
+	s.lastOpts = opts
+	return controlsvc.PullRequestCancellationReport{Scanned: 2, Matched: 1, Cancelled: 1, JobIDs: []string{"job_01KE5Q8600YP1F1M7WM20HANKA"}}, nil
+}
+
 func requireResponse[T any](t *testing.T, got any) T {
 	t.Helper()
 	res, ok := got.(T)
@@ -379,5 +384,25 @@ func TestCustomTransportRegistrationAdmissionBindings(t *testing.T) {
 	}
 	if stub.lastOpts.IdempotencyKey != "rr-1" || stub.lastOpts.Precondition.IfMatch == nil || *stub.lastOpts.Precondition.IfMatch != `"rev-1"` {
 		t.Fatalf("registration rejection options=%+v", stub.lastOpts)
+	}
+}
+
+func TestCustomTransportCancelPullRequestJobs(t *testing.T) {
+	stub := &customStubService{}
+	adapter := NewCustomTransport(stub, 20)
+	body := CancelPullRequestJobsJSONRequestBody{RepositoryId: 1001, PullNumber: 7}
+	res, err := adapter.CancelPullRequestJobs(context.Background(), CancelPullRequestJobsRequestObject{Params: CancelPullRequestJobsParams{IdempotencyKey: "cancel-key"}, Body: &body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := requireResponse[CancelPullRequestJobs200JSONResponse](t, res)
+	if got.Scanned != 2 || got.Matched != 1 || got.Cancelled != 1 || got.JobIds == nil || len(*got.JobIds) != 1 {
+		t.Fatalf("response=%+v", got)
+	}
+	if stub.lastOpts.IdempotencyKey != "cancel-key" {
+		t.Fatalf("idempotency key=%q", stub.lastOpts.IdempotencyKey)
+	}
+	if _, err := adapter.CancelPullRequestJobs(context.Background(), CancelPullRequestJobsRequestObject{}); err == nil {
+		t.Fatal("missing body unexpectedly accepted")
 	}
 }

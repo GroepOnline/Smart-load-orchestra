@@ -20,6 +20,7 @@ var (
 	ErrLeaseHeld            = errors.New("redisstore: exclusive lease held by another holder")
 	ErrTenantQuotaExceeded  = errors.New("redisstore: tenant quota exceeded")
 	ErrConcurrencyConflict  = errors.New("redisstore: workflow concurrency group occupied")
+	ErrAdmissionBarrierHeld = errors.New("redisstore: pull-request admission barrier held")
 )
 
 var controlScriptErrorSentinels = []struct {
@@ -34,6 +35,8 @@ var controlScriptErrorSentinels = []struct {
 	{"ERR_LEASE_HELD", ErrLeaseHeld},
 	{"ERR_QUOTA_EXCEEDED", ErrTenantQuotaExceeded},
 	{"ERR_CONCURRENCY_CONFLICT", ErrConcurrencyConflict},
+	{"ERR_ADMISSION_BARRIER_HELD", ErrAdmissionBarrierHeld},
+	{"ERR_PR_ADMISSION_BARRIER", ErrAdmissionBarrierHeld},
 	{"ERR_LEASE_EXPIRED", domain.ErrLeaseExpired},
 }
 
