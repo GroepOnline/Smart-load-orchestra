@@ -213,7 +213,9 @@ class ExportTests(ChromeScriptCase):
         # become "no": that is how a live SQLite profile gets tarred.
         empty_path = self.tmp / "empty-path"
         empty_path.mkdir()
-        env = dict(self.env)
+        # An inherited BASH_ENV/ENV is sourced by the child bash and puts the
+        # caller's PATH back, so an emptied PATH would still find python3.
+        env = {k: v for k, v in self.env.items() if k not in ("BASH_ENV", "ENV")}
         env["PATH"] = str(empty_path)
         bash = shutil.which("bash") or "/bin/bash"
         result = subprocess.run(
