@@ -1010,6 +1010,38 @@ func TestValidateJobSupersedeMutationsBoundaries(t *testing.T) {
 	}
 }
 
+func TestJobConcurrencyIdentityActivated(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := base + ":conc-id-activated"
+	client, err := env.pin.Cmdable(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activated, err := env.entities.JobConcurrencyIdentityActivated(ctx)
+	if err != nil || activated {
+		t.Fatalf("absent activation=%v err=%v, want inactive", activated, err)
+	}
+	if err := client.Set(ctx, key, "not-active", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	activated, err = env.entities.JobConcurrencyIdentityActivated(ctx)
+	if err != nil || activated {
+		t.Fatalf("malformed activation=%v err=%v, want inactive", activated, err)
+	}
+	if err := client.Set(ctx, key, "1", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	activated, err = env.entities.JobConcurrencyIdentityActivated(ctx)
+	if err != nil || !activated {
+		t.Fatalf("activation=%v err=%v, want active", activated, err)
+	}
+}
+
 func TestJobConcurrencyKeyForExistingSelectsStoredOccupancyNamespace(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
