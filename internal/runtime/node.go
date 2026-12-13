@@ -64,14 +64,15 @@ type NodeClientConfig struct {
 // decoding. Redirects are never followed so the bearer token cannot leak to a
 // different origin.
 type NodeClient struct {
-	endpoints   []string
-	sysID       string
-	token       string
-	maxResponse int64
-	timeout     time.Duration
-	version     string
-	client      doer
-	idem        func() (string, error)
+	endpoints     []string
+	sysID         string
+	token         string
+	maxResponse   int64
+	timeout       time.Duration
+	version       string
+	client        doer
+	idem          func() (string, error)
+	idemNamespace string
 }
 
 // NewNodeClient validates cfg and builds the client.
@@ -103,15 +104,20 @@ func NewNodeClient(cfg NodeClientConfig) (*NodeClient, error) {
 	hc.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
+	idemNamespace, err := randomIdemKey()
+	if err != nil {
+		return nil, fmt.Errorf("runtime: idempotency namespace: %w", err)
+	}
 	return &NodeClient{
-		endpoints:   endpoints,
-		sysID:       cfg.SystemID,
-		token:       cfg.Token,
-		maxResponse: cfg.MaxResponseBytes,
-		timeout:     cfg.RequestTimeout,
-		version:     cfg.Version,
-		client:      hc,
-		idem:        randomIdemKey,
+		endpoints:     endpoints,
+		sysID:         cfg.SystemID,
+		token:         cfg.Token,
+		maxResponse:   cfg.MaxResponseBytes,
+		timeout:       cfg.RequestTimeout,
+		version:       cfg.Version,
+		client:        hc,
+		idem:          randomIdemKey,
+		idemNamespace: idemNamespace,
 	}, nil
 }
 
@@ -442,12 +448,15 @@ func (c *NodeClient) CompleteAttempt(ctx context.Context, attemptID string, fenc
 	}
 	var att Attempt
 	err := c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
-		completion, &att, http.StatusOK, &fenceToken, completionIdempotencyKey(attemptID, completion.CompletionID))
+		completion, &att, http.StatusOK, &fenceToken, completionIdempotencyKey(c.idemNamespace, attemptID, completion.CompletionID))
 	return att, err
 }
 
-func completionIdempotencyKey(attemptID, completionID string) string {
-	sum := sha256.Sum256([]byte("node-complete\x00" + attemptID + "\x00" + completionID))
+// Completion retries continue after one client call returns. A client-local
+// random namespace keeps that logical completion stable without making its key
+// derivable by another runner from public attempt/completion identity.
+func completionIdempotencyKey(namespace, attemptID, completionID string) string {
+	sum := sha256.Sum256([]byte("node-complete\x00" + namespace + "\x00" + attemptID + "\x00" + completionID))
 	return hex.EncodeToString(sum[:])
 }
 
