@@ -25,6 +25,7 @@ func controlledRepeatIntegrationImpact(scenario localEvidenceScenario, repo, hea
 		WorkloadID:          repo + ":" + scenario.jobID(),
 		WorkloadVersion:     "1",
 		Repo:                repo,
+		RepositoryID:        1001,
 		HeadSHA:             headSHA,
 		CurrentHeadSHA:      headSHA,
 		FreshnessRef:        "refs/heads/" + scenario.branch,
@@ -107,6 +108,7 @@ func TestControlledRepeatShadowMeasurementEndToEnd(t *testing.T) {
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
 	valkeyAddr := harness.StartValkey(t)
+	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNodeMode(t, valkeyAddr, 5000, 4000, "22.23.2", domain.DispatchShadow)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{

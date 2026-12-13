@@ -226,6 +226,9 @@ func (s *Service) validateJobAdmission(ctx context.Context, raw json.RawMessage,
 	if err := s.validateRawAndDomain(ctx, domain.KindJob, raw, job.Validate); err != nil {
 		return err
 	}
+	if jobConcurrencyEvidence(job.Impact) != nil && (job.Impact == nil || job.Impact.RepositoryID <= 0) {
+		return unprocessable(ErrCodeUnprocessable, "workflow concurrency admission requires a positive exact repository id", nil)
+	}
 	return validateCDFreshness(job)
 }
 
@@ -252,7 +255,7 @@ func sameJobConcurrencyIdentity(prevImpact *domain.JobImpact, prevConcurrency *d
 	if prevConcurrency == nil || nextConcurrency == nil || prevImpact == nil || nextImpact == nil {
 		return false
 	}
-	return prevImpact.Repo == nextImpact.Repo &&
+	return prevImpact.RepositoryID == nextImpact.RepositoryID &&
 		prevConcurrency.Group == nextConcurrency.Group &&
 		prevConcurrency.CancelInProgress == nextConcurrency.CancelInProgress
 }

@@ -69,23 +69,63 @@ local function decode_payload(raw)
   return decoded
 end
 
+local function valid_exact_repository_id(repository_id)
+  return type(repository_id) == 'number' and repository_id >= 1 and repository_id % 1 == 0 and
+    repository_id <= 9007199254740991
+end
+
+local function valid_workflow_concurrency_group(group)
+  if type(group) ~= 'string' or group == '' or #group > 256 then
+    return false
+  end
+  if string.byte(group, 1) == 32 or string.byte(group, #group) == 32 then
+    return false
+  end
+  for i = 1, #group do
+    local byte = string.byte(group, i)
+    if byte < 32 or byte > 126 then
+      return false
+    end
+  end
+  return true
+end
+
 local function concurrency_identity(decoded)
-  if type(decoded) ~= 'table' then
-    return nil, nil, nil
+  local identity = {
+    has_concurrency = false,
+    valid = true,
+    repository_key = nil,
+    repository_id = nil,
+    group = nil,
+    cancel_in_progress = nil,
+  }
+  if type(decoded) ~= 'table' or type(decoded.impact) ~= 'table' then
+    return identity
   end
   local impact = decoded.impact
-  if type(impact) ~= 'table' then
-    return nil, nil, nil
+  if impact.repository_id ~= nil and not valid_exact_repository_id(impact.repository_id) then
+    identity.valid = false
+  end
+  if valid_exact_repository_id(impact.repository_id) then
+    identity.repository_key = 'repository-id:' .. string.format('%.0f', impact.repository_id)
+  elseif type(impact.repo) == 'string' then
+    identity.repository_key = 'repository-name:' .. impact.repo
+  else
+    identity.valid = false
   end
   local source = impact.source_event
-  if type(source) ~= 'table' then
-    return impact.repo, nil, nil
+  if type(source) ~= 'table' or type(source.concurrency) ~= 'table' then
+    return identity
   end
   local concurrency = source.concurrency
-  if type(concurrency) ~= 'table' then
-    return impact.repo, nil, nil
-  end
-  return impact.repo, concurrency.group, concurrency.cancel_in_progress
+  identity.has_concurrency = true
+  identity.repository_id = impact.repository_id
+  identity.group = concurrency.group
+  identity.cancel_in_progress = concurrency.cancel_in_progress
+  identity.valid = identity.valid and valid_exact_repository_id(identity.repository_id) and
+    valid_workflow_concurrency_group(identity.group) and
+    type(identity.cancel_in_progress) == 'boolean'
+  return identity
 end
 
 local function admission_class_for_state(state)
@@ -182,7 +222,11 @@ local new_decoded = decode_payload(payload)
 if not new_decoded then
   return redis.error_reply('ERR_BAD_INPUT')
 end
-local _, _, new_cancel = concurrency_identity(new_decoded)
+local new_identity = concurrency_identity(new_decoded)
+if new_identity.has_concurrency and not new_identity.valid then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+local new_cancel = new_identity.cancel_in_progress
 
 local conc_states = {}
 local function make_conc_state(key, holder, raw_pending)
@@ -266,9 +310,16 @@ for i = 1, superseded_count do
     new_mutation_decoded.revision ~= sup_if_match + 1 then
     return redis.error_reply('ERR_REVISION_MISMATCH')
   end
-  local old_repo, old_group, old_cancel = concurrency_identity(old_decoded)
-  local mutation_repo, mutation_group, mutation_cancel = concurrency_identity(new_mutation_decoded)
-  if old_repo ~= mutation_repo or old_group ~= mutation_group or old_cancel ~= mutation_cancel then
+  local old_identity = concurrency_identity(old_decoded)
+  local mutation_identity = concurrency_identity(new_mutation_decoded)
+  if not old_identity.valid or not mutation_identity.valid then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+  if old_identity.has_concurrency ~= mutation_identity.has_concurrency or
+    old_identity.repository_key ~= mutation_identity.repository_key or
+    old_identity.repository_id ~= mutation_identity.repository_id or
+    old_identity.group ~= mutation_identity.group or
+    old_identity.cancel_in_progress ~= mutation_identity.cancel_in_progress then
     return redis.error_reply('ERR_REVISION_MISMATCH')
   end
 

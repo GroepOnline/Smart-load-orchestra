@@ -2729,6 +2729,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	runnerBin := harness.BuildRunner(t)
 	bridgeBin := harness.BuildBridge(t)
 	valkeyAddr := harness.StartValkey(t)
+	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{

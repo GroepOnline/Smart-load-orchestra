@@ -1629,7 +1629,7 @@ type DecisionTrace struct {
 			PolicyDigest        string  `json:"policy_digest"`
 			Repo                string  `json:"repo"`
 
-			// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+			// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs; required when workflow concurrency evidence is present.
 			RepositoryId       *int64    `json:"repository_id,omitempty"`
 			ScanFreshnessSec   int       `json:"scan_freshness_sec"`
 			ScannedAt          time.Time `json:"scanned_at"`
@@ -1818,7 +1818,7 @@ type Job struct {
 		PolicyDigest        string  `json:"policy_digest"`
 		Repo                string  `json:"repo"`
 
-		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs; required when workflow concurrency evidence is present.
 		RepositoryId       *int64    `json:"repository_id,omitempty"`
 		ScanFreshnessSec   int       `json:"scan_freshness_sec"`
 		ScannedAt          time.Time `json:"scanned_at"`
@@ -1955,7 +1955,7 @@ type JobAdmission struct {
 		PolicyDigest        string  `json:"policy_digest"`
 		Repo                string  `json:"repo"`
 
-		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+		// RepositoryId Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs; required when workflow concurrency evidence is present.
 		RepositoryId       *int64    `json:"repository_id,omitempty"`
 		ScanFreshnessSec   int       `json:"scan_freshness_sec"`
 		ScannedAt          time.Time `json:"scanned_at"`

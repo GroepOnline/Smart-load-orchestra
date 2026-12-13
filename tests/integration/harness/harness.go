@@ -34,8 +34,11 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwt"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
+	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 // ValkeyTestImage is the same pinned digest the A1.4 harness uses; here the
@@ -254,6 +257,24 @@ func StartControl(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL st
 func StartControlPlanes(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string) string {
 	t.Helper()
 	return StartControlPlanesWithEnv(t, valkeyAddr, issuer, jwksURL, introspectionURL, planes, nil)
+}
+
+// ActivateDrainedJobConcurrencyIdentityCutover marks a fresh test store as
+// drained for the exact repository-ID workflow-concurrency cutover. Use this
+// only before seeding any occupancy; these disposable containers have no
+// pre-identity legacy keys, so activation is exact fixture evidence rather
+// than a production bypass.
+func ActivateDrainedJobConcurrencyIdentityCutover(t *testing.T, valkeyAddr string) {
+	t.Helper()
+	client := redis.NewClient(&redis.Options{Addr: valkeyAddr})
+	defer func() { _ = client.Close() }()
+	base, err := redisstore.TenantKey("ctl-job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Set(t.Context(), base+":conc-id-activated", "1", 0).Err(); err != nil {
+		t.Fatalf("activate drained workflow concurrency identity cutover: %v", err)
+	}
 }
 
 func repoRoot(t *testing.T) string {

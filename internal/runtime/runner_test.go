@@ -158,6 +158,56 @@ func TestAttemptRunnerSuccessStreamsLogsAndCompletes(t *testing.T) {
 	}
 }
 
+type orderedNodePlane struct {
+	fakeNodePlane
+	events []string
+}
+
+func (f *orderedNodePlane) Heartbeat(ctx context.Context, hb Heartbeat) error {
+	f.mu.Lock()
+	f.events = append(f.events, "heartbeat")
+	f.mu.Unlock()
+	return f.fakeNodePlane.Heartbeat(ctx, hb)
+}
+
+func (f *orderedNodePlane) RenewLease(ctx context.Context, attemptID string, fence int64) (Attempt, error) {
+	f.mu.Lock()
+	f.events = append(f.events, "renew")
+	f.mu.Unlock()
+	return f.fakeNodePlane.RenewLease(ctx, attemptID, fence)
+}
+
+func TestAttemptRunnerRenewsLeaseBeforeHeartbeatWork(t *testing.T) {
+	node := &orderedNodePlane{fakeNodePlane: fakeNodePlane{attempt: Attempt{FenceToken: 7, LeaseExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}}}
+	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "sleep 0.05"})
+	useSchedulerTolerantDrainMargin(runner)
+	code, err := runner.Run(context.Background(), "att-test")
+	if err != nil || code != 0 {
+		t.Fatalf("run code=%d err=%v", code, err)
+	}
+	node.mu.Lock()
+	events := append([]string(nil), node.events...)
+	node.mu.Unlock()
+	firstRenew, secondHeartbeat, heartbeats := -1, -1, 0
+	for i, event := range events {
+		if event == "renew" && firstRenew < 0 {
+			firstRenew = i
+		}
+		if event == "heartbeat" {
+			heartbeats++
+			if heartbeats == 2 {
+				secondHeartbeat = i
+			}
+		}
+	}
+	if firstRenew < 0 || secondHeartbeat < 0 {
+		t.Fatalf("events=%v, want post-claim heartbeat and renewal", events)
+	}
+	if firstRenew > secondHeartbeat {
+		t.Fatalf("events=%v, renewal must precede post-claim heartbeat work so heartbeat latency cannot consume the lease", events)
+	}
+}
+
 func TestRunnerLogCompleteEvidenceRules(t *testing.T) {
 	clean := LogStats{CapacityBytes: 4096}
 	permanentFlush := &APIError{Status: http.StatusConflict}
@@ -729,7 +779,7 @@ func (n *blockingHeartbeatNode) Heartbeat(ctx context.Context, hb Heartbeat) err
 }
 
 func TestTickLeaseUnblocksHeartbeatAtSelfFence(t *testing.T) {
-	node := &blockingHeartbeatNode{started: make(chan struct{})}
+	node := &blockingHeartbeatNode{fakeNodePlane: fakeNodePlane{disableRenew: true}, started: make(chan struct{})}
 	runner := newTestAttemptRunner(t, node, []string{"/bin/sh", "-c", "true"})
 	fenceEpoch := runner.fence.Arm(time.Now().Add(25 * time.Millisecond).UnixMilli())
 	defer runner.fence.Disarm()

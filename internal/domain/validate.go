@@ -606,8 +606,8 @@ func validateJobImpactScalars(kind EntityKind, field string, impact *JobImpact) 
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return invalid(kind, field+".repo", "must use owner/repo")
 	}
-	if impact.RepositoryID < 0 {
-		return invalid(kind, field+".repository_id", "must be positive when present")
+	if impact.RepositoryID < 0 || impact.RepositoryID > 9007199254740991 {
+		return invalid(kind, field+".repository_id", "must be a positive JSON-safe integer when present")
 	}
 	if impact.FreshnessRef != "" && !ValidExecutionFreshnessRef(impact.FreshnessRef) {
 		return invalid(kind, field+".freshness_ref", "must be a conservative exact refs/heads, refs/tags, refs/pull/<number>/merge or refs/heads/gh-readonly-queue git ref")
@@ -954,8 +954,8 @@ func validateSecondaryCheckouts(kind EntityKind, field string, checkouts []Impac
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 			return invalid(kind, itemField+".repository", "must use owner/repo")
 		}
-		if checkout.RepositoryID <= 0 {
-			return invalid(kind, itemField+".repository_id", "must be positive")
+		if checkout.RepositoryID <= 0 || checkout.RepositoryID > 9007199254740991 {
+			return invalid(kind, itemField+".repository_id", "must be a positive JSON-safe integer")
 		}
 		if !validGitSHA(checkout.HeadSHA) {
 			return invalid(kind, itemField+".head_sha", "must be a lowercase 40-character hex SHA")
