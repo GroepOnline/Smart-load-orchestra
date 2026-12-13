@@ -119,9 +119,9 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 		LastFailedAt:  now,
 	}
 	if err := dlq.Put(ctx, entry); err != nil {
-		dlqErr := fmt.Errorf("webhook: store dead letter %q for %q: %w", del.ID, subID, err)
-		lastRes.Err = errors.Join(lastRes.Err, dlqErr)
-		return lastRes, dlqErr
+		errDLQ := fmt.Errorf("webhook: store dead letter %q for %q: %w", del.ID, subID, err)
+		lastRes.Err = errors.Join(lastRes.Err, errDLQ)
+		return lastRes, errDLQ
 	}
 	return lastRes, nil
 }
