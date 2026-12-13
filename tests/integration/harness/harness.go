@@ -60,16 +60,27 @@ func StartValkey(t *testing.T) string {
 
 func StartValkeyInstance(t *testing.T) ValkeyInstance {
 	t.Helper()
-	const port = "6379/tcp"
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	instance, err := RunValkeyInstance(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	testcontainers.CleanupContainer(t, instance.Container)
+	return instance
+}
+
+// RunValkeyInstance starts one ephemeral Valkey node without binding its
+// cleanup to a single test. Callers that reuse it across tests own termination.
+func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
+	const port = "6379/tcp"
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return ValkeyInstance{}, err
+	}
 	hostPort := fmt.Sprint(probe.Addr().(*net.TCPAddr).Port)
 	if err := probe.Close(); err != nil {
-		t.Fatal(err)
+		return ValkeyInstance{}, err
 	}
-	c, err := testcontainers.Run(t.Context(), ValkeyTestImage,
+	c, err := testcontainers.Run(ctx, ValkeyTestImage,
 		testcontainers.WithEntrypoint("valkey-server"),
 		testcontainers.WithCmd("--appendonly", "yes", "--appendfsync", "always"),
 		testcontainers.WithExposedPorts(port),
@@ -80,11 +91,10 @@ func StartValkeyInstance(t *testing.T) ValkeyInstance {
 		}),
 		testcontainers.WithWaitStrategy(wait.ForListeningPort(port).WithStartupTimeout(60*time.Second)),
 	)
-	testcontainers.CleanupContainer(t, c)
 	if err != nil {
-		t.Fatal(err)
+		return ValkeyInstance{}, err
 	}
-	return ValkeyInstance{Endpoint: net.JoinHostPort("127.0.0.1", hostPort), Container: c}
+	return ValkeyInstance{Endpoint: net.JoinHostPort("127.0.0.1", hostPort), Container: c}, nil
 }
 
 func (v ValkeyInstance) Restart(t *testing.T) {

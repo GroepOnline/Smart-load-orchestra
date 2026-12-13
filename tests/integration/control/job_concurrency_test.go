@@ -1085,9 +1085,14 @@ func exactMigrationKey(repositoryID int64, group string) string {
 
 func migrationEntityStore(t *testing.T) (*redisstore.EntityStore, *redis.Client) {
 	t.Helper()
-	valkeyAddr := startValkey(t)
+	migrationStoreMu.Lock()
+	t.Cleanup(migrationStoreMu.Unlock)
+	valkeyAddr := sharedMigrationValkeyEndpoint(t)
 	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	t.Cleanup(func() { _ = client.Close() })
+	if err := client.FlushAll(context.Background()).Err(); err != nil {
+		t.Fatalf("reset shared migration valkey: %v", err)
+	}
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
