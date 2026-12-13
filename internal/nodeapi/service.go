@@ -410,17 +410,19 @@ func (s *Service) IssueTicket(ctx context.Context, sysID, idemKey string) (wstic
 	if err != nil {
 		return wsticket.Record{}, 0, nil, err
 	}
-	if rec.Outcome == redisstore.IdemReplay {
-		return wsticket.Record{}, rec.StatusCode, rec.Body, nil
-	}
+	replay := rec.Outcome == redisstore.IdemReplay
 	sys, err := s.loadSystem(ctx, sysID)
+	if err == nil && sys.Status != domain.SystemOnline {
+		err = fmt.Errorf("%w: system is not online", ErrConflict)
+	}
 	if err != nil {
-		s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+		if !replay {
+			s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
+		}
 		return wsticket.Record{}, 0, nil, err
 	}
-	if sys.Status != domain.SystemOnline {
-		s.abortIdem(ctx, "ws-ticket", idemKey, rawBody)
-		return wsticket.Record{}, 0, nil, fmt.Errorf("%w: system is not online", ErrConflict)
+	if replay {
+		return wsticket.Record{}, rec.StatusCode, rec.Body, nil
 	}
 	ticket, err := s.deps.Tickets.Issue(ctx, sysID, s.cfg.TicketTTL)
 	if err != nil {
@@ -662,13 +664,16 @@ func (s *Service) Heartbeat(ctx context.Context, sysID, idemKey string, rawBody 
 	if err != nil {
 		return 0, nil, err
 	}
-	if rec.Outcome == redisstore.IdemReplay {
-		return rec.StatusCode, rec.Body, nil
-	}
+	replay := rec.Outcome == redisstore.IdemReplay
 	sys, err := s.loadSystem(ctx, sysID)
 	if err != nil {
-		s.abortIdem(ctx, "heartbeat/"+sysID, idemKey, rawBody)
+		if !replay {
+			s.abortIdem(ctx, "heartbeat/"+sysID, idemKey, rawBody)
+		}
 		return 0, nil, err
+	}
+	if replay {
+		return rec.StatusCode, rec.Body, nil
 	}
 	if err := s.deps.Store.ProjectHeartbeat(ctx, sys.PoolID, sysID, sys.Status, availableSlots, resources, s.cfg.WritePin); err != nil {
 		return 0, nil, fmt.Errorf("nodeapi: heartbeat projection: %w", err)
@@ -868,13 +873,20 @@ func (s *Service) AppendAttemptLogs(ctx context.Context, sysID, attemptID string
 	if err != nil {
 		return err
 	}
-	if rec.Outcome == redisstore.IdemReplay {
-		return nil
-	}
+	replay := rec.Outcome == redisstore.IdemReplay
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err != nil {
-		s.abortIdem(ctx, "logs/"+attemptID, idemKey, rawBody)
+		if !replay {
+			s.abortIdem(ctx, "logs/"+attemptID, idemKey, rawBody)
+		}
 		return err
+	}
+	if replay {
+		before, err := s.readAttempt(ctx, sys.PoolID, attemptID)
+		if err != nil {
+			return err
+		}
+		return validateAttemptHolderFence(before, sysID, &fence)
 	}
 	if err := s.deps.Store.AppendAttemptLogs(ctx, sys.PoolID, sysID, attemptID, fence, offset, messages, s.cfg.MaxStoredLogLines, s.cfg.LogRetentionTTL, s.cfg.WritePin); err != nil {
 		return s.translateLeaseFailure(ctx, "logs/"+attemptID, idemKey, rawBody, err)
