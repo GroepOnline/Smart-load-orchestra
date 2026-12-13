@@ -16,6 +16,10 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
+# Bash can enter EXIT with the previous command's status on interruption.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 check_tree() {
   local status current

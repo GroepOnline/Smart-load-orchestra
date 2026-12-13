@@ -51,16 +51,19 @@ class CandidateTests(unittest.TestCase):
         self.git = git
         git("init", "--quiet")
 
-    def verify(self, recipe="true", dirty=False):
+    def verify(self, recipe="true", dirty=False, build="echo built"):
         (self.root / "GNUmakefile").write_text(
-            "VERIFY_PROFILE ?= active\nbuild:\n\t@echo built\nverify:\n"
+            f"VERIFY_PROFILE ?= active\nbuild:\n\t@{build}\nverify:\n"
             '\t@test "$(VERIFY_PROFILE)" = active\n' + "\t@" + recipe + "\n")
         self.git("add", "GNUmakefile")
         self.git("commit", "-m", "fixture")
         if dirty:
             (self.root / "untracked").touch()
-        result = subprocess.run([ROOT / "tools/verify-candidate.sh"], cwd=self.root, env=self.env,
-                                text=True, capture_output=True)
+        # Only the disposable wrapper gets the signal, never the test runner.
+        result = subprocess.run(
+            ["bash", "-c", 'export FIXTURE_PID=$$; exec "$1"', "fixture", ROOT / "tools/verify-candidate.sh"],
+            cwd=self.root, env=self.env, text=True, capture_output=True, timeout=30)
+
         directory = Path(result.stdout.strip().removeprefix("Evidence: "))
         self.assertEqual(int((directory / "status").read_text()), result.returncode)
         self.receipt = (directory / "receipt").read_text()
@@ -85,6 +88,11 @@ class CandidateTests(unittest.TestCase):
                                         "-c commit.gpgsign=false -c core.hooksPath=/dev/null "
                                         "commit --allow-empty -m changed"), 0)
         self.assertIn("changed HEAD", self.receipt)
+
+    def test_terminated_build_never_records_success(self):
+        self.assertEqual(self.verify(build='kill -TERM "$$FIXTURE_PID"'), 143)
+        self.assertIn("exit=143", self.receipt)
+        self.assertNotIn("make verify", self.receipt)
 
     def test_gate_failure_is_preserved(self):
         self.assertEqual(self.verify("false"), 2)
