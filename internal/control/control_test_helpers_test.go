@@ -532,7 +532,7 @@ func memJobConcurrencyKey(job domain.Job) (string, bool) {
 	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
 		return "", false
 	}
-	return strings.ToLower(job.Impact.Repo) + "\x00" + strings.ToLower(job.Impact.SourceEvent.Concurrency.Group), true
+	return strconv.FormatInt(job.Impact.RepositoryID, 10) + "\x00" + strings.ToLower(job.Impact.SourceEvent.Concurrency.Group), true
 }
 
 func decodeMemJobPayload(raw json.RawMessage) (domain.Job, error) {
@@ -594,16 +594,16 @@ func (m *memStore) releaseJobConcurrencyJobLocked(job domain.Job) {
 	}
 }
 
-func (m *memStore) LoadJobConcurrencyState(_ context.Context, repo, group string) (redisstore.JobConcurrencyState, error) {
+func (m *memStore) LoadJobConcurrencyState(_ context.Context, repositoryID int64, group string) (redisstore.JobConcurrencyState, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return copyJobConcurrencyState(m.jobConcurrency[strings.ToLower(repo)+"\x00"+strings.ToLower(group)]), nil
+	return copyJobConcurrencyState(m.jobConcurrency[strconv.FormatInt(repositoryID, 10)+"\x00"+strings.ToLower(group)]), nil
 }
 
-func (m *memStore) PromoteJobConcurrency(_ context.Context, repo, group string) (string, error) {
+func (m *memStore) PromoteJobConcurrency(_ context.Context, repositoryID int64, group string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	key := strings.ToLower(repo) + "\x00" + strings.ToLower(group)
+	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
 	state := copyJobConcurrencyState(m.jobConcurrency[key])
 	if state.Holder != "" || len(state.Pending) == 0 {
 		return "", nil

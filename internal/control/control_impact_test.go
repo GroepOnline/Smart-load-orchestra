@@ -444,26 +444,30 @@ func TestCDAdmissionCannotBypassFreshnessThroughPut(t *testing.T) {
 }
 
 func TestJobConcurrencyImmutable(t *testing.T) {
-	withConcurrency := func(repo, group string, cancel bool) *domain.JobImpact {
+	withConcurrency := func(repo string, repositoryID int64, group string, cancel bool) *domain.JobImpact {
 		return &domain.JobImpact{
-			Repo: repo,
+			Repo:         repo,
+			RepositoryID: repositoryID,
 			SourceEvent: &domain.ImpactSourceEvent{Concurrency: &domain.ImpactWorkflowConcurrency{
 				Group: group, CancelInProgress: cancel,
 			}},
 		}
 	}
 	jobWith := func(impact *domain.JobImpact) domain.Job { return domain.Job{Impact: impact} }
-	base := jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true))
-	if err := validateJobConcurrencyImmutable(base, jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true))); err != nil {
+	base := jobWith(withConcurrency("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19", true))
+	if err := validateJobConcurrencyImmutable(base, jobWith(withConcurrency("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19", true))); err != nil {
 		t.Fatalf("unchanged concurrency: %v", err)
 	}
+	if err := validateJobConcurrencyImmutable(base, jobWith(withConcurrency("GroepOnline/renamed-cloudflare", 1001, "Deployment verifier CI-19", true))); err != nil {
+		t.Fatalf("same exact repository id rename rejected: %v", err)
+	}
 	for name, next := range map[string]domain.Job{
-		"group casing": jobWith(withConcurrency("GroepOnline/cloudflare", "deployment verifier ci-19", true)),
-		"cancel":       jobWith(withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", false)),
-		"repo":         jobWith(withConcurrency("groepOnline/cloudflare", "Deployment verifier CI-19", true)),
-		"removed":      {},
+		"group casing":  jobWith(withConcurrency("GroepOnline/cloudflare", 1001, "deployment verifier ci-19", true)),
+		"cancel":        jobWith(withConcurrency("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19", false)),
+		"repository id": jobWith(withConcurrency("GroepOnline/cloudflare", 2002, "Deployment verifier CI-19", true)),
+		"removed":       {},
 		"added from empty": {
-			Impact: withConcurrency("GroepOnline/cloudflare", "Deployment verifier CI-19", true),
+			Impact: withConcurrency("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19", true),
 		},
 	} {
 		prev := base

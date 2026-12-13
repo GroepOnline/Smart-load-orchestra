@@ -19,6 +19,7 @@ func testJobImpact() *JobImpact {
 		WorkloadID:       "chefgroep-status:test-build",
 		WorkloadVersion:  "1",
 		Repo:             "GroepOnline/chefgroep-status",
+		RepositoryID:     1001,
 		HeadSHA:          testImpactGitSHA('a'),
 		TreeSHA:          testImpactGitSHA('b'),
 		Command:          "npm test",
@@ -62,7 +63,7 @@ func TestImpactIdentityChangesWithEveryIdentityInput(t *testing.T) {
 		"unknown changes":    func(j *Job) { j.Impact.UnknownChanges = true },
 		"workload":           func(j *Job) { j.Impact.WorkloadID = "other" },
 		"repo":               func(j *Job) { j.Impact.Repo = "GroepOnline/other" },
-		"repository_id":      func(j *Job) { j.Impact.RepositoryID = 1001 },
+		"repository_id":      func(j *Job) { j.Impact.RepositoryID = 2002 },
 		"source":             func(j *Job) { j.SourceID = "src_01H8X6R5H6NGQP4WY3D0KZ4S06" },
 	}
 	for name, mutate := range cases {
@@ -443,9 +444,31 @@ func TestJobImpactValidationRejectsNegativeRepositoryID(t *testing.T) {
 	if err := ValidateJobImpact(impact); err == nil {
 		t.Fatal("negative repository id accepted")
 	}
+	impact.RepositoryID = 9007199254740992
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("JSON-unsafe repository id accepted")
+	}
 	impact.RepositoryID = 1001
 	if err := ValidateJobImpact(impact); err != nil {
 		t.Fatalf("positive repository id rejected: %v", err)
+	}
+}
+
+func TestJobImpactValidationRequiresExactRepositoryIDForWorkflowConcurrency(t *testing.T) {
+	impact := testJobImpact()
+	impact.RepositoryID = 0
+	impact.SourceEvent = testImpactSourceEvent()
+	if err := ValidateJobImpact(impact); err == nil {
+		t.Fatal("workflow concurrency without exact repository id accepted")
+	}
+	impact.RepositoryID = 1001
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("workflow concurrency with exact repository id rejected: %v", err)
+	}
+	impact.SourceEvent.Concurrency = nil
+	impact.RepositoryID = 0
+	if err := ValidateJobImpact(impact); err != nil {
+		t.Fatalf("workflow source event without concurrency still requires repository id: %v", err)
 	}
 }
 
@@ -571,16 +594,17 @@ func TestSecondaryCheckoutOrderChangesIdentity(t *testing.T) {
 
 func TestSecondaryCheckoutValidationFailClosed(t *testing.T) {
 	for name, mutate := range map[string]func(*ImpactSecondaryCheckout){
-		"bad repository":     func(c *ImpactSecondaryCheckout) { c.Repository = "design-system" },
-		"zero repository id": func(c *ImpactSecondaryCheckout) { c.RepositoryID = 0 },
-		"bad head":           func(c *ImpactSecondaryCheckout) { c.HeadSHA = strings.Repeat("A", 40) },
-		"bad tree":           func(c *ImpactSecondaryCheckout) { c.TreeSHA = strings.Repeat("z", 40) },
-		"absolute path":      func(c *ImpactSecondaryCheckout) { c.Path = "/tmp/validator" },
-		"parent traversal":   func(c *ImpactSecondaryCheckout) { c.Path = "../validator" },
-		"dot path":           func(c *ImpactSecondaryCheckout) { c.Path = "." },
-		"git path":           func(c *ImpactSecondaryCheckout) { c.Path = ".git/validator" },
-		"space path":         func(c *ImpactSecondaryCheckout) { c.Path = "design system" },
-		"negative depth":     func(c *ImpactSecondaryCheckout) { c.FetchDepth = -1 },
+		"bad repository":       func(c *ImpactSecondaryCheckout) { c.Repository = "design-system" },
+		"zero repository id":   func(c *ImpactSecondaryCheckout) { c.RepositoryID = 0 },
+		"unsafe repository id": func(c *ImpactSecondaryCheckout) { c.RepositoryID = 9007199254740992 },
+		"bad head":             func(c *ImpactSecondaryCheckout) { c.HeadSHA = strings.Repeat("A", 40) },
+		"bad tree":             func(c *ImpactSecondaryCheckout) { c.TreeSHA = strings.Repeat("z", 40) },
+		"absolute path":        func(c *ImpactSecondaryCheckout) { c.Path = "/tmp/validator" },
+		"parent traversal":     func(c *ImpactSecondaryCheckout) { c.Path = "../validator" },
+		"dot path":             func(c *ImpactSecondaryCheckout) { c.Path = "." },
+		"git path":             func(c *ImpactSecondaryCheckout) { c.Path = ".git/validator" },
+		"space path":           func(c *ImpactSecondaryCheckout) { c.Path = "design system" },
+		"negative depth":       func(c *ImpactSecondaryCheckout) { c.FetchDepth = -1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			impact := testJobImpact()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -15,8 +16,8 @@ func workflowConcurrencyStateConflict(detail string) error {
 	return conflict(ErrCodeStateConflict, detail, redisstore.ErrConcurrencyConflict)
 }
 
-func workflowConcurrencyKey(repo, group string) string {
-	return strings.ToLower(repo) + "\x00" + strings.ToLower(group)
+func workflowConcurrencyKey(repositoryID int64, group string) string {
+	return strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
 }
 
 func workflowConcurrencyNonterminal(state domain.JobState) bool {
@@ -46,7 +47,7 @@ func (s *Service) prepareWorkflowConcurrencySuperseded(ctx context.Context, job 
 	if evidence == nil {
 		return dedupeSuperseded, nil
 	}
-	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.Repo, evidence.Group)
+	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -117,7 +118,7 @@ func (s *Service) workflowConcurrencyDispatchAllowed(ctx context.Context, job do
 	if evidence == nil {
 		return true, nil
 	}
-	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.Repo, evidence.Group)
+	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, job.Impact.RepositoryID, evidence.Group)
 	if err != nil {
 		return false, translateError(err)
 	}
@@ -185,15 +186,15 @@ func (s *Service) recoverWorkflowAdmissionDecision(ctx context.Context, job doma
 	return decision, nil
 }
 
-func (s *Service) workflowConcurrencyHolderForReconcile(ctx context.Context, repo, group string) (string, error) {
-	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repo, group)
+func (s *Service) workflowConcurrencyHolderForReconcile(ctx context.Context, repositoryID int64, group string) (string, error) {
+	state, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
 	if err != nil {
 		return "", translateError(err)
 	}
 	if state.Holder != "" {
 		return state.Holder, nil
 	}
-	holderID, err := s.deps.Aux.PromoteJobConcurrency(ctx, repo, group)
+	holderID, err := s.deps.Aux.PromoteJobConcurrency(ctx, repositoryID, group)
 	if err != nil {
 		return "", translateError(err)
 	}
@@ -215,8 +216,8 @@ func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.J
 	return true, nil
 }
 
-func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repo, group string) (bool, error) {
-	holderID, err := s.workflowConcurrencyHolderForReconcile(ctx, repo, group)
+func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
+	holderID, err := s.workflowConcurrencyHolderForReconcile(ctx, repositoryID, group)
 	if err != nil {
 		return false, err
 	}
@@ -230,7 +231,7 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repo, g
 		}
 		return false, err
 	}
-	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repo, group)
+	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
 	if err != nil {
 		return false, translateError(err)
 	}
@@ -280,12 +281,12 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 			if job.State != domain.JobQueued || evidence == nil || job.Impact == nil {
 				continue
 			}
-			key := workflowConcurrencyKey(job.Impact.Repo, evidence.Group)
+			key := workflowConcurrencyKey(job.Impact.RepositoryID, evidence.Group)
 			if _, seen := seenGroups[key]; seen {
 				continue
 			}
 			seenGroups[key] = struct{}{}
-			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, job.Impact.Repo, evidence.Group)
+			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, job.Impact.RepositoryID, evidence.Group)
 			if err != nil {
 				return dispatched, err
 			}

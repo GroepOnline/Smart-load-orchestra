@@ -13,6 +13,7 @@ import (
 
 func controlConcurrencyImpact(scannedAt time.Time, group string, cancelInProgress bool) *domain.JobImpact {
 	impact := controlTestImpact(scannedAt)
+	impact.RepositoryID = 1001
 	impact.SourceEvent = &domain.ImpactSourceEvent{
 		EventType:                "push",
 		Ref:                      "refs/heads/main",
@@ -48,8 +49,14 @@ func createControlConcurrencyJob(t *testing.T, h *testControlHarness, poolID, so
 
 func createControlConcurrencyJobWithRepo(t *testing.T, h *testControlHarness, poolID, sourceID, profileID, key, repo, group string, cancelInProgress bool) domain.Job {
 	t.Helper()
+	return createControlConcurrencyJobWithRepositoryIdentity(t, h, poolID, sourceID, profileID, key, repo, 1001, group, cancelInProgress)
+}
+
+func createControlConcurrencyJobWithRepositoryIdentity(t *testing.T, h *testControlHarness, poolID, sourceID, profileID, key, repo string, repositoryID int64, group string, cancelInProgress bool) domain.Job {
+	t.Helper()
 	impact := controlConcurrencyImpact(h.clock.Now().UTC(), group, cancelInProgress)
 	impact.Repo = repo
+	impact.RepositoryID = repositoryID
 	job := controlImpactJob(poolID, sourceID, profileID, key, impact)
 	created, _, err := h.svc.CreateJob(context.Background(), MutateOptions{IdempotencyKey: "http-" + key, TenantID: "t-impact"}, job)
 	if err != nil {
@@ -58,9 +65,9 @@ func createControlConcurrencyJobWithRepo(t *testing.T, h *testControlHarness, po
 	return created
 }
 
-func controlConcurrencyState(t *testing.T, h *testControlHarness, repo, group string) redisstore.JobConcurrencyState {
+func controlConcurrencyState(t *testing.T, h *testControlHarness, repositoryID int64, group string) redisstore.JobConcurrencyState {
 	t.Helper()
-	state, err := h.store.LoadJobConcurrencyState(context.Background(), repo, group)
+	state, err := h.store.LoadJobConcurrencyState(context.Background(), repositoryID, group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,18 +94,18 @@ func TestWorkflowConcurrencyDefaultCancelsOnlyPendingOccupant(t *testing.T) {
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	repo, group := "GroepOnline/chefgroep-status", "workflow-default"
+	group := "workflow-default"
 
 	first := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "conc-first", group, false)
 	requireDispatchTraceExists(t, h, first.ID)
-	state := controlConcurrencyState(t, h, repo, group)
+	state := controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != first.ID || len(state.Pending) != 0 {
 		t.Fatalf("initial occupancy=%+v, want first holder", state)
 	}
 
 	second := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "conc-second", group, false)
 	requireDispatchTraceMissing(t, h, second.ID)
-	state = controlConcurrencyState(t, h, repo, group)
+	state = controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != first.ID || len(state.Pending) != 1 || state.Pending[0].ID != second.ID {
 		t.Fatalf("queued occupancy=%+v, want first holder and second pending", state)
 	}
@@ -116,10 +123,26 @@ func TestWorkflowConcurrencyDefaultCancelsOnlyPendingOccupant(t *testing.T) {
 	if firstNow.State == domain.JobCancelled || secondNow.State != domain.JobCancelled {
 		t.Fatalf("default cancellation states first=%s second=%s, want active holder preserved and pending cancelled", firstNow.State, secondNow.State)
 	}
-	state = controlConcurrencyState(t, h, repo, group)
+	state = controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != first.ID || len(state.Pending) != 1 || state.Pending[0].ID != third.ID {
 		t.Fatalf("replacement occupancy=%+v, want first holder and third pending", state)
 	}
+}
+
+func TestWorkflowConcurrencyExactRepositoryIDOutranksRepositoryName(t *testing.T) {
+	h := newTestControlHarness(t)
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	group := "workflow-exact-repository-id"
+
+	first := createControlConcurrencyJobWithRepositoryIdentity(t, h, pool.ID, src.ID, prf.ID, "exact-repo-id-first", "GroepOnline/old-name", 1001, group, false)
+	requireDispatchTraceExists(t, h, first.ID)
+
+	renamed := createControlConcurrencyJobWithRepositoryIdentity(t, h, pool.ID, src.ID, prf.ID, "exact-repo-id-renamed", "GroepOnline/new-name", 1001, group, false)
+	requireDispatchTraceMissing(t, h, renamed.ID)
+
+	contradictory := createControlConcurrencyJobWithRepositoryIdentity(t, h, pool.ID, src.ID, prf.ID, "exact-repo-id-contradictory", "GroepOnline/old-name", 2002, group, false)
+	requireDispatchTraceExists(t, h, contradictory.ID)
 }
 
 func TestWorkflowConcurrencyCancelInProgressPromotesReplacementFIFO(t *testing.T) {
@@ -127,7 +150,7 @@ func TestWorkflowConcurrencyCancelInProgressPromotesReplacementFIFO(t *testing.T
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	repo, group := "GroepOnline/chefgroep-status", "workflow-cancel"
+	group := "workflow-cancel"
 
 	first := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "cancel-first", group, true)
 	second := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "cancel-second", group, false)
@@ -143,7 +166,7 @@ func TestWorkflowConcurrencyCancelInProgressPromotesReplacementFIFO(t *testing.T
 			t.Fatalf("job %s state=%s, want %s", id, got.State, want)
 		}
 	}
-	state := controlConcurrencyState(t, h, repo, group)
+	state := controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != "" || len(state.Pending) != 1 || state.Pending[0].ID != third.ID {
 		t.Fatalf("post-cancel occupancy=%+v, want replacement pending without jumping queue", state)
 	}
@@ -158,7 +181,7 @@ func TestWorkflowConcurrencyCancelInProgressPromotesReplacementFIFO(t *testing.T
 	if err != nil || dispatched != 1 {
 		t.Fatalf("reconcile dispatched=%d err=%v, want one", dispatched, err)
 	}
-	state = controlConcurrencyState(t, h, repo, group)
+	state = controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != third.ID || len(state.Pending) != 0 {
 		t.Fatalf("post-reconcile occupancy=%+v, want third holder", state)
 	}
@@ -186,11 +209,11 @@ func TestWorkflowConcurrencyUnpromotedReplacementCannotBeJumped(t *testing.T) {
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	repo, group := "GroepOnline/chefgroep-status", "workflow-unpromoted-replacement"
+	group := "workflow-unpromoted-replacement"
 
 	first := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "unpromoted-first", group, true)
 	replacement := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "unpromoted-replacement", group, true)
-	state := controlConcurrencyState(t, h, repo, group)
+	state := controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != "" || len(state.Pending) != 1 || state.Pending[0].ID != replacement.ID {
 		t.Fatalf("pre-interleaving occupancy=%+v, want replacement waiting without holder", state)
 	}
@@ -208,7 +231,7 @@ func TestWorkflowConcurrencyUnpromotedReplacementCannotBeJumped(t *testing.T) {
 	if firstNow.State != domain.JobCancelled || replacementNow.State != domain.JobCancelled {
 		t.Fatalf("cancellation states first=%s replacement=%s, want both cancelled", firstNow.State, replacementNow.State)
 	}
-	state = controlConcurrencyState(t, h, repo, group)
+	state = controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != "" || len(state.Pending) != 1 || state.Pending[0].ID != next.ID {
 		t.Fatalf("interleaved occupancy=%+v, want newest replacement waiting rather than jumping the queue", state)
 	}
@@ -217,7 +240,7 @@ func TestWorkflowConcurrencyUnpromotedReplacementCannotBeJumped(t *testing.T) {
 	if err != nil || dispatched != 1 {
 		t.Fatalf("interleaved reconcile dispatched=%d err=%v, want one", dispatched, err)
 	}
-	state = controlConcurrencyState(t, h, repo, group)
+	state = controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != next.ID || len(state.Pending) != 0 {
 		t.Fatalf("post-interleaved reconcile occupancy=%+v, want newest replacement holder", state)
 	}
@@ -276,7 +299,7 @@ func TestWorkflowConcurrencyTerminalCompletionPromotesPendingFIFO(t *testing.T) 
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
-	repo, group := "GroepOnline/chefgroep-status", "workflow-terminal"
+	group := "workflow-terminal"
 
 	first := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "terminal-first", group, false)
 	second := createControlConcurrencyJob(t, h, pool.ID, src.ID, prf.ID, "terminal-second", group, false)
@@ -298,7 +321,7 @@ func TestWorkflowConcurrencyTerminalCompletionPromotesPendingFIFO(t *testing.T) 
 	first = putState(first, domain.JobRunning, 2)
 	putState(first, domain.JobSucceeded, 3)
 
-	state := controlConcurrencyState(t, h, repo, group)
+	state := controlConcurrencyState(t, h, 1001, group)
 	if state.Holder != second.ID || len(state.Pending) != 0 {
 		t.Fatalf("post-terminal occupancy=%+v, want second promoted holder", state)
 	}
@@ -309,15 +332,15 @@ func TestWorkflowConcurrencyTerminalCompletionPromotesPendingFIFO(t *testing.T) 
 	requireDispatchTraceExists(t, h, second.ID)
 }
 
-func TestWorkflowConcurrencyNormalizesRepoAndGroupCase(t *testing.T) {
+func TestWorkflowConcurrencyNormalizesGroupCase(t *testing.T) {
 	h := newTestControlHarness(t)
 	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
 	pool, _, prf, src, _ := seedBasicInfra(t, h)
 
 	first := createControlConcurrencyJobWithRepo(t, h, pool.ID, src.ID, prf.ID, "case-first", "GroepOnline/chefgroep-status", "Workflow-CI", false)
-	second := createControlConcurrencyJobWithRepo(t, h, pool.ID, src.ID, prf.ID, "case-second", "groeponline/CHEFGROEP-STATUS", "workflow-ci", false)
+	second := createControlConcurrencyJobWithRepo(t, h, pool.ID, src.ID, prf.ID, "case-second", "GroepOnline/chefgroep-status", "workflow-ci", false)
 
-	state := controlConcurrencyState(t, h, "GROEPONLINE/chefgroep-status", "WORKFLOW-CI")
+	state := controlConcurrencyState(t, h, 1001, "WORKFLOW-CI")
 	if state.Holder != first.ID || len(state.Pending) != 1 || state.Pending[0].ID != second.ID {
 		t.Fatalf("case-normalized occupancy=%+v, want first holder and second pending", state)
 	}

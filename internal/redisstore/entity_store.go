@@ -598,12 +598,12 @@ func stampPayloadRevision(payload json.RawMessage, rev int64) (json.RawMessage, 
 	return json.RawMessage(out), nil
 }
 
-func jobConcurrencyKeyForIdentity(repo, group string) (string, error) {
+func jobConcurrencyKeyForIdentity(repositoryID int64, group string) (string, error) {
 	base, err := TenantKey("ctl-job")
 	if err != nil {
 		return "", err
 	}
-	if repo == "" || len(repo) > 256 || strings.TrimSpace(repo) != repo || group == "" || len(group) > 256 || strings.TrimSpace(group) != group {
+	if repositoryID <= 0 || repositoryID > 9007199254740991 || group == "" || len(group) > 256 || strings.TrimSpace(group) != group {
 		return "", fmt.Errorf("%w: malformed workflow concurrency identity", ErrBadInput)
 	}
 	for _, r := range group {
@@ -611,7 +611,7 @@ func jobConcurrencyKeyForIdentity(repo, group string) (string, error) {
 			return "", fmt.Errorf("%w: malformed workflow concurrency group", ErrBadInput)
 		}
 	}
-	sum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	sum := sha256.Sum256([]byte("repository-id:" + strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)))
 	return base + ":conc:" + hex.EncodeToString(sum[:]), nil
 }
 
@@ -628,7 +628,7 @@ func jobConcurrencyScriptKey(payload json.RawMessage) (string, bool, error) {
 	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
 		return noop, false, nil
 	}
-	key, err := jobConcurrencyKeyForIdentity(job.Impact.Repo, job.Impact.SourceEvent.Concurrency.Group)
+	key, err := jobConcurrencyKeyForIdentity(job.Impact.RepositoryID, job.Impact.SourceEvent.Concurrency.Group)
 	if err != nil {
 		return "", false, err
 	}
@@ -643,8 +643,8 @@ type JobConcurrencyPendingEntry struct {
 	SinceMS int64  `json:"since_ms"`
 }
 
-// JobConcurrencyState is the control-plane occupancy projection for one
-// repository plus case-insensitively normalized workflow concurrency group.
+// JobConcurrencyState is the control-plane occupancy projection for one exact
+// GitHub repository id plus case-insensitively normalized workflow concurrency group.
 type JobConcurrencyState struct {
 	Holder  string
 	Pending []JobConcurrencyPendingEntry
@@ -674,8 +674,8 @@ func decodeJobConcurrencyPending(raw string) ([]JobConcurrencyPendingEntry, erro
 // LoadJobConcurrencyState reads the durable occupancy state for one workflow
 // concurrency group. It is a point-in-time read used to prepare inputs; every
 // mutating admission or promotion remains validated atomically inside Lua.
-func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repo, group string) (JobConcurrencyState, error) {
-	key, err := jobConcurrencyKeyForIdentity(repo, group)
+func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repositoryID int64, group string) (JobConcurrencyState, error) {
+	key, err := jobConcurrencyKeyForIdentity(repositoryID, group)
 	if err != nil {
 		return JobConcurrencyState{}, err
 	}
@@ -704,8 +704,8 @@ func (s *EntityStore) LoadJobConcurrencyState(ctx context.Context, repo, group s
 
 // PromoteJobConcurrency atomically moves the oldest pending occupant into the
 // active holder position when the group has no active holder.
-func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repo, group string) (string, error) {
-	concurrencyKey, err := jobConcurrencyKeyForIdentity(repo, group)
+func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID int64, group string) (string, error) {
+	concurrencyKey, err := jobConcurrencyKeyForIdentity(repositoryID, group)
 	if err != nil {
 		return "", err
 	}

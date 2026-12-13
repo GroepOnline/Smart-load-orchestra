@@ -891,7 +891,8 @@ components:
               type: integer
               format: int64
               minimum: 1
-              description: Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs.
+              maximum: 9007199254740991
+              description: Exact GitHub repository id for the impact repository. Absent only in legacy pre-identity jobs; required when workflow concurrency evidence is present.
             head_sha:
               type: string
               pattern: ^[0-9a-f]{40}$
@@ -943,6 +944,7 @@ components:
                     type: integer
                     format: int64
                     minimum: 1
+                    maximum: 9007199254740991
                   head_sha:
                     type: string
                     pattern: ^[0-9a-f]{40}$

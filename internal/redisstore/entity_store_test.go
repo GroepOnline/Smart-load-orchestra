@@ -729,27 +729,34 @@ func TestJobConcurrencyScriptKeyValidation(t *testing.T) {
 	if err != nil || enabled || key == "" {
 		t.Fatalf("missing concurrency key=%q enabled=%v err=%v", key, enabled, err)
 	}
-	payload := func(repo, group string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, repo, group))
+	payload := func(repo string, repositoryID int64, group string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"impact":{"repo":%q,"repository_id":%d,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, repo, repositoryID, group))
 	}
+	missingID := json.RawMessage(`{"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"group","cancel_in_progress":true}}}}`)
 	for name, raw := range map[string]json.RawMessage{
-		"empty repo":       payload("", "group"),
-		"repo whitespace":  payload(" GroepOnline/cloudflare", "group"),
-		"empty group":      payload("GroepOnline/cloudflare", ""),
-		"group whitespace": payload("GroepOnline/cloudflare", "group "),
-		"group non ascii":  payload("GroepOnline/cloudflare", "groep€"),
+		"missing repository id":  missingID,
+		"zero repository id":     payload("GroepOnline/cloudflare", 0, "group"),
+		"negative repository id": payload("GroepOnline/cloudflare", -1, "group"),
+		"unsafe repository id":   payload("GroepOnline/cloudflare", 9007199254740992, "group"),
+		"empty group":            payload("GroepOnline/cloudflare", 1001, ""),
+		"group whitespace":       payload("GroepOnline/cloudflare", 1001, "group "),
+		"group non ascii":        payload("GroepOnline/cloudflare", 1001, "groep€"),
 	} {
 		if _, _, err := jobConcurrencyScriptKey(raw); !errors.Is(err, ErrBadInput) {
 			t.Fatalf("%s err=%v, want ErrBadInput", name, err)
 		}
 	}
-	first, firstEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", "Deployment verifier CI-19"))
+	first, firstEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19"))
 	if err != nil || !firstEnabled {
 		t.Fatalf("valid key enabled=%v err=%v", firstEnabled, err)
 	}
-	second, secondEnabled, err := jobConcurrencyScriptKey(payload("groepOnline/cloudflare", "deployment verifier ci-19"))
-	if err != nil || !secondEnabled || first != second {
-		t.Fatalf("case-insensitive keys first=%q second=%q enabled=%v/%v err=%v", first, second, firstEnabled, secondEnabled, err)
+	renamed, renamedEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/renamed-cloudflare", 1001, "deployment verifier ci-19"))
+	if err != nil || !renamedEnabled || first != renamed {
+		t.Fatalf("same exact repository id keys first=%q renamed=%q enabled=%v/%v err=%v", first, renamed, firstEnabled, renamedEnabled, err)
+	}
+	contradictory, contradictoryEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 2002, "deployment verifier ci-19"))
+	if err != nil || !contradictoryEnabled || first == contradictory {
+		t.Fatalf("different exact repository ids collide first=%q contradictory=%q enabled=%v/%v err=%v", first, contradictory, firstEnabled, contradictoryEnabled, err)
 	}
 }
 
@@ -757,7 +764,7 @@ func TestEntityStoreJobAdmissionConcurrencyGuard(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
 	payload := func(id, repo, group string, revision int, state string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
 	}
 	firstID := "job_01ARZ3NDEKTSV4RRFFQ69G5FB0"
 	conflictID := "job_01ARZ3NDEKTSV4RRFFQ69G5FB1"
@@ -829,7 +836,7 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
 	payload := func(id, repo, group string, revision int, state string, cancel bool) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":%t}}}}`, id, revision, state, repo, group, cancel))
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":%t}}}}`, id, revision, state, repo, group, cancel))
 	}
 	mutation := func(id, repo, group string, cancel bool) JobSupersedeMutation {
 		return JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled", cancel))}
@@ -844,31 +851,31 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	if err := env.entities.CreateJobAdmission(ctx, payload(replacementID, repo, group, 1, "queued", true), "t1", "queued", 10, 10, []JobSupersedeMutation{mutation(firstID, repo, group, true)}); err != nil {
 		t.Fatalf("replacement admission: %v", err)
 	}
-	state, err := env.entities.LoadJobConcurrencyState(ctx, "groepOnline/cloudflare", "deployment verifier ci-19")
+	state, err := env.entities.LoadJobConcurrencyState(ctx, 1001, "deployment verifier ci-19")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.Holder != "" || len(state.Pending) != 1 || state.Pending[0].ID != replacementID || state.Pending[0].SinceMS < 0 {
 		t.Fatalf("pre-promotion state=%+v", state)
 	}
-	promoted, err := env.entities.PromoteJobConcurrency(ctx, "GROEPONLINE/CLOUDFLARE", "DEPLOYMENT VERIFIER CI-19")
+	promoted, err := env.entities.PromoteJobConcurrency(ctx, 1001, "DEPLOYMENT VERIFIER CI-19")
 	if err != nil || promoted != replacementID {
 		t.Fatalf("promoted=%q err=%v, want %q", promoted, err, replacementID)
 	}
-	state, err = env.entities.LoadJobConcurrencyState(ctx, repo, group)
+	state, err = env.entities.LoadJobConcurrencyState(ctx, 1001, group)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state.Holder != replacementID || len(state.Pending) != 0 {
 		t.Fatalf("post-promotion state=%+v", state)
 	}
-	if promoted, err := env.entities.PromoteJobConcurrency(ctx, repo, group); err != nil || promoted != "" {
+	if promoted, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); err != nil || promoted != "" {
 		t.Fatalf("repeat promote=%q err=%v, want empty", promoted, err)
 	}
-	if _, err := env.entities.LoadJobConcurrencyState(ctx, "bad repo ", group); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, 0, group); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("malformed load identity err=%v, want ErrBadInput", err)
 	}
-	if _, err := env.entities.PromoteJobConcurrency(ctx, repo, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, ""); !errors.Is(err, ErrBadInput) {
 		t.Fatalf("malformed promote identity err=%v, want ErrBadInput", err)
 	}
 	concurrencyKey := ""
@@ -882,18 +889,18 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 		t.Fatal("replacement concurrency holder key not found")
 	}
 	env.fake.db[concurrencyKey]["holder"] = ""
-	if _, err := env.entities.LoadJobConcurrencyState(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder load err=%v, want ErrConcurrencyConflict", err)
 	}
-	if _, err := env.entities.PromoteJobConcurrency(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
+	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder promote err=%v, want ErrConcurrencyConflict", err)
 	}
 	env.fake.db[concurrencyKey]["holder"] = replacementID
 	env.fake.db[concurrencyKey]["pending"] = fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)
-	if _, err := env.entities.LoadJobConcurrencyState(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("holder-pending overlap load err=%v, want ErrConcurrencyConflict", err)
 	}
-	if _, err := env.entities.PromoteJobConcurrency(ctx, repo, group); !errors.Is(err, ErrConcurrencyConflict) {
+	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("holder-pending overlap promote err=%v, want ErrConcurrencyConflict", err)
 	}
 }
@@ -930,7 +937,7 @@ func TestEntityStoreJobAdmissionAtomicSupersede(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
 	payload := func(id, repo, group string, revision int, state string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
 	}
 	mutation := func(id, repo, group string) JobSupersedeMutation {
 		return JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled"))}
@@ -992,8 +999,8 @@ func TestValidateJobSupersedeMutationsBoundaries(t *testing.T) {
 func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FD2"
 	supersededID := "job_01ARZ3NDEKTSV4RRFFQ69G5FD3"
-	payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, id))
-	mutationPayload := fmt.Sprintf(`{"id":%q,"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, supersededID)
+	payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"impact":{"repository_id":1001,"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, id))
+	mutationPayload := fmt.Sprintf(`{"id":%q,"impact":{"repository_id":1001,"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, supersededID)
 	keys, enabled, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
 	if err != nil {
 		t.Fatal(err)

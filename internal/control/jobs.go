@@ -252,7 +252,7 @@ func sameJobConcurrencyIdentity(prevImpact *domain.JobImpact, prevConcurrency *d
 	if prevConcurrency == nil || nextConcurrency == nil || prevImpact == nil || nextImpact == nil {
 		return false
 	}
-	return prevImpact.Repo == nextImpact.Repo &&
+	return prevImpact.RepositoryID == nextImpact.RepositoryID &&
 		prevConcurrency.Group == nextConcurrency.Group &&
 		prevConcurrency.CancelInProgress == nextConcurrency.CancelInProgress
 }
