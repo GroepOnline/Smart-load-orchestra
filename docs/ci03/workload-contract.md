@@ -2,7 +2,7 @@
 
 Dit contract is input voor shadow/parity. Het is geen cutover en autoriseert geen deployment, hostmutatie, secretmutatie, DNS- of Cloudflare-mutatie.
 
-De machineleesbare inventaris staat in [`workload-catalog.json`](workload-catalog.json). De fit-review staat in [`workload-fit-review.md`](workload-fit-review.md).
+De machineleesbare inventaris staat in het manifest [`workload-catalog.json`](workload-catalog.json) met hash-verified workloadshards `workload-catalog.workloads-*.json`. De fit-review staat in [`workload-fit-review.md`](workload-fit-review.md).
 
 ## Identiteit en provenance
 

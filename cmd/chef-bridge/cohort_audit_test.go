@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -275,6 +276,56 @@ jobs:
 	}
 	if len(resolver.calls) != 3 {
 		t.Fatalf("conditional record was scanned or resolver calls missing: %v", resolver.calls)
+	}
+}
+
+func TestAuditWorkloadCatalogReadsShardedManifest(t *testing.T) {
+	commitSHA := strings.Repeat("1", 40)
+	treeSHA := strings.Repeat("2", 40)
+	portable := cohortAuditPortableWorkflow()
+	resolver := &cohortAuditResolver{
+		files: map[string]cohortAuditResolverFile{
+			cohortAuditResolverKey("GroepOnline", "portable", ".github/workflows/ci.yml", commitSHA): {content: portable, blobSHA: gitBlobSHA1(portable)},
+		},
+		trees: map[string]string{cohortAuditResolverTreeKey("GroepOnline", "portable", commitSHA): treeSHA},
+	}
+	dir := t.TempDir()
+	rows := []map[string]any{{"fit": "go-candidate", "repo": "GroepOnline/portable", "workflow_path": ".github/workflows/ci.yml", "job_id": "validate", "source_commit_sha": commitSHA, "source_tree_sha": treeSHA}}
+	shardRaw, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shardRaw = append(shardRaw, '\n')
+	shardPath := filepath.Join(dir, "catalog.workloads-0001.json")
+	if err := os.WriteFile(shardPath, shardRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"catalog_version":"test/v1","workload_shards":[{"path":"catalog.workloads-0001.json","workload_count":1,"sha256":"%x"}]}`+"\n", sha256.Sum256(shardRaw))
+	catalogPath := filepath.Join(dir, "catalog.json")
+	if err := os.WriteFile(catalogPath, []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := auditWorkloadCatalog(context.Background(), catalogPath, "go-candidate", resolver)
+	if err != nil {
+		t.Fatalf("sharded catalog audit failed: %v", err)
+	}
+	if report.Counts.PortableCandidates != 1 || len(report.Workloads) != 1 {
+		t.Fatalf("unexpected sharded audit report: %+v", report)
+	}
+}
+
+func TestAuditWorkloadCatalogRejectsShardHashMismatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rows.json"), []byte(`[{"fit":"go-candidate"}]`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catalogPath := filepath.Join(dir, "catalog.json")
+	if err := os.WriteFile(catalogPath, []byte(`{"catalog_version":"test/v1","workload_shards":[{"path":"rows.json","workload_count":1,"sha256":"`+strings.Repeat("0", 64)+`"}]}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &cohortAuditResolver{files: map[string]cohortAuditResolverFile{}, trees: map[string]string{}}
+	if _, err := auditWorkloadCatalog(context.Background(), catalogPath, "go-candidate", resolver); err == nil || !strings.Contains(err.Error(), "sha256") {
+		t.Fatalf("shard hash mismatch accepted or wrong error: %v", err)
 	}
 }
 

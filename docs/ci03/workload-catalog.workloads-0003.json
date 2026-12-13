@@ -1,0 +1,1286 @@
+[
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "no-go-excluded",
+    "gap": "workflow-level mutation or synchronization is outside ephemeral CI workload cutover",
+    "host_capabilities": [],
+    "job_id": "production-dispatch",
+    "job_name": "production-dispatch",
+    "language": "node",
+    "needs": [
+      "rollout"
+    ],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node-standard-x64"
+    },
+    "repo": "GroepOnline/opencodex",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "external-service"
+    ],
+    "secret_ref_names": [
+      "OCX_DEPLOY_APP_ID",
+      "OCX_DEPLOY_APP_PRIVATE_KEY"
+    ],
+    "services": [],
+    "source_commit_sha": "48019070b81695da9e3b2b6ada9948a72f5a9dc9",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "8baafc570f4b48135d4087660d42cadaeb5913c7",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses node/npm/pnpm"
+        ],
+        "runtime": "node"
+      }
+    ],
+    "uses": [
+      "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+    ],
+    "workflow_name": "Release",
+    "workflow_path": ".github/workflows/release.yml",
+    "write_permissions": [
+      "contents",
+      "id-token"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "audit",
+    "job_name": "Audit",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/opencodex",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "48019070b81695da9e3b2b6ada9948a72f5a9dc9",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "8baafc570f4b48135d4087660d42cadaeb5913c7",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses oven-sh/setup-bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+    ],
+    "workflow_name": "Security & Config Audit",
+    "workflow_path": ".github/workflows/security-audit.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "conditional",
+    "gap": "job requires host/provenance capabilities (sudo); trust/capability gate must prove isolation",
+    "host_capabilities": [
+      "sudo"
+    ],
+    "job_id": "linux-systemd",
+    "job_name": "linux-systemd",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/opencodex",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "48019070b81695da9e3b2b6ada9948a72f5a9dc9",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "8baafc570f4b48135d4087660d42cadaeb5913c7",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses oven-sh/setup-bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
+    ],
+    "workflow_name": "Service lifecycle",
+    "workflow_path": ".github/workflows/service-lifecycle.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "conditional",
+    "gap": "job requires GitHub write permissions (issues,pull-requests); trust/capability gate must prove scoped execution",
+    "host_capabilities": [],
+    "job_id": "stale",
+    "job_name": "Stale needs-info issues",
+    "language": "ops",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 1800,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-ops-standard-x64"
+    },
+    "repo": "GroepOnline/opencodex",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "48019070b81695da9e3b2b6ada9948a72f5a9dc9",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "8baafc570f4b48135d4087660d42cadaeb5913c7",
+    "timeout_minutes": null,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses shell/ops steps without a detected language runtime"
+        ],
+        "runtime": "ops"
+      }
+    ],
+    "uses": [
+      "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3",
+      "actions/stale@1e223db275d687790206a7acac4d1a11bd6fe629"
+    ],
+    "workflow_name": "Close stale needs-info issues",
+    "workflow_path": ".github/workflows/stale-needs-info.yml",
+    "write_permissions": [
+      "issues",
+      "pull-requests"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "review-gap",
+    "gap": "runner shape is dynamic or missing, so pool/architecture cannot be mapped deterministically",
+    "host_capabilities": [],
+    "job_id": "ui-showcase",
+    "job_name": "ui-showcase",
+    "language": "ops",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 1800,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-ops-standard-x64"
+    },
+    "repo": "GroepOnline/opencodex",
+    "runs_on": "",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "48019070b81695da9e3b2b6ada9948a72f5a9dc9",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "8baafc570f4b48135d4087660d42cadaeb5913c7",
+    "timeout_minutes": null,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses shell/ops steps without a detected language runtime"
+        ],
+        "runtime": "ops"
+      }
+    ],
+    "uses": [],
+    "workflow_name": "UI showcase evidence",
+    "workflow_path": ".github/workflows/ui-showcase.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": true,
+    "container": false,
+    "fit": "conditional",
+    "gap": "job requires GitHub write permissions (id-token); trust/capability gate must prove scoped execution",
+    "host_capabilities": [],
+    "job_id": "deprecate",
+    "job_name": "npm deprecate @groeponline/pi-powerline-footer",
+    "language": "node",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 1800,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "namespaced-cachestore-required",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "package-publish"
+    ],
+    "secret_ref_names": [
+      "NPM_TOKEN"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": null,
+    "toolchain": [
+      {
+        "evidence": [
+          "node-version 24",
+          "workflow uses actions/setup-node"
+        ],
+        "min_version": "24",
+        "runtime": "node"
+      }
+    ],
+    "uses": [
+      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+    ],
+    "workflow_name": "Deprecate old package name",
+    "workflow_path": ".github/workflows/deprecate-old-name.yml",
+    "write_permissions": [
+      "id-token"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "conditional",
+    "gap": "job requires GitHub write permissions (packages); trust/capability gate must prove scoped execution",
+    "host_capabilities": [
+      "docker"
+    ],
+    "job_id": "preview",
+    "job_name": "preview",
+    "language": "ops",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 900,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-ops-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "github-actions-token"
+    ],
+    "secret_ref_names": [
+      "GITHUB_TOKEN"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 15,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses shell/ops steps without a detected language runtime"
+        ],
+        "runtime": "ops"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+    ],
+    "workflow_name": "Preview",
+    "workflow_path": ".github/workflows/preview.yml",
+    "write_permissions": [
+      "packages"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "no-go-excluded",
+    "gap": "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it",
+    "host_capabilities": [],
+    "job_id": "promote",
+    "job_name": "promote",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "github-actions-token"
+    ],
+    "secret_ref_names": [
+      "GITHUB_TOKEN"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [],
+    "workflow_name": "Promote Release Candidate",
+    "workflow_path": ".github/workflows/promote-release-candidate.yml",
+    "write_permissions": [
+      "actions",
+      "contents"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "conditional",
+    "gap": "verification job is coupled to a mutation pipeline; extract artifact/input contract before shadow execution",
+    "host_capabilities": [],
+    "job_id": "verify",
+    "job_name": "verify",
+    "language": "ops",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 1800,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-ops-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": null,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses shell/ops steps without a detected language runtime"
+        ],
+        "runtime": "ops"
+      }
+    ],
+    "uses": [],
+    "workflow_name": "Release",
+    "workflow_path": ".github/workflows/release.yml",
+    "write_permissions": [
+      "actions"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "no-go-excluded",
+    "gap": "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it",
+    "host_capabilities": [],
+    "job_id": "prepare",
+    "job_name": "prepare release candidate",
+    "language": "bun",
+    "needs": [
+      "verify"
+    ],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "github-actions-token"
+    ],
+    "secret_ref_names": [
+      "GITHUB_TOKEN"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Release",
+    "workflow_path": ".github/workflows/release.yml",
+    "write_permissions": [
+      "actions",
+      "contents"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": true,
+    "cache": true,
+    "container": false,
+    "fit": "no-go-excluded",
+    "gap": "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it",
+    "host_capabilities": [],
+    "job_id": "publish",
+    "job_name": "test + publish",
+    "language": "node+bun",
+    "needs": [
+      "verify"
+    ],
+    "orchestrator_mapping": {
+      "artifact_mode": "artifact-contract-required",
+      "budget": {
+        "estimated_units": 1800,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "namespaced-cachestore-required",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node+bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "github-actions-token",
+      "package-publish"
+    ],
+    "secret_ref_names": [
+      "GITHUB_TOKEN",
+      "NPM_TOKEN"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 30,
+    "toolchain": [
+      {
+        "evidence": [
+          "node-version 24",
+          "workflow uses actions/setup-node"
+        ],
+        "min_version": "24",
+        "runtime": "node"
+      },
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "./.github/actions/bun-setup",
+      "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f"
+    ],
+    "workflow_name": "Release",
+    "workflow_path": ".github/workflows/release.yml",
+    "write_permissions": [
+      "contents",
+      "id-token"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": true,
+    "container": false,
+    "fit": "no-go-excluded",
+    "gap": "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it",
+    "host_capabilities": [],
+    "job_id": "linear-release",
+    "job_name": "Sync Linear release",
+    "language": "node",
+    "needs": [
+      "publish"
+    ],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "namespaced-cachestore-required",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "control-plane-automation"
+    ],
+    "secret_ref_names": [
+      "LINEAR_ACCESS_KEY"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "node-version 24",
+          "workflow uses actions/setup-node"
+        ],
+        "min_version": "24",
+        "runtime": "node"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "linear/linear-release-action@cfd42077dccdc0c26a38589934e2aa11046f57b7"
+    ],
+    "workflow_name": "Release",
+    "workflow_path": ".github/workflows/release.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": true,
+    "cache": true,
+    "container": false,
+    "fit": "no-go-excluded",
+    "gap": "job performs release/deploy/control-plane mutation; only controlled CD evidence can revisit it",
+    "host_capabilities": [],
+    "job_id": "backfill",
+    "job_name": "Backfill GitHub Release evidence",
+    "language": "node+bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "artifact-contract-required",
+      "budget": {
+        "estimated_units": 900,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "namespaced-cachestore-required",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node+bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 15,
+    "toolchain": [
+      {
+        "evidence": [
+          "node-version 24",
+          "workflow uses actions/setup-node"
+        ],
+        "min_version": "24",
+        "runtime": "node"
+      },
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "./.github/actions/bun-setup",
+      "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f"
+    ],
+    "workflow_name": "Release",
+    "workflow_path": ".github/workflows/release.yml",
+    "write_permissions": [
+      "contents"
+    ]
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "whitespace",
+    "job_name": "whitespace",
+    "language": "ops",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 300,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-ops-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 5,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses shell/ops steps without a detected language runtime"
+        ],
+        "runtime": "ops"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "typecheck",
+    "job_name": "typecheck",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "lint",
+    "job_name": "lint",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-small-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": true,
+    "container": false,
+    "fit": "conditional",
+    "gap": "uses dependency/build cache; namespaced CacheStore isolation for tenant, repo, workflow and architecture must be proven before shadow execution",
+    "host_capabilities": [],
+    "job_id": "test",
+    "job_name": "test",
+    "language": "node+bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 1200,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "namespaced-cachestore-required",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node+bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 20,
+    "toolchain": [
+      {
+        "evidence": [
+          "node-version 24",
+          "package.json script test invokes node",
+          "workflow uses actions/setup-node"
+        ],
+        "min_version": "24",
+        "runtime": "node"
+      },
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "circular",
+    "job_name": "circular",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "file-size",
+    "job_name": "file-size",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "boundaries",
+    "job_name": "boundaries",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "i18n",
+    "job_name": "i18n",
+    "language": "node+bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-node+bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "package.json script i18n invokes node"
+        ],
+        "runtime": "node"
+      },
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "package-contract",
+    "job_name": "package-contract",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-small-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "go-candidate",
+    "gap": null,
+    "host_capabilities": [],
+    "job_id": "audit",
+    "job_name": "audit",
+    "language": "bun",
+    "needs": [],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 600,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-bun-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [],
+    "secret_ref_names": [],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 10,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow run uses bun"
+        ],
+        "runtime": "bun"
+      }
+    ],
+    "uses": [
+      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "./.github/actions/bun-setup"
+    ],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": []
+  },
+  {
+    "arch": "x64",
+    "artifact": false,
+    "cache": false,
+    "container": false,
+    "fit": "conditional",
+    "gap": "job requires GitHub write permissions (actions); trust/capability gate must prove scoped execution",
+    "host_capabilities": [],
+    "job_id": "verify",
+    "job_name": "verify",
+    "language": "ops",
+    "needs": [
+      "audit",
+      "boundaries",
+      "circular",
+      "file-size",
+      "i18n",
+      "lint",
+      "package-contract",
+      "test",
+      "typecheck",
+      "whitespace"
+    ],
+    "orchestrator_mapping": {
+      "artifact_mode": "logs-only",
+      "budget": {
+        "estimated_units": 300,
+        "rate_card_id": "rate-ci-seconds"
+      },
+      "cache_mode": "no-cache",
+      "handoff_mode": "jit_ephemeral",
+      "isolation": "jit_ephemeral",
+      "pool_id": "pool-ci-ephemeral-x64",
+      "profile_id": "profile-ci-ops-standard-x64"
+    },
+    "repo": "GroepOnline/pi-wishcraft",
+    "runs_on": "ubuntu-latest",
+    "secret_classes": [
+      "github-actions-token"
+    ],
+    "secret_ref_names": [
+      "GITHUB_TOKEN"
+    ],
+    "services": [],
+    "source_commit_sha": "0a53b340a09295c35d0bec5c736fdb6203ad0290",
+    "source_ref_input": "origin/main",
+    "source_tree_sha": "9c5adc41ed70e1a99743568fc3d98079e3c792e5",
+    "timeout_minutes": 5,
+    "toolchain": [
+      {
+        "evidence": [
+          "workflow uses shell/ops steps without a detected language runtime"
+        ],
+        "runtime": "ops"
+      }
+    ],
+    "uses": [],
+    "workflow_name": "Verify",
+    "workflow_path": ".github/workflows/test.yml",
+    "write_permissions": [
+      "actions"
+    ]
+  }
+]

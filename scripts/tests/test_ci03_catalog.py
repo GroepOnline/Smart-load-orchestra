@@ -251,6 +251,26 @@ class CatalogValidationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ci03 catalog ok:", result.stdout)
 
+    def test_checked_in_catalog_shards_stay_under_large_file_limit(self):
+        catalog = json.loads(CATALOG.read_text())
+        if "workload_shards" not in catalog:
+            self.fail("checked-in catalog must use bounded workload shards")
+        self.assertLessEqual(CATALOG.stat().st_size, 524288)
+        for shard in catalog["workload_shards"]:
+            path = CATALOG.parent / shard["path"]
+            self.assertLessEqual(path.stat().st_size, 524288, str(path))
+
+    def test_sharded_catalog_hash_mismatch_is_rejected(self):
+        source = json.loads(SAMPLE.read_text())
+        rows = source["workloads"]
+        shard_path = self.tmp / "rows-0001.json"
+        shard_path.write_text(json.dumps(rows, indent=2, sort_keys=True) + "\n")
+        self.catalog.pop("workloads")
+        self.catalog["workload_shards"] = [{"path": shard_path.name, "workload_count": len(rows), "sha256": "0" * 64}]
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sha256", result.stderr)
+
     def test_sample_manifest_is_valid(self):
         result = self.run_checker()
         self.assertEqual(result.returncode, 0, result.stderr)

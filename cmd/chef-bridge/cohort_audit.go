@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,6 +23,13 @@ var errPortableSelectorCommandMissing = errors.New("workflow job has no unique e
 type workloadCatalogInput struct {
 	CatalogVersion string                       `json:"catalog_version"`
 	Workloads      []workloadCatalogInputRecord `json:"workloads"`
+	WorkloadShards []workloadCatalogShardInput  `json:"workload_shards"`
+}
+
+type workloadCatalogShardInput struct {
+	Path          string `json:"path"`
+	WorkloadCount int    `json:"workload_count"`
+	SHA256        string `json:"sha256"`
 }
 
 type workloadCatalogInputRecord struct {
@@ -133,6 +142,51 @@ func auditPortableWorkflowJobWithSecondaryResolver(content []byte, jobID string,
 	}, nil
 }
 
+func readWorkloadCatalogInput(catalogPath string) (workloadCatalogInput, error) {
+	var input workloadCatalogInput
+	raw, err := os.ReadFile(catalogPath)
+	if err != nil {
+		return input, fmt.Errorf("read workload catalog: %w", err)
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return input, fmt.Errorf("parse workload catalog: %w", err)
+	}
+	if len(input.Workloads) != 0 {
+		return input, nil
+	}
+	if len(input.WorkloadShards) == 0 {
+		return input, nil
+	}
+	rows := make([]workloadCatalogInputRecord, 0)
+	for index, shard := range input.WorkloadShards {
+		if shard.Path == "" || filepath.IsAbs(shard.Path) {
+			return input, fmt.Errorf("workload shard %d path is empty or absolute", index)
+		}
+		cleanPath := filepath.Clean(shard.Path)
+		if cleanPath == ".." || strings.HasPrefix(cleanPath, "../") {
+			return input, fmt.Errorf("workload shard %d path escapes the catalog directory", index)
+		}
+		payload, err := os.ReadFile(filepath.Join(filepath.Dir(catalogPath), cleanPath))
+		if err != nil {
+			return input, fmt.Errorf("read workload shard %q: %w", shard.Path, err)
+		}
+		actualSHA256 := fmt.Sprintf("%x", sha256.Sum256(payload))
+		if shard.SHA256 != actualSHA256 {
+			return input, fmt.Errorf("workload shard %q sha256 mismatch: expected %q, got %q", shard.Path, shard.SHA256, actualSHA256)
+		}
+		var shardRows []workloadCatalogInputRecord
+		if err := json.Unmarshal(payload, &shardRows); err != nil {
+			return input, fmt.Errorf("parse workload shard %q: %w", shard.Path, err)
+		}
+		if shard.WorkloadCount != len(shardRows) {
+			return input, fmt.Errorf("workload shard %q workload_count %d does not match rows length %d", shard.Path, shard.WorkloadCount, len(shardRows))
+		}
+		rows = append(rows, shardRows...)
+	}
+	input.Workloads = rows
+	return input, nil
+}
+
 func auditWorkloadCatalog(ctx context.Context, catalogPath, fit string, resolver commitTreeResolver) (workloadCatalogAuditReport, error) {
 	if resolver == nil {
 		return workloadCatalogAuditReport{}, errTreeResolverMissing
@@ -140,13 +194,9 @@ func auditWorkloadCatalog(ctx context.Context, catalogPath, fit string, resolver
 	if fit == "" || strings.ContainsAny(fit, "\x00\r\n") {
 		return workloadCatalogAuditReport{}, errors.New("catalog fit filter is empty or malformed")
 	}
-	raw, err := os.ReadFile(catalogPath)
+	input, err := readWorkloadCatalogInput(catalogPath)
 	if err != nil {
-		return workloadCatalogAuditReport{}, fmt.Errorf("read workload catalog: %w", err)
-	}
-	var input workloadCatalogInput
-	if err := json.Unmarshal(raw, &input); err != nil {
-		return workloadCatalogAuditReport{}, fmt.Errorf("parse workload catalog: %w", err)
+		return workloadCatalogAuditReport{}, err
 	}
 	if input.CatalogVersion == "" || len(input.Workloads) == 0 {
 		return workloadCatalogAuditReport{}, errors.New("workload catalog lacks catalog_version or workloads")

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -54,9 +55,44 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def load_catalog(path):
+    catalog_path = Path(path)
+    catalog = json.loads(catalog_path.read_text())
+    if "workloads" in catalog:
+        return catalog
+    shards = catalog.get("workload_shards")
+    if not isinstance(shards, list) or not shards:
+        raise ValueError("catalog has neither workloads nor nonempty workload_shards")
+    rows = []
+    for index, shard in enumerate(shards):
+        if not isinstance(shard, dict):
+            raise ValueError(f"workload_shards[{index}] must be an object")
+        shard_name = shard.get("path")
+        if not isinstance(shard_name, str) or not shard_name:
+            raise ValueError(f"workload_shards[{index}] missing path")
+        shard_rel = Path(shard_name)
+        if shard_rel.is_absolute() or ".." in shard_rel.parts:
+            raise ValueError(f"workload_shards[{index}] path must stay inside the catalog directory")
+        shard_path = catalog_path.parent / shard_rel
+        payload = shard_path.read_bytes()
+        expected_sha256 = shard.get("sha256")
+        actual_sha256 = hashlib.sha256(payload).hexdigest()
+        if not isinstance(expected_sha256, str) or expected_sha256 != actual_sha256:
+            raise ValueError(f"workload shard {shard_name} sha256 mismatch: expected {expected_sha256}, got {actual_sha256}")
+        shard_rows = json.loads(payload)
+        if not isinstance(shard_rows, list):
+            raise ValueError(f"workload shard {shard_name} must contain a workload array")
+        if shard.get("workload_count") != len(shard_rows):
+            raise ValueError(f"workload shard {shard_name} workload_count {shard.get('workload_count')} does not match rows length {len(shard_rows)}")
+        rows.extend(shard_rows)
+    expanded = {key: value for key, value in catalog.items() if key != "workload_shards"}
+    expanded["workloads"] = rows
+    return expanded
+
+
 def validate(path, schema_path):
     errors = []
-    catalog = json.loads(Path(path).read_text())
+    catalog = load_catalog(path)
     schema = json.loads(Path(schema_path).read_text())
     for validation_error in jsonschema.Draft202012Validator(schema).iter_errors(catalog):
         errors.append(f"schema: {validation_error.json_path}: {validation_error.message}")

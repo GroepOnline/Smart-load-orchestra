@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -546,6 +547,27 @@ def scan(repos_root):
     return rows, errors, source_repositories, required_source_repositories
 
 
+def write_sharded_catalog(catalog, output):
+    rows = catalog["workloads"]
+    shard_limit = 200
+    shards = []
+    output.parent.mkdir(parents=True, exist_ok=True)
+    for index in range(0, len(rows), shard_limit):
+        shard_rows = rows[index:index + shard_limit]
+        shard_number = index // shard_limit + 1
+        shard_name = f"{output.stem}.workloads-{shard_number:04d}.json"
+        payload = json.dumps(shard_rows, indent=2, sort_keys=True).encode() + b"\n"
+        (output.parent / shard_name).write_bytes(payload)
+        shards.append({
+            "path": shard_name,
+            "workload_count": len(shard_rows),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        })
+    manifest = {key: value for key, value in catalog.items() if key != "workloads"}
+    manifest["workload_shards"] = shards
+    output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build the CI-03 workload catalog evidence snapshot.")
     parser.add_argument("--repos-root", type=Path, required=True)
@@ -570,8 +592,7 @@ def main():
         "errors": errors,
         "workloads": rows,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n")
+    write_sharded_catalog(catalog, args.output)
     print(f"workloads={len(rows)} errors={len(errors)} counts={dict(sorted(counts.items()))}")
     if errors:
         return 1
