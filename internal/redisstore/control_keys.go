@@ -232,3 +232,13 @@ func OutboxPendingKey(shard int) (string, error) {
 	}
 	return base + ":pending", nil
 }
+
+// OutboxStreamKey returns "{ev:<shard>}:stream", hash-tagged in the same slot
+// as the shard's outbox items and pending keys.
+func OutboxStreamKey(shard int) (string, error) {
+	base, err := EventStreamKey(shard)
+	if err != nil {
+		return "", err
+	}
+	return base + ":stream", nil
+}

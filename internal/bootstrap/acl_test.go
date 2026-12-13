@@ -166,8 +166,8 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
-	if len(telemetry.Selectors) != 1 {
-		t.Fatalf("acl_telemetry selectors len=%d, want 1", len(telemetry.Selectors))
+	if len(telemetry.Selectors) != 4 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 4", len(telemetry.Selectors))
 	}
 	selector := telemetry.Selectors[0]
 	selectorKeys := aclTokenSet(selector.KeyPatterns)
@@ -182,6 +182,27 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	}
 	if len(selectorCommands) != 2 {
 		t.Fatalf("WS-ticket selector commands=%q", selector.Commands)
+	}
+	dlqSelector := telemetry.Selectors[1]
+	dlqKeys := aclTokenSet(dlqSelector.KeyPatterns)
+	if !dlqKeys["%RW~{dlq:*"] || len(dlqKeys) != 1 {
+		t.Fatalf("DLQ selector keys=%q", dlqSelector.KeyPatterns)
+	}
+	dlqCommands := aclTokenSet(dlqSelector.Commands)
+	for _, required := range []string{"+hget", "+hset", "+hvals", "+hdel", "+hlen"} {
+		if !dlqCommands[required] {
+			t.Errorf("DLQ selector missing command %q", required)
+		}
+	}
+	readSelector := telemetry.Selectors[2]
+	readKeys := aclTokenSet(readSelector.KeyPatterns)
+	if !readKeys["%R~{tenant:ctl-secret-ref}:*"] || !readKeys["%R~{tenant:ctl-webhook-destination}:*"] || len(readKeys) != 2 {
+		t.Fatalf("webhook/secret-ref read selector keys=%q", readSelector.KeyPatterns)
+	}
+	replaySelector := telemetry.Selectors[3]
+	replayKeys := aclTokenSet(replaySelector.KeyPatterns)
+	if !replayKeys["%RW~{tenant:*}:idem:*"] || !replayKeys["%RW~{tenant:ctl-event}:*"] || len(replayKeys) != 2 {
+		t.Fatalf("replay idem/audit selector keys=%q", replaySelector.KeyPatterns)
 	}
 }
 

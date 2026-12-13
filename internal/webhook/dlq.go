@@ -109,16 +109,34 @@ type redisDeadLetterQueue struct {
 }
 
 // NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
-// hash. The hash lives in a tenant slot, so restarts do not erase retry state.
-func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, tenant string) (DeadLetterQueue, error) {
+// hash keyed by "{dlq:<subId>}". Hash-tagging per subscription isolates DLQ
+// entries across subscriptions and matches the Valkey ACL contract.
+func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string) (DeadLetterQueue, error) {
 	if slots == nil {
 		return nil, fmt.Errorf("webhook: nil slot client provider")
 	}
-	base, err := redisstore.TenantKey(tenant)
+	key, err := redisstore.DeadLetterKey(subID)
 	if err != nil {
 		return nil, err
 	}
-	return &redisDeadLetterQueue{slots: slots, key: base + ":deadletters"}, nil
+	return &redisDeadLetterQueue{slots: slots, key: key}, nil
+}
+
+// DeadLetterDepth returns the current number of dead-lettered entries stored
+// under "{dlq:<subId>}".
+func DeadLetterDepth(ctx context.Context, slots redisstore.SlotClientProvider, subID string) (int64, error) {
+	if slots == nil {
+		return 0, fmt.Errorf("webhook: nil slot client provider")
+	}
+	key, err := redisstore.DeadLetterKey(subID)
+	if err != nil {
+		return 0, err
+	}
+	c, err := slots.Cmdable(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	return c.HLen(ctx, key).Result()
 }
 
 func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error) {

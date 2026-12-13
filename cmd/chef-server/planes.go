@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -22,6 +23,15 @@ type planeHandlers struct {
 	nodeService                 *nodeapi.Service
 	nodeReaperInterval          time.Duration
 	nodeReaperBatchSize         int
+	closers                     []io.Closer
+}
+
+func (h planeHandlers) Close() {
+	for _, c := range h.closers {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
 }
 
 // mountPlanes wires only the selected plane subtrees into mux. Unselected

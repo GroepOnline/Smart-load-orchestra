@@ -81,6 +81,26 @@ func TestKeyBuilderValidation(t *testing.T) {
 	if _, err := EventStreamKey(-1); !errors.Is(err, ErrKey) {
 		t.Fatalf("shard -1 err=%v", err)
 	}
+	if _, err := OutboxStreamKey(-1); !errors.Is(err, ErrKey) {
+		t.Fatalf("outbox stream shard -1 err=%v", err)
+	}
+	for _, id := range []string{"", "sub{1", "sub}1"} {
+		if _, err := DeadLetterKey(id); !errors.Is(err, ErrKey) {
+			t.Fatalf("dlq id=%q err=%v, want ErrKey", id, err)
+		}
+	}
+	dlqKey, err := DeadLetterKey("sub_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if err != nil || dlqKey != "{dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV}" || HashTag(dlqKey) != "dlq:sub_01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		t.Fatalf("dlqKey=%q err=%v", dlqKey, err)
+	}
+	streamKey, err := OutboxStreamKey(3)
+	if err != nil || streamKey != "{ev:3}:stream" {
+		t.Fatalf("streamKey=%q err=%v", streamKey, err)
+	}
+	itemsKey, err := OutboxItemsKey(3)
+	if err != nil || !SameSlot(streamKey, itemsKey) {
+		t.Fatalf("streamKey %q not in same slot as %q (err=%v)", streamKey, itemsKey, err)
+	}
 }
 
 // EventStreamKey enforces the domain event-shard bounds [domain.EventShardMin, domain.EventShardMax].

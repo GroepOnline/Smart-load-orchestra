@@ -13,6 +13,8 @@
   "node_ws_ticket_tenant": "node-ws",
   "telemetry_stream_poll_ms": 1000,
   "webhook_delivery_timeout_ms": 2000,
+  "secret_max_bytes": 65536,
+  "webhook_secret_binding": "webhook",
   "max_page_limit": 100,
   "event_shard_count": 16,
   "default_dispatch_mode": "shadow",

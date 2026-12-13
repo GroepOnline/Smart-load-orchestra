@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "event_shard_count": 16,
+  "stream_group": "chef-relay",
+  "outbox_poll_interval_ms": 100,
+  "outbox_batch_size": 64,
+  "stream_read_block_ms": 250,
+  "stream_read_batch_size": 32,
+  "stream_claim_min_idle_ms": 30000,
+  "stream_claim_interval_ms": 5000,
+  "stream_claim_batch_size": 32,
+  "max_delivery_attempts": 3,
+  "webhook_delivery_timeout_ms": 2000,
+  "destination_scan_page_limit": 100,
+  "secret_max_bytes": 65536,
+  "webhook_secret_binding": "webhook",
+  "http_read_header_timeout_ms": 5000,
+  "http_shutdown_timeout_ms": 5000,
+  "waitaof": {
+    "local": 1,
+    "replicas": 0,
+    "timeout_ms": 1000
+  }
+}

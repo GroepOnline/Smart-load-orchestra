@@ -1,0 +1,254 @@
+package webhook
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+// DeliveryClient is the outbound HTTP port used by SubscriptionDispatcher.
+type DeliveryClient interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+// SubscriptionDispatcher delivers and replays webhooks across multiple
+// subscriptions while preserving all A5.2 SSRF, TLS, redirect, circuit
+// breaker, and Standard Webhooks v1 dual-signing invariants. Each subscription
+// isolates its dead-letter state in its own "{dlq:<subId>}" Valkey hash.
+type SubscriptionDispatcher struct {
+	client  httpDoer
+	resolve SecretResolver
+	slots   redisstore.SlotClientProvider
+	now     func() time.Time
+
+	gateMu  sync.Mutex
+	replays map[string]*replayCall
+}
+
+// NewSubscriptionDispatcher constructs a production SubscriptionDispatcher
+// backed by the SSRF-safe, circuit-breaking httpclient transport and
+// per-subscription Valkey DLQ hashes.
+func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots redisstore.SlotClientProvider, timeout time.Duration) (*SubscriptionDispatcher, error) {
+	if resolve == nil {
+		return nil, fmt.Errorf("webhook: secret resolver is required")
+	}
+	if slots == nil {
+		return nil, fmt.Errorf("webhook: slot client provider is required")
+	}
+	client, err := newDeliveryClient(version, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return &SubscriptionDispatcher{
+		client:  client,
+		resolve: resolve,
+		slots:   slots,
+		now:     time.Now,
+		replays: make(map[string]*replayCall),
+	}, nil
+}
+
+// NewSubscriptionDispatcherWithClient constructs a SubscriptionDispatcher with
+// an injected DeliveryClient for tests while keeping signing, validation, and
+// per-subscription DLQ behavior identical to production.
+func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretResolver, slots redisstore.SlotClientProvider, now func() time.Time) (*SubscriptionDispatcher, error) {
+	if client == nil {
+		return nil, fmt.Errorf("webhook: delivery client is required")
+	}
+	if resolve == nil {
+		return nil, fmt.Errorf("webhook: secret resolver is required")
+	}
+	if slots == nil {
+		return nil, fmt.Errorf("webhook: slot client provider is required")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &SubscriptionDispatcher{
+		client:  client,
+		resolve: resolve,
+		slots:   slots,
+		now:     now,
+		replays: make(map[string]*replayCall),
+	}, nil
+}
+
+// DeliverWithRetries attempts delivery up to maxAttempts times (must be >= 1).
+// If all attempts fail with a retryable error, the exhausted delivery is
+// persisted into "{dlq:<subId>}". Permanent failures are never dead-lettered.
+// The returned dlqErr is non-nil only if writing to the DLQ itself failed.
+func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID string, del Delivery, maxAttempts int) (Result, error) {
+	if maxAttempts < 1 {
+		return Result{DeliveryID: del.ID, Err: fmt.Errorf("webhook: maxAttempts must be positive")}, nil
+	}
+	dlq, err := NewRedisDeadLetterQueue(d.slots, subID)
+	if err != nil {
+		return Result{DeliveryID: del.ID, Err: err}, err
+	}
+	firstFailed := time.Time{}
+	var lastRes Result
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		lastRes = d.executeOnce(ctx, del)
+		if lastRes.OK || !lastRes.Retryable {
+			return lastRes, nil
+		}
+		if firstFailed.IsZero() {
+			firstFailed = d.now()
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	now := d.now()
+	entry := DeadLetter{
+		ID:            del.ID,
+		Endpoint:      del.Endpoint,
+		EventType:     del.EventType,
+		Payload:       del.Payload,
+		SecretRefs:    del.SecretRefs,
+		StatusCode:    lastRes.StatusCode,
+		LastError:     lastRes.Err.Error(),
+		Attempts:      maxAttempts,
+		FirstFailedAt: firstFailed,
+		LastFailedAt:  now,
+	}
+	if err := dlq.Put(ctx, entry); err != nil {
+		dlqErr := fmt.Errorf("webhook: store dead letter %q for %q: %w", del.ID, subID, err)
+		lastRes.Err = errors.Join(lastRes.Err, dlqErr)
+		return lastRes, dlqErr
+	}
+	return lastRes, nil
+}
+
+// Replay implements telemetryapi.DeadLetterReplayer as a fail-closed fallback;
+// subscription-scoped callers should invoke ReplaySubscription.
+func (d *SubscriptionDispatcher) Replay(_ context.Context, id string) Result {
+	return Result{DeliveryID: id, Err: fmt.Errorf("webhook: subscription id is required to replay %q", id)}
+}
+
+// ReplaySubscription re-delivers a dead-lettered event from "{dlq:<subId>}",
+// re-resolving current signing secrets and re-signing with a fresh timestamp.
+// On 2xx the entry is deleted from "{dlq:<subId>}".
+func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, id string) Result {
+	gateKey := subID + "\x00" + id
+	release, err := d.acquireReplayGate(ctx, gateKey)
+	if err != nil {
+		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
+	}
+	defer release()
+
+	dlq, err := NewRedisDeadLetterQueue(d.slots, subID)
+	if err != nil {
+		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
+	}
+	dl, err := dlq.Get(ctx, id)
+	if err != nil {
+		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
+	}
+	del := Delivery{
+		ID:         dl.ID,
+		Endpoint:   dl.Endpoint,
+		EventType:  dl.EventType,
+		Payload:    dl.Payload,
+		SecretRefs: dl.SecretRefs,
+	}
+	res := d.executeOnce(ctx, del)
+	if res.OK {
+		if err := dlq.Delete(ctx, id); err != nil {
+			res.Err = errors.Join(res.Err, fmt.Errorf("webhook: delete dead letter %q: %w", id, err))
+		}
+		return res
+	}
+	if res.Retryable {
+		updated := dl
+		updated.StatusCode = res.StatusCode
+		updated.LastError = res.Err.Error()
+		updated.Attempts = dl.Attempts + 1
+		updated.LastFailedAt = d.now()
+		if err := dlq.Put(ctx, updated); err != nil {
+			res.Err = errors.Join(res.Err, fmt.Errorf("webhook: update dead letter %q: %w", id, err))
+		}
+	}
+	return res
+}
+
+func (d *SubscriptionDispatcher) acquireReplayGate(ctx context.Context, key string) (func(), error) {
+	d.gateMu.Lock()
+	if d.replays == nil {
+		d.replays = make(map[string]*replayCall)
+	}
+	for {
+		call, busy := d.replays[key]
+		if !busy {
+			break
+		}
+		d.gateMu.Unlock()
+		select {
+		case <-call.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		d.gateMu.Lock()
+	}
+	call := &replayCall{done: make(chan struct{})}
+	d.replays[key] = call
+	d.gateMu.Unlock()
+	return func() {
+		d.gateMu.Lock()
+		delete(d.replays, key)
+		d.gateMu.Unlock()
+		close(call.done)
+	}, nil
+}
+
+func (d *SubscriptionDispatcher) executeOnce(ctx context.Context, del Delivery) Result {
+	res := Result{DeliveryID: del.ID}
+	if !validDeliveryEndpoint(del.Endpoint) {
+		res.Err = fmt.Errorf("%w: %q", ErrInvalidEndpoint, del.Endpoint)
+		return res
+	}
+	tmp := &Dispatcher{
+		client:  d.client,
+		resolve: d.resolve,
+		now:     d.now,
+	}
+	req, err := tmp.signedRequest(ctx, del)
+	if err != nil {
+		res.Err = err
+		res.Retryable = isRetryableSetupError(err)
+		return res
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		if errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint) {
+			res.Err = fmt.Errorf("webhook: deliver %q: %w", del.ID, err)
+			return res
+		}
+		res.Err = fmt.Errorf("webhook: deliver %q: %w", del.ID, err)
+		res.Retryable = true
+		return res
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	res.StatusCode = resp.StatusCode
+	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, deadLetterSnippetBytes))
+	resBody := string(snippet)
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		res.OK = true
+		return res
+	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
+		res.Retryable = true
+		return res
+	default:
+		res.Err = fmt.Errorf("webhook: endpoint %q returned %d: %.200s", del.Endpoint, resp.StatusCode, resBody)
+		return res
+	}
+}

@@ -152,6 +152,9 @@ func EventStreamKey(shard int) (string, error) {
 // LogKey returns the {log:<id>} log slot base.
 func LogKey(logID string) (string, error) { return tagged("log", logID) }
 
+// DeadLetterKey returns the per-subscription hash-tagged DLQ key "{dlq:<subId>}".
+func DeadLetterKey(subID string) (string, error) { return tagged("dlq", subID) }
+
 // HashTag extracts the {tag} a key is routed on: the substring between the
 // first '{' and the first '}' after it, when non-empty; otherwise the key.
 func HashTag(key string) string {

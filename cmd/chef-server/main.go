@@ -86,6 +86,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer handlers.Close()
 
 	return serve(ctx, listeners.api, serverConfig{
 		planes:      planeList,

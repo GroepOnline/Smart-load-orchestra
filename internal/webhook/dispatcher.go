@@ -81,15 +81,9 @@ type replayCall struct {
 // (connect, TLS, write, response headers) and must be positive. resolve and dlq
 // are required ports; nil values are rejected so failures can never be silently
 // dropped.
-func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, timeout time.Duration) (*Dispatcher, error) {
+func newDeliveryClient(version string, timeout time.Duration) (DeliveryClient, error) {
 	if timeout <= 0 {
 		return nil, fmt.Errorf("webhook: timeout must be positive")
-	}
-	if resolve == nil {
-		return nil, fmt.Errorf("webhook: secret resolver is required")
-	}
-	if dlq == nil {
-		return nil, fmt.Errorf("webhook: dead-letter queue is required")
 	}
 	client, err := httpclient.New("webhook", version)
 	if err != nil {
@@ -118,6 +112,20 @@ func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, 
 	}), httpclient.WithInconclusiveErrors(func(err error) bool {
 		return errors.Is(err, ErrBlockedAddress) || errors.Is(err, ErrInvalidEndpoint)
 	}))
+	return client, nil
+}
+
+func NewDispatcher(version string, resolve SecretResolver, dlq DeadLetterQueue, timeout time.Duration) (*Dispatcher, error) {
+	if resolve == nil {
+		return nil, fmt.Errorf("webhook: secret resolver is required")
+	}
+	if dlq == nil {
+		return nil, fmt.Errorf("webhook: dead-letter queue is required")
+	}
+	client, err := newDeliveryClient(version, timeout)
+	if err != nil {
+		return nil, err
+	}
 	return &Dispatcher{
 		client:  client,
 		resolve: resolve,

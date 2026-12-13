@@ -337,3 +337,23 @@ func TestControlPlaneHandlerRejectsBadLocalJWTTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestTelemetryPlaneSecretConfigValidation(t *testing.T) {
+	cfg, err := loadControlPlaneFile("../../configs/control-plane.json")
+	if err != nil {
+		t.Fatalf("load canonical control-plane.json: %v", err)
+	}
+	badMax := cfg
+	badMax.SecretMaxBytes = 0
+	if err := validateControlPlaneFile(badMax); err == nil {
+		t.Fatal("expected error for secret_max_bytes <= 0")
+	}
+	badBinding := cfg
+	badBinding.WebhookSecretBinding = ""
+	if err := validateControlPlaneFile(badBinding); err == nil {
+		t.Fatal("expected error for empty webhook_secret_binding")
+	}
+	if _, _, err := buildTelemetryPlaneRuntime("../../configs/control-plane.json", nil); err == nil {
+		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntime")
+	}
+}
