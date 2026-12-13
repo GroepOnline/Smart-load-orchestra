@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,6 +138,72 @@ func clusterAttemptID(t *testing.T, base, operator string) string {
 			t.Fatalf("attempt.offered missing status=%d body=%s", status, body)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestM4ClusteredWorkflowConcurrencyMigrationEvidence(t *testing.T) {
+	cluster := startSharedValkeyCluster(t)
+	requireProvisionedACLRoles(t, cluster)
+	client := a14Client(t, cluster, "acl_control", cluster.password(t, "acl_control"))
+	clock := &integrationClock{now: time.Now().UTC()}
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID, err := ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	repo, group := "GroepOnline/cloudflare", "clustered migration boundary"
+	payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1,"tenant_id":"t1","state":"queued","impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":false}}}}`, jobID, repo, group))
+	if err := entities.Create(ctx, domain.KindJob, payload); err != nil {
+		t.Fatal(err)
+	}
+	legacySum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	legacyKey := "{tenant:ctl-job}:conc:" + fmt.Sprintf("%x", legacySum[:])
+	if err := client.HSet(ctx, legacyKey, "holder", jobID).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	jwks, key, _ := harness.StartJWKS(t)
+	addrs := cluster.addrs()
+	translations := make([]string, 0, len(addrs))
+	for i, addr := range addrs {
+		translations = append(translations, addr+"="+cluster.published[i])
+	}
+	base := harness.StartControlPlanesWithEnv(t, "", jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
+		"CHEF_REDIS_ADDR":             "",
+		"CHEF_REDIS_CLUSTER_ADDRS":    strings.Join(addrs, ","),
+		"CHEF_REDIS_CLUSTER_ADDR_MAP": strings.Join(translations, ","),
+		"CHEF_REDIS_ACL_USER":         "acl_control",
+		"CHEF_REDIS_ACL_PASSWORD":     cluster.password(t, "acl_control"),
+	})
+	operator := harness.ControlToken(t, key, jwks.URL, "control:read")
+	status, body, _ := harness.Request(t, http.MethodGet, base+"/v1/control/meta/capabilities", operator, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET capabilities status=%d body=%s, want 200 after clustered startup migration", status, body)
+	}
+	for _, key := range []string{"{tenant:ctl-job}:conc-id-migration-complete", "{tenant:ctl-job}:conc-id-activated"} {
+		value, err := client.Get(ctx, key).Result()
+		if err != nil || value != "1" {
+			t.Fatalf("clustered migration marker %s=%q err=%v, want exact activation evidence", key, value, err)
+		}
+	}
+	exists, err := client.Exists(ctx, legacyKey).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists != 0 {
+		t.Fatalf("legacy key %q still exists after clustered startup migration", legacyKey)
+	}
+	state, err := entities.LoadJobConcurrencyState(ctx, 1001, group)
+	if err != nil || state.Holder != jobID || len(state.Pending) != 0 {
+		t.Fatalf("clustered migrated exact occupancy=%+v err=%v, want holder %s", state, err, jobID)
 	}
 }
 
