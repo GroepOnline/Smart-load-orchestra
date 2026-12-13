@@ -382,8 +382,15 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 		t.Fatalf("claim replay")
 	}
 
-	if err := env.svc.AppendAttemptLogs(ctx, sysID, attemptID, att.FenceToken, 0, []string{"one", "two"}, "log-1", []byte(`{"offset":0,"messages":["one","two"]}`)); err != nil {
+	logRaw := []byte(`{"offset":0,"messages":["one","two"]}`)
+	if err := env.svc.AppendAttemptLogs(ctx, sysID, attemptID, att.FenceToken, 0, []string{"one", "two"}, "log-1", logRaw); err != nil {
 		t.Fatal(err)
+	}
+	if err := env.svc.AppendAttemptLogs(ctx, sysID, attemptID, att.FenceToken, 0, []string{"one", "two"}, "log-1", logRaw); err != nil {
+		t.Fatalf("exact log replay: %v", err)
+	}
+	if err := env.svc.AppendAttemptLogs(ctx, sysID, attemptID, att.FenceToken+1, 0, []string{"one", "two"}, "log-1", logRaw); !errors.Is(err, ErrConflict) {
+		t.Fatalf("wrong-fence log replay err=%v, want conflict", err)
 	}
 	if err := env.svc.AppendAttemptLogs(ctx, sysID, attemptID, att.FenceToken+1, 2, []string{"bad"}, "log-bad", []byte(`{}`)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale log fence=%v", err)
@@ -432,6 +439,9 @@ func TestLeaseLifecycleLogsCompletionAndReplay(t *testing.T) {
 	}
 	if _, st, replay, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken, 0, nil, "complete-1", completeRaw); err != nil || st != 200 || string(replay) != string(completeBody) {
 		t.Fatalf("complete replay")
+	}
+	if _, _, _, err := env.svc.CompleteAttempt(ctx, sysID, attemptID, att.FenceToken+1, 0, nil, "complete-1", completeRaw); !errors.Is(err, ErrConflict) {
+		t.Fatalf("wrong-fence complete replay err=%v, want conflict", err)
 	}
 }
 
@@ -953,6 +963,31 @@ func TestNodeTicketServiceValidation(t *testing.T) {
 	_, offlineID := env.createSystem(t, domain.SystemStatus("offline"))
 	if _, _, _, err := env.svc.IssueTicket(context.Background(), offlineID, "ticket-offline-system"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("offline system ticket err=%v", err)
+	}
+	if _, status, _, err := env.svc.IssueTicket(context.Background(), sysID, "ticket-offline-replay"); err != nil || status != 200 {
+		t.Fatalf("initial ticket status=%d err=%v", status, err)
+	}
+	if _, status, _, err := env.svc.IssueTicket(context.Background(), sysID, "ticket-offline-replay"); err != nil || status != 200 {
+		t.Fatalf("online ticket replay status=%d err=%v", status, err)
+	}
+	rawSystem, revision, err := env.entities.Load(context.Background(), domain.KindSystem, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var system domain.System
+	if err := json.Unmarshal(rawSystem, &system); err != nil {
+		t.Fatal(err)
+	}
+	system.Status = domain.SystemStatus("offline")
+	updatedSystem, err := json.Marshal(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.entities.SaveWithJournal(context.Background(), domain.KindSystem, updatedSystem, revision, "mut_ticket_offline", json.RawMessage(`{"test":"offline"}`), time.Minute, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := env.svc.IssueTicket(context.Background(), sysID, "ticket-offline-replay"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("offline ticket replay err=%v, want conflict", err)
 	}
 	expired, err := env.svc.deps.Tickets.Issue(ctxBG(), sysID, time.Millisecond)
 	if err != nil {
@@ -1888,5 +1923,45 @@ func TestConsumeTicketRejectsWrongSubject(t *testing.T) {
 	}
 	if err := env.svc.ConsumeTicket(ctx, "sys-owner", valid.Token); err != nil {
 		t.Fatalf("valid ticket err=%v", err)
+	}
+}
+
+func TestLeaseRenewalReplayValidatesCurrentFence(t *testing.T) {
+	env := newNodeTestEnv(t)
+	ctx := context.Background()
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	now := env.clock.Now().UTC()
+	pool := domain.Pool{Envelope: domain.Envelope{ID: poolID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now}, Name: "renew-replay-reaper", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}
+	rawPool, err := json.Marshal(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.entities.Create(ctx, domain.KindPool, rawPool); err != nil {
+		t.Fatal(err)
+	}
+	attemptID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	offerTestAttempt(t, env.store, poolID, sysID, attemptID, jobID)
+	claimRaw := []byte(`{"attempt_id":"` + attemptID + `"}`)
+	claimed, status, _, err := env.svc.ClaimLease(ctx, sysID, "claim-renew-replay", claimRaw, attemptID)
+	if err != nil || status != 200 {
+		t.Fatalf("claim status=%d err=%v", status, err)
+	}
+	renewRaw := []byte(`{}`)
+	if _, status, _, err := env.svc.RenewLease(ctx, sysID, attemptID, claimed.FenceToken, "renew-before-reap", renewRaw); err != nil || status != 200 {
+		t.Fatalf("initial renew status=%d err=%v", status, err)
+	}
+	if _, _, _, err := env.svc.RenewLease(ctx, sysID, attemptID, claimed.FenceToken+1, "renew-before-reap", renewRaw); !errors.Is(err, ErrConflict) {
+		t.Fatalf("wrong-fence renewal replay err=%v, want conflict", err)
+	}
+	if _, status, _, err := env.svc.RenewLease(ctx, sysID, attemptID, claimed.FenceToken, "renew-before-reap", renewRaw); err != nil || status != 200 {
+		t.Fatalf("exact live renewal replay status=%d err=%v", status, err)
+	}
+	env.clock.Advance(env.svc.cfg.RunningLeaseTTL + time.Millisecond)
+	if reaped, err := env.svc.ReapExpiredLeases(ctx); err != nil || reaped != 1 {
+		t.Fatalf("reaped=%d err=%v, want one expired lease", reaped, err)
+	}
+	if _, _, _, err := env.svc.RenewLease(ctx, sysID, attemptID, claimed.FenceToken, "renew-before-reap", renewRaw); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale renewal replay err=%v, want conflict after reaper fenced the attempt", err)
 	}
 }

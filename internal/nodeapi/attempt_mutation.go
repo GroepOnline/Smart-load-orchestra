@@ -24,9 +24,7 @@ func (s *Service) beginAttemptMutation(ctx context.Context, m *attemptMutation, 
 	if err != nil {
 		return redisstore.IdempotencyRecord{}, err
 	}
-	if rec.Outcome == redisstore.IdemReplay {
-		return rec, nil
-	}
+	replay := rec.Outcome == redisstore.IdemReplay
 	sys, err := s.systemAndPool(ctx, sysID)
 	if err == nil && requireOnline && sys.Status != domain.SystemOnline {
 		err = fmt.Errorf("%w: system is not online", ErrConflict)
@@ -36,10 +34,49 @@ func (s *Service) beginAttemptMutation(ctx context.Context, m *attemptMutation, 
 		m.before, err = s.readAttempt(ctx, m.poolID, attemptID)
 	}
 	if err != nil {
-		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		if !replay {
+			s.abortIdem(ctx, m.scope, m.key, m.raw)
+		}
 		return redisstore.IdempotencyRecord{}, err
 	}
 	return rec, nil
+}
+
+// validateAttemptReplay authorizes a replay against the current holder and
+// fence before exposing the stored response. Lease-establishing and
+// lease-extending responses are additionally valid only while that lease is
+// still live; terminal completion evidence may be replayed after the lease is
+// gone because a successful terminal transition cannot be re-entered.
+func validateAttemptHolderFence(before Attempt, sysID string, fence *int64) error {
+	if before.SystemID != sysID {
+		return translateLeaseErr(redisstore.ErrNotHolder)
+	}
+	if fence != nil && *fence != before.FenceToken {
+		return translateLeaseErr(redisstore.ErrFenceMismatch)
+	}
+	return nil
+}
+
+func validateAttemptReplay(rec redisstore.IdempotencyRecord, before Attempt, sysID string, fence *int64, requireLiveLease bool, nowMs int64) error {
+	var replayed Attempt
+	if err := json.Unmarshal(rec.Body, &replayed); err != nil || replayed.ID != before.ID || replayed.SystemID != sysID {
+		return ErrConflict
+	}
+	if err := validateAttemptHolderFence(before, sysID, fence); err != nil {
+		return err
+	}
+	if before.FenceToken != replayed.FenceToken {
+		return translateLeaseErr(redisstore.ErrFenceMismatch)
+	}
+	if requireLiveLease {
+		switch {
+		case before.State != domain.AttemptClaimed && before.State != domain.AttemptRunning:
+			return translateLeaseErr(redisstore.ErrAttemptState)
+		case before.LeaseExpiresAtMs <= nowMs:
+			return translateLeaseErr(redisstore.ErrNoLease)
+		}
+	}
+	return nil
 }
 
 func (s *Service) commitAttemptMutation(ctx context.Context, m attemptMutation, att Attempt) (Attempt, int, []byte, error) {
@@ -60,8 +97,14 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 	}
 	m := attemptMutation{scope: "claim/" + sysID, key: idemKey, raw: rawBody}
 	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, true)
-	if err != nil || rec.Outcome == redisstore.IdemReplay {
+	if err != nil {
 		return Attempt{}, rec.StatusCode, rec.Body, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		if err := validateAttemptReplay(rec, m.before, sysID, nil, true, s.deps.Store.NowMs()); err != nil {
+			return Attempt{}, 0, nil, err
+		}
+		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
 	before := m.before
 	leaseExpiresAt, err := s.deps.Store.LeaseExpiryMs(s.cfg.RunningLeaseTTL)
@@ -97,8 +140,14 @@ func (s *Service) ClaimLease(ctx context.Context, sysID, idemKey string, rawBody
 func (s *Service) RenewLease(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "renew/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
-	if err != nil || rec.Outcome == redisstore.IdemReplay {
+	if err != nil {
 		return Attempt{}, rec.StatusCode, rec.Body, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		if err := validateAttemptReplay(rec, m.before, sysID, &fence, true, s.deps.Store.NowMs()); err != nil {
+			return Attempt{}, 0, nil, err
+		}
+		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
 	before := m.before
 	var preflightErr error
@@ -216,8 +265,14 @@ func (s *Service) CompleteAttempt(ctx context.Context, sysID, attemptID string, 
 func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, attemptID string, fence int64, exitCode int64, outcomeClassRaw string, executorDigest string, measuredUsage *int64, measuredDurationMS *int64, logComplete *bool, idemKey string, rawBody []byte) (Attempt, int, []byte, error) {
 	m := attemptMutation{scope: "complete/" + attemptID, key: idemKey, raw: rawBody}
 	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
-	if err != nil || rec.Outcome == redisstore.IdemReplay {
+	if err != nil {
 		return Attempt{}, rec.StatusCode, rec.Body, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		if err := validateAttemptReplay(rec, m.before, sysID, &fence, false, s.deps.Store.NowMs()); err != nil {
+			return Attempt{}, 0, nil, err
+		}
+		return Attempt{}, rec.StatusCode, rec.Body, nil
 	}
 	before := m.before
 	outcomeClass, err := normalizeOutcomeClass(exitCode, outcomeClassRaw)
