@@ -158,9 +158,10 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
-	if cfg.WAF.MaxEntries < 1 {
-		return fmt.Errorf("control plane config waf requires max_entries >= 1")
-	}
+	return validateControlPlaneSecrets(cfg)
+}
+
+func validateControlPlaneSecrets(cfg controlPlaneFile) error {
 	if cfg.SecretMaxBytes < 1 {
 		return fmt.Errorf("control plane config secret_max_bytes must be positive")
 	}
