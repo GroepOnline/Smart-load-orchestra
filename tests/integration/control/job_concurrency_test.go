@@ -800,6 +800,9 @@ func TestControlWorkflowConcurrencyEndToEnd(t *testing.T) {
 
 	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
 	defer func() { _ = client.Close() }()
+	// A fresh environment has no pre-identity occupancy, so the exact-id
+	// cutover is drained by definition.
+	activateJobConcurrencyIdentityCutover(t, client)
 	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
@@ -860,5 +863,15 @@ func TestControlWorkflowConcurrencyEndToEnd(t *testing.T) {
 	state, err = entities.LoadJobConcurrencyState(ctx, 1001, group)
 	if err != nil || state.Holder != thirdID || len(state.Pending) != 0 {
 		t.Fatalf("post-reconcile occupancy=%+v err=%v, want replacement holder", state, err)
+	}
+}
+
+// activateJobConcurrencyIdentityCutover marks the drained exact-repository-id
+// occupancy cutover. Dispatch stays closed until the marker exists, so an
+// environment without pre-identity occupancy has to activate it explicitly.
+func activateJobConcurrencyIdentityCutover(t *testing.T, client *redis.Client) {
+	t.Helper()
+	if err := client.Set(context.Background(), "{tenant:ctl-job}:conc-id-activated", "1", 0).Err(); err != nil {
+		t.Fatalf("activate workflow concurrency identity cutover: %v", err)
 	}
 }
