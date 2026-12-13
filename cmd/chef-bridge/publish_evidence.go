@@ -88,6 +88,10 @@ func parsePublishEvidenceOptions(args []string, stderr io.Writer) (publishEviden
 		warn(stderr, "chef-bridge publish-local-evidence: --http-timeout must be positive\n")
 		return publishEvidenceOptions{}, 1
 	}
+	if opts.leaseTTL <= 2*opts.httpTimeout+opts.leaseRenewInterval {
+		warn(stderr, "chef-bridge publish-local-evidence: --lease-ttl must exceed twice --http-timeout plus --lease-renew-interval\n")
+		return publishEvidenceOptions{}, 1
+	}
 	return opts, -1
 }
 

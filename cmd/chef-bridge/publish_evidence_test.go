@@ -51,6 +51,23 @@ func writeSecretFile(t *testing.T, value string) string {
 	return path
 }
 
+func TestPublishEvidenceLeaseTTLMustCoverBoundedControlLatency(t *testing.T) {
+	var stderr bytes.Buffer
+	_, code := parsePublishEvidenceOptions([]string{
+		"--control-url", "http://127.0.0.1",
+		"--telemetry-url", "http://127.0.0.1",
+		"--github-token-file", "token",
+		"--cursor-file", "cursor",
+		"--lease-key", "worker:smart-ci-evidence:projection",
+		"--lease-holder-id", "projector-1",
+		"--lease-ttl", "2s",
+		"--lease-renew-interval", "500ms",
+	}, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "--lease-ttl must exceed twice --http-timeout plus --lease-renew-interval") {
+		t.Fatalf("code=%d stderr=%q, want bounded-latency lease rejection", code, stderr.String())
+	}
+}
+
 func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 	headSHA := "0123456789abcdef0123456789abcdef01234567"
 	digest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -181,7 +198,7 @@ func TestPublishLocalEvidenceCLIProjectsExactTerminalEvent(t *testing.T) {
 		"--cursor-file", cursorFile,
 		"--lease-key", "worker:smart-ci-evidence:projection",
 		"--lease-holder-id", "test-projector-1",
-		"--lease-ttl", "10s",
+		"--lease-ttl", "26s",
 		"--lease-renew-interval", "5s",
 	}, &stdout, &stderr)
 	if code != 0 {
