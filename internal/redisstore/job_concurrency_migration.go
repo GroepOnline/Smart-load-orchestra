@@ -328,7 +328,7 @@ func migrateLegacyWorkflowConcurrencyGroups(ctx context.Context, s *EntityStore,
 		if err := json.Unmarshal([]byte(raw), &migrated); err != nil {
 			return fmt.Errorf("redisstore: decode workflow concurrency migration reply: %w", err)
 		}
-		if len(legacyKeys) != 0 {
+		if len(legacyKeys) != 0 && migrated.Migrated != 0 {
 			report.MigratedGroups++
 			report.MigratedLegacyKeys += migrated.LegacyKeys
 		}

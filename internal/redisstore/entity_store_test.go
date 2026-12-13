@@ -1045,6 +1045,46 @@ func TestMigrateLegacyJobConcurrencyWithFakeStore(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyJobConcurrencyReportExcludesConcurrentlyDrainedGroup(t *testing.T) {
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F30"
+	repo, group := "GroepOnline/cloudflare", "concurrently drained migration"
+	seedFakeMigrationJob(t, env.entities, jobID, 1001, repo, group, "queued")
+	legacyKey := fakeMigrationLegacyKey(repo, group)
+	seedFakeMigrationOccupancy(t, env.entities, legacyKey, "holder", jobID)
+	exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained := false
+	env.fake.mu.Lock()
+	env.fake.onCommand = func(args []string) {
+		if drained || len(args) < 2 || !strings.EqualFold(args[0], "EVALSHA") || !strings.EqualFold(args[1], ControlJobConcurrencyMigrateLegacy.SHA) {
+			return
+		}
+		drained = true
+		delete(env.fake.db, legacyKey)
+		env.fake.db[exactKey] = map[string]string{"holder": jobID}
+	}
+	env.fake.mu.Unlock()
+
+	report, err := env.entities.MigrateLegacyJobConcurrency(ctx, 100)
+	if err != nil {
+		t.Fatalf("concurrently drained migration: %v", err)
+	}
+	if !drained {
+		t.Fatal("test did not reach the migration script boundary")
+	}
+	if report.MigratedGroups != 0 || report.MigratedLegacyKeys != 0 {
+		t.Fatalf("migration report=%+v, want no migrated groups/keys after concurrent drain", report)
+	}
+	state, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group)
+	if err != nil || state.Holder != jobID {
+		t.Fatalf("exact occupancy=%+v err=%v, want converged holder", state, err)
+	}
+}
+
 func seedFakeMigrationJob(t *testing.T, entities *EntityStore, id string, repositoryID int64, repo, group, state string) {
 	t.Helper()
 	idJSON, _ := json.Marshal(id)

@@ -74,15 +74,21 @@ func (m *legacyWorkflowConcurrencyMigration) run(ctx context.Context, cfg contro
 func (m *legacyWorkflowConcurrencyMigration) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := m.incompleteErr(); err != nil {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			problem := map[string]any{
 				"type":   "about:blank",
 				"title":  "Service Unavailable",
 				"status": http.StatusServiceUnavailable,
 				"code":   "ERR_SERVICE_UNAVAILABLE",
-				"detail": err.Error(),
-			})
+				"detail": "workflow_concurrency_migration_incomplete",
+			}
+			if r != nil && r.URL != nil {
+				if instance := r.URL.EscapedPath(); instance != "" {
+					problem["instance"] = instance
+				}
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(problem)
 			return
 		}
 		next.ServeHTTP(w, r)
