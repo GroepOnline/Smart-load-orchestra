@@ -391,6 +391,19 @@ func TestReconcileWorkflowConcurrencySkipsLegacyRepositoryIdentity(t *testing.T)
 	}
 }
 
+func TestWorkflowConcurrencyAdmissionRequiresExactRepositoryIdentity(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchLive, domain.DedupeNone)
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+
+	job := controlImpactJob(pool.ID, src.ID, prf.ID, "missing-repository-id", controlConcurrencyImpact(h.clock.Now().UTC(), "workflow-strict-admission", false))
+	job.Impact.RepositoryID = 0
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-missing-repository-id", TenantID: "t-impact"}, job); err == nil {
+		t.Fatal("workflow concurrency admission without exact repository id succeeded")
+	}
+}
+
 func TestWorkflowConcurrencyDispatchWaitsForIdentityCutoverActivation(t *testing.T) {
 	h := newTestControlHarness(t)
 	ctx := context.Background()
