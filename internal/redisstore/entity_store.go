@@ -899,7 +899,7 @@ func validateJobSupersedeMutations(tenantID, admittedID string, mutations []JobS
 	return nil
 }
 
-func jobAdmissionScriptKeys(id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, error) {
+func (s *EntityStore) jobAdmissionScriptKeys(ctx context.Context, id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, error) {
 	entKey, err := EntitySlotKey(domain.KindJob, id)
 	if err != nil {
 		return nil, false, err
@@ -922,7 +922,7 @@ func jobAdmissionScriptKeys(id string, payload json.RawMessage, superseded []Job
 		if err != nil {
 			return nil, false, err
 		}
-		mutationConcurrencyKey, _, err := jobConcurrencyScriptKey(json.RawMessage(mutation.Payload))
+		mutationConcurrencyKey, _, err := s.jobConcurrencyKeyForExisting(ctx, mutationEntKey)
 		if err != nil {
 			return nil, false, err
 		}
@@ -944,7 +944,7 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err := validateJobSupersedeMutations(tenantID, id, superseded); err != nil {
 		return err
 	}
-	keys, concurrencyEnabled, err := jobAdmissionScriptKeys(id, payload, superseded)
+	keys, concurrencyEnabled, err := s.jobAdmissionScriptKeys(ctx, id, payload, superseded)
 	if err != nil {
 		return err
 	}

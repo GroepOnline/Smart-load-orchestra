@@ -503,6 +503,42 @@ func TestRedisJobConcurrencyRejectsHolderPendingCorruption(t *testing.T) {
 	}
 }
 
+func TestRedisJobAdmissionAtomicSupersedeReleasesPositiveIdentityLegacyOccupancy(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
+	defer func() { _ = client.Close() }()
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), jobConcurrencyClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo, group := "GroepOnline/cloudflare", "legacy positive identity supersede"
+	legacyID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE3"
+	replacementID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE4"
+	payload := func(id, state string, revision int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q,"repository_id":1001,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
+	}
+	if err := entities.Create(ctx, domain.KindJob, payload(legacyID, "queued", 1)); err != nil {
+		t.Fatal(err)
+	}
+	legacySum := sha256.Sum256([]byte(strings.ToLower(repo) + "\x00" + strings.ToLower(group)))
+	legacyKey := "{tenant:ctl-job}:conc:" + fmt.Sprintf("%x", legacySum[:])
+	if err := client.HSet(ctx, legacyKey, "holder", legacyID).Err(); err != nil {
+		t.Fatal(err)
+	}
+	mutation := redisstore.JobSupersedeMutation{ID: legacyID, IfMatch: 1, TenantID: "t1", Payload: string(payload(legacyID, "cancelled", 2))}
+	if err := entities.CreateJobAdmission(ctx, payload(replacementID, "queued", 1), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{mutation}); err != nil {
+		t.Fatalf("atomic supersede with positive-identity legacy release: %v", err)
+	}
+	exists, err := client.HExists(ctx, legacyKey, "holder").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("positive-identity legacy name-keyed holder survived atomic supersede")
+	}
+}
+
 func TestRedisJobAdmissionAtomicSupersede(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))

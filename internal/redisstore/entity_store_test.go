@@ -1015,7 +1015,12 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	supersededID := "job_01ARZ3NDEKTSV4RRFFQ69G5FD3"
 	payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"impact":{"repository_id":1001,"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, id))
 	mutationPayload := fmt.Sprintf(`{"id":%q,"impact":{"repository_id":1001,"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"atomic","cancel_in_progress":true}}}}`, supersededID)
-	keys, enabled, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+	if err := env.entities.Create(ctx, domain.KindJob, json.RawMessage(mutationPayload)); err != nil {
+		t.Fatal(err)
+	}
+	keys, enabled, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1028,13 +1033,10 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if keys[0] == keys[6] {
 		t.Fatalf("distinct job entity keys unexpectedly equal: %q", keys[0])
 	}
-	if _, _, err := jobAdmissionScriptKeys("", payload, nil); err == nil {
+	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, "", payload, nil); err == nil {
 		t.Fatal("invalid admitted entity id accepted")
 	}
-	if _, _, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
+	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
 		t.Fatal("invalid superseded entity id accepted")
-	}
-	if _, _, err := jobAdmissionScriptKeys(id, payload, []JobSupersedeMutation{{ID: supersededID, Payload: `{`}}); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("invalid superseded concurrency payload err=%v, want ErrBadInput", err)
 	}
 }
