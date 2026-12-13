@@ -615,6 +615,22 @@ func (m *memStore) PromoteJobConcurrency(_ context.Context, repositoryID int64, 
 	return promoted, nil
 }
 
+func memJobRepositoryKey(impact *domain.JobImpact) (string, bool) {
+	if impact == nil {
+		return "", true
+	}
+	if impact.RepositoryID < 0 || impact.RepositoryID > 9007199254740991 {
+		return "", false
+	}
+	if impact.RepositoryID > 0 {
+		return "repository-id:" + strconv.FormatInt(impact.RepositoryID, 10), true
+	}
+	if impact.Repo == "" {
+		return "", false
+	}
+	return "repository-name:" + impact.Repo, true
+}
+
 func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -687,7 +703,13 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 		if mutationHasConcurrency {
 			mutationCancelInProgress = newJob.Impact.SourceEvent.Concurrency.CancelInProgress
 		}
-		if oldHasConcurrency != mutationHasConcurrency || oldConcurrencyKey != mutationConcurrencyKey || oldCancelInProgress != mutationCancelInProgress {
+		oldRepositoryKey, oldRepositoryValid := memJobRepositoryKey(oldJob.Impact)
+		mutationRepositoryKey, mutationRepositoryValid := memJobRepositoryKey(newJob.Impact)
+		if !oldRepositoryValid || !mutationRepositoryValid {
+			return redisstore.ErrBadInput
+		}
+		if oldHasConcurrency != mutationHasConcurrency || oldRepositoryKey != mutationRepositoryKey ||
+			oldConcurrencyKey != mutationConcurrencyKey || oldCancelInProgress != mutationCancelInProgress {
 			return redisstore.ErrRevisionMismatch
 		}
 		oldClass := jobAdmissionClass(oldJob.State)

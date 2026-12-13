@@ -94,6 +94,7 @@ local function concurrency_identity(decoded)
   local identity = {
     has_concurrency = false,
     valid = true,
+    repository_key = nil,
     repository_id = nil,
     group = nil,
     cancel_in_progress = nil,
@@ -102,6 +103,16 @@ local function concurrency_identity(decoded)
     return identity
   end
   local impact = decoded.impact
+  if impact.repository_id ~= nil and not valid_exact_repository_id(impact.repository_id) then
+    identity.valid = false
+  end
+  if valid_exact_repository_id(impact.repository_id) then
+    identity.repository_key = 'repository-id:' .. string.format('%.0f', impact.repository_id)
+  elseif type(impact.repo) == 'string' then
+    identity.repository_key = 'repository-name:' .. impact.repo
+  else
+    identity.valid = false
+  end
   local source = impact.source_event
   if type(source) ~= 'table' or type(source.concurrency) ~= 'table' then
     return identity
@@ -111,7 +122,7 @@ local function concurrency_identity(decoded)
   identity.repository_id = impact.repository_id
   identity.group = concurrency.group
   identity.cancel_in_progress = concurrency.cancel_in_progress
-  identity.valid = valid_exact_repository_id(identity.repository_id) and
+  identity.valid = identity.valid and valid_exact_repository_id(identity.repository_id) and
     valid_workflow_concurrency_group(identity.group) and
     type(identity.cancel_in_progress) == 'boolean'
   return identity
@@ -301,11 +312,11 @@ for i = 1, superseded_count do
   end
   local old_identity = concurrency_identity(old_decoded)
   local mutation_identity = concurrency_identity(new_mutation_decoded)
-  if (old_identity.has_concurrency and not old_identity.valid) or
-    (mutation_identity.has_concurrency and not mutation_identity.valid) then
+  if not old_identity.valid or not mutation_identity.valid then
     return redis.error_reply('ERR_BAD_INPUT')
   end
   if old_identity.has_concurrency ~= mutation_identity.has_concurrency or
+    old_identity.repository_key ~= mutation_identity.repository_key or
     old_identity.repository_id ~= mutation_identity.repository_id or
     old_identity.group ~= mutation_identity.group or
     old_identity.cancel_in_progress ~= mutation_identity.cancel_in_progress then

@@ -542,6 +542,65 @@ func TestRedisJobAdmissionAtomicSupersede(t *testing.T) {
 	}
 }
 
+func TestRedisJobAdmissionAtomicSupersedeRejectsRepositoryMutationWithoutConcurrency(t *testing.T) {
+	valkeyAddr := startValkey(t)
+	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))
+	defer func() { _ = client.Close() }()
+	clock := jobConcurrencyClock{}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(client), clock, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := domain.NewULIDGenerator(clock, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newJobID := func() string {
+		id, err := ids.NewEntityID(domain.KindJob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	payload := func(id, repo string, revision int, state string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repo":%q}}`, id, revision, state, repo))
+	}
+
+	ctx := context.Background()
+	unchangedID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(unchangedID, "GroepOnline/cloudflare", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	unchangedMutation := redisstore.JobSupersedeMutation{
+		ID:       unchangedID,
+		IfMatch:  1,
+		TenantID: "t1",
+		Payload:  string(payload(unchangedID, "GroepOnline/cloudflare", 2, "cancelled")),
+	}
+	unchangedReplacementID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(unchangedReplacementID, "GroepOnline/cloudflare", 1, "queued"), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{unchangedMutation}); err != nil {
+		t.Fatalf("unchanged repository without concurrency: %v", err)
+	}
+
+	oldID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(oldID, "GroepOnline/cloudflare", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	mutation := redisstore.JobSupersedeMutation{
+		ID:       oldID,
+		IfMatch:  1,
+		TenantID: "t1",
+		Payload:  string(payload(oldID, "GroepOnline/other-repository", 2, "cancelled")),
+	}
+	replacementID := newJobID()
+	if err := entities.CreateJobAdmission(ctx, payload(replacementID, "GroepOnline/cloudflare", 1, "queued"), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{mutation}); !errors.Is(err, redisstore.ErrRevisionMismatch) {
+		t.Fatalf("mutated repository without concurrency err=%v, want ErrRevisionMismatch", err)
+	}
+	if _, _, err := entities.Load(ctx, domain.KindJob, replacementID); !errors.Is(err, redisstore.ErrNotFound) {
+		t.Fatalf("partial replacement exists after repository mutation err=%v", err)
+	}
+}
+
 func TestRedisJobAdmissionAtomicSupersedeMultiple(t *testing.T) {
 	valkeyAddr := startValkey(t)
 	client := redis.NewClient(jobConcurrencyRedisOptions(valkeyAddr))

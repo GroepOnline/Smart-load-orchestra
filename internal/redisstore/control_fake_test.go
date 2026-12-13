@@ -476,6 +476,21 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		Revision int64           `json:"revision"`
 		Impact   *impactEvidence `json:"impact"`
 	}
+	repositoryKey := func(impact *impactEvidence) (string, bool) {
+		if impact == nil {
+			return "", true
+		}
+		if impact.RepositoryID < 0 || impact.RepositoryID > 9007199254740991 {
+			return "", false
+		}
+		if impact.RepositoryID > 0 {
+			return "repository-id:" + strconv.FormatInt(impact.RepositoryID, 10), true
+		}
+		if impact.Repo == "" {
+			return "", false
+		}
+		return "repository-name:" + impact.Repo, true
+	}
 	identity := func(job jobPayload) (int64, string, bool, bool) {
 		if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
 			return 0, "", false, false
@@ -546,11 +561,15 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		}
 		oldRepositoryID, oldGroup, oldCancel, oldHasConcurrency := identity(oldJob)
 		mutationRepositoryID, mutationGroup, mutationCancel, mutationHasConcurrency := identity(newJob)
-		if (oldHasConcurrency && (oldRepositoryID <= 0 || oldRepositoryID > 9007199254740991 || oldGroup == "")) ||
+		oldRepositoryKey, oldRepositoryValid := repositoryKey(oldJob.Impact)
+		mutationRepositoryKey, mutationRepositoryValid := repositoryKey(newJob.Impact)
+		if !oldRepositoryValid || !mutationRepositoryValid ||
+			(oldHasConcurrency && (oldRepositoryID <= 0 || oldRepositoryID > 9007199254740991 || oldGroup == "")) ||
 			(mutationHasConcurrency && (mutationRepositoryID <= 0 || mutationRepositoryID > 9007199254740991 || mutationGroup == "")) {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
-		if oldHasConcurrency != mutationHasConcurrency || oldRepositoryID != mutationRepositoryID || oldGroup != mutationGroup || oldCancel != mutationCancel {
+		if oldHasConcurrency != mutationHasConcurrency || oldRepositoryKey != mutationRepositoryKey ||
+			oldRepositoryID != mutationRepositoryID || oldGroup != mutationGroup || oldCancel != mutationCancel {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
 		oldClass := fakeJobAdmissionClass(oldJob.State)
