@@ -568,8 +568,8 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		oldRepositoryKey, oldRepositoryValid := repositoryKey(oldJob.Impact)
 		mutationRepositoryKey, mutationRepositoryValid := repositoryKey(newJob.Impact)
 		if !oldRepositoryValid || !mutationRepositoryValid ||
-			(oldHasConcurrency && (oldRepositoryID <= 0 || oldRepositoryID > 9007199254740991 || oldGroup == "")) ||
-			(mutationHasConcurrency && (mutationRepositoryID <= 0 || mutationRepositoryID > 9007199254740991 || mutationGroup == "")) {
+			(oldHasConcurrency && (oldRepositoryID < 0 || oldRepositoryID > 9007199254740991 || oldGroup == "")) ||
+			(mutationHasConcurrency && (mutationRepositoryID < 0 || mutationRepositoryID > 9007199254740991 || mutationGroup == "")) {
 			return nil, errReply("ERR_BAD_INPUT")
 		}
 		if oldHasConcurrency != mutationHasConcurrency || oldRepositoryKey != mutationRepositoryKey ||
