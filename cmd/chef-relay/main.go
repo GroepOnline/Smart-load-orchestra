@@ -308,8 +308,8 @@ func envMillis(envKey string) (time.Duration, error) {
 		return 0, nil
 	}
 	ms, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || ms < 0 {
-		return 0, fmt.Errorf("invalid %s %q: expected non-negative milliseconds", envKey, raw)
+	if err != nil || ms < 0 || ms > relay.MaxDurationMillis {
+		return 0, fmt.Errorf("invalid %s %q: expected milliseconds between 0 and %d", envKey, raw, relay.MaxDurationMillis)
 	}
 	return time.Duration(ms) * time.Millisecond, nil
 }

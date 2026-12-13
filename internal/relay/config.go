@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
+
+// MaxDurationMillis is the largest whole millisecond interval representable by time.Duration.
+const MaxDurationMillis int64 = math.MaxInt64 / int64(time.Millisecond)
 
 // WaitAOFConfig holds the Class-C durability pin settings for Valkey writes.
 type WaitAOFConfig struct {
@@ -111,6 +115,11 @@ func (c FileConfig) Validate() error {
 }
 
 func (c FileConfig) validateTimersAndBatches() error {
+	if max(c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
+		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.HTTPReadHeaderTimeoutMS,
+		c.HTTPShutdownTimeoutMS, c.WaitAOF.TimeoutMS) > MaxDurationMillis {
+		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
+	}
 	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
 		return fmt.Errorf("relay: outbox_poll_interval_ms and outbox_batch_size must be positive")
 	}
