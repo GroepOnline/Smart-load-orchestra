@@ -306,7 +306,11 @@ func (s *Service) executeEvaluateRule(ctx context.Context, opts MutateOptions, j
 	if err != nil {
 		return out, err
 	}
-	in, err := s.buildScheduleInput(ctx, preparedJob)
+	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s, domain.KindExecutionProfile, preparedJob.ProfileID)
+	if err != nil {
+		return out, err
+	}
+	in, err := s.buildScheduleInput(ctx, preparedJob, profile)
 	if err != nil {
 		return out, err
 	}
@@ -397,12 +401,8 @@ func (s *Service) prepareEvalJob(ctx context.Context, job domain.Job) (domain.Jo
 	return job, nil
 }
 
-func (s *Service) buildScheduleInput(ctx context.Context, job domain.Job) (ilb.ScheduleInput, error) {
+func (s *Service) buildScheduleInput(ctx context.Context, job domain.Job, profile domain.ExecutionProfile) (ilb.ScheduleInput, error) {
 	pool, _, err := getEntity[domain.Pool](ctx, s, domain.KindPool, job.PoolID)
-	if err != nil {
-		return ilb.ScheduleInput{}, err
-	}
-	profile, _, err := getEntity[domain.ExecutionProfile](ctx, s, domain.KindExecutionProfile, job.ProfileID)
 	if err != nil {
 		return ilb.ScheduleInput{}, err
 	}
@@ -535,11 +535,15 @@ func toILBSystem(sys domain.System) ilb.SystemInput {
 	}
 }
 
-func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
-	res := profile.DefaultResources
+func jobResources(job domain.Job, profile domain.ExecutionProfile) domain.Resources {
 	if job.ResourcesOverride != nil {
-		res = *job.ResourcesOverride
+		return *job.ResourcesOverride
 	}
+	return profile.DefaultResources
+}
+
+func toILBJob(job domain.Job, profile domain.ExecutionProfile) ilb.JobInput {
+	res := jobResources(job, profile)
 	ilbRes := ilb.Resources{CPUMillis: res.CPUMillis, MemoryBytes: res.MemoryBytes}
 	if res.DiskBytes != nil {
 		ilbRes.DiskBytes = *res.DiskBytes

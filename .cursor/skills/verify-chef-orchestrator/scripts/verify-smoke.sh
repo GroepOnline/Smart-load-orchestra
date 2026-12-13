@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# verify-smoke.sh — end-to-end smoke proof for verify-chef-orchestrator (M0).
+# verify-smoke.sh — end-to-end smoke proof for verify-chef-orchestrator.
 #
 # Builds the four cmd/ binaries into an isolated dir, runs doctor probes,
 # drives the chef-server --planes / bare-binary contract matrix, lints the
 # three OpenAPI specs with vacuum, and optionally runs the race unit slice.
-# Also runs the three local structural hygiene scripts by default.
+# Also runs the four local structural hygiene scripts by default.
 # Every command's stdout/stderr/exit code is appended to smoke-proof.log.
 #
 # Env overrides:
@@ -164,10 +164,10 @@ drive "planes: empty value" 1 'unknown plane ""' "$BIN_DIR/chef-server" --planes
 drive "planes: trailing positional arg" 1 'unexpected arguments: [node]' "$BIN_DIR/chef-server" --planes control node
 drive "planes: --help exits 1" 1 'flag: help requested' "$BIN_DIR/chef-server" --help
 
-# --- Drive: stub binaries ---------------------------------------------------
-drive "stub: chef-runner silent exit 0" 0 EMPTY "$BIN_DIR/chef-runner"
-drive "stub: chef-bridge no-arg usage" 1 'Usage:' "$BIN_DIR/chef-bridge"
-drive "stub: chef-cli no-arg usage" 1 'Usage:' "$BIN_DIR/chef-cli"
+# --- Drive: CLI usage ---------------------------------------------------
+drive "usage: chef-runner requires action" 2 "an action flag is required" "$BIN_DIR/chef-runner"
+drive "usage: chef-bridge no-arg usage" 1 'Usage:' "$BIN_DIR/chef-bridge"
+drive "usage: chef-cli no-arg usage" 1 'Usage:' "$BIN_DIR/chef-cli"
 
 # --- Drive: openapi-contract slice ------------------------------------------
 if [ "$VACUUM" = 1 ]; then
@@ -185,7 +185,7 @@ fi
 
 # --- Drive: structural hygiene slice ---------------------------------------
 if [ "$HYGIENE" = 1 ]; then
-	for gate in tools/check-agents-md.sh tools/check-large-files.sh tools/check-todo-debt.sh; do
+	for gate in tools/check-agent-skills.sh tools/check-agents-md.sh tools/check-large-files.sh tools/check-todo-debt.sh; do
 		doctor "hygiene: $gate" "$gate"
 	done
 fi

@@ -24,6 +24,14 @@ roots in `.env.example` are process-start configuration (Class B).
 ## Prerequisites
 
 - Go 1.27.x (see `go.mod` for the version pin)
+- Python 3.12 for the tooling tests. Keep the environment outside the checkout
+  so it leaves the candidate clean. From the repository root, run
+
+  ```bash
+  python3.12 -m venv "$HOME/.venvs/smart-load-orchestra"
+  source "$HOME/.venvs/smart-load-orchestra/bin/activate"
+  python3 -m pip install -r scripts/tests/requirements.txt
+  ```
 - GCC / CGO toolchain — `go test -race` and `golangci-lint` run with
   `CGO_ENABLED=1` (and `go tool revive` inherits default CGO); only release
   builds use `CGO_ENABLED=0`
@@ -48,7 +56,12 @@ make verify                   # all five gates must exit 0
 
 ## Verification — `make verify`
 
-Every phase must exit 0 before any PR (never add unexplained `//nolint`):
+Run `tools/verify-candidate.sh` from a clean commit before publishing a PR.
+It runs `make build` and `make verify` with the repository defaults and prints
+a local directory containing logs, a receipt and the final exit status.
+A changed HEAD or dirty checkout invalidates the run.
+
+Every phase must exit 0. Keep all lint exceptions documented.
 
 | Phase | What it runs |
 | --- | --- |

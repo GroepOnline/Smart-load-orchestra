@@ -242,11 +242,11 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repo, g
 	if err != nil {
 		return false, err
 	}
-	dispatchMode, _, err := s.activeDispatchAndDedupe(ctx)
+	policy, err := s.admissionPolicy(ctx)
 	if err != nil {
 		return false, err
 	}
-	dispatched, err := s.dispatchAcceptedJobNewly(ctx, job, dispatchMode, decision)
+	dispatched, err := s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
 	if err != nil {
 		return false, err
 	}

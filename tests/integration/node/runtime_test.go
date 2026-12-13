@@ -783,35 +783,9 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	})
 	operator := harness.ControlToken(t, key, jwks.URL, "control:read control:write")
 
-	jobPayload := fmt.Sprintf(`{"tenant_id":"m4-integration","pool_id":%q,"source_id":%q,"profile_id":%q,"priority":1,"trust_tier":"trusted","handoff_mode":"jit_ephemeral","estimated_units":1,"idempotency_key":"m7-valkey-restart-job"}`, poolID, sourceID, profileID)
-	headers := http.Header{"Idempotency-Key": {"create-m7-valkey-restart-job"}}
-	status, body, _ := harness.Request(t, http.MethodPost, base+"/v1/control/jobs", operator, jobPayload, headers)
-	if status != http.StatusCreated {
-		t.Fatalf("create job status=%d body=%s", status, body)
-	}
-	status, body, _ = harness.Request(t, http.MethodGet, base+"/v1/telemetry/events", operator, "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("events status=%d body=%s", status, body)
-	}
-	var events struct {
-		Items []struct {
-			Type string         `json:"type"`
-			Data map[string]any `json:"data"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(body, &events); err != nil {
-		t.Fatal(err)
-	}
-	attemptID := ""
-	for _, ev := range events.Items {
-		if ev.Type == "attempt.offered" {
-			attemptID, _ = ev.Data["attempt_id"].(string)
-		}
-	}
-	if attemptID == "" {
-		t.Fatalf("attempt.offered missing in events: %s", body)
-	}
-
+	jobID := createRuntimeJob(t, base, operator, poolID, sourceID, profileID, "m7-valkey-restart-job", "create-m7-valkey-restart-job")
+	attemptID := offeredAttemptIDForJob(t, base, operator, jobID)
+	resumed := filepath.Join(t.TempDir(), "resumed")
 	tokenFile := filepath.Join(t.TempDir(), "node-token")
 	nodeToken := harness.ScopedToken(t, key, jwks.URL, systemID, "")
 	if err := os.WriteFile(tokenFile, []byte(nodeToken), 0o600); err != nil {
@@ -824,7 +798,12 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "15000",
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"/bin/sh", "-c", "printf 'before-restart\\n'; sleep 2.0; printf 'after-restart\\n'; sleep 0.4",
+		"/bin/sh", "-c", `printf 'before-restart\n'
+ for i in $(seq 1 250); do
+   if [ -f "$1" ]; then printf 'after-restart\n'; exit 0; fi
+   sleep 0.1
+ done
+ exit 1`, "workload", resumed,
 	)
 	var output bytes.Buffer
 	cmd.Stdout = &output
@@ -837,6 +816,12 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 
 	waitForAttemptLog(t, base, operator, attemptID, "before-restart")
 	valkey.Restart(t)
+	// A listening socket alone does not establish that the node recovered.
+	// Keep the workload alive through a real renewal before allowing it to exit.
+	waitForRestartRenewal(ctx, t, valkeyAddr, poolID, attemptID, waited)
+	if err := os.WriteFile(resumed, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := <-waited; err != nil {
 		t.Fatalf("chef-runner valkey restart recovery err=%v out=%s", err, output.String())
 	}
@@ -846,6 +831,32 @@ func TestM7ValkeyRestartRecovery(t *testing.T) {
 	logs := waitForAttemptLog(t, base, operator, attemptID, "before-restart")
 	if !strings.Contains(logs, "after-restart") {
 		t.Fatalf("post-restart line missing after recovery drain: %s", logs)
+	}
+}
+
+func waitForRestartRenewal(ctx context.Context, t *testing.T, addr, poolID, attemptID string, waited <-chan error) {
+	t.Helper()
+	restarted := time.Now().UnixMilli()
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	defer func() { _ = client.Close() }()
+	key, err := redisstore.PoolAttemptKey(poolID, attemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no post-restart renewal for %s: %v", attemptID, ctx.Err())
+		case err := <-waited:
+			t.Fatalf("runner exited before post-restart renewal for %s: %v", attemptID, err)
+		case <-ticker.C:
+			renewed, err := client.HGet(ctx, key, "renewed_ms").Int64()
+			if err == nil && renewed > restarted {
+				return
+			}
+		}
 	}
 }
 
