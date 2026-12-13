@@ -469,8 +469,9 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		Concurrency *concurrencyEvidence `json:"concurrency"`
 	}
 	type impactEvidence struct {
-		Repo        string       `json:"repo"`
-		SourceEvent *sourceEvent `json:"source_event"`
+		Repo         string       `json:"repo"`
+		RepositoryID int64        `json:"repository_id"`
+		SourceEvent  *sourceEvent `json:"source_event"`
 	}
 	type jobPayload struct {
 		ID       string          `json:"id"`
@@ -479,21 +480,21 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		Revision int64           `json:"revision"`
 		Impact   *impactEvidence `json:"impact"`
 	}
-	identity := func(job jobPayload) (string, string, bool) {
-		if job.Impact == nil {
-			return "", "", false
-		}
-		if job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
-			return job.Impact.Repo, "", false
+	identity := func(job jobPayload) (int64, string, bool, bool) {
+		if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
+			return 0, "", false, false
 		}
 		concurrency := job.Impact.SourceEvent.Concurrency
-		return job.Impact.Repo, concurrency.Group, concurrency.CancelInProgress
+		return job.Impact.RepositoryID, concurrency.Group, concurrency.CancelInProgress, true
 	}
 	var admitted jobPayload
 	if err := json.Unmarshal([]byte(payload), &admitted); err != nil {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	_, _, newCancel := identity(admitted)
+	newRepositoryID, newGroup, newCancel, newHasConcurrency := identity(admitted)
+	if newHasConcurrency && (newRepositoryID <= 0 || newRepositoryID > 9007199254740991 || newGroup == "") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	initialHolder := ""
 	initialHolderExists := false
 	initialPending := []redisstore.JobConcurrencyPendingEntry{}
@@ -547,9 +548,13 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 			newJob.ID != mutation.ID || newJob.TenantID != tenant || newJob.State != "cancelled" || newJob.Revision != mutation.IfMatch+1 {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
-		oldRepo, oldGroup, oldCancel := identity(oldJob)
-		mutationRepo, mutationGroup, mutationCancel := identity(newJob)
-		if oldRepo != mutationRepo || oldGroup != mutationGroup || oldCancel != mutationCancel {
+		oldRepositoryID, oldGroup, oldCancel, oldHasConcurrency := identity(oldJob)
+		mutationRepositoryID, mutationGroup, mutationCancel, mutationHasConcurrency := identity(newJob)
+		if (oldHasConcurrency && (oldRepositoryID <= 0 || oldRepositoryID > 9007199254740991 || oldGroup == "")) ||
+			(mutationHasConcurrency && (mutationRepositoryID <= 0 || mutationRepositoryID > 9007199254740991 || mutationGroup == "")) {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		if oldHasConcurrency != mutationHasConcurrency || oldRepositoryID != mutationRepositoryID || oldGroup != mutationGroup || oldCancel != mutationCancel {
 			return nil, errReply("ERR_REVISION_MISMATCH")
 		}
 		oldClass := fakeControlJobAdmissionClass(oldJob.State)

@@ -25,6 +25,7 @@ func controlledRepeatIntegrationImpact(scenario localEvidenceScenario, repo, hea
 		WorkloadID:          repo + ":" + scenario.jobID(),
 		WorkloadVersion:     "1",
 		Repo:                repo,
+		RepositoryID:        1001,
 		HeadSHA:             headSHA,
 		CurrentHeadSHA:      headSHA,
 		FreshnessRef:        "refs/heads/" + scenario.branch,
