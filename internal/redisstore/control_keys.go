@@ -174,6 +174,35 @@ func JobAdmissionCountersKey() string { return "{tenant:ctl-job}:adm" }
 // JobAdmissionMembersKey returns the per-job-slot admission member hash.
 func JobAdmissionMembersKey() string { return "{tenant:ctl-job}:adm_members" }
 
+// PullRequestAdmissionBarrierKey returns the same-job-slot temporary barrier
+// key for one exact GitHub repository id and pull number.
+func PullRequestAdmissionBarrierKey(repositoryID int64, pullNumber int64) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 || pullNumber < 1 || pullNumber > 9007199254740991 {
+		return "", fmt.Errorf("%w: exact pull-request cancellation identity must use positive JSON-safe integers", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("repository-id:" + strconv.FormatInt(repositoryID, 10) + "\x00pull:" + strconv.FormatInt(pullNumber, 10)))
+	return base + ":pr-cancel:" + hex.EncodeToString(sum[:]), nil
+}
+
+// PullRequestCancellationReportKey returns the same-job-slot durable recovery
+// report key for one exact cancellation pass holder. Holder identity is hashed
+// so the key remains bounded and exact while preserving operation separation.
+func PullRequestCancellationReportKey(repositoryID int64, pullNumber int64, holderID string) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 || pullNumber < 1 || pullNumber > 9007199254740991 || holderID == "" {
+		return "", fmt.Errorf("%w: exact pull-request cancellation report identity must use positive JSON-safe integers and a holder", ErrKey)
+	}
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte("repository-id:" + strconv.FormatInt(repositoryID, 10) + "\x00pull:" + strconv.FormatInt(pullNumber, 10) + "\x00holder:" + holderID))
+	return base + ":pr-cancel-report:" + hex.EncodeToString(sum[:]), nil
+}
+
 // PoolJobMetaKey returns "{pool:<pid>}:job:<jid>:meta".
 func PoolJobMetaKey(poolID, jobID string) (string, error) {
 	base, err := PoolBase(poolID)

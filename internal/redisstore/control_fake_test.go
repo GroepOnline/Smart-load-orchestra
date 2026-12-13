@@ -51,6 +51,8 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_pool_sync_sys":                      mirrorControlPoolSyncSys,
 	"control_pool_job_meta":                      mirrorControlPoolJobMeta,
 	"control_budget_sync":                        mirrorControlBudgetSync,
+	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
+	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
 
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
@@ -427,6 +429,84 @@ func fakePendingHas(pending []JobConcurrencyPendingEntry, id string) bool {
 	return false
 }
 
+func validPullRequestAdmissionBarrierKey(base, key string) bool {
+	if key == base+":pr-cancel:none" {
+		return true
+	}
+	prefix := base + ":pr-cancel:"
+	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+64 {
+		return false
+	}
+	for _, r := range key[len(prefix):] {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validPullRequestCancellationReportKeyShape(base, key string) bool {
+	prefix := base + ":pr-cancel-report:"
+	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+64 {
+		return false
+	}
+	for _, r := range key[len(prefix):] {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func mirrorControlPRAdmissionBarrierAcquire(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 2 || len(args) != 5 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, repositoryID, pullNumber, holderID, ttlMS := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], atoi(args[4])
+	base, shapeOK := poolShapeBase(keys[1], ":adm")
+	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || ttlMS < 1 || !shapeOK || !validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	expiresAt := nowMs + ttlMS
+	h := f.hash(keys[0])
+	curExpires := atoi(h["expires_at_ms"])
+	if curExpires > nowMs && h["holder_id"] != "" && h["holder_id"] != holderID {
+		return nil, errReply("ERR_ADMISSION_BARRIER_HELD")
+	}
+	h["holder_id"] = holderID
+	h["repository_id"] = strconv.FormatInt(repositoryID, 10)
+	h["pull_number"] = strconv.FormatInt(pullNumber, 10)
+	h["expires_at_ms"] = strconv.FormatInt(expiresAt, 10)
+	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
+	return int64(expiresAt), nil
+}
+
+func mirrorControlPRAdmissionBarrierRelease(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 3 || len(args) != 6 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, repositoryID, pullNumber, holderID, reportPayload, reportTTL := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], args[4], atoi(args[5])
+	base, shapeOK := poolShapeBase(keys[1], ":adm")
+	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || (reportPayload != "" && reportTTL < 1) || !shapeOK || !validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" || !validPullRequestCancellationReportKeyShape(base, keys[2]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h, exists := f.db[keys[0]]
+	if !exists || atoi(h["expires_at_ms"]) <= nowMs {
+		if exists {
+			delete(f.db, keys[0])
+		}
+		return int64(0), nil
+	}
+	if h["holder_id"] != holderID {
+		return nil, errReply("ERR_ADMISSION_BARRIER_HELD")
+	}
+	if reportPayload != "" {
+		f.hash(keys[2])["__str__"] = reportPayload
+	}
+	delete(f.db, keys[0])
+	return int64(1), nil
+}
+
 func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
 	if len(args) < 9 {
 		return nil, errReply("ERR_BAD_INPUT")
@@ -445,13 +525,20 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
-	if len(keys) != 6+len(superseded)*2 {
+	if len(keys) != 7+len(superseded)*2 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
+	barrierKey := keys[len(keys)-1]
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
 		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 ||
-		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) {
+		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) ||
+		!validPullRequestAdmissionBarrierKey(base, barrierKey) {
 		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if barrierKey != base+":pr-cancel:none" {
+		if barrier, exists := f.db[barrierKey]; exists && atoi(barrier["expires_at_ms"]) > nowMs {
+			return nil, errReply("ERR_PR_ADMISSION_BARRIER")
+		}
 	}
 	tenantKey, ok := controlTenantField(tenant)
 	if !ok {

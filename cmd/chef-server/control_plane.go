@@ -50,6 +50,7 @@ type controlPSILimits struct {
 type controlPlaneFile struct {
 	SchemaVersion                             int                     `json:"schema_version"`
 	IdempotencyInflightTTLMS                  int64                   `json:"idempotency_inflight_ttl_ms"`
+	PullRequestCancellationBarrierTTLMS       int64                   `json:"pull_request_cancellation_barrier_ttl_ms"`
 	IdempotencyDoneTTLMS                      int64                   `json:"idempotency_done_ttl_ms"`
 	MutationJournalTTLMS                      int64                   `json:"mutation_journal_ttl_ms"`
 	MutationJournalIntervalMS                 int64                   `json:"mutation_journal_maintenance_interval_ms"`
@@ -123,6 +124,9 @@ type controlPlaneFile struct {
 func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.SchemaVersion != 1 {
 		return fmt.Errorf("control plane config schema_version must be 1")
+	}
+	if cfg.PullRequestCancellationBarrierTTLMS < 0 {
+		return fmt.Errorf("control plane config pull request cancellation barrier ttl must be non-negative")
 	}
 	if cfg.MutationJournalIntervalMS < 1 || cfg.MutationJournalBatchSize < 1 {
 		return fmt.Errorf("control plane config mutation journal maintenance interval and batch size must be positive")
@@ -286,18 +290,19 @@ func buildControlPlaneRuntime(ctx context.Context, configPath, schemaDir string,
 		required[domain.ApprovalAction(action)] = true
 	}
 	svc, err := controlsvc.NewService(controlsvc.Config{
-		Planes:              []string{domain.Control},
-		SchemaCount:         len(domain.EntityKinds()),
-		IdemInflightTTL:     time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
-		IdemDoneTTL:         time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
-		MutationJournalTTL:  time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
-		DefaultPageLimit:    cfg.DefaultPageLimit,
-		MaxPageLimit:        cfg.MaxPageLimit,
-		EventShardCount:     cfg.EventShardCount,
-		DefaultDispatchMode: domain.DispatchMode(cfg.DefaultDispatchMode),
-		DefaultDedupePolicy: domain.DedupePolicy(cfg.DefaultDedupePolicy),
-		ApprovalPolicy:      controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
-		ILBPolicy:           controlILBPolicy(cfg),
+		Planes:                            []string{domain.Control},
+		SchemaCount:                       len(domain.EntityKinds()),
+		IdemInflightTTL:                   time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond,
+		IdemDoneTTL:                       time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
+		MutationJournalTTL:                time.Duration(cfg.MutationJournalTTLMS) * time.Millisecond,
+		DefaultPageLimit:                  cfg.DefaultPageLimit,
+		MaxPageLimit:                      cfg.MaxPageLimit,
+		EventShardCount:                   cfg.EventShardCount,
+		DefaultDispatchMode:               domain.DispatchMode(cfg.DefaultDispatchMode),
+		DefaultDedupePolicy:               domain.DedupePolicy(cfg.DefaultDedupePolicy),
+		ApprovalPolicy:                    controlsvc.ApprovalPolicy{Required: required, ReviewerScopes: cfg.ApprovalReviewerScopes, DeployKeyPrefixes: cfg.ApprovalDeployKeyPrefixes, ConsumeMaxRetries: cfg.ApprovalConsumeMaxRetries},
+		ILBPolicy:                         controlILBPolicy(cfg),
+		PullRequestCancellationBarrierTTL: time.Duration(cfg.PullRequestCancellationBarrierTTLMS) * time.Millisecond,
 	}, controlsvc.Dependencies{
 		Entities: entities, Aux: entities, Leases: leases, Outbox: outbox,
 		Idempotency: idem, Validator: validator, Clock: clock, IDs: ids,

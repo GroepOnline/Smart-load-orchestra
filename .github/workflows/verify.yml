@@ -141,7 +141,9 @@ jobs:
   verify-cluster:
     name: verify-cluster
     runs-on: *amd64
-    timeout-minutes: 15
+    # Keep the same bound as the arm64 testcontainers lane: cold lanes compile
+    # race-instrumented binaries before the serial integration packages start.
+    timeout-minutes: 25
     env:
       EXPECTED_ARCH: amd64
     steps:

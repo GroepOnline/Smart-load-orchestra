@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"sort"
@@ -91,26 +94,27 @@ func discoveryCoverageForJob(job domain.Job, coverage map[int64]discoveryPullCov
 	return discoveryPullCoverage{}, false, false
 }
 
-func reconcileDiscoveryPullRequestJobsInner(ctx context.Context, command string, report *sourceDiscoveryReport, postTarget string, client *httpclient.Client, stderr io.Writer) (discoveryReconciliationReport, error) {
-	var out discoveryReconciliationReport
-	if report == nil {
-		return out, errors.New("polling reconciliation requires a validated discovery report")
-	}
-	jobsEndpoint, err := controlJobsEndpoint(postTarget)
+func discoveryCancellationIdempotencyKey(command string, report *sourceDiscoveryReport) (string, error) {
+	raw, err := json.Marshal(report)
 	if err != nil {
-		return out, err
+		return "", err
 	}
-	coverage := discoveryPullRequestCoverage(report)
-	jobs, scanned, err := listControlJobs(ctx, command, jobsEndpoint, client, stderr)
-	if err != nil {
-		return out, err
-	}
-	out.Scanned = scanned
-	type invalidationMatch struct {
-		job    domain.Job
-		reason string
-	}
-	var matches []invalidationMatch
+	sum := sha256.Sum256(raw)
+	return command + ":" + report.ObservedAt + ":" + hex.EncodeToString(sum[:]), nil
+}
+
+type discoveryInvalidationMatch struct {
+	job    domain.Job
+	reason string
+}
+
+type discoveryPullIdentity struct {
+	repositoryID int64
+	pullNumber   int
+}
+
+func collectDiscoveryInvalidationMatches(jobs []domain.Job, coverage map[int64]discoveryPullCoverage, out *discoveryReconciliationReport) []discoveryInvalidationMatch {
+	var matches []discoveryInvalidationMatch
 	ambiguousIDs := map[string]bool{}
 	for _, job := range jobs {
 		if !activeDiscoveryPullJob(job) {
@@ -137,33 +141,126 @@ func reconcileDiscoveryPullRequestJobsInner(ctx context.Context, command string,
 		if entry.draft[pullNumber] {
 			reason = "draft_in_complete_discovery"
 		}
-		matches = append(matches, invalidationMatch{job: job, reason: reason})
+		matches = append(matches, discoveryInvalidationMatch{job: job, reason: reason})
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].job.ID < matches[j].job.ID })
-	sort.Strings(out.AmbiguousJobIDs)
-	out.Matched = len(matches)
+	return matches
+}
+
+func groupDiscoveryInvalidationMatches(matches []discoveryInvalidationMatch) ([]discoveryPullIdentity, map[discoveryPullIdentity][]discoveryInvalidationMatch) {
+	groups := map[discoveryPullIdentity][]discoveryInvalidationMatch{}
 	for _, match := range matches {
+		identity := discoveryPullIdentity{repositoryID: match.job.Impact.RepositoryID, pullNumber: match.job.Impact.SourceEvent.PullNumber}
+		groups[identity] = append(groups[identity], match)
+	}
+	identities := make([]discoveryPullIdentity, 0, len(groups))
+	for identity := range groups {
+		identities = append(identities, identity)
+	}
+	sort.Slice(identities, func(i, j int) bool {
+		if identities[i].repositoryID != identities[j].repositoryID {
+			return identities[i].repositoryID < identities[j].repositoryID
+		}
+		return identities[i].pullNumber < identities[j].pullNumber
+	})
+	return identities, groups
+}
+
+func reconcileDiscoveryPullIdentity(ctx context.Context, command, postTarget, idempotencyKey string, identity discoveryPullIdentity, group []discoveryInvalidationMatch, client *httpclient.Client, stderr io.Writer) ([]discoveryReconciliationItem, []string, int, error) {
+	ordered, err := cancelPullRequestJobsThroughControl(ctx, command, postTarget, identity.repositoryID, identity.pullNumber, idempotencyKey, client, stderr)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	orderedCancelled := map[string]bool{}
+	for _, id := range ordered.JobIDs {
+		orderedCancelled[id] = true
+	}
+	initialIDs := map[string]bool{}
+	items := make([]discoveryReconciliationItem, 0, len(group)+len(ordered.JobIDs))
+	alreadyInactive := 0
+	for _, match := range group {
 		candidate := match.job
+		initialIDs[candidate.ID] = true
 		item := discoveryReconciliationItem{
 			JobID:        candidate.ID,
 			RepositoryID: candidate.Impact.RepositoryID,
 			PullNumber:   candidate.Impact.SourceEvent.PullNumber,
 			Reason:       match.reason,
 		}
-		cancelled, err := cancelControlJob(ctx, command, jobsEndpoint, candidate, client, stderr)
+		if orderedCancelled[candidate.ID] {
+			item.Result = "cancelled"
+		} else {
+			item.Result = "already_inactive"
+			alreadyInactive++
+		}
+		items = append(items, item)
+	}
+	extraIDs := make([]string, 0)
+	for _, id := range ordered.JobIDs {
+		if !initialIDs[id] {
+			extraIDs = append(extraIDs, id)
+		}
+	}
+	sort.Strings(extraIDs)
+	for _, id := range extraIDs {
+		items = append(items, discoveryReconciliationItem{
+			JobID:        id,
+			RepositoryID: identity.repositoryID,
+			PullNumber:   identity.pullNumber,
+			Reason:       group[0].reason,
+			Result:       "cancelled",
+		})
+	}
+	return items, ordered.JobIDs, alreadyInactive, nil
+}
+
+func reconcileDiscoveryPullRequestJobsInner(ctx context.Context, command string, report *sourceDiscoveryReport, postTarget string, client *httpclient.Client, stderr io.Writer) (discoveryReconciliationReport, error) {
+	var out discoveryReconciliationReport
+	if report == nil {
+		return out, errors.New("polling reconciliation requires a validated discovery report")
+	}
+	jobsEndpoint, err := controlJobsEndpoint(postTarget)
+	if err != nil {
+		return out, err
+	}
+	coverage := discoveryPullRequestCoverage(report)
+	jobs, scanned, err := listControlJobs(ctx, command, jobsEndpoint, client, stderr)
+	if err != nil {
+		return out, err
+	}
+	out.Scanned = scanned
+	matches := collectDiscoveryInvalidationMatches(jobs, coverage, &out)
+	sort.Strings(out.AmbiguousJobIDs)
+	identities, groups := groupDiscoveryInvalidationMatches(matches)
+	idempotencyKey, err := discoveryCancellationIdempotencyKey(command, report)
+	if err != nil {
+		return out, err
+	}
+	cancelledIDs := map[string]bool{}
+	matchedIDs := map[string]bool{}
+	for _, identity := range identities {
+		group := groups[identity]
+		for _, match := range group {
+			matchedIDs[match.job.ID] = true
+		}
+		items, orderedCancelled, alreadyInactive, err := reconcileDiscoveryPullIdentity(ctx, command, postTarget, idempotencyKey, identity, group, client, stderr)
 		if err != nil {
 			return out, err
 		}
-		if cancelled {
-			out.Cancelled++
-			out.JobIDs = append(out.JobIDs, candidate.ID)
-			item.Result = "cancelled"
-		} else {
-			out.AlreadyInactive++
-			item.Result = "already_inactive"
+		out.Items = append(out.Items, items...)
+		out.AlreadyInactive += alreadyInactive
+		for _, id := range orderedCancelled {
+			cancelledIDs[id] = true
+			matchedIDs[id] = true
 		}
-		out.Items = append(out.Items, item)
 	}
+	out.Matched = len(matchedIDs)
+	out.Cancelled = len(cancelledIDs)
+	out.JobIDs = make([]string, 0, len(cancelledIDs))
+	for id := range cancelledIDs {
+		out.JobIDs = append(out.JobIDs, id)
+	}
+	sort.Strings(out.JobIDs)
 	return out, nil
 }
 

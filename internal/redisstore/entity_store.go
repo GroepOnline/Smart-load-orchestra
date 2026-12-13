@@ -868,6 +868,30 @@ func concurrencyScriptFlag(enabled bool) string {
 	return ""
 }
 
+func pullRequestAdmissionBarrierScriptKey(payload json.RawMessage) (string, bool, error) {
+	base, err := TenantKey("ctl-job")
+	if err != nil {
+		return "", false, err
+	}
+	noop := base + ":pr-cancel:none"
+	var job domain.Job
+	if err := json.Unmarshal(payload, &job); err != nil {
+		return "", false, fmt.Errorf("%w: decode pull-request admission payload: %v", ErrBadInput, err)
+	}
+	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.EventType != "pull_request" {
+		return noop, false, nil
+	}
+	pullNumber := int64(job.Impact.SourceEvent.PullNumber)
+	if job.Impact.RepositoryID < 1 || pullNumber < 1 {
+		return "", false, fmt.Errorf("%w: pull_request admission requires exact repository and pull identity", ErrBadInput)
+	}
+	key, err := PullRequestAdmissionBarrierKey(job.Impact.RepositoryID, pullNumber)
+	if err != nil {
+		return "", false, err
+	}
+	return key, true, nil
+}
+
 // JobSupersedeMutation is the exact non-terminal job cancellation payload that
 // must commit in the same single-slot transition as a replacement job admission.
 type JobSupersedeMutation struct {
@@ -930,6 +954,11 @@ func (s *EntityStore) jobAdmissionScriptKeys(ctx context.Context, id string, pay
 		}
 		keys = append(keys, mutationEntKey, mutationConcurrencyKey)
 	}
+	barrierKey, _, err := pullRequestAdmissionBarrierScriptKey(payload)
+	if err != nil {
+		return nil, false, err
+	}
+	keys = append(keys, barrierKey)
 	return keys, concurrencyEnabled, nil
 }
 

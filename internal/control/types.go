@@ -117,6 +117,23 @@ type Config struct {
 	DefaultDedupePolicy domain.DedupePolicy
 	ApprovalPolicy      ApprovalPolicy
 	ILBPolicy           ilb.PolicyConfig
+	// PullRequestCancellationBarrierTTL bounds fail-closed cancellation barriers.
+	// Zero uses IdemInflightTTL so the barrier cannot outlive the configured
+	// mutation inflight contract unless an operator deliberately configures it.
+	PullRequestCancellationBarrierTTL time.Duration
+}
+
+func (c Config) validateDurableTunables() error {
+	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond || c.MutationJournalTTL < time.Millisecond {
+		return errors.New("control: Idempotency and mutation journal TTLs must be >= 1ms")
+	}
+	if c.MutationJournalTTL < c.IdemDoneTTL {
+		return errors.New("control: MutationJournalTTL must be >= IdemDoneTTL")
+	}
+	if c.PullRequestCancellationBarrierTTL != 0 && c.PullRequestCancellationBarrierTTL < time.Millisecond {
+		return errors.New("control: PullRequestCancellationBarrierTTL must be zero or >= 1ms")
+	}
+	return nil
 }
 
 func (c Config) validate() error {
@@ -126,11 +143,8 @@ func (c Config) validate() error {
 	if c.SchemaCount < 1 {
 		return errors.New("control: SchemaCount must be >= 1")
 	}
-	if c.IdemInflightTTL < time.Millisecond || c.IdemDoneTTL < time.Millisecond || c.MutationJournalTTL < time.Millisecond {
-		return errors.New("control: Idempotency and mutation journal TTLs must be >= 1ms")
-	}
-	if c.MutationJournalTTL < c.IdemDoneTTL {
-		return errors.New("control: MutationJournalTTL must be >= IdemDoneTTL")
+	if err := c.validateDurableTunables(); err != nil {
+		return err
 	}
 	if c.DefaultPageLimit < 1 || c.MaxPageLimit < c.DefaultPageLimit {
 		return errors.New("control: DefaultPageLimit >= 1 and MaxPageLimit >= DefaultPageLimit required")
@@ -185,6 +199,11 @@ type AuxStore interface {
 	MarkPoolJobMeta(ctx context.Context, poolID, jobID string) error
 	HasPoolJobMeta(ctx context.Context, poolID, jobID string) (bool, error)
 	CreateJobAdmission(ctx context.Context, payload json.RawMessage, tenantID, admissionClass string, maxQueued, maxActive int64, superseded []redisstore.JobSupersedeMutation) error
+	AcquirePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string, ttl time.Duration) (int64, error)
+	PullRequestAdmissionBarrierActive(ctx context.Context, repositoryID, pullNumber int64) (bool, error)
+	ReleasePullRequestAdmissionBarrier(ctx context.Context, repositoryID, pullNumber int64, holderID string) (bool, error)
+	ReleasePullRequestAdmissionBarrierWithReport(ctx context.Context, repositoryID, pullNumber int64, holderID string, report json.RawMessage, reportTTL time.Duration) (bool, error)
+	LoadPullRequestCancellationReport(ctx context.Context, repositoryID, pullNumber int64, holderID string) (json.RawMessage, bool, error)
 	SaveJobAdmission(ctx context.Context, payload json.RawMessage, ifMatch int64, tenantID, oldClass, newClass string) (int64, error)
 	RemoveJobAdmission(ctx context.Context, id string, ifMatch int64, tenantID, oldClass string) error
 	LoadJobConcurrencyState(ctx context.Context, repositoryID int64, group string) (redisstore.JobConcurrencyState, error)

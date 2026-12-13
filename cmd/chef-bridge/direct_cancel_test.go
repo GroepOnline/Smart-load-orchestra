@@ -92,6 +92,7 @@ type cancellationControlServer struct {
 	jobs          map[string]domain.Job
 	puts          []recordedRequest
 	posts         []recordedRequest
+	orderingPosts []recordedRequest
 	listRequests  int
 	policyRequest int
 }
@@ -104,6 +105,53 @@ func newCancellationControlServer(t *testing.T, jobs ...domain.Job) (*httptest.S
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/v1/control/pull-request-cancellations") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read ordering body: %v", err)
+			}
+			state.orderingPosts = append(state.orderingPosts, recordedRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
+			if r.Header.Get("Idempotency-Key") == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"code":"ERR_IDEMPOTENCY_REQUIRED"}}`))
+				return
+			}
+			var request struct {
+				RepositoryID int64 `json:"repository_id"`
+				PullNumber   int   `json:"pull_number"`
+			}
+			if err := json.Unmarshal(body, &request); err != nil || request.RepositoryID < 1 || request.PullNumber < 1 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"error":{"code":"ERR_UNPROCESSABLE"}}`))
+				return
+			}
+			ids := make([]string, 0, len(state.jobs))
+			for id := range state.jobs {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			matched := make([]domain.Job, 0)
+			for _, id := range ids {
+				job := state.jobs[id]
+				if job.Impact != nil && job.Impact.SourceEvent != nil && job.Impact.SourceEvent.EventType == "pull_request" && job.Impact.RepositoryID == request.RepositoryID && job.Impact.SourceEvent.PullNumber == request.PullNumber && directJobCancellationActive(job.State) {
+					matched = append(matched, job)
+				}
+			}
+			jobIDs := make([]string, 0, len(matched))
+			for _, job := range matched {
+				next := job
+				next.State = domain.JobCancelled
+				next.Revision++
+				next.UpdatedAt = time.Date(2026, time.December, 12, 14, 1, 0, 0, time.UTC)
+				state.jobs[job.ID] = next
+				jobIDs = append(jobIDs, job.ID)
+			}
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"scanned": len(ids), "matched": len(matched), "cancelled": len(matched), "already_inactive": 0, "job_ids": jobIDs,
+			})
+			return
+		}
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/v1/control/policy") {
 			state.policyRequest++
 			w.WriteHeader(http.StatusOK)
@@ -215,8 +263,8 @@ func TestWebhookIngressDirectClosedCancelsActivePullRequestJobs(t *testing.T) {
 	if cancellation == nil || cancellation.Scanned != 3 || cancellation.Matched != 1 || cancellation.Cancelled != 1 || len(cancellation.JobIDs) != 1 {
 		t.Fatalf("cancellation=%+v", cancellation)
 	}
-	if len(control.puts) != 1 || control.puts[0].Header.Get("If-Match") != `"rev-1"` {
-		t.Fatalf("puts=%+v", control.puts)
+	if len(control.puts) != 0 || len(control.orderingPosts) != 1 {
+		t.Fatalf("puts=%+v orderingPosts=%+v", control.puts, control.orderingPosts)
 	}
 	updated := control.jobs[matching.ID]
 	if updated.State != domain.JobCancelled || updated.Revision != 2 {
@@ -334,8 +382,8 @@ func TestWebhookIngressDirectEditedBaseRetargetCancelsBeforeExactReadmission(t *
 	if cancellation == nil || cancellation.Cancelled != 1 {
 		t.Fatalf("cancellation=%+v", cancellation)
 	}
-	if len(control.puts) != 1 || len(control.posts) != 1 {
-		t.Fatalf("puts=%d posts=%d", len(control.puts), len(control.posts))
+	if len(control.puts) != 0 || len(control.orderingPosts) != 1 || len(control.posts) != 1 {
+		t.Fatalf("puts=%d orderingPosts=%d posts=%d", len(control.puts), len(control.orderingPosts), len(control.posts))
 	}
 }
 
@@ -373,8 +421,8 @@ func TestWebhookIngressDirectConvertedToDraftCancelsWithoutResolution(t *testing
 		t.Fatalf("status=%d body=%q", status, body)
 	}
 	response := decodeIngressResponse(t, body)
-	if response.AdmissionReason != "lifecycle_cancelled" || len(control.puts) != 1 {
-		t.Fatalf("response=%+v puts=%d", response, len(control.puts))
+	if response.AdmissionReason != "lifecycle_cancelled" || len(control.puts) != 0 || len(control.orderingPosts) != 1 {
+		t.Fatalf("response=%+v puts=%d orderingPosts=%d", response, len(control.puts), len(control.orderingPosts))
 	}
 	if len(resolver.refCalls) != 0 || len(control.posts) != 0 {
 		t.Fatalf("draft cancellation reached resolution/admission: refs=%v posts=%d", resolver.refCalls, len(control.posts))
@@ -438,8 +486,8 @@ func TestCancelDirectPullRequestJobsCancelsSameRepositoryIDAfterRename(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Matched != 1 || report.Cancelled != 1 || len(control.puts) != 1 {
-		t.Fatalf("report=%+v puts=%+v", report, control.puts)
+	if report.Matched != 1 || report.Cancelled != 1 || len(control.puts) != 0 || len(control.orderingPosts) != 1 {
+		t.Fatalf("report=%+v puts=%+v orderingPosts=%+v", report, control.puts, control.orderingPosts)
 	}
 }
 
@@ -456,31 +504,37 @@ func TestCancelDirectPullRequestJobsDoesNotCancelContradictoryRepositoryID(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Scanned != 1 || report.Matched != 0 || report.Cancelled != 0 || len(control.puts) != 0 {
-		t.Fatalf("report=%+v puts=%+v", report, control.puts)
+	if report.Scanned != 1 || report.Matched != 0 || report.Cancelled != 0 || len(control.puts) != 0 || len(control.orderingPosts) != 1 {
+		t.Fatalf("report=%+v puts=%+v orderingPosts=%+v", report, control.puts, control.orderingPosts)
 	}
 }
 
-func TestCancelDirectPullRequestJobsCountsRereadAlreadyInactive(t *testing.T) {
-	job := cancellationTestJob(t, "KA", domain.JobQueued, 7)
-	cancelled := job
-	cancelled.State = domain.JobCancelled
-	cancelled.Revision = 2
-	puts := 0
+func TestValidateDirectCancellationReportRejectsOverflowingUntrustedCounts(t *testing.T) {
+	validID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE1"
+	if err := validateDirectCancellationReport(directCancellationReport{Scanned: 2, Matched: 1, Cancelled: 1, JobIDs: []string{validID}}); err != nil {
+		t.Fatalf("valid report rejected: %v", err)
+	}
+	for name, report := range map[string]directCancellationReport{
+		"negative_matched":  {Scanned: 1, Matched: -1},
+		"negative_inactive": {Scanned: 1, Matched: 1, AlreadyInactive: -1},
+		"additive_overflow": {Scanned: int(^uint(0) >> 1), Matched: -int(^uint(0)>>1) - 1, Cancelled: 1, AlreadyInactive: int(^uint(0) >> 1), JobIDs: []string{validID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateDirectCancellationReport(report); err == nil {
+				t.Fatal("invalid cancellation report accepted")
+			}
+		})
+	}
+}
+
+func TestCancelDirectPullRequestJobsPreservesAlreadyInactiveEvidence(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/jobs":
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []domain.Job{job}})
-		case r.Method == http.MethodPut && r.URL.Path == "/v1/control/jobs/"+job.ID:
-			puts++
-			w.WriteHeader(http.StatusPreconditionFailed)
-			_, _ = w.Write([]byte(`{"error":{"code":"PRECONDITION_FAILED"}}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/control/jobs/"+job.ID:
-			_ = json.NewEncoder(w).Encode(cancelled)
-		default:
-			w.WriteHeader(http.StatusNotFound)
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/control/pull-request-cancellations" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"scanned": 1, "matched": 1, "cancelled": 0, "already_inactive": 1})
+			return
 		}
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
 	event, err := decodeDirectTriggerEvent("pull_request", []byte(directPullRequestPayload("closed")), "5df65643-46da-2fae-0abe-ff28257e2150")
@@ -491,8 +545,8 @@ func TestCancelDirectPullRequestJobsCountsRereadAlreadyInactive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if puts != 1 || report.Scanned != 1 || report.Matched != 1 || report.Cancelled != 0 || report.AlreadyInactive != 1 {
-		t.Fatalf("puts=%d report=%+v", puts, report)
+	if report.Scanned != 1 || report.Matched != 1 || report.Cancelled != 0 || report.AlreadyInactive != 1 {
+		t.Fatalf("report=%+v", report)
 	}
 }
 
@@ -516,8 +570,8 @@ func TestWebhookIngressDirectClosedWithoutActiveJobsReportsNoActiveJobs(t *testi
 	if cancellation == nil || cancellation.Scanned != 2 || cancellation.Matched != 0 || cancellation.Cancelled != 0 {
 		t.Fatalf("cancellation=%+v", cancellation)
 	}
-	if len(control.puts) != 0 || len(control.posts) != 0 {
-		t.Fatalf("unexpected mutations puts=%d posts=%d", len(control.puts), len(control.posts))
+	if len(control.puts) != 0 || len(control.posts) != 0 || len(control.orderingPosts) != 1 {
+		t.Fatalf("unexpected mutations puts=%d orderingPosts=%d posts=%d", len(control.puts), len(control.orderingPosts), len(control.posts))
 	}
 }
 
@@ -542,5 +596,53 @@ func TestWebhookIngressDirectLifecycleStateConflictsFailClosed(t *testing.T) {
 				t.Fatal("conflicting lifecycle provenance reached control plane")
 			}
 		})
+	}
+}
+
+func TestCancelDirectPullRequestJobsUsesControlPlaneOrderingEndpoint(t *testing.T) {
+	orderingCalls := 0
+	listCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/v1/control/pull-request-cancellations") {
+			orderingCalls++
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read ordering body: %v", err)
+			}
+			var request struct {
+				RepositoryID int64 `json:"repository_id"`
+				PullNumber   int   `json:"pull_number"`
+			}
+			if err := json.Unmarshal(body, &request); err != nil {
+				t.Errorf("decode ordering body: %v", err)
+			}
+			if request.RepositoryID != 1001 || request.PullNumber != 7 {
+				t.Errorf("ordering request=%+v", request)
+			}
+			if got := r.Header.Get("Idempotency-Key"); got != "5df65643-46da-2fae-0abe-ff28257e2150" {
+				t.Errorf("ordering idempotency key=%q", got)
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"scanned":2,"matched":1,"cancelled":1,"already_inactive":0,"job_ids":["job_01KE5Q8600YP1F1M7WM20HANKA"]}`))
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/v1/control/jobs") {
+			listCalls++
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"NOT_FOUND"}}`))
+	}))
+	defer server.Close()
+
+	report, err := cancelDirectPullRequestJobs(t.Context(), "test", server.URL+"/v1/control/jobs", directTriggerEvent{Event: "pull_request", RepositoryID: 1001, PullNumber: 7, DeliveryID: "5df65643-46da-2fae-0abe-ff28257e2150"}, testControlClient(t, time.Second), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orderingCalls != 1 || listCalls != 0 {
+		t.Fatalf("orderingCalls=%d listCalls=%d; cancellation must use the control-plane ordering primitive instead of scan/put", orderingCalls, listCalls)
+	}
+	if report.Scanned != 2 || report.Matched != 1 || report.Cancelled != 1 || len(report.JobIDs) != 1 {
+		t.Fatalf("report=%+v", report)
 	}
 }

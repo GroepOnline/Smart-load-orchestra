@@ -1751,6 +1751,49 @@ paths:
           $ref: '#/components/responses/IntrospectionUnavailable'
         default:
           $ref: '#/components/responses/UnexpectedError'
+  /v1/control/pull-request-cancellations:
+    post:
+      operationId: CancelPullRequestJobs
+      summary: Cancel Pull Request Jobs
+      description: Atomically orders one exact pull_request cancellation pass against new admissions. The control plane holds a temporary same-job-slot admission barrier while scanning and cancelling exact active matches; interrupted passes fail closed until the barrier expires. Repeating the operation is safe, while concurrent passes for the same repository and pull number conflict.
+      tags:
+        - control
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Replay-safe mutation key. Replay returns the exact original cancellation report; recovery of an interrupted pass resumes with the same barrier holder.
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        description: Exact GitHub repository and pull-request identity.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PullRequestCancellation'
+      responses:
+        '200':
+          description: Successful response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PullRequestCancellationReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '503':
+          $ref: '#/components/responses/IntrospectionUnavailable'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
   /v1/control/jobs:
     get:
       operationId: ListJob
@@ -4584,6 +4627,51 @@ components:
       required:
         - id
         - state
+      additionalProperties: false
+    PullRequestCancellation:
+      description: Exact pull_request cancellation identity.
+      type: object
+      properties:
+        repository_id:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+        pull_number:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9007199254740991
+      required:
+        - repository_id
+        - pull_number
+      additionalProperties: false
+    PullRequestCancellationReport:
+      description: Exact evidence for one pull_request cancellation pass.
+      type: object
+      properties:
+        scanned:
+          type: integer
+          minimum: 0
+        matched:
+          type: integer
+          minimum: 0
+        cancelled:
+          type: integer
+          minimum: 0
+        already_inactive:
+          type: integer
+          minimum: 0
+        job_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^job_[0-7][0-9A-HJKMNP-TV-Z]{25}$
+      required:
+        - scanned
+        - matched
+        - cancelled
+        - already_inactive
       additionalProperties: false
     RegistrationApproval:
       description: Exact System binding evidence reviewed during registration approval.
