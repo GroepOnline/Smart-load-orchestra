@@ -15,9 +15,9 @@ func TestLegacyWorkflowConcurrencyMigrationStateTransitions(t *testing.T) {
 	if err := migration.incompleteErr(); err == nil || !strings.Contains(err.Error(), "migration pending") {
 		t.Fatalf("initial incomplete err=%v, want migration pending", err)
 	}
-	injected := errors.New("injected migration failure")
-	migration.fail(injected)
-	if err := migration.incompleteErr(); !errors.Is(err, injected) {
+	errInjected := errors.New("injected migration failure")
+	migration.fail(errInjected)
+	if err := migration.incompleteErr(); !errors.Is(err, errInjected) {
 		t.Fatalf("failed incomplete err=%v, want injected failure", err)
 	}
 	report := redisstore.JobConcurrencyMigrationReport{ScannedJobs: 2, OccupancyKeys: 1, MigratedGroups: 1, MigratedLegacyKeys: 1}

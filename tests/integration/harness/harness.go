@@ -349,7 +349,44 @@ func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, intros
 			t.Errorf("close chef-server log: %v", err)
 		}
 	})
-	return AwaitControl(t, logFile.Name(), stopped, func() error { return waitErr })
+	base := AwaitControl(t, logFile.Name(), stopped, func() error { return waitErr })
+	awaitControlReady(t, base, logFile.Name(), stopped, func() error { return waitErr })
+	return base
+}
+
+// awaitControlReady keeps the harness contract aligned with production plane
+// readiness: startup migrations and recovery can close mutating planes after
+// the listening socket exists, so callers receive a base URL only once the
+// process reports ready instead of racing the fail-closed boundary.
+func awaitControlReady(t *testing.T, base, logPath string, stopped <-chan struct{}, earlyExit func() error) {
+	t.Helper()
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	deadline := time.Now().Add(10 * time.Second)
+	last := "no readiness response yet"
+	for {
+		select {
+		case <-stopped:
+			data, _ := os.ReadFile(logPath)
+			t.Fatalf("chef-server exited before readiness: %v\n%s", earlyExit(), data)
+		default:
+		}
+		res, err := client.Get(base + "/readyz")
+		if err == nil {
+			body, readErr := io.ReadAll(io.LimitReader(res.Body, 4096))
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return
+			}
+			last = fmt.Sprintf("status=%d body=%s read_err=%v", res.StatusCode, body, readErr)
+		} else {
+			last = err.Error()
+		}
+		if time.Now().After(deadline) {
+			data, _ := os.ReadFile(logPath)
+			t.Fatalf("chef-server did not become ready: %s\n%s", last, data)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func controlProcessEnv(valkeyAddr, issuer, jwksURL, introspectionURL string, extraEnv map[string]string) []string {
