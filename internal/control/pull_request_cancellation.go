@@ -170,7 +170,9 @@ func (s *Service) cancelPullRequestMatches(ctx context.Context, matches []domain
 }
 
 func validatePullRequestCancellationReport(report PullRequestCancellationReport) error {
-	if report.Scanned < report.Matched || report.Matched != report.Cancelled+report.AlreadyInactive || len(report.JobIDs) != report.Cancelled {
+	if report.Scanned < 0 || report.Matched < 0 || report.Cancelled < 0 || report.AlreadyInactive < 0 ||
+		report.Scanned < report.Matched || report.Cancelled > report.Matched || report.AlreadyInactive > report.Matched ||
+		report.Matched-report.Cancelled != report.AlreadyInactive || len(report.JobIDs) != report.Cancelled {
 		return conflict(ErrCodeStateConflict, "pull-request cancellation recovery report is internally inconsistent", nil)
 	}
 	seen := map[string]bool{}

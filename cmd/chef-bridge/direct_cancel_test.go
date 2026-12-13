@@ -509,6 +509,24 @@ func TestCancelDirectPullRequestJobsDoesNotCancelContradictoryRepositoryID(t *te
 	}
 }
 
+func TestValidateDirectCancellationReportRejectsOverflowingUntrustedCounts(t *testing.T) {
+	validID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE1"
+	if err := validateDirectCancellationReport(directCancellationReport{Scanned: 2, Matched: 1, Cancelled: 1, JobIDs: []string{validID}}); err != nil {
+		t.Fatalf("valid report rejected: %v", err)
+	}
+	for name, report := range map[string]directCancellationReport{
+		"negative_matched":  {Scanned: 1, Matched: -1},
+		"negative_inactive": {Scanned: 1, Matched: 1, AlreadyInactive: -1},
+		"additive_overflow": {Scanned: int(^uint(0) >> 1), Matched: -int(^uint(0)>>1) - 1, Cancelled: 1, AlreadyInactive: int(^uint(0) >> 1), JobIDs: []string{validID}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := validateDirectCancellationReport(report); err == nil {
+				t.Fatal("invalid cancellation report accepted")
+			}
+		})
+	}
+}
+
 func TestCancelDirectPullRequestJobsPreservesAlreadyInactiveEvidence(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

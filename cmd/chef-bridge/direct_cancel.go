@@ -128,7 +128,9 @@ func listControlJobs(ctx context.Context, command, jobsEndpoint string, client *
 }
 
 func validateDirectCancellationReport(report directCancellationReport) error {
-	if report.Scanned < report.Matched || report.Matched != report.Cancelled+report.AlreadyInactive || len(report.JobIDs) != report.Cancelled {
+	if report.Scanned < 0 || report.Matched < 0 || report.Cancelled < 0 || report.AlreadyInactive < 0 ||
+		report.Scanned < report.Matched || report.Cancelled > report.Matched || report.AlreadyInactive > report.Matched ||
+		report.Matched-report.Cancelled != report.AlreadyInactive || len(report.JobIDs) != report.Cancelled {
 		return errors.New("pull-request cancellation report is internally inconsistent")
 	}
 	seen := map[string]bool{}

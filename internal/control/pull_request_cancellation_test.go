@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -351,6 +352,9 @@ func TestValidatePullRequestCancellationReportRejectsUntrustedRecoveryEvidence(t
 	for name, report := range map[string]PullRequestCancellationReport{
 		"scanned_below_matched": {Scanned: 0, Matched: 1, Cancelled: 1, JobIDs: []string{validID}},
 		"count_mismatch":        {Scanned: 1, Matched: 2, Cancelled: 1, JobIDs: []string{validID}},
+		"negative_matched":      {Scanned: 1, Matched: -1, JobIDs: []string{}},
+		"negative_inactive":     {Scanned: 1, Matched: 1, AlreadyInactive: -1, JobIDs: []string{}},
+		"additive_overflow":     {Scanned: math.MaxInt, Matched: math.MinInt, Cancelled: 1, AlreadyInactive: math.MaxInt, JobIDs: []string{validID}},
 		"job_id_count_mismatch": {Scanned: 1, Matched: 1, Cancelled: 1},
 		"invalid_job_id":        {Scanned: 1, Matched: 1, Cancelled: 1, JobIDs: []string{"not-a-job"}},
 		"duplicate_job_id":      {Scanned: 2, Matched: 2, Cancelled: 2, JobIDs: []string{validID, validID}},
