@@ -43,24 +43,28 @@ func (m *Metrics) RecordDelivery(subscriptionID, outcome string) {
 }
 
 // WritePrometheus appends relay stream lag, delivery outcome counters, and
-// per-subscription DLQ depth gauges in Prometheus 0.0.4 text format.
+// per-subscription DLQ depth gauges in Prometheus 0.0.4 text format. Scrape
+// failures are explicit sentinel gauges instead of false zero-valued lag or
+// depth series.
 func (m *Metrics) WritePrometheus(
 	ctx context.Context,
 	out *strings.Builder,
-	lagFn func(context.Context) map[int]int64,
-	dlqFn func(context.Context) map[string]int64,
+	lagFn func(context.Context) (map[int]int64, error),
+	dlqFn func(context.Context) (map[string]int64, error),
 ) {
+	snap := collectScrapes(ctx, lagFn, dlqFn)
+	writeScrapeErrors(out, lagFn != nil, snap.lagErr, dlqFn != nil, snap.dlqErr)
+
 	if lagFn != nil {
-		lags := lagFn(ctx)
-		shards := make([]int, 0, len(lags))
-		for shard := range lags {
+		shards := make([]int, 0, len(snap.lags))
+		for shard := range snap.lags {
 			shards = append(shards, shard)
 		}
 		slices.Sort(shards)
 		out.WriteString("# HELP chef_relay_stream_lag Pending and unacknowledged Valkey Stream entries per event shard.\n")
 		out.WriteString("# TYPE chef_relay_stream_lag gauge\n")
 		for _, shard := range shards {
-			fmt.Fprintf(out, "chef_relay_stream_lag{shard=%q} %d\n", strconv.Itoa(shard), lags[shard])
+			fmt.Fprintf(out, "chef_relay_stream_lag{shard=%q} %d\n", strconv.Itoa(shard), snap.lags[shard])
 		}
 	}
 
@@ -88,16 +92,59 @@ func (m *Metrics) WritePrometheus(
 	}
 
 	if dlqFn != nil {
-		depths := dlqFn(ctx)
-		subs := make([]string, 0, len(depths))
-		for sub := range depths {
+		subs := make([]string, 0, len(snap.depths))
+		for sub := range snap.depths {
 			subs = append(subs, sub)
 		}
 		slices.Sort(subs)
 		out.WriteString("# HELP chef_relay_dlq_depth Current dead-letter queue entries per webhook subscription.\n")
 		out.WriteString("# TYPE chef_relay_dlq_depth gauge\n")
 		for _, sub := range subs {
-			fmt.Fprintf(out, "chef_relay_dlq_depth{subscription=%q} %d\n", sub, depths[sub])
+			fmt.Fprintf(out, "chef_relay_dlq_depth{subscription=%q} %d\n", sub, snap.depths[sub])
 		}
 	}
+}
+
+type scrapeSnapshot struct {
+	lags   map[int]int64
+	lagErr error
+	depths map[string]int64
+	dlqErr error
+}
+
+func collectScrapes(
+	ctx context.Context,
+	lagFn func(context.Context) (map[int]int64, error),
+	dlqFn func(context.Context) (map[string]int64, error),
+) scrapeSnapshot {
+	var snap scrapeSnapshot
+	if lagFn != nil {
+		snap.lags, snap.lagErr = lagFn(ctx)
+	}
+	if dlqFn != nil {
+		snap.depths, snap.dlqErr = dlqFn(ctx)
+	}
+	return snap
+}
+
+func writeScrapeErrors(out *strings.Builder, includeLag bool, lagErr error, includeDLQ bool, dlqErr error) {
+	if !includeLag && !includeDLQ {
+		return
+	}
+	out.WriteString("# HELP chef_relay_scrape_error Relay metrics collection failure by scope.\n")
+	out.WriteString("# TYPE chef_relay_scrape_error gauge\n")
+	if includeLag {
+		writeScrapeError(out, "stream_lag", lagErr)
+	}
+	if includeDLQ {
+		writeScrapeError(out, "dlq_depth", dlqErr)
+	}
+}
+
+func writeScrapeError(out *strings.Builder, scope string, scrapeErr error) {
+	value := 0
+	if scrapeErr != nil {
+		value = 1
+	}
+	fmt.Fprintf(out, "chef_relay_scrape_error{scope=%q} %d\n", scope, value)
 }

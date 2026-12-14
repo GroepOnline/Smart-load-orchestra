@@ -383,27 +383,34 @@ func (w *Worker) runShardLoop(ctx context.Context, shard int) {
 }
 
 // StreamLag reports the current backlog (group lag + pending unacknowledged
-// entries) per configured shard for Prometheus scraping.
-func (w *Worker) StreamLag(ctx context.Context) map[int]int64 {
+// entries) per configured shard for Prometheus scraping. Shards that cannot be
+// inspected are omitted and reported through the returned error.
+func (w *Worker) StreamLag(ctx context.Context) (map[int]int64, error) {
 	out := make(map[int]int64, len(w.shards))
+	var errs []error
 	for _, shard := range w.shards {
-		out[shard] = w.shardLag(ctx, shard)
+		lag, err := w.shardLag(ctx, shard)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("shard %d lag: %w", shard, err))
+			continue
+		}
+		out[shard] = lag
 	}
-	return out
+	return out, errors.Join(errs...)
 }
 
-func (w *Worker) shardLag(ctx context.Context, shard int) int64 {
+func (w *Worker) shardLag(ctx context.Context, shard int) (int64, error) {
 	streamKey, err := redisstore.OutboxStreamKey(shard)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	groups, err := c.XInfoGroups(ctx, streamKey).Result()
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	for _, g := range groups {
 		if g.Name == w.cfg.StreamGroup {
@@ -411,28 +418,31 @@ func (w *Worker) shardLag(ctx context.Context, shard int) int64 {
 			if g.Lag > 0 {
 				lag += g.Lag
 			}
-			return lag
+			return lag, nil
 		}
 	}
-	return 0
+	return 0, fmt.Errorf("stream group %s missing", w.cfg.StreamGroup)
 }
 
 // DLQDepths reports the current "{dlq:<subId>}" entry count for every
-// configured WebhookDestination subscription.
-func (w *Worker) DLQDepths(ctx context.Context) map[string]int64 {
+// configured WebhookDestination subscription. Subscriptions that cannot be
+// inspected are omitted and reported through the returned error.
+func (w *Worker) DLQDepths(ctx context.Context) (map[string]int64, error) {
 	out := make(map[string]int64)
 	destinations, err := w.loadDestinations(ctx)
 	if err != nil {
-		return out
+		return out, err
 	}
+	var errs []error
 	for _, dest := range destinations {
 		depth, err := webhook.DeadLetterDepth(ctx, w.deps.Slots, dest.ID)
 		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", dest.ID, err))
 			continue
 		}
 		out[dest.ID] = depth
 	}
-	return out
+	return out, errors.Join(errs...)
 }
 
 // WriteMetrics renders stream lag, delivery outcomes, and per-subscription DLQ

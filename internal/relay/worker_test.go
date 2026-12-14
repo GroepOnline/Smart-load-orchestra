@@ -630,3 +630,98 @@ func TestReclaimShardResetsCursorOnProcessingError(t *testing.T) {
 		}
 	}
 }
+
+type failingXInfoGroupsCmdable struct {
+	redis.Cmdable
+	err error
+}
+
+func (c failingXInfoGroupsCmdable) XInfoGroups(ctx context.Context, stream string) *redis.XInfoGroupsCmd {
+	cmd := redis.NewXInfoGroupsCmd(ctx, stream)
+	cmd.SetErr(c.err)
+	return cmd
+}
+
+type failingHLenCmdable struct {
+	redis.Cmdable
+	err error
+}
+
+func (c failingHLenCmdable) HLen(context.Context, string) *redis.IntCmd {
+	cmd := redis.NewIntCmd(context.Background())
+	cmd.SetErr(c.err)
+	return cmd
+}
+
+func TestStreamLagScrapeErrorIsExplicit(t *testing.T) {
+	cause := errors.New("xinfo groups unavailable")
+	w, err := NewWorker(testRelayConfig(t), Dependencies{
+		Slots:        staticCmdableProvider{cmd: failingXInfoGroupsCmdable{Cmdable: &memStreamCmdable{store: newMemStreamStore()}, err: cause}},
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: &memDestinations{},
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	lags, scrapeErr := w.StreamLag(ctx)
+	if !errors.Is(scrapeErr, cause) {
+		t.Fatalf("StreamLag err=%v, want cause %v", scrapeErr, cause)
+	}
+	if len(lags) != 0 {
+		t.Fatalf("lags=%v, want failed shard omitted", lags)
+	}
+	var buf strings.Builder
+	w.WriteMetrics(ctx, &buf)
+	out := buf.String()
+	if !strings.Contains(out, `chef_relay_scrape_error{scope="stream_lag"} 1`) {
+		t.Fatalf("metrics missing stream scrape sentinel:\n%s", out)
+	}
+	if strings.Contains(out, `chef_relay_stream_lag{shard="0"} 0`) {
+		t.Fatalf("metrics emitted false zero lag:\n%s", out)
+	}
+}
+
+func TestDLQDepthScrapeErrorIsExplicit(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cause := errors.New("hlen unavailable")
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://dlq.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.failed"},
+	}}}
+	w, err := NewWorker(testRelayConfig(t), Dependencies{
+		Slots:        staticCmdableProvider{cmd: failingHLenCmdable{Cmdable: &memStreamCmdable{store: newMemStreamStore()}, err: cause}},
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	depths, scrapeErr := w.DLQDepths(ctx)
+	if !errors.Is(scrapeErr, cause) {
+		t.Fatalf("DLQDepths err=%v, want cause %v", scrapeErr, cause)
+	}
+	if len(depths) != 0 {
+		t.Fatalf("depths=%v, want failed subscription omitted", depths)
+	}
+	var buf strings.Builder
+	w.WriteMetrics(ctx, &buf)
+	out := buf.String()
+	if !strings.Contains(out, `chef_relay_scrape_error{scope="dlq_depth"} 1`) {
+		t.Fatalf("metrics missing DLQ scrape sentinel:\n%s", out)
+	}
+	if strings.Contains(out, `chef_relay_dlq_depth{subscription="sub_01ARZ3NDEKTSV4RRFFQ69G5FE2"} 0`) {
+		t.Fatalf("metrics emitted false zero DLQ depth:\n%s", out)
+	}
+}
