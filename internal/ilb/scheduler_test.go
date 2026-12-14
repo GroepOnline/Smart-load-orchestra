@@ -2,6 +2,7 @@ package ilb
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 )
@@ -422,5 +423,134 @@ func TestFilterReasonsRequireRustComponentCapabilities(t *testing.T) {
 	sys.ToolchainCapabilities[0].Components = []string{"clippy", "rustfmt"}
 	if reasons := FilterReasons(sys, job, policy, now); len(reasons) != 0 {
 		t.Fatalf("exact rust component capabilities rejected: %v", reasons)
+	}
+}
+
+func TestSystemSatisfiesToolchainComponentPaths(t *testing.T) {
+	policy := testPolicy()
+	now := int64(10_000)
+
+	// Large capability list (>16) + large requirement list (>4) exercises the map lookup path.
+	largeCap := make([]string, 20)
+	for i := range largeCap {
+		largeCap[i] = "comp_" + string(rune('a'+i))
+	}
+	reqPresent := []string{"comp_a", "comp_e", "comp_j", "comp_o", "comp_t"}
+	reqMissing := []string{"comp_a", "comp_e", "comp_j", "comp_o", "comp_missing"}
+
+	sys := testSystem("sys_tc")
+	sys.PSI.AsOfMs = now
+	sys.ToolchainCapabilities = []ToolchainCapabilityInput{
+		{Toolchain: "rust", Version: "1.98.0", Components: []string{"comp_a"}},
+		{Toolchain: "rust", Version: "1.98.0", Components: largeCap},
+	}
+
+	job := testJob()
+	job.RequiredToolchains = []ToolchainRequirementInput{{Toolchain: "rust", VersionSpec: "1.98.0", Components: reqPresent}}
+	if reasons := FilterReasons(sys, job, policy, now); len(reasons) != 0 {
+		t.Fatalf("large component set unexpectedly rejected: %v", reasons)
+	}
+
+	job.RequiredToolchains = []ToolchainRequirementInput{{Toolchain: "rust", VersionSpec: "1.98.0", Components: reqMissing}}
+	if reasons := FilterReasons(sys, job, policy, now); !contains(reasons, "toolchain_missing:rust:1.98.0") {
+		t.Fatalf("missing component in large set was not rejected: %v", reasons)
+	}
+}
+
+func TestTopKPerBudgetRefEdgeCases(t *testing.T) {
+	if got := TopKPerBudgetRef(nil, 2); got == nil || len(got) != 0 {
+		t.Fatalf("empty input = %#v, want empty non-nil slice", got)
+	}
+	// >16 distinct budget_ref groups exercises the budgetCounter overflow map path.
+	const groups = 20
+	ranked := make([]ScoredCandidate, 0, groups*2)
+	for i := range groups {
+		ref := "bud_" + string(rune('a'+i))
+		ranked = append(ranked,
+			ScoredCandidate{SystemID: ref + "_1", BudgetRef: ref, ScoreMicro: int64(1000 - i*2)},
+			ScoredCandidate{SystemID: ref + "_2", BudgetRef: ref, ScoreMicro: int64(999 - i*2)},
+		)
+	}
+	got := TopKPerBudgetRef(ranked, 1)
+	if len(got) != groups {
+		t.Fatalf("overflow top-1 count = %d, want %d", len(got), groups)
+	}
+	for i, c := range got {
+		wantID := "bud_" + string(rune('a'+i)) + "_1"
+		if c.SystemID != wantID {
+			t.Fatalf("got[%d].SystemID = %s, want %s", i, c.SystemID, wantID)
+		}
+	}
+}
+
+func TestScheduleOptimizedEquivalence(t *testing.T) {
+	// Zero-value Scheduler must still validate and reject invalid policy.
+	var uninit Scheduler
+	if _, err := uninit.Schedule(baseInput(testSystem("sys_a1"))); !errors.Is(err, ErrAdmission) {
+		t.Fatalf("zero-value scheduler err = %v, want ErrAdmission", err)
+	}
+
+	// Invalid rule override must fail admission.
+	s := mustScheduler(t)
+	badOverride := baseInput(testSystem("sys_a1"))
+	negHyst := -1.0
+	badOverride.Rule.TierHysteresis = &negHyst
+	if _, err := s.Schedule(badOverride); !errors.Is(err, ErrAdmission) {
+		t.Fatalf("invalid rule override err = %v, want ErrAdmission", err)
+	}
+
+	// Extreme weights exercise prepareScorePolicy rescaling without overflow.
+	extremePolicy := testPolicy()
+	extremePolicy.Weights = Weights{
+		Fit:      math.MaxFloat64 / 2,
+		Load:     math.MaxFloat64 / 2,
+		Pressure: math.MaxFloat64 / 2,
+		Latency:  math.MaxFloat64 / 2,
+		Health:   math.MaxFloat64 / 2,
+		Cost:     math.MaxFloat64 / 2,
+	}
+	extremeSched, err := NewScheduler(extremePolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec, err := extremeSched.Schedule(baseInput(testSystem("sys_a1"))); err != nil || dec.Chosen.ScoreMicro <= 0 {
+		t.Fatalf("extreme weights schedule = %+v, err = %v", dec.Chosen, err)
+	}
+
+	// Unsorted multi-tier, mixed-pool, and >16 budget groups in Schedule.
+	policy := testPolicy()
+	policy.TopKPerBudget = 1
+	sched, err := NewScheduler(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	systems := make([]SystemInput, 0, 42)
+	foreign := testSystem("sys_foreign")
+	foreign.PoolID = "polp_other"
+	systems = append(systems, foreign)
+	for i := range 20 {
+		tier2 := testSystem("sys_t2_" + string(rune('a'+i)))
+		tier2.Tier = 2
+		tier2.BudgetRef = "bud_" + string(rune('a'+i))
+		tier1 := testSystem("sys_t1_" + string(rune('a'+i)))
+		tier1.Tier = 1
+		tier1.BudgetRef = "bud_" + string(rune('a'+i))
+		tier1Dup := testSystem("sys_t1_dup_" + string(rune('a'+i)))
+		tier1Dup.Tier = 1
+		tier1Dup.BudgetRef = "bud_" + string(rune('a'+i))
+		systems = append(systems, tier2, tier1, tier1Dup)
+	}
+	dec, err := sched.Schedule(baseInput(systems...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Chosen.Tier != 1 || dec.Trace.TierEscalation {
+		t.Fatalf("unexpected tier choice: %+v", dec.Chosen)
+	}
+	if len(dec.Trace.Candidates) != 60 {
+		t.Fatalf("trace candidates = %d, want 60", len(dec.Trace.Candidates))
+	}
+	if len(dec.Winners) != 20 {
+		t.Fatalf("winners = %d, want 20", len(dec.Winners))
 	}
 }

@@ -58,21 +58,32 @@ func mul(a, b float64) float64 {
 // integer math, deterministic by construction.
 func mulMicro(a, b int64) int64 {
 	negative := (a < 0) != (b < 0)
-	magnitude := func(v int64) uint64 {
-		if v < 0 {
-			return uint64(-(v + 1)) + 1
+	var ua, ub uint64
+	if a < 0 {
+		ua = uint64(-(a + 1)) + 1
+	} else {
+		ua = uint64(a)
+	}
+	if b < 0 {
+		ub = uint64(-(b + 1)) + 1
+	} else {
+		ub = uint64(b)
+	}
+	hi, lo := bits.Mul64(ua, ub)
+	var q uint64
+	if hi == 0 {
+		q = lo / uint64(microScale)
+	} else {
+		limit := uint64(math.MaxInt64)
+		if negative {
+			limit++
 		}
-		return uint64(v)
-	}
-	hi, lo := bits.Mul64(magnitude(a), magnitude(b))
-	limit := uint64(math.MaxInt64)
-	if negative {
-		limit++
-	}
-	q := limit
-	if hi < uint64(microScale) {
-		value, _ := bits.Div64(hi, lo, uint64(microScale))
-		q = min(value, limit)
+		if hi < uint64(microScale) {
+			value, _ := bits.Div64(hi, lo, uint64(microScale))
+			q = min(value, limit)
+		} else {
+			q = limit
+		}
 	}
 	if negative {
 		return -int64(q)
@@ -151,13 +162,14 @@ func isqrt(n int64) int64 {
 		}
 		return n
 	}
+	u := uint64(n)
 	// Seed Newton iteration just above the binary order of sqrt(n), instead of
 	// at n/2+1, so large inputs converge in a small constant number of steps.
-	x := int64(1) << ((bits.Len64(uint64(n)) + 1) / 2)
+	x := uint64(1) << ((bits.Len64(u) + 1) >> 1)
 	for {
-		y := (x + n/x) / 2
+		y := (x + u/x) >> 1
 		if y >= x {
-			return x
+			return int64(x)
 		}
 		x = y
 	}
