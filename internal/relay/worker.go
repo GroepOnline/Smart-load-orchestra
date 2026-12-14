@@ -65,11 +65,13 @@ func (d Dependencies) validate() error {
 // reclaims stalled pending messages after the configured idle timeout, and
 // fans out signed webhooks to matching WebhookDestination endpoints.
 type Worker struct {
-	cfg     Config
-	deps    Dependencies
-	shards  []int
-	logger  *slog.Logger
-	metrics *Metrics
+	cfg           Config
+	deps          Dependencies
+	shards        []int
+	logger        *slog.Logger
+	metrics       *Metrics
+	reclaimMu     sync.Mutex
+	reclaimStarts map[int]string
 }
 
 // NewWorker validates cfg and deps and constructs a relay Worker.
@@ -96,11 +98,12 @@ func NewWorker(cfg Config, deps Dependencies) (*Worker, error) {
 		metrics = NewMetrics()
 	}
 	return &Worker{
-		cfg:     cfg,
-		deps:    deps,
-		shards:  shards,
-		logger:  logger,
-		metrics: metrics,
+		cfg:           cfg,
+		deps:          deps,
+		shards:        shards,
+		logger:        logger,
+		metrics:       metrics,
+		reclaimStarts: make(map[int]string, len(shards)),
 	}, nil
 }
 
@@ -203,12 +206,18 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	msgs, _, err := c.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+	w.reclaimMu.Lock()
+	start := w.reclaimStarts[shard]
+	if start == "" {
+		start = "0-0"
+	}
+	w.reclaimMu.Unlock()
+	msgs, next, err := c.XAutoClaim(ctx, &redis.XAutoClaimArgs{
 		Stream:   streamKey,
 		Group:    w.cfg.StreamGroup,
 		Consumer: w.cfg.ConsumerName,
 		MinIdle:  w.cfg.StreamClaimMinIdle,
-		Start:    "0-0",
+		Start:    start,
 		Count:    int64(w.cfg.StreamClaimBatchSize),
 	}).Result()
 	if err != nil {
@@ -217,6 +226,13 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 		}
 		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)
 	}
+	w.reclaimMu.Lock()
+	if next == "" {
+		next = "0-0"
+	}
+	w.reclaimStarts[shard] = next
+	w.reclaimMu.Unlock()
+
 	processed := 0
 	for _, msg := range msgs {
 		if err := w.processMessage(ctx, c, streamKey, msg); err != nil {

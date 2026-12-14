@@ -51,6 +51,42 @@ func (s *memStreamStore) Cmdable(_ context.Context, _ string) (redis.Cmdable, er
 	return &memStreamCmdable{store: s}, nil
 }
 
+type staticCmdableProvider struct {
+	redisstore.SlotClientProvider
+	cmd redis.Cmdable
+}
+
+func (p staticCmdableProvider) Cmdable(_ context.Context, _ string) (redis.Cmdable, error) {
+	return p.cmd, nil
+}
+
+type reclaimCursorCmdable struct {
+	redis.Cmdable
+	mu      sync.Mutex
+	starts  []string
+	pending []redis.XMessage
+}
+
+func (c *reclaimCursorCmdable) XAutoClaim(_ context.Context, a *redis.XAutoClaimArgs) *redis.XAutoClaimCmd {
+	cmd := redis.NewXAutoClaimCmd(context.Background())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.starts = append(c.starts, a.Start)
+	count := int(a.Count)
+	if count < 1 {
+		count = 1
+	}
+	n := min(count, len(c.pending))
+	msgs := append([]redis.XMessage(nil), c.pending[:n]...)
+	c.pending = c.pending[n:]
+	next := "0-0"
+	if len(c.pending) > 0 && len(msgs) > 0 {
+		next = msgs[len(msgs)-1].ID
+	}
+	cmd.SetVal(msgs, next)
+	return cmd
+}
+
 func (c *memStreamCmdable) XGroupCreateMkStream(_ context.Context, stream, group, _ string) *redis.StatusCmd {
 	cmd := redis.NewStatusCmd(context.Background())
 	c.store.mu.Lock()
@@ -275,13 +311,20 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		t.Fatal("expected error for empty consumer name")
 	}
 	for name, mutate := range map[string]func(*Config){
-		"shards":       func(c *Config) { c.EventShardCount = 0 },
-		"consumer":     func(c *Config) { c.ConsumerName = "" },
-		"outbox":       func(c *Config) { c.OutboxBatchSize = 0 },
-		"stream_read":  func(c *Config) { c.StreamReadBatchSize = 0 },
-		"stream_claim": func(c *Config) { c.StreamClaimBatchSize = 0 },
-		"delivery":     func(c *Config) { c.MaxDeliveryAttempts = 0 },
-		"shard_bounds": func(c *Config) { c.Shards = []int{99} },
+		"shards":            func(c *Config) { c.EventShardCount = 0 },
+		"consumer":          func(c *Config) { c.ConsumerName = "" },
+		"outbox":            func(c *Config) { c.OutboxBatchSize = 0 },
+		"stream_read":       func(c *Config) { c.StreamReadBatchSize = 0 },
+		"stream_claim":      func(c *Config) { c.StreamClaimBatchSize = 0 },
+		"delivery":          func(c *Config) { c.MaxDeliveryAttempts = 0 },
+		"delivery_timeout":  func(c *Config) { c.WebhookDeliveryTimeout = 0 },
+		"http_read_header":  func(c *Config) { c.HTTPReadHeaderTimeout = 0 },
+		"http_shutdown":     func(c *Config) { c.HTTPShutdownTimeout = 0 },
+		"secret_max_bytes":  func(c *Config) { c.SecretMaxBytes = 0 },
+		"secret_binding":    func(c *Config) { c.WebhookSecretBinding = "   " },
+		"write_pin_zero":    func(c *Config) { c.WritePin = redisstore.Pin{} },
+		"write_pin_invalid": func(c *Config) { c.WritePin = redisstore.Pin{Local: 2, Timeout: time.Second} },
+		"shard_bounds":      func(c *Config) { c.Shards = []int{99} },
 	} {
 		c := cfg
 		mutate(&c)
@@ -471,5 +514,49 @@ func TestWorkerBridgeConsumeReclaimAndMetrics(t *testing.T) {
 	defer cancel()
 	if err := w.Run(runCtx); err != nil {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestReclaimShardAdvancesAutoClaimCursor(t *testing.T) {
+	base := newMemStreamStore()
+	cmdable := &reclaimCursorCmdable{
+		Cmdable: &memStreamCmdable{store: base},
+		pending: []redis.XMessage{
+			{ID: "1-0", Values: map[string]any{}},
+			{ID: "2-0", Values: map[string]any{}},
+			{ID: "3-0", Values: map[string]any{}},
+		},
+	}
+	cfg := testRelayConfig(t)
+	cfg.StreamClaimBatchSize = 2
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        staticCmdableProvider{cmd: cmdable},
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: &memDestinations{},
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	first, err := w.ReclaimShard(ctx, 0)
+	if err != nil || first != 2 {
+		t.Fatalf("first=%d err=%v", first, err)
+	}
+	second, err := w.ReclaimShard(ctx, 0)
+	if err != nil || second != 1 {
+		t.Fatalf("second=%d err=%v", second, err)
+	}
+	wantStarts := []string{"0-0", "2-0"}
+	if len(cmdable.starts) != len(wantStarts) {
+		t.Fatalf("starts=%v, want %v", cmdable.starts, wantStarts)
+	}
+	for i, want := range wantStarts {
+		if cmdable.starts[i] != want {
+			t.Fatalf("starts=%v, want %v", cmdable.starts, wantStarts)
+		}
 	}
 }

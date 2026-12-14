@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -185,8 +186,20 @@ func (c Config) Validate() error {
 	if err := c.validateStreamSettings(); err != nil {
 		return err
 	}
-	if c.MaxDeliveryAttempts < 1 || c.DestinationScanPageLimit < 1 {
-		return fmt.Errorf("relay: max delivery attempts and destination scan page limit must be positive")
+	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 {
+		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, and destination scan page limit must be positive")
+	}
+	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond {
+		return fmt.Errorf("relay: http read header and shutdown timeouts must be positive")
+	}
+	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
+		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
+	}
+	if err := c.WritePin.Validate(); err != nil {
+		return fmt.Errorf("relay: invalid write durability pin: %w", err)
+	}
+	if !c.WritePin.Required() {
+		return fmt.Errorf("relay: write durability pin must require WAITAOF")
 	}
 	for _, shard := range c.Shards {
 		if shard < 0 || shard >= c.EventShardCount {

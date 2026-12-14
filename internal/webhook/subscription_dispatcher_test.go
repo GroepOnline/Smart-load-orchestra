@@ -296,6 +296,51 @@ func TestSubscriptionDispatcherDeliverAndReplay(t *testing.T) {
 	}
 }
 
+func TestSubscriptionDispatcherRecordsExecutedAttemptsAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var hits atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		cancel()
+	}))
+	t.Cleanup(srv.Close)
+
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	disp, err := NewSubscriptionDispatcherWithClient(srv.Client(), testSecrets, slots, testDLQWritePin, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, dlqErr := disp.DeliverWithRetries(ctx, "sub_cancel", Delivery{
+		ID:         "evt_cancel",
+		Endpoint:   srv.URL + "/hook",
+		EventType:  "job.failed",
+		Payload:    []byte(`{"id":"evt_cancel"}`),
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+	}, 5)
+	if dlqErr != nil {
+		t.Fatalf("dlqErr=%v", dlqErr)
+	}
+	if res.OK || !res.Retryable || !res.DeadLettered {
+		t.Fatalf("res=%+v", res)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("hits=%d, want 1", hits.Load())
+	}
+	raw := slots.hashes["{dlq:sub_cancel}"]["evt_cancel"]
+	if raw == "" {
+		t.Fatalf("missing canceled delivery dead letter: %v", slots.hashes)
+	}
+	var entry DeadLetter
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if entry.Attempts != 1 {
+		t.Fatalf("entry.Attempts=%d, want 1 executed attempt", entry.Attempts)
+	}
+}
+
 func TestSubscriptionDispatcherSecretBindingDeniedIsPermanent(t *testing.T) {
 	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
 	denyResolver := func(context.Context, []string) ([]string, error) {

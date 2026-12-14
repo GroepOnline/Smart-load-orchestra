@@ -108,7 +108,9 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	}
 	firstFailed := time.Time{}
 	var lastRes Result
+	attempts := 0
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		attempts++
 		lastRes = d.executeOnce(ctx, del)
 		if lastRes.OK || !lastRes.Retryable {
 			return lastRes, nil
@@ -129,7 +131,7 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 		SecretRefs:    del.SecretRefs,
 		StatusCode:    lastRes.StatusCode,
 		LastError:     lastRes.Err.Error(),
-		Attempts:      maxAttempts,
+		Attempts:      attempts,
 		FirstFailedAt: firstFailed,
 		LastFailedAt:  now,
 	}
