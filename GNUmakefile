@@ -10,7 +10,7 @@ GOLANGCI_ARCH := $(shell go env GOARCH)
 GOLANGCI_SHA_amd64 := 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 GOLANGCI_SHA_arm64 := b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
 
-.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps coverage-profile coverage-report test-perf
+.PHONY: build verify verify-openapi verify-codegen-clean verify-lint verify-unit-pbt-cov verify-cluster verify-security verify-deps verify-hygiene verify-gate hooks-install review-receipt coverage-profile coverage-report test-perf
 
 build:
 	CGO_ENABLED=0 go build ./cmd/...
@@ -68,6 +68,20 @@ verify-security:
 
 verify-deps:
 	tools/check-unused-deps.sh
+
+verify-hygiene:
+	tools/check-agents-md.sh
+	tools/check-large-files.sh
+	tools/check-todo-debt.sh
+
+hooks-install:
+	scripts/verify-gate.sh install-hooks
+
+verify-gate:
+	scripts/verify-gate.sh run
+
+review-receipt:
+	scripts/verify-gate.sh write-review --reviewer "$(REVIEWER)" --summary "$(REVIEW_SUMMARY)"
 
 test-perf:
 	tools/test-perf-report.sh
