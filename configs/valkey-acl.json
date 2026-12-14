@@ -36,8 +36,8 @@
     },
     {
       "name": "acl_relay",
-      "key_patterns": "\"%R~{cfg}:*\" \"%R~{tenant:ctl-webhook-destination}:*\" \"%R~{tenant:ctl-secret-ref}:*\" \"%RW~{bud:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
-      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xpending\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hvals\" \"+hlen\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
+      "key_patterns": "\"%R~{tenant:ctl-webhook-destination}:*\" \"%R~{tenant:ctl-secret-ref}:*\" \"%RW~{bud:*\" \"%RW~{ev:*\" \"%RW~{dlq:*\"",
+      "commands": "\"+ping\" \"+cluster|slots\" \"+command\" \"+xadd\" \"+xgroup\" \"+xreadgroup\" \"+xack\" \"+xautoclaim\" \"+xlen\" \"+xinfo\" \"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hmget\" \"+hvals\" \"+hlen\" \"+hincrby\" \"+hdel\" \"+hexists\" \"+zadd\" \"+zrem\" \"+zscore\" \"+zrange\" \"+zrangebyscore\""
     },
     {
       "name": "acl_auth_sync",

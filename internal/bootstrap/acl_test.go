@@ -168,9 +168,17 @@ func TestCanonicalRelayACLCoversOutboxBridge(t *testing.T) {
 			t.Errorf("acl_relay missing outbox bridge command %q", required)
 		}
 	}
+	for _, forbidden := range []string{"+xpending"} {
+		if commands[forbidden] {
+			t.Errorf("acl_relay unexpectedly grants unused command %q", forbidden)
+		}
+	}
 	keys := aclTokenSet(relay.KeyPatterns)
 	if !keys["%RW~{ev:*"] {
 		t.Errorf("acl_relay keys=%q, missing write grant for {ev:*", relay.KeyPatterns)
+	}
+	if keys["%R~{cfg}:*"] {
+		t.Errorf("acl_relay keys=%q, unexpectedly grants unused read access to {cfg:*", relay.KeyPatterns)
 	}
 }
 

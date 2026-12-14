@@ -493,9 +493,6 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 			name: "relay",
 			user: "acl_relay",
 			positive: func(ctx context.Context, c *redis.ClusterClient) error {
-				if err := c.HGet(ctx, cfgKey, "state").Err(); err != nil {
-					return err
-				}
 				if err := c.XAdd(ctx, &redis.XAddArgs{Stream: eventKey, Values: map[string]any{"kind": "probe"}}).Err(); err != nil {
 					return err
 				}
@@ -506,8 +503,12 @@ func TestA14ACLLeastPrivilegeMatrix(t *testing.T) {
 				return c.HDel(ctx, relayDLQ, "evt_1").Err()
 			},
 			negatives: []func(context.Context, *redis.ClusterClient) error{
+				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, cfgKey, "state").Err() },
 				func(ctx context.Context, c *redis.ClusterClient) error {
 					return c.HSet(ctx, cfgKey, "state", "write").Err()
+				},
+				func(ctx context.Context, c *redis.ClusterClient) error {
+					return c.XPending(ctx, eventKey, telemetryGroup).Err()
 				},
 				func(ctx context.Context, c *redis.ClusterClient) error { return c.HSet(ctx, poolKey, "seq", 4).Err() },
 				func(ctx context.Context, c *redis.ClusterClient) error { return c.HGet(ctx, authKey, "kid").Err() },
