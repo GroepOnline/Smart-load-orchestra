@@ -198,3 +198,62 @@ func TestDeterministicNumericBoundaries(t *testing.T) {
 		t.Errorf("epoch outcome was discarded: EWMA = %d", second.LatencyMicro)
 	}
 }
+
+func TestMulMicroFastAndOverflowPaths(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b int64
+		want int64
+	}{
+		{"zero_left", 0, 1_234_567, 0},
+		{"zero_right", 1_234_567, 0, 0},
+		{"zero_neg", 0, -1_234_567, 0},
+		{"fast_pos", 2_500_000, 4_000_000, 10_000_000},
+		{"fast_neg_a", -2_500_000, 4_000_000, -10_000_000},
+		{"fast_neg_b", 2_500_000, -4_000_000, -10_000_000},
+		{"fast_both_neg", -2_500_000, -4_000_000, 10_000_000},
+		{"fast_trunc_toward_zero", -500_000, 1, 0},
+		{"fast_hi_zero_large", 4_000_000_000, 4_000_000_000, 16_000_000_000_000},
+		{"div64_path_pos", math.MaxInt64, 500_000, math.MaxInt64 / 2},
+		{"div64_path_neg", math.MinInt64, 500_000, math.MinInt64 / 2},
+		{"div64_clamp_pos", math.MaxInt64, microScale + 1, math.MaxInt64},
+		{"div64_clamp_neg", math.MinInt64, microScale + 1, math.MinInt64},
+		{"sat_hi_ge_scale_pos", math.MaxInt64, math.MaxInt64, math.MaxInt64},
+		{"sat_hi_ge_scale_neg", math.MaxInt64, -math.MaxInt64, math.MinInt64},
+		{"sat_min_times_min", math.MinInt64, math.MinInt64, math.MaxInt64},
+		{"sat_min_times_max", math.MinInt64, math.MaxInt64, math.MinInt64},
+	}
+	for _, tc := range cases {
+		if got := mulMicro(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: mulMicro(%d, %d) = %d, want %d", tc.name, tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestISqrtBoundaries(t *testing.T) {
+	if isqrt(-1) != 0 || isqrt(math.MinInt64) != 0 {
+		t.Fatal("negative isqrt must return 0")
+	}
+	roots := []uint64{0, 1, 2, 3, 4, 15, 16, 255, 256, 65_535, 65_536, 1_000_000, 1 << 30, 3_037_000_499}
+	for _, r := range roots {
+		sq := r * r
+		if sq <= math.MaxInt64 {
+			if got := isqrt(int64(sq)); uint64(got) != r {
+				t.Errorf("isqrt(%d^2=%d) = %d, want %d", r, sq, got, r)
+			}
+			if sq > 0 {
+				if got := isqrt(int64(sq - 1)); uint64(got) != r-1 {
+					t.Errorf("isqrt(%d^2-1=%d) = %d, want %d", r, sq-1, got, r-1)
+				}
+			}
+			if r > 0 && sq < math.MaxInt64 {
+				if got := isqrt(int64(sq + 1)); uint64(got) != r {
+					t.Errorf("isqrt(%d^2+1=%d) = %d, want %d", r, sq+1, got, r)
+				}
+			}
+		}
+	}
+	if got := isqrt(math.MaxInt64); got != 3_037_000_499 {
+		t.Fatalf("isqrt(MaxInt64) = %d, want 3037000499", got)
+	}
+}
