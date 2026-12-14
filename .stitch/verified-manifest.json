@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "status": "PASS",
+  "failures": 0,
+  "skipped": 0,
+  "clean_tree": true,
+  "base_ref": "origin/main",
+  "base_sha": "baf97aec51889185fcb04c228e1f64a69ea762cc",
+  "base_tree_sha": "3457015d00ea19fa4586b96bf4957896d5c57a5e",
+  "diff_digest_sha256": "c7374a0d0e8e85278cdfb88261f9437ffcb7d4f5d331caaa433e83df1acdb93b",
+  "checks": [
+    "domain-proof",
+    "go-build",
+    "go-test-race",
+    "go-vet",
+    "gofmt",
+    "govulncheck",
+    "secret-hygiene",
+    "verify-lint",
+    "verify-openapi",
+    "verify-unit-pbt-cov"
+  ],
+  "changed_files": [
+    {
+      "path": ".githooks/README.md",
+      "status": "M",
+      "sha256": "fac6e234b8dbb375da9977b419cdaf522bba0ce0379c6bcbc44fb9bcb6a499f3"
+    },
+    {
+      "path": ".githooks/pre-commit",
+      "status": "M",
+      "sha256": "4c2f6579ac2ba5f936871a41f9fcd371e75157e38cbe00dc2d0e3c17f3a012ab"
+    },
+    {
+      "path": ".githooks/pre-push",
+      "status": "M",
+      "sha256": "183b87198854d2e3ee27ba669991628fd7d0d9b84fbfdac0a1722893f08a1766"
+    },
+    {
+      "path": ".stitch/system-prompt.md",
+      "status": "A",
+      "sha256": "83a62712be79bab919ab1310f9fb1924ca6ab1a98bfae0056fa258eeb3359749"
+    },
+    {
+      "path": "GNUmakefile",
+      "status": "M",
+      "sha256": "401959368e1e96d42405701404c068a55eefb8f452ace72984f28743d8856aba"
+    },
+    {
+      "path": "scripts/verify-gate.sh",
+      "status": "A",
+      "sha256": "e4a73cb7be1a310b7a6375b477edd6fe2cfc7ba6b275555e9335e4a541549464"
+    },
+    {
+      "path": "tests/githooks_parity_test.go",
+      "status": "A",
+      "sha256": "ae0ad4a12ac63afe65e5a12c522e4c1b4f668fdfc7d99a9f5622553056514bc3"
+    },
+    {
+      "path": "tools/verify-manifest/main.go",
+      "status": "A",
+      "sha256": "735ff3fe1dbbc27f5238131012c249f58aeaf77eaed85c5cb693e8d05124978c"
+    },
+    {
+      "path": "tools/verify-manifest/main_test.go",
+      "status": "A",
+      "sha256": "5cd4b917947a60ec6855b3ccbdb473478d8d67522d27a4d4b8b4cdda0c1e742a"
+    }
+  ],
+  "proof_artifacts": [
+    {
+      "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
+      "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
+    },
+    {
+      "path": "internal/bootstrap/testdata/dynamic-ci-capacity-policy.json",
+      "sha256": "128613ce38b342b4c85084f9fcb4571a436460f18734e8f03d543692662f9825"
+    },
+    {
+      "path": "internal/bootstrap/testdata/workflow-routing-alt.json",
+      "sha256": "9a74a6397bf1dfdd414df39b1e9c6fe49b9a3b5a9b64e03c98377322e416e2d6"
+    },
+    {
+      "path": "internal/bootstrap/testdata/workflow-routing.json",
+      "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
+    }
+  ]
+}

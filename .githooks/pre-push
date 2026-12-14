@@ -1,43 +1,95 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "${SKIP_HOOKS:-0}" = "1" ]; then
-  exit 0
+# Strict fail-closed pre-push hook (no SKIP_HOOKS bypass).
+# Blocks direct pushes to refs/heads/main, fails closed on any dirty working
+# tree (git status --porcelain non-empty), and requires both a tree-bound
+# verification receipt and an independent pre-push review receipt matching
+# the exact pushed commit tree SHA (git rev-parse <sha>^{tree}).
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+repo_root="$(cd "$(git rev-parse --show-toplevel)" || exit 1; pwd -P)"
+gate_script="${repo_root}/scripts/verify-gate.sh"
+
+if [ ! -x "$gate_script" ]; then
+  echo "BLOCKED: ${gate_script} is missing or not executable." >&2
+  exit 1
 fi
 
+pushed_shas=()
+pushed_refs=()
+saw_ref=0
+
 # Git writes one "<local ref> <local sha> <remote ref> <remote sha>" line per
-# pushed ref; empty stdin simply means there is nothing to check. The
-# `|| [ -n ... ]` keeps a final line without a trailing newline from being
-# silently dropped by `read`.
-while read -r _local_ref _local_sha remote_ref _remote_sha || [ -n "${_local_ref:-}" ]; do
+# pushed ref. The `|| [ -n ... ]` keeps a final line without a trailing newline
+# from being silently dropped by `read`.
+while read -r local_ref local_sha remote_ref _remote_sha || [ -n "${local_ref:-}" ]; do
+  saw_ref=1
   if [ "${remote_ref:-}" = "refs/heads/main" ]; then
     echo "BLOCKED: direct pushes to main are forbidden; open a PR from a feature/fix branch." >&2
     exit 1
   fi
+  if [ -z "${local_sha:-}" ] || [ "$local_sha" = "$ZERO_SHA" ]; then
+    continue
+  fi
+  pushed_shas+=("$local_sha")
+  pushed_refs+=("${remote_ref:-${local_ref:-}}")
 done
 
-# Agent/tooling sessions may export TMPDIR inside the repo scratch space
-# (e.g. runtime/tmp). Go would then write its go-build* work dirs into the
-# scanned module tree and `./...` picks them up as broken packages mid-run.
-# Replace only a TMPDIR that resolves inside this checkout; a caller-set temp
-# dir elsewhere (larger volume, noexec workaround) is left alone.
-repo_root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
-is_inside_repo() {
-  case "$1" in
-    "$repo_root"|"$repo_root"/*) return 0 ;;
-  esac
-  return 1
-}
-
-tmpdir_real="$(cd "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
-if [ -n "${TMPDIR:-}" ] && { is_inside_repo "$TMPDIR" || is_inside_repo "$tmpdir_real"; }; then
-  TMPDIR="$(mktemp -d /tmp/slo-gate-XXXXXX)" || {
-    echo "pre-push: cannot create a temp dir outside the repository" >&2
+# When invoked directly with empty stdin (e.g. local verification), check HEAD.
+if [ "$saw_ref" -eq 0 ]; then
+  head_sha="$(git rev-parse HEAD 2>/dev/null)" || {
+    echo "BLOCKED: cannot resolve HEAD for pre-push check." >&2
     exit 1
   }
-  export TMPDIR
-  trap 'rm -rf "$TMPDIR"' EXIT
+  head_ref="$(git symbolic-ref HEAD 2>/dev/null || true)"
+  pushed_shas+=("$head_sha")
+  pushed_refs+=("$head_ref")
 fi
 
-go vet ./...
-CGO_ENABLED=1 go test -race -count=1 ./tests/...
+# Pure remote branch delete (no commits pushed).
+if [ "${#pushed_shas[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# Fail closed if the working tree is dirty: code + derived proof artifacts
+# MUST be committed in the same atomic commit SHA before pushing.
+"$gate_script" check-clean
+
+head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+current_branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+
+for idx in "${!pushed_shas[@]}"; do
+  sha="${pushed_shas[$idx]}"
+  ref="${pushed_refs[$idx]}"
+  pushed_tree="$(git rev-parse "${sha}^{tree}" 2>/dev/null)" || {
+    echo "BLOCKED: cannot resolve tree SHA for pushed commit ${sha}." >&2
+    exit 1
+  }
+
+  if ! "$gate_script" check-verify --tree "$pushed_tree"; then
+    if [ "${SLO_PREPUSH_RUN_GATE:-0}" = "1" ] && [ "$sha" = "$head_sha" ]; then
+      echo "INFO: running full local CI parity gate for HEAD tree ${pushed_tree}..." >&2
+      "$gate_script" run
+      "$gate_script" check-verify --tree "$pushed_tree"
+    else
+      exit 1
+    fi
+  fi
+
+  "$gate_script" check-review --tree "$pushed_tree"
+
+  # For stitch/* branches, also fail closed unless committed
+  # .stitch/verified-manifest.json matches the exact git diff vs origin/main
+  # and every changed file's SHA-256 hash.
+  is_stitch_branch=0
+  case "$ref" in
+    refs/heads/stitch/*|stitch/*) is_stitch_branch=1 ;;
+  esac
+  case "$current_branch" in
+    stitch/*) is_stitch_branch=1 ;;
+  esac
+  if [ "$is_stitch_branch" -eq 1 ]; then
+    "$gate_script" check-manifest --ref "$sha"
+  fi
+done

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "${SKIP_HOOKS:-0}" = "1" ]; then
-  exit 0
-fi
+# Strict fail-closed pre-commit hook (no SKIP_HOOKS bypass).
 
 # Block direct commits to main
 branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
@@ -21,6 +19,14 @@ if git cat-file -e :AGENTS.md 2>/dev/null; then
   fi
 fi
 
+# Whitespace errors (trailing whitespace, space-before-tab, blank lines at EOF)
+# and unresolved merge conflict markers on staged changes.
+if ! ws_out="$(git diff --cached --check 2>&1)"; then
+  echo "BLOCKED: whitespace or conflict-marker error in staged diff:" >&2
+  echo "$ws_out" >&2
+  exit 1
+fi
+
 # gofmt on the staged content of added/changed non-generated Go files, tests
 # included (same scope as the gofmt hook in .pre-commit-config.yaml). Fails
 # closed when gofmt is missing or cannot parse a file. A plain read loop keeps
@@ -28,7 +34,15 @@ fi
 # goes through a temp file rather than process substitution so a failing
 # `git diff` is detected instead of silently yielding an empty list.
 staged_go_list="$(mktemp)"
-trap 'rm -f "$staged_go_list"' EXIT
+safe_tmpdir=""
+cleanup() {
+  rm -f "$staged_go_list"
+  if [ -n "$safe_tmpdir" ]; then
+    rm -rf "$safe_tmpdir"
+  fi
+}
+trap cleanup EXIT
+
 if ! git diff --cached -z --name-only --diff-filter=ACMR -- '*.go' ':!*.gen.go' ':!*_gen.go' >"$staged_go_list"; then
   echo "BLOCKED: could not list staged Go files." >&2
   exit 1
@@ -97,16 +111,44 @@ scan_additions "banned import detected in staged Go diff." \
 scan_additions "bare //nolint without specific linter and explanation." \
   '//nolint($|[[:space:]]*$)' "$staged_diff"
 
-# Secret scan over all staged additions (excluding the hook scripts themselves,
-# whose patterns would otherwise match; .githooks/README.md is still scanned).
-# GitHub token prefixes: ghp_ (classic PAT), gho_ (OAuth), ghu_
-# (user-to-server), ghs_ (server-to-server), ghr_ (refresh) and github_pat_
-# (fine-grained PAT). The PEM rule covers RSA/EC/DSA/OPENSSH/ENCRYPTED/PKCS#8
-# headers and the PGP "PRIVATE KEY BLOCK" armor. This is a fast local check;
-# gitleaks in the hygiene workflow remains the authoritative secret scan.
-if ! added_lines="$(staged_additions ':!.githooks/pre-commit' ':!.githooks/pre-push')"; then
+# Secret & merge conflict marker scan over all staged additions (excluding the
+# hook/gate scripts themselves, whose patterns would otherwise match;
+# .githooks/README.md is still scanned).
+if ! added_lines="$(staged_additions ':!.githooks/pre-commit' ':!.githooks/pre-push' ':!scripts/verify-gate.sh')"; then
   echo "BLOCKED: could not read or filter staged additions for the secret scan." >&2
   exit 1
 fi
+scan_additions "unresolved merge conflict marker detected in staged diff." \
+  '^(<{7} |={7}$|>{7} )' "$added_lines"
 scan_additions "potential hardcoded secret detected in staged diff." \
-  '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----' "$added_lines"
+  '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}' "$added_lines"
+
+# Fail-closed go vet ./... whenever this repository has a go.mod.
+repo_root="$(cd "$(git rev-parse --show-toplevel)" || exit 1; pwd -P)"
+if [ -f "${repo_root}/go.mod" ]; then
+  if ! command -v go >/dev/null 2>&1; then
+    echo "BLOCKED: go toolchain not found on PATH; cannot run go vet ./..." >&2
+    exit 1
+  fi
+  is_inside_repo() {
+    case "$1" in
+      "$repo_root"|"$repo_root"/*) return 0 ;;
+    esac
+    return 1
+  }
+  tmpdir_real=""
+  if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then
+    tmpdir_real="$(cd "$TMPDIR" || exit 1; pwd -P)"
+  fi
+  if [ -n "${TMPDIR:-}" ] && { is_inside_repo "$TMPDIR" || is_inside_repo "$tmpdir_real"; }; then
+    safe_tmpdir="$(mktemp -d /tmp/slo-precommit-XXXXXX)" || {
+      echo "BLOCKED: cannot create a temp dir outside the repository" >&2
+      exit 1
+    }
+    export TMPDIR="$safe_tmpdir"
+  fi
+  if ! (cd "$repo_root" || exit 1; go vet ./...); then
+    echo "BLOCKED: go vet ./... failed." >&2
+    exit 1
+  fi
+fi
