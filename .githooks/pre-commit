@@ -124,7 +124,7 @@ scan_additions "potential hardcoded secret detected in staged diff." \
   '(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}' "$added_lines"
 
 # Fail-closed go vet ./... whenever this repository has a go.mod.
-repo_root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
+repo_root="$(cd "$(git rev-parse --show-toplevel)" || exit 1; pwd -P)"
 if [ -f "${repo_root}/go.mod" ]; then
   if ! command -v go >/dev/null 2>&1; then
     echo "BLOCKED: go toolchain not found on PATH; cannot run go vet ./..." >&2
@@ -136,7 +136,10 @@ if [ -f "${repo_root}/go.mod" ]; then
     esac
     return 1
   }
-  tmpdir_real="$(cd "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
+  tmpdir_real=""
+  if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then
+    tmpdir_real="$(cd "$TMPDIR" || exit 1; pwd -P)"
+  fi
   if [ -n "${TMPDIR:-}" ] && { is_inside_repo "$TMPDIR" || is_inside_repo "$tmpdir_real"; }; then
     safe_tmpdir="$(mktemp -d /tmp/slo-precommit-XXXXXX)" || {
       echo "BLOCKED: cannot create a temp dir outside the repository" >&2
@@ -144,7 +147,7 @@ if [ -f "${repo_root}/go.mod" ]; then
     }
     export TMPDIR="$safe_tmpdir"
   fi
-  if ! (cd "$repo_root" && go vet ./...); then
+  if ! (cd "$repo_root" || exit 1; go vet ./...); then
     echo "BLOCKED: go vet ./... failed." >&2
     exit 1
   fi

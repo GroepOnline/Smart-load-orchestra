@@ -11,7 +11,9 @@ This sets `git config core.hooksPath .githooks` and verifies that both hooks are
 ## Fail-Closed Local CI Parity
 
 - **`pre-commit`**: strictly fail-closed (no bypass). Blocks direct commits to `main`, enforces `AGENTS.md <= 12 KiB` on the staged blob, checks whitespace and unresolved merge conflict markers (`git diff --cached --check`), enforces `gofmt -l` on staged non-generated Go files, blocks banned imports, bare `//nolint`, and hardcoded secret patterns, and runs `go vet ./...`.
-- **`pre-push`**: strictly fail-closed (no bypass). Blocks direct pushes to `refs/heads/main`, then verifies that **both** a tree-bound verification receipt (`verify.receipt`) and an independent pre-push review receipt (`review.receipt`) under `.git/slo-gate/` match the exact pushed commit tree SHA (`git rev-parse <sha>^{tree}`).
+- **`pre-push`**: strictly fail-closed (no bypass). Blocks direct pushes to `refs/heads/main`, fails closed if `git status --porcelain` is non-empty (code and derived proof artifacts must be in the same atomic commit SHA), and verifies that **both** a tree-bound verification receipt (`verify.receipt`) and an independent pre-push review receipt (`review.receipt`) under `.git/slo-gate/` match the exact pushed commit tree SHA (`git rev-parse <sha>^{tree}`).
+
+`make verify-gate` enforces full local CI parity plus `Smart-load-orchestra` domain proof (deterministic ILB simulation & bootstrap golden-run tests, numeric/timer/byte boundary checks, and config schema/fallback parity with `skipped = 0`). See `.stitch/system-prompt.md` for the 5-step pre-push compliance checklist.
 
 ## Generating Tree-Bound Receipts
 

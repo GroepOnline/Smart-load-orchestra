@@ -223,6 +223,28 @@ func TestPrePushHookTreeBoundReceipts(t *testing.T) {
 		t.Fatalf("expected pre-push to pass with matching receipts: %v\n%s", err, out)
 	}
 
+	// 4b. Dirty working tree (untracked or modified file) MUST fail closed even when receipts match HEAD^{tree}.
+	r.writeFile("uncommitted_proof.json", "{}\n")
+	out, err = r.runPrePush("refs/heads/feat/prepush", headSHA)
+	if err == nil || !strings.Contains(out, "working tree is not clean") {
+		t.Fatalf("expected untracked file to fail closed on pre-push, err=%v out=%s", err, out)
+	}
+	if err := os.Remove(filepath.Join(r.dir, "uncommitted_proof.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	r.writeFile("main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"dirty\")\n}\n")
+	out, err = r.runPrePush("refs/heads/feat/prepush", headSHA)
+	if err == nil || !strings.Contains(out, "working tree is not clean") {
+		t.Fatalf("expected modified tracked file to fail closed on pre-push, err=%v out=%s", err, out)
+	}
+	r.mustGit("checkout", "--", "main.go")
+
+	out, err = r.runPrePush("refs/heads/feat/prepush", headSHA)
+	if err != nil {
+		t.Fatalf("expected pre-push to pass again after cleaning tree: %v\n%s", err, out)
+	}
+
 	// 5. New commit changes HEAD^{tree} -> stale receipts must be rejected!
 	r.writeFile("delta.go", "package main\n\nfunc delta() int {\n\treturn 1\n}\n")
 	r.mustGit("add", "delta.go")
@@ -268,8 +290,16 @@ func TestVerifyGateScriptEndToEnd(t *testing.T) {
 		t.Fatalf("core.hooksPath = %q, want .githooks", got)
 	}
 
-	// Dirty working tree fails closed.
+	// Dirty working tree fails closed on both check-clean and run.
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "check-clean")
+	if err != nil {
+		t.Fatalf("expected clean tree to pass check-clean: %v\n%s", err, out)
+	}
 	r.writeFile("untracked.txt", "dirty\n")
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "check-clean")
+	if err == nil || !strings.Contains(out, "working tree is not clean") {
+		t.Fatalf("expected dirty working tree to fail check-clean, err=%v out=%s", err, out)
+	}
 	out, err = r.runCmd([]string{"SLO_GATE_ALLOW_MISSING_GOVULNCHECK=1"}, "", "sh", "scripts/verify-gate.sh", "run")
 	if err == nil || !strings.Contains(out, "working tree is not clean") {
 		t.Fatalf("expected dirty working tree to fail closed, err=%v out=%s", err, out)
@@ -293,5 +323,27 @@ func TestVerifyGateScriptEndToEnd(t *testing.T) {
 	out, err = r.runCmd([]string{minimalPath}, "", "sh", "scripts/verify-gate.sh", "run")
 	if err == nil || !strings.Contains(out, "govulncheck is not installed or configured") {
 		t.Fatalf("expected missing govulncheck to fail closed, err=%v out=%s", err, out)
+	}
+}
+
+func TestStitchSystemPromptComplianceChecklist(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", ".stitch", "system-prompt.md"))
+	if err != nil {
+		t.Fatalf("read .stitch/system-prompt.md: %v", err)
+	}
+	content := string(data)
+	required := []string{
+		"git diff --name-only $(git merge-base origin/main HEAD)...HEAD",
+		"git add",
+		"git status --porcelain",
+		"skipped = 0",
+		"--no-verify",
+		"headRefOid",
+		".github/workflows/**",
+	}
+	for _, needle := range required {
+		if !strings.Contains(content, needle) {
+			t.Errorf(".stitch/system-prompt.md missing required checklist item %q", needle)
+		}
 	}
 }

@@ -4,6 +4,7 @@
 #
 # Subcommands:
 #   install-hooks
+#   check-clean
 #   run [--skip-openapi] [--skip-lint] [--skip-cluster]
 #   write-review --reviewer <id> [--verdict APPROVE] [--summary <text>] [--tree <sha>]
 #   check-verify [--tree <sha>]
@@ -59,9 +60,12 @@ ensure_clean_tree() {
 }
 
 setup_safe_tmpdir() {
-  root_real="$(cd "$(repo_root)" && pwd -P)"
+  root_real="$(cd "$(repo_root)" || exit 1; pwd -P)"
   if [ -n "${TMPDIR:-}" ]; then
-    tmpdir_real="$(cd "$TMPDIR" 2>/dev/null && pwd -P || true)"
+    tmpdir_real=""
+    if [ -d "$TMPDIR" ]; then
+      tmpdir_real="$(cd "$TMPDIR" || exit 1; pwd -P)"
+    fi
     case "$TMPDIR" in
       "$root_real"|"$root_real"/*) inside=1 ;;
       *) inside=0 ;;
@@ -79,13 +83,24 @@ setup_safe_tmpdir() {
 
 cmd_install_hooks() {
   root="$(repo_root)"
-  cd "$root"
+  cd "$root" || exit 1
   [ -x ".githooks/pre-commit" ] || die ".githooks/pre-commit is missing or not executable"
   [ -x ".githooks/pre-push" ] || die ".githooks/pre-push is missing or not executable"
   git config core.hooksPath .githooks
   configured="$(git config --get core.hooksPath)"
   [ "$configured" = ".githooks" ] || die "failed to set core.hooksPath to .githooks"
   printf 'OK: configured core.hooksPath=%s (pre-commit and pre-push active)\n' "$configured"
+}
+
+cmd_check_clean() {
+  root="$(repo_root)"
+  cd "$root" || exit 1
+  status="$(git status --porcelain --untracked-files=all)"
+  if [ -n "$status" ]; then
+    printf 'BLOCKED: working tree is not clean (git status --porcelain is non-empty); commit code and derived proof artifacts into the same atomic commit SHA before pushing:\n%s\n' "$status" >&2
+    exit 1
+  fi
+  printf 'OK: working tree is clean\n'
 }
 
 check_gofmt() {
@@ -200,6 +215,49 @@ check_govulncheck() {
   fi
 }
 
+run_strict_go_test_subset() {
+  label="$1"
+  pkg="$2"
+  pattern="$3"
+  out_file="$(mktemp "${TMPDIR:-/tmp}/slo-proof-XXXXXX")"
+  if ! CGO_ENABLED=1 go test -v -race -count=1 "$pkg" -run "$pattern" >"$out_file" 2>&1; then
+    cat "$out_file" >&2
+    rm -f "$out_file"
+    die "domain proof (${label}) failed"
+  fi
+  if grep -q '\[no tests to run\]' "$out_file"; then
+    cat "$out_file" >&2
+    rm -f "$out_file"
+    die "domain proof (${label}) matched zero tests"
+  fi
+  if grep -q -- '--- SKIP:' "$out_file"; then
+    cat "$out_file" >&2
+    rm -f "$out_file"
+    die "domain proof (${label}) had skipped tests (skipped=0 required)"
+  fi
+  rm -f "$out_file"
+  printf 'PASS: domain-proof (%s)\n' "$label"
+}
+
+check_domain_proof() {
+  if [ ! -d "internal/ilb" ] || [ ! -d "internal/bootstrap" ] || [ ! -d "tests" ]; then
+    return 0
+  fi
+  run_strict_go_test_subset "ilb-simulation-determinism" "./internal/ilb" \
+    '^Test(SimulatorDeterminism|SimulatorLearningAndSafety|DeterministicRepeat|ScorePoolDeterministicRepeat|ScheduleOptimizedEquivalence)$'
+  run_strict_go_test_subset "bootstrap-golden-determinism" "./internal/bootstrap" \
+    '^Test(GoldenFixtures|ImportIsDeterministic)$'
+  run_strict_go_test_subset "ilb-numeric-boundaries" "./internal/ilb" \
+    '^Test(DeterministicNumericBoundaries|ISqrtBoundaries|ScorePoolSingleRoundingBoundary|ScorePoolSaturatedBonus|TopKPerBudgetRefEdgeCases)$'
+  run_strict_go_test_subset "contract-timer-byte-boundaries" "./tests" \
+    '^Test(LeaseTimerBoundaries|BootstrapByteLimits)$'
+  run_strict_go_test_subset "config-schema-fallback-parity" "./internal/bootstrap" \
+    '^Test(BootstrapConfigsValidateAgainstSchemas|DefaultPoolFallbackAndPoolMetadataSource|DeploymentContractAcceptsCanonicalBootstrap|LoadBootstrapDir)$'
+  run_strict_go_test_subset "contract-schema-hardcode-parity" "./tests" \
+    '^Test(BootstrapConfigsValidateAgainstSchemas|OpenAPISchemaParity|ControlSchemaWriteContract|ZeroHardcodeCompliance|CI03ShadowFixtures)$'
+  printf 'PASS: domain-proof\n'
+}
+
 cmd_run() {
   skip_openapi=0
   skip_lint=0
@@ -214,7 +272,7 @@ cmd_run() {
   done
 
   root="$(repo_root)"
-  cd "$root"
+  cd "$root" || exit 1
   setup_safe_tmpdir
 
   head_sha="$(git rev-parse HEAD 2>/dev/null)" || die "cannot resolve HEAD (commit changes first)"
@@ -248,6 +306,11 @@ cmd_run() {
     CGO_ENABLED=1 go test -race -count=1 ./...
   fi
   printf 'PASS: go-test-race\n'
+
+  if [ -d "internal/ilb" ] && [ -d "internal/bootstrap" ] && [ -d "tests" ]; then
+    check_domain_proof
+    checks="${checks},domain-proof"
+  fi
 
   check_govulncheck
   check_secrets_and_hygiene
@@ -325,7 +388,7 @@ cmd_write_review() {
   done
 
   root="$(repo_root)"
-  cd "$root"
+  cd "$root" || exit 1
 
   [ -n "$reviewer" ] || die "--reviewer is required (independent reviewer identity)"
   case "$reviewer" in
@@ -438,11 +501,12 @@ cmd_check_receipts() {
 }
 
 subcmd="${1:-}"
-[ -n "$subcmd" ] || die "usage: $0 <install-hooks|run|write-review|check-verify|check-review|check-receipts> [args...]"
+[ -n "$subcmd" ] || die "usage: $0 <install-hooks|check-clean|run|write-review|check-verify|check-review|check-receipts> [args...]"
 shift
 
 case "$subcmd" in
   install-hooks) cmd_install_hooks "$@" ;;
+  check-clean) cmd_check_clean "$@" ;;
   run) cmd_run "$@" ;;
   write-review) cmd_write_review "$@" ;;
   check-verify) cmd_check_verify "$@" ;;

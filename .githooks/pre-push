@@ -2,12 +2,13 @@
 set -euo pipefail
 
 # Strict fail-closed pre-push hook (no SKIP_HOOKS bypass).
-# Blocks direct pushes to refs/heads/main and requires both a tree-bound
+# Blocks direct pushes to refs/heads/main, fails closed on any dirty working
+# tree (git status --porcelain non-empty), and requires both a tree-bound
 # verification receipt and an independent pre-push review receipt matching
 # the exact pushed commit tree SHA (git rev-parse <sha>^{tree}).
 
 ZERO_SHA="0000000000000000000000000000000000000000"
-repo_root="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
+repo_root="$(cd "$(git rev-parse --show-toplevel)" || exit 1; pwd -P)"
 gate_script="${repo_root}/scripts/verify-gate.sh"
 
 if [ ! -x "$gate_script" ]; then
@@ -46,6 +47,10 @@ fi
 if [ "${#pushed_shas[@]}" -eq 0 ]; then
   exit 0
 fi
+
+# Fail closed if the working tree is dirty: code + derived proof artifacts
+# MUST be committed in the same atomic commit SHA before pushing.
+"$gate_script" check-clean
 
 head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
 
