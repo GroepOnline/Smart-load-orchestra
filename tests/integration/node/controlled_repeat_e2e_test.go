@@ -75,7 +75,7 @@ func runControlledRepeatIntegrationJob(t *testing.T, runnerBin, base, controlRea
 		"--run-next", "--derive-job-command", "--node-endpoints", base, "--system-id", systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", "5000", "--running-lease-ttl-ms", "4000",
-		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--output-drain-timeout-ms", "1000", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
 		"--workspace-root", workspaceRoot, "--git-base-url", remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", gitCAFile, "--repo-materialize-timeout-ms", "1000", "--toolchain-probe-timeout-ms", "1000", "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()

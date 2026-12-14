@@ -20,6 +20,7 @@ func tinyPolicy() RuntimePolicy {
 		ReaperIntervalMs:      1,
 		FailoverBudgetMs:      0,
 		SelfFenceMarginMs:     1,
+		OutputDrainTimeoutMs:  1,
 		OfflineLogBufferBytes: 1,
 		NodeMaxResponseBytes:  4096,
 	}

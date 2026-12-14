@@ -86,11 +86,11 @@ func TestControlSyncProposalCanBeFollowed(t *testing.T) {
 	}
 }
 
-// TestBootstrapByteLimits checks the byte limits the code reads from the
+// TestBootstrapRunnerLimits checks the runner limits the code reads from the
 // bootstrap PlatformPolicy: burst_body is fixed at 100 MiB; node_response_body
-// is Class-C data (NodeClientConfig.MaxResponseBytes), so only its shape and
-// the client's precondition (>= 1) are pinned, not its value.
-func TestBootstrapByteLimits(t *testing.T) {
+// and command_output_drain are Class-C data, so only their shape and positive
+// values are pinned.
+func TestBootstrapRunnerLimits(t *testing.T) {
 	var policy struct {
 		Limits []struct {
 			Name  string `json:"name"`
@@ -101,7 +101,14 @@ func TestBootstrapByteLimits(t *testing.T) {
 	if err := json.Unmarshal(readFile(t, "../configs/bootstrap/platform-policy.json"), &policy); err != nil {
 		t.Fatal(err)
 	}
-	exact := map[string]int64{"burst_body": 100 * 1024 * 1024, "node_response_body": 0}
+	exact := map[string]struct {
+		value int64
+		unit  string
+	}{
+		"burst_body":           {value: 100 * 1024 * 1024, unit: "bytes"},
+		"node_response_body":   {unit: "bytes"},
+		"command_output_drain": {unit: "milliseconds"},
+	}
 	counts := map[string]int{}
 	for _, limit := range policy.Limits {
 		want, ok := exact[limit.Name]
@@ -109,9 +116,9 @@ func TestBootstrapByteLimits(t *testing.T) {
 			continue
 		}
 		counts[limit.Name]++
-		if limit.Unit != "bytes" || limit.Value < 1 || (want != 0 && limit.Value != want) {
-			t.Errorf("%s = %d %s; want a positive byte count (exactly %d when non-zero)",
-				limit.Name, limit.Value, limit.Unit, want)
+		if limit.Unit != want.unit || limit.Value < 1 || (want.value != 0 && limit.Value != want.value) {
+			t.Errorf("%s = %d %s; want a positive %s count (exactly %d when non-zero)",
+				limit.Name, limit.Value, limit.Unit, want.unit, want.value)
 		}
 	}
 	for name := range exact {

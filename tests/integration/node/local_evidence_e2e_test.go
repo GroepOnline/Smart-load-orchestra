@@ -3136,7 +3136,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		"--run-next", "--derive-job-command", "--node-endpoints", "http://127.0.0.1:1,"+in.base, "--system-id", in.systemID, "--token-file", tokenFile,
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", strconv.Itoa(acceptLeaseMS), "--running-lease-ttl-ms", strconv.Itoa(runningLeaseMS),
-		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
+		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--output-drain-timeout-ms", "1000", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
 		"--workspace-root", workspaceRoot, "--git-base-url", in.remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", in.gitCAFile, "--repo-materialize-timeout-ms", strconv.Itoa(materializeMS), "--toolchain-probe-timeout-ms", strconv.Itoa(materializeMS), "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()

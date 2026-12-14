@@ -60,6 +60,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	reaperMS := fs.Int64("reaper-interval-ms", 0, "reaper_interval_ms")
 	failoverMS := fs.Int64("failover-budget-ms", 0, "failover_budget_ms")
 	marginMS := fs.Int64("self-fence-margin-ms", 0, "self_fence_margin_ms")
+	outputDrainMS := fs.Int64("output-drain-timeout-ms", 0, "output_drain_timeout_ms")
 	bufferBytes := fs.Int64("offline-log-buffer-bytes", 0, "offline_log_buffer_bytes")
 	nodeResponseBytes := fs.Int64("node-max-response-bytes", 0, "node_max_response_bytes")
 	nodeEndpoints := fs.String("node-endpoints", "", "ordered comma-separated control endpoints")
@@ -90,11 +91,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
-			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes, *runNext,
+			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
 			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
-			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *bufferBytes, *nodeResponseBytes,
+			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
 			stdout, stderr)
 	}
 }
@@ -172,11 +173,11 @@ func checkPSIAction(root string, stdout, stderr io.Writer) int {
 }
 
 func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
 	stdout, stderr io.Writer) int {
 
 	policy, source, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
@@ -207,7 +208,7 @@ func validateTimersAction(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersF
 	return 0
 }
 
-func nodeResponseLimitBytes(data []byte) int64 {
+func policyLimitValue(data []byte, name, unit string) int64 {
 	var doc struct {
 		Limits []struct {
 			Name  string `json:"name"`
@@ -219,7 +220,7 @@ func nodeResponseLimitBytes(data []byte) int64 {
 		return 0
 	}
 	for _, limit := range doc.Limits {
-		if limit.Name == "node_response_body" && limit.Unit == "bytes" {
+		if limit.Name == name && limit.Unit == unit {
 			return limit.Value
 		}
 	}
@@ -227,13 +228,13 @@ func nodeResponseLimitBytes(data []byte) int64 {
 }
 
 func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, string, error) {
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, string, error) {
 
 	var flagGiven bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "heartbeat-interval-ms", "accept-ttl-ms", "running-lease-ttl-ms",
-			"reaper-interval-ms", "failover-budget-ms", "self-fence-margin-ms", "offline-log-buffer-bytes", "node-max-response-bytes":
+			"reaper-interval-ms", "failover-budget-ms", "self-fence-margin-ms", "output-drain-timeout-ms", "offline-log-buffer-bytes", "node-max-response-bytes":
 			flagGiven = true
 		}
 	})
@@ -269,8 +270,11 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 		if err := json.Unmarshal(data, &policy); err != nil {
 			return policy, "", fmt.Errorf("parse timers JSON: %w", err)
 		}
+		if policy.OutputDrainTimeoutMs == 0 {
+			policy.OutputDrainTimeoutMs = policyLimitValue(data, "command_output_drain", "milliseconds")
+		}
 		if policy.NodeMaxResponseBytes == 0 {
-			policy.NodeMaxResponseBytes = nodeResponseLimitBytes(data)
+			policy.NodeMaxResponseBytes = policyLimitValue(data, "node_response_body", "bytes")
 		}
 		source = "json"
 	case flagGiven:
@@ -281,6 +285,7 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 			ReaperIntervalMs:      reaperMS,
 			FailoverBudgetMs:      failoverMS,
 			SelfFenceMarginMs:     marginMS,
+			OutputDrainTimeoutMs:  outputDrainMS,
 			OfflineLogBufferBytes: bufferBytes,
 			NodeMaxResponseBytes:  nodeResponseBytes,
 		}
@@ -315,12 +320,12 @@ func loadAttemptCLIInput(fs *flag.FlagSet, stdin io.Reader,
 	attemptID, endpointsRaw, systemID, tokenFile string,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
 	derivation derivationCLIInput, command []string) (attemptCLIInput, error) {
 	in := attemptCLIInput{attemptID: attemptID, endpointsRaw: endpointsRaw, systemID: systemID, tokenFile: tokenFile,
 		cpuMillis: cpuMillis, memoryBytes: memoryBytes, diskBytes: diskBytes, availableSlots: availableSlots, command: command, derivation: derivation}
 	policy, _, err := loadTimersPolicy(fs, stdin, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes)
 	if err != nil {
 		return in, err
 	}
@@ -467,12 +472,12 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 	attemptID, endpointsRaw, systemID, tokenFile string,
 	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
 	timersJSON, timersFile string,
-	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes int64, discover bool,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64, discover bool,
 	derivation derivationCLIInput, command []string) int {
 
 	in, err := loadAttemptCLIInput(fs, stdin, attemptID, endpointsRaw, systemID, tokenFile,
 		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
-		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, bufferBytes, nodeResponseBytes, derivation, command)
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, command)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
