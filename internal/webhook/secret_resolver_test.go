@@ -83,12 +83,15 @@ func TestNewEntitySecretResolverValidation(t *testing.T) {
 	if _, err := NewEntitySecretResolver(store, res, ""); err == nil {
 		t.Fatal("expected error for empty binding")
 	}
+	if _, err := NewEntitySecretResolver(store, res, "  "); err == nil {
+		t.Fatal("expected error for blank binding")
+	}
 }
 
 func TestEntitySecretResolverBackendsAndFailClosedBindings(t *testing.T) {
 	dir := t.TempDir()
 	fileSecret := "whsec_ZmlsZV9zZWNyZXRfbWF0ZXJpYWxfMzJfYnl0ZXM="
-	if err := os.WriteFile(filepath.Join(dir, "hook.key"), []byte(fileSecret), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hook.key"), []byte(fileSecret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	envSecret := "whsec_ZW52X3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x"
@@ -140,7 +143,7 @@ func TestEntitySecretResolverBackendsAndFailClosedBindings(t *testing.T) {
 	putSecretRef(t, store, secVault, domain.SecretVault, "secret/data/webhook", []string{"webhook"})
 	putSecretRef(t, store, secKMS, domain.SecretKMSEnvelope, "kms://key/webhook", []string{"webhook"})
 	putSecretRef(t, store, secDenied, domain.SecretEnv, "TEST_WEBHOOK_SIGNING_SECRET", []string{"other-binding"})
-	putSecretRef(t, store, secEmpty, domain.SecretEnv, "TEST_WEBHOOK_SIGNING_SECRET", nil)
+	putSecretRef(t, store, secEmpty, domain.SecretFile, "empty.key", []string{"webhook"})
 
 	resolve, err := NewEntitySecretResolver(store, authRes, "webhook")
 	if err != nil {
@@ -170,13 +173,14 @@ func TestEntitySecretResolverBackendsAndFailClosedBindings(t *testing.T) {
 	if _, err := resolve(context.Background(), []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA9"}); err == nil {
 		t.Fatal("expected error for missing secret ref")
 	}
-	for _, refID := range []string{secDenied, secEmpty} {
-		_, err := resolve(context.Background(), []string{refID})
-		if !errors.Is(err, auth.ErrSecretBindingDenied) {
-			t.Fatalf("ref %s err=%v, want ErrSecretBindingDenied", refID, err)
-		}
-		if strings.Contains(err.Error(), envSecret) {
-			t.Fatal("error leaked secret material")
-		}
+	_, err = resolve(context.Background(), []string{secDenied})
+	if !errors.Is(err, auth.ErrSecretBindingDenied) {
+		t.Fatalf("denied ref err=%v, want ErrSecretBindingDenied", err)
+	}
+	if strings.Contains(err.Error(), envSecret) {
+		t.Fatal("error leaked secret material")
+	}
+	if _, err := resolve(context.Background(), []string{secEmpty}); err == nil {
+		t.Fatal("empty secret material accepted")
 	}
 }

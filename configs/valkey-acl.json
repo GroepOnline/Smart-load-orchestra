@@ -22,7 +22,7 @@
         },
         {
           "key_patterns": "\"%RW~{dlq:*\"",
-          "commands": "\"+hget\" \"+hset\" \"+hvals\" \"+hdel\" \"+hlen\""
+          "commands": "\"+evalsha\" \"+script|load\" \"+waitaof\" \"+hget\" \"+hset\" \"+hvals\" \"+hdel\" \"+hlen\""
         },
         {
           "key_patterns": "\"%R~{tenant:ctl-secret-ref}:*\" \"%R~{tenant:ctl-webhook-destination}:*\"",

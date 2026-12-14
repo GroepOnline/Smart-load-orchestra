@@ -144,7 +144,7 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(version, secretResolver, pin, cfg.WebhookDeliveryTimeout)
+	dispatcher, err := webhook.NewSubscriptionDispatcher(version, secretResolver, pin, cfg.WritePin, cfg.WebhookDeliveryTimeout)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err

@@ -649,7 +649,7 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		_ = authResolver.Close()
 		return nil, nil, err
 	}
-	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
+	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, writePin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
 	if err != nil {
 		_ = authResolver.Close()
 		return nil, nil, err

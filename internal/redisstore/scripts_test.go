@@ -770,7 +770,7 @@ func TestStoreInputContracts(t *testing.T) {
 		}
 	}
 	for _, pin := range []Pin{{Local: 1, Timeout: time.Microsecond}, {Local: 2, Timeout: time.Second}} {
-		if err := pin.validate(); !errors.Is(err, ErrPinConfig) {
+		if err := pin.Validate(); !errors.Is(err, ErrPinConfig) {
 			t.Fatalf("pin: %v", err)
 		}
 	}

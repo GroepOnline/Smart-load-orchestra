@@ -30,6 +30,7 @@ type fakeServer struct {
 	mu      sync.Mutex
 	db      map[string]map[string]string
 	zsets   map[string]map[string]int64
+	streams map[string][]map[string]string
 	scripts map[string]scriptImpl
 	loads   map[string]int
 	// test knobs
@@ -60,6 +61,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		addr:    ln.Addr().String(),
 		db:      map[string]map[string]string{},
 		zsets:   map[string]map[string]int64{},
+		streams: map[string][]map[string]string{},
 		scripts: map[string]scriptImpl{},
 		loads:   map[string]int{},
 	}
@@ -276,6 +278,7 @@ func (f *fakeServer) exec(args []string) any {
 	case "FLUSHDB", "FLUSHALL":
 		f.db = map[string]map[string]string{}
 		f.zsets = map[string]map[string]int64{}
+		f.streams = map[string][]map[string]string{}
 		return okReply
 	case "HSET":
 		if len(args) < 4 || len(args)%2 != 0 {

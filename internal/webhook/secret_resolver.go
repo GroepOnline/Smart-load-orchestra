@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -28,7 +29,7 @@ func NewEntitySecretResolver(entities domain.EntityStore, resolver *auth.Resolve
 	if resolver == nil {
 		return nil, fmt.Errorf("webhook: auth resolver is required for secret resolution")
 	}
-	if binding == "" {
+	if strings.TrimSpace(binding) == "" {
 		return nil, fmt.Errorf("webhook: secret binding is required")
 	}
 	return func(ctx context.Context, refs []string) ([]string, error) {
@@ -57,7 +58,11 @@ func NewEntitySecretResolver(entities domain.EntityStore, resolver *auth.Resolve
 			if err != nil {
 				return nil, fmt.Errorf("webhook: resolve secret ref %q: %w", refID, err)
 			}
-			secrets = append(secrets, secret.Reveal())
+			material := strings.TrimRight(secret.Reveal(), "\r\n")
+			if material == "" {
+				return nil, fmt.Errorf("webhook: secret ref %q resolved to empty material", refID)
+			}
+			secrets = append(secrets, material)
 		}
 		return secrets, nil
 	}, nil

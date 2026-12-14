@@ -95,6 +95,9 @@ var controlOutboxAppendLua string
 //go:embed lua/control_outbox_ack.lua
 var controlOutboxAckLua string
 
+//go:embed lua/control_outbox_bridge.lua
+var controlOutboxBridgeLua string
+
 //go:embed lua/control_pool_sync_sys.lua
 var controlPoolSyncSysLua string
 
@@ -103,6 +106,15 @@ var controlPoolJobMetaLua string
 
 //go:embed lua/control_budget_sync.lua
 var controlBudgetSyncLua string
+
+//go:embed lua/control_webhook_dlq_put.lua
+var controlWebhookDLQPutLua string
+
+//go:embed lua/control_webhook_dlq_update.lua
+var controlWebhookDLQUpdateLua string
+
+//go:embed lua/control_webhook_dlq_delete.lua
+var controlWebhookDLQDeleteLua string
 
 var (
 	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
@@ -165,12 +177,20 @@ var (
 	ControlOutboxAppend = newScript("control_outbox_append", controlOutboxAppendLua)
 	// ControlOutboxAck acknowledges and deletes pending events within a shard outbox.
 	ControlOutboxAck = newScript("control_outbox_ack", controlOutboxAckLua)
+	// ControlOutboxBridge atomically moves pending outbox events into the same-slot stream.
+	ControlOutboxBridge = newScript("control_outbox_bridge", controlOutboxBridgeLua)
 	// ControlPoolSyncSys projects a System status into {pool:<pid>}:sys:<sid>.
 	ControlPoolSyncSys = newScript("control_pool_sync_sys", controlPoolSyncSysLua)
 	// ControlPoolJobMeta records the Phase 2 job marker {pool:<pid>}:job:<jid>:meta.
 	ControlPoolJobMeta = newScript("control_pool_job_meta", controlPoolJobMetaLua)
 	// ControlBudgetSync projects a Budget limit into {bud:<bid>}.
 	ControlBudgetSync = newScript("control_budget_sync", controlBudgetSyncLua)
+	// ControlWebhookDLQPut durably writes one webhook dead-letter entry.
+	ControlWebhookDLQPut = newScript("control_webhook_dlq_put", controlWebhookDLQPutLua)
+	// ControlWebhookDLQUpdate durably updates retry metadata for one webhook dead-letter entry.
+	ControlWebhookDLQUpdate = newScript("control_webhook_dlq_update", controlWebhookDLQUpdateLua)
+	// ControlWebhookDLQDelete durably deletes one webhook dead-letter entry.
+	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", controlWebhookDLQDeleteLua)
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
@@ -205,9 +225,13 @@ var ControlScripts = []*Script{
 	ControlIdemAbort,
 	ControlOutboxAppend,
 	ControlOutboxAck,
+	ControlOutboxBridge,
 	ControlPoolSyncSys,
 	ControlPoolJobMeta,
 	ControlBudgetSync,
+	ControlWebhookDLQPut,
+	ControlWebhookDLQUpdate,
+	ControlWebhookDLQDelete,
 }
 
 var controlScriptBySHA = func() map[string]*Script {

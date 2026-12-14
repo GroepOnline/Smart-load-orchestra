@@ -237,7 +237,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	relayDispatcher, err := webhook.NewSubscriptionDispatcherWithClient(routerClient, relaySecretResolver, relayPin, time.Now)
+	relayDispatcher, err := webhook.NewSubscriptionDispatcherWithClient(routerClient, relaySecretResolver, relayPin, pin, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	telemetryDispatcher, err := webhook.NewSubscriptionDispatcherWithClient(routerClient, telemetrySecretResolver, telemetryPin, time.Now)
+	telemetryDispatcher, err := webhook.NewSubscriptionDispatcherWithClient(routerClient, telemetrySecretResolver, telemetryPin, pin, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

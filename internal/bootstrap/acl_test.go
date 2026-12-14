@@ -116,7 +116,16 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 	}
 	callRE := regexp.MustCompile(`redis\.call\(['"]([A-Z]+)`)
 	keyspaceRE := regexp.MustCompile(`\{([a-z][a-z0-9]*)[^}\n]*\}`)
+	nonControlScripts := map[string]bool{
+		"control_outbox_bridge.lua":      true, // owned by acl_relay
+		"control_webhook_dlq_put.lua":    true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_update.lua": true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_delete.lua": true, // owned by acl_relay/acl_telemetry
+	}
 	for _, script := range scripts {
+		if nonControlScripts[filepath.Base(script)] {
+			continue
+		}
 		body, err := os.ReadFile(script)
 		if err != nil {
 			t.Fatal(err)
@@ -132,6 +141,36 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 				t.Errorf("%s uses keyspace {%s:*} but acl_control lacks a write grant", filepath.Base(script), match[1])
 			}
 		}
+	}
+}
+
+func TestCanonicalRelayACLCoversOutboxBridge(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var relay *redisstore.ACLRole
+	for i := range roles {
+		if roles[i].Name == "acl_relay" {
+			relay = &roles[i]
+		}
+	}
+	if relay == nil {
+		t.Fatal("acl_relay missing")
+	}
+	commands := aclTokenSet(relay.Commands)
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+xadd", "+xlen", "+hget", "+hset", "+hdel", "+zrem", "+zscore"} {
+		if !commands[required] {
+			t.Errorf("acl_relay missing outbox bridge command %q", required)
+		}
+	}
+	keys := aclTokenSet(relay.KeyPatterns)
+	if !keys["%RW~{ev:*"] {
+		t.Errorf("acl_relay keys=%q, missing write grant for {ev:*", relay.KeyPatterns)
 	}
 }
 
@@ -217,7 +256,7 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 		t.Fatalf("DLQ selector keys=%q", dlqSelector.KeyPatterns)
 	}
 	dlqCommands := aclTokenSet(dlqSelector.Commands)
-	for _, required := range []string{"+hget", "+hset", "+hvals", "+hdel", "+hlen"} {
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen"} {
 		if !dlqCommands[required] {
 			t.Errorf("DLQ selector missing command %q", required)
 		}

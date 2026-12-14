@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpclient"
 )
 
@@ -35,16 +36,17 @@ type Delivery struct {
 }
 
 // Result reports the outcome of a delivery or replay. OK means the endpoint
-// accepted the payload (2xx). Retryable means the failure was recorded to the
-// dead-letter queue and may succeed on replay; permanent failures return
-// Retryable=false and are never queued. StatusCode is 0 when no HTTP response
-// was received.
+// accepted the payload (2xx). Retryable means the failure class may succeed on
+// replay; DeadLettered confirms the failure record was durably persisted.
+// Permanent failures return Retryable=false and are never queued. StatusCode
+// is 0 when no HTTP response was received.
 type Result struct {
-	DeliveryID string
-	StatusCode int
-	OK         bool
-	Retryable  bool
-	Err        error
+	DeliveryID   string
+	StatusCode   int
+	OK           bool
+	Retryable    bool
+	DeadLettered bool
+	Err          error
 }
 
 // Dispatcher signs and delivers webhook events over the SSRF-safe transport and
@@ -207,6 +209,8 @@ func (d *Dispatcher) attempt(ctx context.Context, del Delivery, prior *DeadLette
 		if retryable {
 			if dlErr := d.recordDeadLetter(ctx, del, prior, res); dlErr != nil {
 				res.Err = errors.Join(res.Err, dlErr)
+			} else {
+				res.DeadLettered = true
 			}
 		}
 		return res
@@ -252,7 +256,7 @@ func validDeliveryEndpoint(endpoint string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }
 
-// errSecretResolve marks a secret resolution failure, which is retryable.
+// errSecretResolve marks a secret resolution failure; binding denials are permanent.
 var errSecretResolve = errors.New("webhook: resolve secrets")
 
 // signedRequest resolves the delivery secrets and builds the signed request.
@@ -276,9 +280,11 @@ func (d *Dispatcher) signedRequest(ctx context.Context, del Delivery) (*http.Req
 	return req, nil
 }
 
-// isRetryableSetupError reports whether request setup failed for a transient reason.
+// isRetryableSetupError reports whether request setup failed for a transient
+// reason. SecretRef binding denials are permanent policy rejections and fail
+// closed without queueing to the DLQ.
 func isRetryableSetupError(err error) bool {
-	return errors.Is(err, errSecretResolve)
+	return errors.Is(err, errSecretResolve) && !errors.Is(err, auth.ErrSecretBindingDenied)
 }
 
 func (d *Dispatcher) recordDeadLetter(ctx context.Context, del Delivery, prior *DeadLetter, res Result) error {

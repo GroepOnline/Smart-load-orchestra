@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -63,18 +64,6 @@ func (c *memStreamCmdable) XGroupCreateMkStream(_ context.Context, stream, group
 	}
 	c.store.groups[stream][group] = true
 	cmd.SetVal("OK")
-	return cmd
-}
-
-func (c *memStreamCmdable) XAdd(_ context.Context, a *redis.XAddArgs) *redis.StringCmd {
-	cmd := redis.NewStringCmd(context.Background())
-	c.store.mu.Lock()
-	defer c.store.mu.Unlock()
-	c.store.nextID++
-	id := "1700000000000-" + string(rune('0'+c.store.nextID))
-	vals, _ := a.Values.(map[string]any)
-	c.store.streams[a.Stream] = append(c.store.streams[a.Stream], redis.XMessage{ID: id, Values: vals})
-	cmd.SetVal(id)
 	return cmd
 }
 
@@ -142,9 +131,10 @@ func (c *memStreamCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
 }
 
 type memOutbox struct {
-	mu     sync.Mutex
-	events map[int64][]domain.Event
-	acked  []string
+	mu      sync.Mutex
+	streams *memStreamStore
+	events  map[int64][]domain.Event
+	bridged []string
 }
 
 func (o *memOutbox) Pending(_ context.Context, shard int64, _ string, limit int) ([]domain.Event, error) {
@@ -157,24 +147,49 @@ func (o *memOutbox) Pending(_ context.Context, shard int64, _ string, limit int)
 	return append([]domain.Event(nil), evs...), nil
 }
 
-func (o *memOutbox) Ack(_ context.Context, ids []string) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.acked = append(o.acked, ids...)
-	ackSet := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		ackSet[id] = true
+func (o *memOutbox) BridgeToStream(_ context.Context, shard int, events []domain.Event) (int, error) {
+	if o.streams == nil {
+		return 0, errors.New("memOutbox has no stream store")
 	}
-	for shard, evs := range o.events {
-		kept := evs[:0]
-		for _, ev := range evs {
-			if !ackSet[ev.ID] {
-				kept = append(kept, ev)
+	streamKey, err := redisstore.OutboxStreamKey(shard)
+	if err != nil {
+		return 0, err
+	}
+	bridged := make([]domain.Event, 0, len(events))
+	for _, event := range events {
+		if event.Shard == int64(shard) {
+			bridged = append(bridged, event)
+		}
+	}
+	o.mu.Lock()
+	for _, event := range bridged {
+		o.bridged = append(o.bridged, event.ID)
+		evs := o.events[int64(shard)]
+		for i, candidate := range evs {
+			if candidate.ID == event.ID {
+				o.events[int64(shard)] = append(evs[:i], evs[i+1:]...)
+				break
 			}
 		}
-		o.events[shard] = kept
 	}
-	return nil
+	o.mu.Unlock()
+
+	o.streams.mu.Lock()
+	defer o.streams.mu.Unlock()
+	for _, event := range bridged {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return 0, err
+		}
+		o.streams.nextID++
+		id := "1700000000000-" + strconv.Itoa(o.streams.nextID)
+		o.streams.streams[streamKey] = append(o.streams.streams[streamKey], redis.XMessage{ID: id, Values: map[string]any{
+			"event_id":   event.ID,
+			"event_type": event.Type,
+			"payload":    string(raw),
+		}})
+	}
+	return len(bridged), nil
 }
 
 type memDestinations struct {
@@ -282,7 +297,7 @@ func TestLoadFileConfigValidation(t *testing.T) {
 func TestWorkerEdgeCasesMalformedPermanentAndDLQError(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	slots := newMemStreamStore()
-	outbox := &memOutbox{events: map[int64][]domain.Event{}}
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
 	dests := &memDestinations{
 		dests: []domain.WebhookDestination{
 			{
@@ -359,6 +374,7 @@ func TestWorkerBridgeConsumeReclaimAndMetrics(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	slots := newMemStreamStore()
 	outbox := &memOutbox{
+		streams: slots,
 		events: map[int64][]domain.Event{
 			0: {{
 				Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
@@ -416,8 +432,8 @@ func TestWorkerBridgeConsumeReclaimAndMetrics(t *testing.T) {
 	if err != nil || bridged != 1 {
 		t.Fatalf("bridged=%d err=%v", bridged, err)
 	}
-	if len(outbox.acked) != 1 || outbox.acked[0] != "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1" {
-		t.Fatalf("outbox.acked=%v", outbox.acked)
+	if len(outbox.bridged) != 1 || outbox.bridged[0] != "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1" {
+		t.Fatalf("outbox.bridged=%v", outbox.bridged)
 	}
 	consumed, err := w.ConsumeShard(ctx, 0)
 	if err != nil || consumed != 1 {

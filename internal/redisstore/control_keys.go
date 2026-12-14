@@ -242,3 +242,13 @@ func OutboxStreamKey(shard int) (string, error) {
 	}
 	return base + ":stream", nil
 }
+
+// OutboxStreamMetaKey returns "{ev:<shard>}:stream_meta", the same-slot stream
+// ID allocator state used by the atomic outbox bridge.
+func OutboxStreamMetaKey(shard int) (string, error) {
+	base, err := EventStreamKey(shard)
+	if err != nil {
+		return "", err
+	}
+	return base + ":stream_meta", nil
+}

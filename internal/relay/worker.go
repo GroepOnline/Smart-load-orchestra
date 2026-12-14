@@ -22,7 +22,7 @@ import (
 // events into per-shard Valkey Streams.
 type OutboxStore interface {
 	Pending(ctx context.Context, shard int64, afterID string, limit int) ([]domain.Event, error)
-	Ack(ctx context.Context, ids []string) error
+	BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int, error)
 }
 
 // DestinationStore reads configured WebhookDestination entities.
@@ -139,8 +139,8 @@ func isBusyGroupError(err error) bool {
 }
 
 // BridgeShard drains up to OutboxBatchSize pending records from shard's
-// OutboxStore into "{ev:<shard>}:stream" via XADD and calls OutboxStore.Ack
-// only after XADD succeeds.
+// OutboxStore into "{ev:<shard>}:stream". The store performs stream insertion
+// and outbox removal in one pinned single-slot Valkey script.
 func (w *Worker) BridgeShard(ctx context.Context, shard int) (int, error) {
 	events, err := w.deps.Outbox.Pending(ctx, int64(shard), "", w.cfg.OutboxBatchSize)
 	if err != nil {
@@ -149,36 +149,11 @@ func (w *Worker) BridgeShard(ctx context.Context, shard int) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
-	streamKey, err := redisstore.OutboxStreamKey(shard)
+	bridged, err := w.deps.Outbox.BridgeToStream(ctx, shard, events)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("relay: bridge outbox shard %d: %w", shard, err)
 	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
-	if err != nil {
-		return 0, err
-	}
-	acked := make([]string, 0, len(events))
-	for _, ev := range events {
-		raw, err := json.Marshal(ev)
-		if err != nil {
-			return 0, fmt.Errorf("relay: marshal event %q: %w", ev.ID, err)
-		}
-		if err := c.XAdd(ctx, &redis.XAddArgs{
-			Stream: streamKey,
-			Values: map[string]any{
-				"event_id":   ev.ID,
-				"event_type": ev.Type,
-				"payload":    string(raw),
-			},
-		}).Err(); err != nil {
-			return 0, fmt.Errorf("relay: xadd %q event %q: %w", streamKey, ev.ID, err)
-		}
-		acked = append(acked, ev.ID)
-	}
-	if err := w.deps.Outbox.Ack(ctx, acked); err != nil {
-		return 0, fmt.Errorf("relay: ack outbox shard %d: %w", shard, err)
-	}
-	return len(acked), nil
+	return bridged, nil
 }
 
 // ConsumeShard reads one batch of new messages from shard's consumer group,

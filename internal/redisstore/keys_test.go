@@ -101,6 +101,10 @@ func TestKeyBuilderValidation(t *testing.T) {
 	if err != nil || !SameSlot(streamKey, itemsKey) {
 		t.Fatalf("streamKey %q not in same slot as %q (err=%v)", streamKey, itemsKey, err)
 	}
+	metaKey, err := OutboxStreamMetaKey(3)
+	if err != nil || metaKey != "{ev:3}:stream_meta" || !SameSlot(streamKey, metaKey) {
+		t.Fatalf("metaKey=%q err=%v, want same slot as %q", metaKey, err, streamKey)
+	}
 }
 
 // EventStreamKey enforces the domain event-shard bounds [domain.EventShardMin, domain.EventShardMax].

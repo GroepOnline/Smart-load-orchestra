@@ -22,10 +22,11 @@ type DeliveryClient interface {
 // breaker, and Standard Webhooks v1 dual-signing invariants. Each subscription
 // isolates its dead-letter state in its own "{dlq:<subId>}" Valkey hash.
 type SubscriptionDispatcher struct {
-	client  httpDoer
-	resolve SecretResolver
-	slots   redisstore.SlotClientProvider
-	now     func() time.Time
+	client   httpDoer
+	resolve  SecretResolver
+	slots    redisstore.SlotClientProvider
+	writePin redisstore.Pin
+	now      func() time.Time
 
 	gateMu  sync.Mutex
 	replays map[string]*replayCall
@@ -34,30 +35,37 @@ type SubscriptionDispatcher struct {
 // NewSubscriptionDispatcher constructs a production SubscriptionDispatcher
 // backed by the SSRF-safe, circuit-breaking httpclient transport and
 // per-subscription Valkey DLQ hashes.
-func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots redisstore.SlotClientProvider, timeout time.Duration) (*SubscriptionDispatcher, error) {
+func NewSubscriptionDispatcher(version string, resolve SecretResolver, slots redisstore.SlotClientProvider, writePin redisstore.Pin, timeout time.Duration) (*SubscriptionDispatcher, error) {
 	if resolve == nil {
 		return nil, fmt.Errorf("webhook: secret resolver is required")
 	}
 	if slots == nil {
 		return nil, fmt.Errorf("webhook: slot client provider is required")
 	}
+	if err := writePin.Validate(); err != nil {
+		return nil, fmt.Errorf("webhook: invalid dead-letter durability pin: %w", err)
+	}
+	if !writePin.Required() {
+		return nil, fmt.Errorf("webhook: durable dead-letter writes require a non-zero WAITAOF pin")
+	}
 	client, err := newDeliveryClient(version, timeout)
 	if err != nil {
 		return nil, err
 	}
 	return &SubscriptionDispatcher{
-		client:  client,
-		resolve: resolve,
-		slots:   slots,
-		now:     time.Now,
-		replays: make(map[string]*replayCall),
+		client:   client,
+		resolve:  resolve,
+		slots:    slots,
+		writePin: writePin,
+		now:      time.Now,
+		replays:  make(map[string]*replayCall),
 	}, nil
 }
 
 // NewSubscriptionDispatcherWithClient constructs a SubscriptionDispatcher with
 // an injected DeliveryClient for tests while keeping signing, validation, and
 // per-subscription DLQ behavior identical to production.
-func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretResolver, slots redisstore.SlotClientProvider, now func() time.Time) (*SubscriptionDispatcher, error) {
+func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretResolver, slots redisstore.SlotClientProvider, writePin redisstore.Pin, now func() time.Time) (*SubscriptionDispatcher, error) {
 	if client == nil {
 		return nil, fmt.Errorf("webhook: delivery client is required")
 	}
@@ -67,15 +75,22 @@ func NewSubscriptionDispatcherWithClient(client DeliveryClient, resolve SecretRe
 	if slots == nil {
 		return nil, fmt.Errorf("webhook: slot client provider is required")
 	}
+	if err := writePin.Validate(); err != nil {
+		return nil, fmt.Errorf("webhook: invalid dead-letter durability pin: %w", err)
+	}
+	if !writePin.Required() {
+		return nil, fmt.Errorf("webhook: durable dead-letter writes require a non-zero WAITAOF pin")
+	}
 	if now == nil {
 		now = time.Now
 	}
 	return &SubscriptionDispatcher{
-		client:  client,
-		resolve: resolve,
-		slots:   slots,
-		now:     now,
-		replays: make(map[string]*replayCall),
+		client:   client,
+		resolve:  resolve,
+		slots:    slots,
+		writePin: writePin,
+		now:      now,
+		replays:  make(map[string]*replayCall),
 	}, nil
 }
 
@@ -87,7 +102,7 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 	if maxAttempts < 1 {
 		return Result{DeliveryID: del.ID, Err: fmt.Errorf("webhook: maxAttempts must be positive")}, nil
 	}
-	dlq, err := NewRedisDeadLetterQueue(d.slots, subID)
+	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
 	if err != nil {
 		return Result{DeliveryID: del.ID, Err: err}, err
 	}
@@ -123,6 +138,7 @@ func (d *SubscriptionDispatcher) DeliverWithRetries(ctx context.Context, subID s
 		lastRes.Err = errors.Join(lastRes.Err, errDLQ)
 		return lastRes, errDLQ
 	}
+	lastRes.DeadLettered = true
 	return lastRes, nil
 }
 
@@ -143,7 +159,7 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 	}
 	defer release()
 
-	dlq, err := NewRedisDeadLetterQueue(d.slots, subID)
+	dlq, err := NewRedisDeadLetterQueue(d.slots, subID, d.writePin)
 	if err != nil {
 		return Result{DeliveryID: id, Err: fmt.Errorf("webhook: replay %q: %w", id, err)}
 	}
@@ -166,13 +182,10 @@ func (d *SubscriptionDispatcher) ReplaySubscription(ctx context.Context, subID, 
 		return res
 	}
 	if res.Retryable {
-		updated := dl
-		updated.StatusCode = res.StatusCode
-		updated.LastError = res.Err.Error()
-		updated.Attempts = dl.Attempts + 1
-		updated.LastFailedAt = d.now()
-		if err := dlq.Put(ctx, updated); err != nil {
+		if err := dlq.RecordRetry(ctx, id, res.StatusCode, res.Err.Error(), d.now()); err != nil {
 			res.Err = errors.Join(res.Err, fmt.Errorf("webhook: update dead letter %q: %w", id, err))
+		} else {
+			res.DeadLettered = true
 		}
 	}
 	return res

@@ -21,7 +21,8 @@ type Pin struct {
 // Required reports whether the write must wait for persistence.
 func (p Pin) Required() bool { return p.Local > 0 || p.Replicas > 0 }
 
-func (p Pin) validate() error {
+// Validate reports whether the WAITAOF target and timeout are well-formed.
+func (p Pin) Validate() error {
 	switch {
 	case p.Local < 0 || p.Local > 1 || p.Replicas < 0:
 		return fmt.Errorf("%w: invalid WAITAOF targets %d/%d", ErrPinConfig, p.Local, p.Replicas)
@@ -64,7 +65,7 @@ func NewStandalonePin(client *redis.Client) *StandalonePin {
 // Run executes the script on a dedicated pooled connection, then WAITAOF on
 // that same connection when the pin requires durability.
 func (p *StandalonePin) Run(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error) {
-	if err := pin.validate(); err != nil {
+	if err := pin.Validate(); err != nil {
 		return nil, err
 	}
 	if len(keys) == 0 {
@@ -104,7 +105,7 @@ func NewClusterPin(cluster *redis.ClusterClient) *ClusterPin {
 // Run rejects keys spanning more than one slot, resolves the master for that
 // slot and executes the script plus WAITAOF on one pinned master connection.
 func (p *ClusterPin) Run(ctx context.Context, script *Script, keys []string, args []any, pin Pin) (any, error) {
-	if err := pin.validate(); err != nil {
+	if err := pin.Validate(); err != nil {
 		return nil, err
 	}
 	if len(keys) == 0 {
