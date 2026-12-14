@@ -33,6 +33,7 @@ func newHookTestRepo(t *testing.T, branch string) *hookTestRepo {
 	copyExecFile(t, filepath.Join(repoRoot, ".githooks", "pre-commit"), filepath.Join(dir, ".githooks", "pre-commit"))
 	copyExecFile(t, filepath.Join(repoRoot, ".githooks", "pre-push"), filepath.Join(dir, ".githooks", "pre-push"))
 	copyExecFile(t, filepath.Join(repoRoot, "scripts", "verify-gate.sh"), filepath.Join(dir, "scripts", "verify-gate.sh"))
+	copyExecFile(t, filepath.Join(repoRoot, "tools", "verify-manifest", "main.go"), filepath.Join(dir, "tools", "verify-manifest", "main.go"))
 
 	r.writeFile("go.mod", "module example.com/hooktest\n\ngo 1.24\n")
 	r.writeFile("main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"ok\")\n}\n")
@@ -40,6 +41,8 @@ func newHookTestRepo(t *testing.T, branch string) *hookTestRepo {
 
 	r.mustGit("add", ".")
 	r.mustGit("commit", "-m", "initial commit")
+	baseSHA := r.mustGit("rev-parse", "HEAD")
+	r.mustGit("update-ref", "refs/remotes/origin/main", baseSHA)
 
 	if branch != "main" {
 		r.mustGit("checkout", "-b", branch)
@@ -337,6 +340,8 @@ func TestStitchSystemPromptComplianceChecklist(t *testing.T) {
 		"git add",
 		"git status --porcelain",
 		"skipped = 0",
+		".stitch/verified-manifest.json",
+		"make verify-manifest",
 		"--no-verify",
 		"headRefOid",
 		".github/workflows/**",
@@ -345,5 +350,91 @@ func TestStitchSystemPromptComplianceChecklist(t *testing.T) {
 		if !strings.Contains(content, needle) {
 			t.Errorf(".stitch/system-prompt.md missing required checklist item %q", needle)
 		}
+	}
+}
+
+func TestPrePushHookStitchManifestFailClosed(t *testing.T) {
+	r := newHookTestRepo(t, "stitch/manifest-test")
+
+	r.writeFile("feature.go", "package main\n\nfunc featureValue() int {\n\treturn 7\n}\n")
+	r.mustGit("add", "feature.go")
+	r.mustGit("commit", "-m", "add feature")
+	headSHA := r.mustGit("rev-parse", "HEAD")
+
+	// Emit both verify.receipt and review.receipt, but omit .stitch/verified-manifest.json.
+	out, err := r.runCmd([]string{"SLO_GATE_ALLOW_MISSING_GOVULNCHECK=1"}, "", "sh", "scripts/verify-gate.sh", "run")
+	if err != nil {
+		t.Fatalf("verify-gate.sh run failed: %v\n%s", err, out)
+	}
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "write-review", "--reviewer", "code-reviewer", "--summary", "LGTM")
+	if err != nil {
+		t.Fatalf("write-review failed: %v\n%s", err, out)
+	}
+
+	// 1. Missing .stitch/verified-manifest.json on stitch/* branch MUST fail closed.
+	out, err = r.runPrePush("refs/heads/stitch/manifest-test", headSHA)
+	if err == nil || !strings.Contains(out, "read verification manifest") {
+		t.Fatalf("expected missing manifest on stitch/* to fail closed, err=%v out=%s", err, out)
+	}
+
+	// 2. Generate and commit .stitch/verified-manifest.json, refresh receipts -> pre-push MUST pass.
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "write-manifest")
+	if err != nil {
+		t.Fatalf("write-manifest failed: %v\n%s", err, out)
+	}
+	r.mustGit("add", ".stitch/verified-manifest.json")
+	r.mustGit("commit", "-m", "commit verified manifest")
+	manifestHeadSHA := r.mustGit("rev-parse", "HEAD")
+
+	out, err = r.runCmd([]string{"SLO_GATE_ALLOW_MISSING_GOVULNCHECK=1"}, "", "sh", "scripts/verify-gate.sh", "run")
+	if err != nil {
+		t.Fatalf("verify-gate.sh run after manifest commit failed: %v\n%s", err, out)
+	}
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "write-review", "--reviewer", "code-reviewer", "--summary", "LGTM with manifest")
+	if err != nil {
+		t.Fatalf("write-review after manifest commit failed: %v\n%s", err, out)
+	}
+	out, err = r.runPrePush("refs/heads/stitch/manifest-test", manifestHeadSHA)
+	if err != nil {
+		t.Fatalf("expected stitch/* pre-push to pass with valid manifest and receipts: %v\n%s", err, out)
+	}
+
+	// 3. Tamper with feature.go in a new commit without regenerating manifest -> MUST fail closed.
+	r.writeFile("feature.go", "package main\n\nfunc featureValue() int {\n\treturn 99\n}\n")
+	r.mustGit("add", "feature.go")
+	r.mustGit("commit", "-m", "tamper feature without updating manifest")
+	tamperedSHA := r.mustGit("rev-parse", "HEAD")
+
+	out, err = r.runCmd([]string{"SLO_GATE_ALLOW_MISSING_GOVULNCHECK=1"}, "", "sh", "scripts/verify-gate.sh", "run")
+	if err != nil {
+		t.Fatalf("verify-gate.sh run on tampered commit failed: %v\n%s", err, out)
+	}
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "write-review", "--reviewer", "code-reviewer", "--summary", "refresh")
+	if err != nil {
+		t.Fatalf("write-review on tampered commit failed: %v\n%s", err, out)
+	}
+	out, err = r.runPrePush("refs/heads/stitch/manifest-test", tamperedSHA)
+	if err == nil || !strings.Contains(out, "sha256 mismatch") {
+		t.Fatalf("expected tampered file on stitch/* to fail closed with sha256 mismatch, err=%v out=%s", err, out)
+	}
+
+	// 4. Add an uncovered file without regenerating manifest -> MUST fail closed.
+	r.writeFile("feature.go", "package main\n\nfunc featureValue() int {\n\treturn 7\n}\n")
+	r.writeFile("uncovered.go", "package main\n\nfunc uncovered() int {\n\treturn 1\n}\n")
+	r.mustGit("add", "feature.go", "uncovered.go")
+	r.mustGit("commit", "-m", "add uncovered file")
+	uncoveredSHA := r.mustGit("rev-parse", "HEAD")
+
+	out, err = r.runCmd([]string{"SLO_GATE_ALLOW_MISSING_GOVULNCHECK=1"}, "", "sh", "scripts/verify-gate.sh", "run")
+	if err != nil {
+		t.Fatalf("verify-gate.sh run on uncovered commit failed: %v\n%s", err, out)
+	}
+	out, err = r.runCmd(nil, "", "sh", "scripts/verify-gate.sh", "write-review", "--reviewer", "code-reviewer", "--summary", "refresh")
+	if err != nil {
+		t.Fatalf("write-review on uncovered commit failed: %v\n%s", err, out)
+	}
+	out, err = r.runPrePush("refs/heads/stitch/manifest-test", uncoveredSHA)
+	if err == nil || !strings.Contains(out, "uncovered changed file") {
+		t.Fatalf("expected uncovered file on stitch/* to fail closed, err=%v out=%s", err, out)
 	}
 }

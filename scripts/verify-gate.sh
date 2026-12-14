@@ -5,8 +5,10 @@
 # Subcommands:
 #   install-hooks
 #   check-clean
-#   run [--skip-openapi] [--skip-lint] [--skip-cluster]
+#   run [--skip-openapi] [--skip-lint] [--skip-cluster] [--write-manifest]
 #   write-review --reviewer <id> [--verdict APPROVE] [--summary <text>] [--tree <sha>]
+#   write-manifest [--base <ref>] [--output <path>] [--proof-artifacts <csv>]
+#   check-manifest [--base <ref>] [--manifest <path>] [--ref <sha>]
 #   check-verify [--tree <sha>]
 #   check-review [--tree <sha>]
 #   check-receipts [--tree <sha>]
@@ -262,11 +264,13 @@ cmd_run() {
   skip_openapi=0
   skip_lint=0
   skip_cluster=0
+  write_manifest=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --skip-openapi) skip_openapi=1; shift ;;
       --skip-lint) skip_lint=1; shift ;;
       --skip-cluster) skip_cluster=1; shift ;;
+      --write-manifest) write_manifest=1; shift ;;
       *) die "unknown option for run: $1" ;;
     esac
   done
@@ -354,6 +358,10 @@ status=PASS
 EOF
   mv "$tmp_receipt" "${rdir}/verify.receipt"
   printf 'OK: wrote tree-bound verification receipt %s/verify.receipt (tree=%s)\n' "$rdir" "$tree_sha"
+  if [ "$write_manifest" -eq 1 ]; then
+    [ -f "tools/verify-manifest/main.go" ] || die "tools/verify-manifest/main.go is missing"
+    go run ./tools/verify-manifest generate --checks "$checks"
+  fi
 }
 
 cmd_write_review() {
@@ -500,8 +508,27 @@ cmd_check_receipts() {
   validate_review_receipt "$target_tree"
 }
 
+cmd_write_manifest() {
+  root="$(repo_root)"
+  cd "$root" || exit 1
+  [ -f "tools/verify-manifest/main.go" ] || die "tools/verify-manifest/main.go is missing"
+  target_tree="$(git rev-parse 'HEAD^{tree}' 2>/dev/null)" || die "cannot resolve HEAD^{tree}"
+  validate_verify_receipt "$target_tree" >/dev/null
+  rdir="$(receipt_dir)"
+  checks="$(read_field "${rdir}/verify.receipt" checks)"
+  [ -n "$checks" ] || checks="verify-gate"
+  go run ./tools/verify-manifest generate --checks "$checks" "$@"
+}
+
+cmd_check_manifest() {
+  root="$(repo_root)"
+  cd "$root" || exit 1
+  [ -f "tools/verify-manifest/main.go" ] || die "tools/verify-manifest/main.go is missing"
+  go run ./tools/verify-manifest verify "$@"
+}
+
 subcmd="${1:-}"
-[ -n "$subcmd" ] || die "usage: $0 <install-hooks|check-clean|run|write-review|check-verify|check-review|check-receipts> [args...]"
+[ -n "$subcmd" ] || die "usage: $0 <install-hooks|check-clean|run|write-review|write-manifest|check-manifest|check-verify|check-review|check-receipts> [args...]"
 shift
 
 case "$subcmd" in
@@ -509,6 +536,8 @@ case "$subcmd" in
   check-clean) cmd_check_clean "$@" ;;
   run) cmd_run "$@" ;;
   write-review) cmd_write_review "$@" ;;
+  write-manifest) cmd_write_manifest "$@" ;;
+  check-manifest) cmd_check_manifest "$@" ;;
   check-verify) cmd_check_verify "$@" ;;
   check-review) cmd_check_review "$@" ;;
   check-receipts) cmd_check_receipts "$@" ;;
