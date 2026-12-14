@@ -1,9 +1,9 @@
 package ilb
 
 import (
+	"cmp"
 	"math"
 	"slices"
-	"sort"
 )
 
 func addNonnegative(a, b int64) int64 {
@@ -17,7 +17,9 @@ func addNonnegative(a, b int64) int64 {
 // plus pure functions over explicit inputs. It holds no state and no clock —
 // every timestamp arrives as nowMs.
 type Scheduler struct {
-	policy PolicyConfig
+	policy    PolicyConfig
+	prepared  preparedScorePolicy
+	validated bool
 }
 
 // NewScheduler validates the policy and returns a ready scheduler.
@@ -25,7 +27,11 @@ func NewScheduler(policy PolicyConfig) (Scheduler, error) {
 	if err := policy.Validate(); err != nil {
 		return Scheduler{}, err
 	}
-	return Scheduler{policy: policy}, nil
+	return Scheduler{
+		policy:    policy,
+		prepared:  prepareScorePolicy(policy),
+		validated: true,
+	}, nil
 }
 
 // Policy returns the validated configuration the scheduler runs on.
@@ -66,8 +72,12 @@ func (s Scheduler) admission(in ScheduleInput) []string {
 // the machine-readable reasons a candidate is ineligible. An empty result
 // means the candidate may be scored.
 func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int64) []string {
-	reasons := fitReasons(sys, job)
-	reasons = append(reasons, psiReasons(sys, policy.PSILimits, nowMs)...)
+	return filterReasons(&sys, &job, &policy, nowMs)
+}
+
+func filterReasons(sys *SystemInput, job *JobInput, policy *PolicyConfig, nowMs int64) []string {
+	reasons := appendFitReasons(nil, sys, job)
+	reasons = appendPSIReasons(reasons, sys, policy.PSILimits, nowMs)
 	if policy.MaxErrorStreak >= 0 && sys.Learn.ErrStreak > policy.MaxErrorStreak &&
 		(policy.ErrorStreakCooldownMs <= 0 || !sys.Learn.hasOutcome() || !elapsedBeyond(nowMs, sys.Learn.LastOutcomeMs, policy.ErrorStreakCooldownMs)) {
 		reasons = append(reasons, "error_streak")
@@ -81,9 +91,8 @@ func FilterReasons(sys SystemInput, job JobInput, policy PolicyConfig, nowMs int
 	return reasons
 }
 
-// fitReasons reports the static fit and capacity mismatches for one system.
-func fitReasons(sys SystemInput, job JobInput) []string {
-	var reasons []string
+// appendFitReasons appends the static fit and capacity mismatches for one system.
+func appendFitReasons(reasons []string, sys *SystemInput, job *JobInput) []string {
 	if sys.Status != StatusOnline {
 		reasons = append(reasons, "system_not_online")
 	}
@@ -98,7 +107,8 @@ func fitReasons(sys SystemInput, job JobInput) []string {
 			reasons = append(reasons, "capability_missing:"+capability)
 		}
 	}
-	for _, requirement := range job.RequiredToolchains {
+	for i := range job.RequiredToolchains {
+		requirement := &job.RequiredToolchains[i]
 		if !systemSatisfiesToolchain(sys, requirement) {
 			reasons = append(reasons, "toolchain_missing:"+requirement.Toolchain+":"+requirement.VersionSpec)
 		}
@@ -114,18 +124,35 @@ func fitReasons(sys SystemInput, job JobInput) []string {
 	return reasons
 }
 
-func systemSatisfiesToolchain(sys SystemInput, requirement ToolchainRequirementInput) bool {
-	for _, capability := range sys.ToolchainCapabilities {
+func systemSatisfiesToolchain(sys *SystemInput, requirement *ToolchainRequirementInput) bool {
+	for i := range sys.ToolchainCapabilities {
+		capability := &sys.ToolchainCapabilities[i]
 		if capability.Toolchain != requirement.Toolchain || !ToolchainVersionSatisfies(requirement.VersionSpec, capability.Version) {
 			continue
 		}
-		present := map[string]bool{}
+		if len(requirement.Components) == 0 {
+			return true
+		}
+		if len(capability.Components) <= 16 || len(requirement.Components) <= 4 {
+			missing := false
+			for _, component := range requirement.Components {
+				if !contains(capability.Components, component) {
+					missing = true
+					break
+				}
+			}
+			if !missing {
+				return true
+			}
+			continue
+		}
+		present := make(map[string]struct{}, len(capability.Components))
 		for _, component := range capability.Components {
-			present[component] = true
+			present[component] = struct{}{}
 		}
 		missing := false
 		for _, component := range requirement.Components {
-			if !present[component] {
+			if _, ok := present[component]; !ok {
 				missing = true
 				break
 			}
@@ -137,9 +164,8 @@ func systemSatisfiesToolchain(sys SystemInput, requirement ToolchainRequirementI
 	return false
 }
 
-// psiReasons reports every pressure limit the system currently violates.
-func psiReasons(sys SystemInput, limits PSILimits, nowMs int64) []string {
-	var reasons []string
+// appendPSIReasons appends every pressure limit the system currently violates.
+func appendPSIReasons(reasons []string, sys *SystemInput, limits PSILimits, nowMs int64) []string {
 	if limits.MaxAgeMs > 0 && (sys.PSI.AsOfMs <= 0 || nowMs-sys.PSI.AsOfMs > limits.MaxAgeMs) {
 		reasons = append(reasons, "psi_stale")
 	}
@@ -169,37 +195,36 @@ func effectivePolicy(base PolicyConfig, rule RuleInput) PolicyConfig {
 	return base
 }
 
-// scopedPool keeps the systems of one pool, ordered by tier then id, and sums
-// their assignments.
-func scopedPool(systems []SystemInput, poolID string) ([]SystemInput, int64) {
-	var scoped []SystemInput
-	var totalMicro int64
-	for _, sys := range systems {
+func ruleHasPolicyOverrides(rule RuleInput) bool {
+	return rule.PSIOverrides != nil || rule.WeightOverrides != nil || rule.TierHysteresis != nil
+}
+
+// scopedPoolSummary counts systems belonging to one pool, sums their
+// assignments, and computes the lowest tier present in the pool.
+func scopedPoolSummary(systems []SystemInput, poolID string) (count int, baseTier int, totalMicro int64) {
+	for i := range systems {
+		sys := &systems[i]
 		if sys.PoolID != poolID {
 			continue
 		}
-		scoped = append(scoped, sys)
+		if count == 0 || sys.Tier < baseTier {
+			baseTier = sys.Tier
+		}
+		count++
 		totalMicro = addNonnegative(totalMicro, max(0, sys.Learn.AssignmentsMicro))
 	}
-	sort.Slice(scoped, func(i, j int) bool {
-		if scoped[i].Tier != scoped[j].Tier {
-			return scoped[i].Tier < scoped[j].Tier
-		}
-		return scoped[i].ID < scoped[j].ID
-	})
-	return scoped, totalMicro
+	return count, baseTier, totalMicro
 }
 
-// baseTierOf picks the cascade base: the pool's lowest configured tier, so
+// baseTierWithPool lowers baseTier to the pool's lowest configured tier, so
 // escalation is measured against what the pool prefers, not what is present.
-func baseTierOf(scoped []SystemInput, tiers []PoolTier) int {
-	base := scoped[0].Tier
+func baseTierWithPool(baseTier int, tiers []PoolTier) int {
 	for _, t := range tiers {
-		if t.Tier < base {
-			base = t.Tier
+		if t.Tier < baseTier {
+			baseTier = t.Tier
 		}
 	}
-	return base
+	return baseTier
 }
 
 func elapsedBeyond(now, then, limit int64) bool {
@@ -242,22 +267,135 @@ func placementOf(pool PoolInput, tier int) string {
 	return PlacementSpread
 }
 
+type budgetCount struct {
+	ref   string
+	count int
+}
+
+const smallBudgetLimit = 16
+
+type budgetCounter struct {
+	small    [smallBudgetLimit]budgetCount
+	smallLen int
+	overflow map[string]int
+}
+
+func (c *budgetCounter) allow(ref string, k int) bool {
+	if c.overflow != nil {
+		if c.overflow[ref] >= k {
+			return false
+		}
+		c.overflow[ref]++
+		return true
+	}
+	for i := 0; i < c.smallLen; i++ {
+		if c.small[i].ref == ref {
+			if c.small[i].count >= k {
+				return false
+			}
+			c.small[i].count++
+			return true
+		}
+	}
+	if c.smallLen < smallBudgetLimit {
+		c.small[c.smallLen] = budgetCount{ref: ref, count: 1}
+		c.smallLen++
+		return true
+	}
+	c.overflow = make(map[string]int, smallBudgetLimit*2)
+	for i := 0; i < c.smallLen; i++ {
+		c.overflow[c.small[i].ref] = c.small[i].count
+	}
+	c.overflow[ref] = 1
+	return true
+}
+
 // TopKPerBudgetRef keeps the first k ranked candidates of every budget_ref
 // group, preserving rank order inside each group. k <= 0 keeps everything.
 func TopKPerBudgetRef(ranked []ScoredCandidate, k int) []ScoredCandidate {
 	if k <= 0 {
 		return append([]ScoredCandidate(nil), ranked...)
 	}
-	counts := make(map[string]int, len(ranked))
-	out := make([]ScoredCandidate, 0, len(ranked))
+	if len(ranked) == 0 {
+		return []ScoredCandidate{}
+	}
+	if len(ranked) <= k {
+		return append([]ScoredCandidate(nil), ranked...)
+	}
+	var counts budgetCounter
+	out := make([]ScoredCandidate, 0, min(len(ranked), smallBudgetLimit))
 	for _, candidate := range ranked {
-		if counts[candidate.BudgetRef] >= k {
+		if !counts.allow(candidate.BudgetRef, k) {
 			continue
 		}
-		counts[candidate.BudgetRef]++
 		out = append(out, candidate)
 	}
 	return out
+}
+
+func selectChosenAndWinners(evaluated []ScoredCandidate, chosenTier, chosenCount, k int) (ScoredCandidate, []ScoredCandidate) {
+	var chosen ScoredCandidate
+	hasChosen := false
+	if k <= 0 || chosenCount <= k {
+		winners := make([]ScoredCandidate, 0, chosenCount)
+		for i := range evaluated {
+			candidate := &evaluated[i]
+			if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
+				continue
+			}
+			if !hasChosen {
+				chosen = *candidate
+				hasChosen = true
+			}
+			winners = append(winners, *candidate)
+		}
+		return chosen, winners
+	}
+	var counts budgetCounter
+	winners := make([]ScoredCandidate, 0, min(chosenCount, smallBudgetLimit))
+	for i := range evaluated {
+		candidate := &evaluated[i]
+		if candidate.Tier != chosenTier || len(candidate.RejectionReasons) != 0 {
+			continue
+		}
+		if !hasChosen {
+			chosen = *candidate
+			hasChosen = true
+		}
+		if !counts.allow(candidate.BudgetRef, k) {
+			continue
+		}
+		winners = append(winners, *candidate)
+	}
+	return chosen, winners
+}
+
+func compareEvaluated(a, b ScoredCandidate) int {
+	if c := compareRanked(a, b); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Tier, b.Tier)
+}
+
+func (s Scheduler) resolvePolicy(rule RuleInput) (PolicyConfig, preparedScorePolicy, error) {
+	if s.validated && !ruleHasPolicyOverrides(rule) {
+		return s.policy, s.prepared, nil
+	}
+	policy := effectivePolicy(s.policy, rule)
+	if err := policy.Validate(); err != nil {
+		return PolicyConfig{}, preparedScorePolicy{}, err
+	}
+	return policy, prepareScorePolicy(policy), nil
+}
+
+func aggregateRejections(evaluated []ScoredCandidate) map[string]int {
+	reasons := map[string]int{}
+	for _, candidate := range evaluated {
+		for _, reason := range candidate.RejectionReasons {
+			reasons[reason]++
+		}
+	}
+	return reasons
 }
 
 // Schedule runs the full deterministic placement pipeline for one job:
@@ -270,84 +408,64 @@ func (s Scheduler) Schedule(in ScheduleInput) (Decision, error) {
 	if reasons := s.admission(in); len(reasons) > 0 {
 		return dec, &AdmissionError{JobID: in.Job.ID, Reasons: reasons}
 	}
-	policy := effectivePolicy(s.policy, in.Rule)
-	if err := policy.Validate(); err != nil {
+	policy, prepared, err := s.resolvePolicy(in.Rule)
+	if err != nil {
 		return dec, &AdmissionError{JobID: in.Job.ID, Reasons: []string{"invalid_rule_policy: " + err.Error()}}
 	}
 
-	scoped, totalMicro := scopedPool(in.Systems, in.Pool.ID)
-	if len(scoped) == 0 {
+	scopedCount, minTier, totalMicro := scopedPoolSummary(in.Systems, in.Pool.ID)
+	if scopedCount == 0 {
 		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: map[string]int{"pool_empty": 0}}
 	}
-	baseTier := baseTierOf(scoped, in.Pool.Tiers)
+	baseTier := baseTierWithPool(minTier, in.Pool.Tiers)
 
-	evaluated := make([]ScoredCandidate, 0, len(scoped))
-	var eligibleTiers []int
+	evaluated := make([]ScoredCandidate, 0, scopedCount)
 	denominators := newFitDenominators(in.Job, policy.FitSaturation)
 	poolLogMicro := lnMicro(totalMicro)
-	for _, sys := range scoped {
-		scored := scorePool(Candidate{
-			System:         sys,
-			Job:            in.Job,
-			PoolTotalMicro: totalMicro,
-			TierOffset:     sys.Tier - baseTier,
-			Placement:      placementOf(in.Pool, sys.Tier),
-		}, policy, in.NowMs, denominators, poolLogMicro)
+	chosenTier, foundTier, chosenCount := 0, false, 0
+	hasPrevTier := false
+	prevTier := 0
+	placement := ""
+	for i := range in.Systems {
+		sys := &in.Systems[i]
+		if sys.PoolID != in.Pool.ID {
+			continue
+		}
+		if !hasPrevTier || sys.Tier != prevTier {
+			hasPrevTier = true
+			prevTier = sys.Tier
+			placement = placementOf(in.Pool, sys.Tier)
+		}
+		scored := scorePool(
+			sys,
+			&in.Job,
+			sys.Tier-baseTier,
+			placement,
+			&policy,
+			in.NowMs,
+			denominators,
+			poolLogMicro,
+			prepared,
+		)
 		evaluated = append(evaluated, scored)
-		if len(scored.RejectionReasons) == 0 && !slices.Contains(eligibleTiers, scored.Tier) {
-			eligibleTiers = append(eligibleTiers, scored.Tier)
-		}
-	}
-	slices.SortStableFunc(evaluated, compareRanked)
-	dec.Trace.Candidates = evaluated
-
-	chosenTier, foundTier := 0, false
-	for _, tier := range tiersOf(scoped) {
-		if slices.Contains(eligibleTiers, tier) {
-			chosenTier, foundTier = tier, true
-			break
-		}
-	}
-	if !foundTier {
-		reasons := map[string]int{}
-		for _, candidate := range evaluated {
-			for _, reason := range candidate.RejectionReasons {
-				reasons[reason]++
+		if len(scored.RejectionReasons) == 0 {
+			if !foundTier || scored.Tier < chosenTier {
+				chosenTier, foundTier, chosenCount = scored.Tier, true, 1
+			} else if scored.Tier == chosenTier {
+				chosenCount++
 			}
 		}
-		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: reasons}
 	}
-	ranked := make([]ScoredCandidate, 0, len(evaluated))
-	for _, candidate := range evaluated {
-		if candidate.Tier == chosenTier && len(candidate.RejectionReasons) == 0 {
-			ranked = append(ranked, candidate)
-		}
+	slices.SortFunc(evaluated, compareEvaluated)
+	dec.Trace.Candidates = evaluated
+
+	if !foundTier {
+		return dec, &DeadSelectorError{JobID: in.Job.ID, PoolID: in.Pool.ID, Reasons: aggregateRejections(evaluated)}
 	}
 
-	dec.Chosen = ranked[0]
-	dec.Winners = TopKPerBudgetRef(ranked, policy.TopKPerBudget)
+	dec.Chosen, dec.Winners = selectChosenAndWinners(evaluated, chosenTier, chosenCount, policy.TopKPerBudget)
 	dec.Trace.ToSystemID = dec.Chosen.SystemID
 	dec.Trace.ScoreMicro = dec.Chosen.ScoreMicro
 	dec.Trace.TierEscalation = chosenTier > baseTier
 	return dec, nil
-}
-
-// tiersOf returns the distinct tier numbers present among the scoped systems
-// in ascending order — the cascade walks them lowest first.
-func tiersOf(systems []SystemInput) []int {
-	var tiers []int
-	for _, sys := range systems {
-		found := false
-		for _, tier := range tiers {
-			if tier == sys.Tier {
-				found = true
-				break
-			}
-		}
-		if !found {
-			tiers = append(tiers, sys.Tier)
-		}
-	}
-	sort.Ints(tiers)
-	return tiers
 }
