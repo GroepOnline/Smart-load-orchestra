@@ -226,20 +226,22 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 		}
 		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)
 	}
+	processed := 0
+	for _, msg := range msgs {
+		if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
+			w.reclaimMu.Lock()
+			w.reclaimStarts[shard] = "0-0"
+			w.reclaimMu.Unlock()
+			return processed, err
+		}
+		processed++
+	}
 	w.reclaimMu.Lock()
 	if next == "" {
 		next = "0-0"
 	}
 	w.reclaimStarts[shard] = next
 	w.reclaimMu.Unlock()
-
-	processed := 0
-	for _, msg := range msgs {
-		if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
-			return processed, err
-		}
-		processed++
-	}
 	return processed, nil
 }
 

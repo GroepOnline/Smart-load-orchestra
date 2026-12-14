@@ -137,6 +137,26 @@ func (s *OutboxStore) decodePendingEvents(shard int, ids []string, vals []any) (
 	return events, nil
 }
 
+func outboxBridgeKeys(shard int) ([]string, error) {
+	itemsKey, err := OutboxItemsKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := OutboxPendingKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	streamKey, err := OutboxStreamKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	metaKey, err := OutboxStreamMetaKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	return []string{itemsKey, pendingKey, streamKey, metaKey}, nil
+}
+
 // BridgeToStream atomically moves pending events into their shard stream and
 // removes them from the outbox in the same pinned single-slot script. Events
 // already bridged by a competing relay are skipped idempotently.
@@ -144,19 +164,7 @@ func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []do
 	if shard < 0 || shard >= s.shardCount || len(events) == 0 {
 		return 0, ErrBadInput
 	}
-	itemsKey, err := OutboxItemsKey(shard)
-	if err != nil {
-		return 0, err
-	}
-	pendingKey, err := OutboxPendingKey(shard)
-	if err != nil {
-		return 0, err
-	}
-	streamKey, err := OutboxStreamKey(shard)
-	if err != nil {
-		return 0, err
-	}
-	metaKey, err := OutboxStreamMetaKey(shard)
+	keys, err := outboxBridgeKeys(shard)
 	if err != nil {
 		return 0, err
 	}
@@ -171,7 +179,7 @@ func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []do
 		}
 		args = append(args, event.ID, event.Type)
 	}
-	reply, err := s.pin.Run(ctx, ControlOutboxBridge, []string{itemsKey, pendingKey, streamKey, metaKey}, args, s.writePin)
+	reply, err := s.pin.Run(ctx, ControlOutboxBridge, keys, args, s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
 	}
