@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "baf97aec51889185fcb04c228e1f64a69ea762cc",
   "base_tree_sha": "3457015d00ea19fa4586b96bf4957896d5c57a5e",
-  "diff_digest_sha256": "69a435c818da2328c4af822c2299c81f7ebd4596b67d63e78ff508a5ddba04ee",
+  "diff_digest_sha256": "c7374a0d0e8e85278cdfb88261f9437ffcb7d4f5d331caaa433e83df1acdb93b",
   "checks": [
     "domain-proof",
     "go-build",
@@ -59,12 +59,12 @@
     {
       "path": "tools/verify-manifest/main.go",
       "status": "A",
-      "sha256": "922033b8a4ef50b20505e9abe0c44a971410da48d166915c880ebdfe1a016088"
+      "sha256": "735ff3fe1dbbc27f5238131012c249f58aeaf77eaed85c5cb693e8d05124978c"
     },
     {
       "path": "tools/verify-manifest/main_test.go",
       "status": "A",
-      "sha256": "934b53b7fe1a3ab69e546e425885dbcfdfc99ce1dbbe5ae7aee6440d1cdabc1d"
+      "sha256": "5cd4b917947a60ec6855b3ccbdb473478d8d67522d27a4d4b8b4cdda0c1e742a"
     }
   ],
   "proof_artifacts": [
