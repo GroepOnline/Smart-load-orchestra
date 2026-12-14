@@ -11,6 +11,23 @@ the DLQ. A 60 s downstream outage is the canonical drill: events must
 dead-letter cleanly, be inspectable, and replay **only with operator
 authorization** — replay is a mutation with real-world side effects.
 
+## Durability and legacy cutover boundary
+
+`cmd/chef-relay` bridges pending outbox rows into the shard stream and removes
+those rows in one pinned single-slot Lua transition; DLQ put, retry-update and
+delete are likewise pinned scripts with WAITAOF evidence. Do not repair these
+paths with direct unpinned `XADD`, `HSET` or `HDEL` commands.
+
+The pre-relay tenant-wide durable replay hash `{tenant:webhook-dlq}:deadletters`
+is superseded and is intentionally not migrated into per-subscription
+`{dlq:<subId>}` keys. On exact pre-relay `main` there was no outbound webhook
+producer wired to write that legacy hash through a product path: the control
+plane constructed the dispatcher only as the replay port, while signing-secret
+backing returned unavailable for referenced secrets. Residual legacy entries
+are therefore test/manual state rather than canonical production DLQ data.
+Before first activation, verify the legacy key is absent or empty; do not
+replay or import it through the new per-subscription endpoint.
+
 ## Inspection
 
 1. Identify the DLQ depth per destination:
