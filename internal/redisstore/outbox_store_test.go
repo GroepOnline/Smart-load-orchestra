@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -277,5 +279,49 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 	}
 	if !sawWaitAOFAfterEval {
 		t.Fatalf("WAITAOF after bridge evalsha missing in commands %v", commands)
+	}
+}
+
+type fixedReplySlotProvider struct {
+	reply any
+}
+
+func (p fixedReplySlotProvider) Run(context.Context, *Script, []string, []any, Pin) (any, error) {
+	return p.reply, nil
+}
+
+func (p fixedReplySlotProvider) RangeByScore(context.Context, string, int64, int) ([]string, error) {
+	return nil, errors.New("unexpected RangeByScore")
+}
+
+func (p fixedReplySlotProvider) Cmdable(context.Context, string) (redis.Cmdable, error) {
+	return nil, errors.New("unexpected Cmdable")
+}
+
+func TestOutboxBridgeRejectsOutOfRangeScriptCount(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	ev := domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.queued",
+		Shard:    3,
+		Data:     map[string]any{"job_id": "job_bounded_bridge_count"},
+	}
+	for _, tc := range []struct {
+		name  string
+		reply int64
+	}{
+		{name: "negative", reply: -1},
+		{name: "above_batch", reply: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outbox, err := NewOutboxStore(fixedReplySlotProvider{reply: tc.reply}, newTestClock(), 16, Pin{Local: 1, Timeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := outbox.BridgeToStream(context.Background(), 3, []domain.Event{ev})
+			if err == nil || !strings.Contains(err.Error(), "invalid bridge count") {
+				t.Fatalf("bridged=%d err=%v, want invalid bridge count", got, err)
+			}
+		})
 	}
 }

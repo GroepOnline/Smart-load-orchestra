@@ -179,6 +179,9 @@ func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []do
 	if err != nil {
 		return 0, err
 	}
+	if bridged < 0 || bridged > int64(len(events)) {
+		return 0, fmt.Errorf("redisstore: invalid bridge count %d for %d events", bridged, len(events))
+	}
 	return int(bridged), nil
 }
 
