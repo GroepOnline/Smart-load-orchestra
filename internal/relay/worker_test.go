@@ -560,3 +560,73 @@ func TestReclaimShardAdvancesAutoClaimCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestReclaimShardResetsCursorOnProcessingError(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.failed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := newMemStreamStore()
+	cmdable := &reclaimCursorCmdable{
+		Cmdable: &memStreamCmdable{store: base},
+		pending: []redis.XMessage{
+			{ID: "1-0", Values: map[string]any{"payload": string(rawEv)}},
+			{ID: "2-0", Values: map[string]any{"payload": string(rawEv)}},
+			{ID: "3-0", Values: map[string]any{"payload": string(rawEv)}},
+		},
+	}
+	dests := &memDestinations{
+		dests: []domain.WebhookDestination{
+			{
+				Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+				Endpoint:   "https://failing.example/hook",
+				SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+				EventTypes: []string{"job.failed"},
+			},
+		},
+	}
+	failFirst := true
+	deliverer := stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+		if failFirst {
+			failFirst = false
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true, Err: errors.New("503")}, errors.New("dlq write failed")
+		}
+		return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+	}}
+	cfg := testRelayConfig(t)
+	cfg.StreamClaimBatchSize = 2
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        staticCmdableProvider{cmd: cmdable},
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := w.ReclaimShard(ctx, 0); err == nil {
+		t.Fatal("expected ReclaimShard error when processing fails")
+	}
+	// Because processing failed, the next reclaim must restart from "0-0" rather
+	// than advancing behind the failed entry to "2-0".
+	if _, err := w.ReclaimShard(ctx, 0); err != nil {
+		t.Fatalf("second ReclaimShard: %v", err)
+	}
+	wantStarts := []string{"0-0", "0-0"}
+	if len(cmdable.starts) != len(wantStarts) {
+		t.Fatalf("starts=%v, want %v", cmdable.starts, wantStarts)
+	}
+	for i, want := range wantStarts {
+		if cmdable.starts[i] != want {
+			t.Fatalf("starts=%v, want %v", cmdable.starts, wantStarts)
+		}
+	}
+}
