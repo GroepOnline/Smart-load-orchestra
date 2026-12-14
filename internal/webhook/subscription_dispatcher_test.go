@@ -331,6 +331,35 @@ func TestSubscriptionDispatcherSecretBindingDeniedIsPermanent(t *testing.T) {
 	}
 }
 
+func TestSubscriptionDispatcherNoSecretRefsIsPermanent(t *testing.T) {
+	slots := &fakeSlotProvider{hashes: make(map[string]map[string]string)}
+	resolver := func(context.Context, []string) ([]string, error) {
+		return nil, ErrNoSecretRefs
+	}
+	client := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, errors.New("unexpected request")
+	})
+	disp, err := NewSubscriptionDispatcherWithClient(client, resolver, slots, testDLQWritePin, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, dlqErr := disp.DeliverWithRetries(context.Background(), "sub_1", Delivery{
+		ID:        "evt_unsigned",
+		Endpoint:  "https://receiver.example/hook",
+		EventType: "job.failed",
+		Payload:   []byte(`{"id":"evt_unsigned"}`),
+	}, 3)
+	if dlqErr != nil {
+		t.Fatalf("dlqErr=%v", dlqErr)
+	}
+	if res.OK || res.Retryable || res.DeadLettered || !errors.Is(res.Err, ErrNoSecretRefs) {
+		t.Fatalf("res=%+v, want permanent missing-secret-ref failure without DLQ", res)
+	}
+	if len(slots.runs) != 0 {
+		t.Fatalf("missing secret refs wrote DLQ scripts: %v", slots.runs)
+	}
+}
+
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }

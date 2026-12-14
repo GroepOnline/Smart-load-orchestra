@@ -284,7 +284,7 @@ func (d *Dispatcher) signedRequest(ctx context.Context, del Delivery) (*http.Req
 // reason. SecretRef binding denials are permanent policy rejections and fail
 // closed without queueing to the DLQ.
 func isRetryableSetupError(err error) bool {
-	return errors.Is(err, errSecretResolve) && !errors.Is(err, auth.ErrSecretBindingDenied)
+	return errors.Is(err, errSecretResolve) && !errors.Is(err, auth.ErrSecretBindingDenied) && !errors.Is(err, ErrNoSecretRefs)
 }
 
 func (d *Dispatcher) recordDeadLetter(ctx context.Context, del Delivery, prior *DeadLetter, res Result) error {
