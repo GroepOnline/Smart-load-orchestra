@@ -225,6 +225,24 @@ func TestVerifyFailClosedCases(t *testing.T) {
 				m.ChangedFiles = append(m.ChangedFiles, FileEntry{Path: "zz_ghost.go", Status: "A", SHA256: strings.Repeat("e", 64)})
 			}, "unchanged/extra file"},
 			{"status mismatch", func(m *Manifest) { m.ChangedFiles[0].Status = "A" }, "status mismatch"},
+			{"proof artifact traversal", func(m *Manifest) {
+				m.ProofArtifacts[0].Path = "../outside.txt"
+			}, "invalid proof_artifacts entry path"},
+			{"proof artifact absolute path", func(m *Manifest) {
+				m.ProofArtifacts[0].Path = "/etc/passwd"
+			}, "invalid proof_artifacts entry path"},
+			{"proof artifact non-normalized path", func(m *Manifest) {
+				m.ProofArtifacts[0].Path = "internal/bootstrap/testdata/../testdata/golden.json"
+			}, "path must be normalized"},
+			{"changed file traversal", func(m *Manifest) {
+				m.ChangedFiles[0].Path = "../escape.go"
+			}, "invalid changed_files entry path"},
+			{"changed file absolute path", func(m *Manifest) {
+				m.ChangedFiles[0].Path = "/etc/passwd"
+			}, "invalid changed_files entry path"},
+			{"changed file non-normalized path", func(m *Manifest) {
+				m.ChangedFiles[0].Path = "./README.md"
+			}, "path must be normalized"},
 		}
 
 		for _, tc := range cases {
@@ -270,6 +288,66 @@ func TestVerifyFailClosedCases(t *testing.T) {
 		}
 		if err := run([]string{"verify", "--manifest", "/abs/path.json"}, &out); err == nil {
 			t.Fatal("expected error with absolute --manifest")
+		}
+	})
+
+	t.Run("readSourceBytes and sourceFileExists reject traversal and escapes", func(t *testing.T) {
+		r := newManifestTestRepo(t)
+		outside := filepath.Join(filepath.Dir(r.dir), "outside-secret.txt")
+		if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
+			t.Fatalf("write outside file: %v", err)
+		}
+		if err := os.Symlink(outside, filepath.Join(r.dir, "escape_link.txt")); err != nil {
+			t.Fatalf("create escape symlink: %v", err)
+		}
+
+		badPaths := []string{
+			"",
+			".",
+			"..",
+			"../outside-secret.txt",
+			"sub/../../outside-secret.txt",
+			"/etc/passwd",
+			"./README.md",
+			"a/../README.md",
+			"a\\b.txt",
+			" README.md ",
+		}
+		for _, p := range badPaths {
+			if _, err := readSourceBytes(r.dir, "", p); err == nil {
+				t.Fatalf("readSourceBytes(%q) unexpectedly succeeded", p)
+			}
+			if _, err := readSourceBytes(r.dir, "HEAD", p); err == nil {
+				t.Fatalf("readSourceBytes(HEAD, %q) unexpectedly succeeded", p)
+			}
+			if _, err := sourceFileExists(r.dir, "", p); err == nil {
+				t.Fatalf("sourceFileExists(%q) unexpectedly succeeded", p)
+			}
+			if _, err := sourceFileExists(r.dir, "HEAD", p); err == nil {
+				t.Fatalf("sourceFileExists(HEAD, %q) unexpectedly succeeded", p)
+			}
+		}
+
+		// Symlink escaping repository root must fail closed via os.OpenRoot.
+		if _, err := readSourceBytes(r.dir, "", "escape_link.txt"); err == nil {
+			t.Fatal("readSourceBytes unexpectedly followed symlink escaping repo root")
+		}
+		if _, err := sourceFileExists(r.dir, "", "escape_link.txt"); err == nil {
+			t.Fatal("sourceFileExists unexpectedly followed symlink escaping repo root")
+		}
+
+		// Valid repository-relative paths succeed.
+		data, err := readSourceBytes(r.dir, "", "README.md")
+		if err != nil || string(data) != "initial\n" {
+			t.Fatalf("readSourceBytes valid file failed: data=%q err=%v", string(data), err)
+		}
+		exists, err := sourceFileExists(r.dir, "", "README.md")
+		if err != nil || !exists {
+			t.Fatalf("sourceFileExists valid file failed: exists=%v err=%v", exists, err)
+		}
+		exists, err = sourceFileExists(r.dir, "", "does-not-exist.txt")
+		if err != nil || exists {
+			t.Fatalf("sourceFileExists missing file failed: exists=%v err=%v", exists, err)
 		}
 	})
 }

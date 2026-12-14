@@ -116,7 +116,11 @@ func runGenerate(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(root, filepath.FromSlash(manifestRel)), encoded); err != nil {
+	_, _, dstPath, err := resolveContainedPath(root, manifestRel)
+	if err != nil {
+		return fmt.Errorf("resolve manifest output path: %w", err)
+	}
+	if err := writeFileAtomic(dstPath, encoded); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "OK: wrote deterministic verification manifest %s (changed=%d proof=%d base=%s)\n",
@@ -170,7 +174,7 @@ func buildManifest(root, baseRef, manifestRel string, checks, extraProofs []stri
 	for _, entry := range diffEntries {
 		hash := ""
 		if entry.Status != "D" {
-			hash, err = hashDiskFile(filepath.Join(root, filepath.FromSlash(entry.Path)))
+			hash, err = hashRepoFile(root, entry.Path)
 			if err != nil {
 				return nil, fmt.Errorf("hash changed file %s: %w", entry.Path, err)
 			}
@@ -188,7 +192,7 @@ func buildManifest(root, baseRef, manifestRel string, checks, extraProofs []stri
 	}
 	proofs := make([]ProofArtifact, 0, len(proofPaths))
 	for _, p := range proofPaths {
-		hash, err := hashDiskFile(filepath.Join(root, filepath.FromSlash(p)))
+		hash, err := hashRepoFile(root, p)
 		if err != nil {
 			return nil, fmt.Errorf("hash proof artifact %s: %w", p, err)
 		}
@@ -317,7 +321,11 @@ func verifyChangedFiles(root, gitRef, manifestRel string, declared, actual []Fil
 	seen := make(map[string]struct{}, len(declared))
 	prevPath := ""
 	for _, entry := range declared {
-		if entry.Path == "" || entry.Path == manifestRel {
+		normPath, err := validateStrictRelPath(entry.Path)
+		if err != nil {
+			return fmt.Errorf("invalid changed_files entry path %q: %w", entry.Path, err)
+		}
+		if normPath == manifestRel {
 			return fmt.Errorf("invalid changed_files entry path %q", entry.Path)
 		}
 		if prevPath != "" && entry.Path < prevPath {
@@ -381,8 +389,8 @@ func verifyProofArtifacts(root, gitRef string, proofs []ProofArtifact) error {
 	seen := make(map[string]struct{}, len(proofs))
 	prevPath := ""
 	for _, artifact := range proofs {
-		if artifact.Path == "" {
-			return errors.New("proof_artifacts contains empty path")
+		if _, err := validateStrictRelPath(artifact.Path); err != nil {
+			return fmt.Errorf("invalid proof_artifacts entry path %q: %w", artifact.Path, err)
 		}
 		if prevPath != "" && artifact.Path < prevPath {
 			return fmt.Errorf("proof_artifacts is not sorted at %s", artifact.Path)
@@ -571,27 +579,72 @@ func listChangedFiles(root, baseSHA, targetRef, excludeRel string, commitRange b
 }
 
 func readSourceBytes(root, gitRef, rel string) ([]byte, error) {
-	if gitRef == "" {
-		return os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	cleanRel, err := validateStrictRelPath(rel)
+	if err != nil {
+		return nil, err
 	}
-	return gitRun(root, "show", gitRef+":"+rel)
+	if gitRef == "" {
+		return readRepoFile(root, cleanRel)
+	}
+	return gitRun(root, "show", gitRef+":"+cleanRel)
 }
 
 func sourceFileExists(root, gitRef, rel string) (bool, error) {
-	if gitRef == "" {
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
-		if err == nil {
-			return true, nil
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
+	cleanRel, err := validateStrictRelPath(rel)
+	if err != nil {
 		return false, err
 	}
-	cmd := exec.Command("git", "cat-file", "-e", gitRef+":"+rel)
+	if gitRef == "" {
+		return repoFileExists(root, cleanRel)
+	}
+	cmd := exec.Command("git", "cat-file", "-e", gitRef+":"+cleanRel)
 	cmd.Dir = root
-	err := cmd.Run()
+	err = cmd.Run()
 	return err == nil, nil
+}
+
+func readRepoFile(root, rel string) ([]byte, error) {
+	cleanRoot, cleanRel, _, err := resolveContainedPath(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	repoRoot, err := os.OpenRoot(cleanRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = repoRoot.Close()
+	}()
+	f, err := repoRoot.Open(cleanRel)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	return io.ReadAll(f)
+}
+
+func repoFileExists(root, rel string) (bool, error) {
+	cleanRoot, cleanRel, _, err := resolveContainedPath(root, rel)
+	if err != nil {
+		return false, err
+	}
+	repoRoot, err := os.OpenRoot(cleanRoot)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		_ = repoRoot.Close()
+	}()
+	_, err = repoRoot.Stat(cleanRel)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func gitRun(dir string, args ...string) ([]byte, error) {
@@ -653,8 +706,8 @@ func writeFileAtomic(dst string, data []byte) error {
 	return os.Rename(tmpName, dst)
 }
 
-func hashDiskFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
+func hashRepoFile(root, rel string) (string, error) {
+	data, err := readRepoFile(root, rel)
 	if err != nil {
 		return "", err
 	}
@@ -703,11 +756,47 @@ func splitSortedUnique(csv string) []string {
 }
 
 func normalizeRelPath(p string) (string, error) {
-	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" || filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, "\\") {
+		return "", fmt.Errorf("path must be repository-relative: %q", p)
+	}
+	clean := filepath.ToSlash(filepath.Clean(trimmed))
 	if clean == "" || clean == "." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "../") || clean == ".." {
 		return "", fmt.Errorf("path must be repository-relative: %q", p)
 	}
 	return clean, nil
+}
+
+func validateStrictRelPath(raw string) (string, error) {
+	norm, err := normalizeRelPath(raw)
+	if err != nil {
+		return "", err
+	}
+	if norm != raw {
+		return "", fmt.Errorf("path must be normalized repository-relative: %q", raw)
+	}
+	return norm, nil
+}
+
+func resolveContainedPath(root, rel string) (string, string, string, error) {
+	cleanRel, err := validateStrictRelPath(rel)
+	if err != nil {
+		return "", "", "", err
+	}
+	cleanRoot, err := filepath.Abs(filepath.Clean(root))
+	if err != nil {
+		return "", "", "", fmt.Errorf("resolve repository root %q: %w", root, err)
+	}
+	target := filepath.Join(cleanRoot, filepath.FromSlash(cleanRel))
+	relCheck, err := filepath.Rel(cleanRoot, target)
+	if err != nil {
+		return "", "", "", fmt.Errorf("verify containment for %q: %w", rel, err)
+	}
+	relSlash := filepath.ToSlash(relCheck)
+	if relSlash == "." || relSlash == ".." || strings.HasPrefix(relSlash, "../") || filepath.IsAbs(relCheck) {
+		return "", "", "", fmt.Errorf("path escapes repository root: %q", rel)
+	}
+	return cleanRoot, cleanRel, target, nil
 }
 
 func isHexLen(s string, want int) bool {
