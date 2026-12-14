@@ -22,7 +22,7 @@ import (
 // events into per-shard Valkey Streams.
 type OutboxStore interface {
 	Pending(ctx context.Context, shard int64, afterID string, limit int) ([]domain.Event, error)
-	BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int, error)
+	BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int64, error)
 }
 
 // DestinationStore reads configured WebhookDestination entities.
@@ -144,7 +144,7 @@ func isBusyGroupError(err error) bool {
 // BridgeShard drains up to OutboxBatchSize pending records from shard's
 // OutboxStore into "{ev:<shard>}:stream". The store performs stream insertion
 // and outbox removal in one pinned single-slot Valkey script.
-func (w *Worker) BridgeShard(ctx context.Context, shard int) (int, error) {
+func (w *Worker) BridgeShard(ctx context.Context, shard int) (int64, error) {
 	events, err := w.deps.Outbox.Pending(ctx, int64(shard), "", w.cfg.OutboxBatchSize)
 	if err != nil {
 		return 0, fmt.Errorf("relay: pending outbox shard %d: %w", shard, err)

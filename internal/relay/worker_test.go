@@ -183,7 +183,7 @@ func (o *memOutbox) Pending(_ context.Context, shard int64, _ string, limit int)
 	return append([]domain.Event(nil), evs...), nil
 }
 
-func (o *memOutbox) BridgeToStream(_ context.Context, shard int, events []domain.Event) (int, error) {
+func (o *memOutbox) BridgeToStream(_ context.Context, shard int, events []domain.Event) (int64, error) {
 	if o.streams == nil {
 		return 0, errors.New("memOutbox has no stream store")
 	}
@@ -225,7 +225,7 @@ func (o *memOutbox) BridgeToStream(_ context.Context, shard int, events []domain
 			"payload":    string(raw),
 		}})
 	}
-	return len(bridged), nil
+	return int64(len(bridged)), nil
 }
 
 type memDestinations struct {

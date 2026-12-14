@@ -140,7 +140,7 @@ func (s *OutboxStore) decodePendingEvents(shard int, ids []string, vals []any) (
 // BridgeToStream atomically moves pending events into their shard stream and
 // removes them from the outbox in the same pinned single-slot script. Events
 // already bridged by a competing relay are skipped idempotently.
-func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int, error) {
+func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int64, error) {
 	if shard < 0 || shard >= s.shardCount || len(events) == 0 {
 		return 0, ErrBadInput
 	}
@@ -182,7 +182,7 @@ func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []do
 	if bridged < 0 || bridged > int64(len(events)) {
 		return 0, fmt.Errorf("redisstore: invalid bridge count %d for %d events", bridged, len(events))
 	}
-	return int(bridged), nil
+	return bridged, nil
 }
 
 // Ack acknowledges and deletes event IDs, grouping by shard to avoid CROSSSLOT.
