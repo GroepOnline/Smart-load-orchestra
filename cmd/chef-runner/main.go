@@ -227,6 +227,20 @@ func policyLimitValue(data []byte, name, unit string) int64 {
 	return 0
 }
 
+func decodeTimersPolicy(data []byte) (runtime.RuntimePolicy, error) {
+	var policy runtime.RuntimePolicy
+	if err := json.Unmarshal(data, &policy); err != nil {
+		return policy, err
+	}
+	if policy.OutputDrainTimeoutMs == 0 {
+		policy.OutputDrainTimeoutMs = policyLimitValue(data, "command_output_drain", "milliseconds")
+	}
+	if policy.NodeMaxResponseBytes == 0 {
+		policy.NodeMaxResponseBytes = policyLimitValue(data, "node_response_body", "bytes")
+	}
+	return policy, nil
+}
+
 func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile string,
 	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64) (runtime.RuntimePolicy, string, error) {
 
@@ -267,15 +281,11 @@ func loadTimersPolicy(fs *flag.FlagSet, stdin io.Reader, timersJSON, timersFile 
 			}
 			data = raw
 		}
-		if err := json.Unmarshal(data, &policy); err != nil {
+		decoded, err := decodeTimersPolicy(data)
+		if err != nil {
 			return policy, "", fmt.Errorf("parse timers JSON: %w", err)
 		}
-		if policy.OutputDrainTimeoutMs == 0 {
-			policy.OutputDrainTimeoutMs = policyLimitValue(data, "command_output_drain", "milliseconds")
-		}
-		if policy.NodeMaxResponseBytes == 0 {
-			policy.NodeMaxResponseBytes = policyLimitValue(data, "node_response_body", "bytes")
-		}
+		policy = decoded
 		source = "json"
 	case flagGiven:
 		policy = runtime.RuntimePolicy{
