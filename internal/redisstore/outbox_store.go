@@ -32,7 +32,7 @@ func NewOutboxStore(pin SlotClientProvider, clock domain.Clock, shardCount int, 
 	if !domain.ValidEventShardCount(shardCount) {
 		return nil, fmt.Errorf("%w: shardCount %d must be between 1 and %d", ErrBadInput, shardCount, domain.EventShardCount)
 	}
-	if err := writePin.validate(); err != nil {
+	if err := writePin.Validate(); err != nil {
 		return nil, err
 	}
 	return &OutboxStore{
@@ -135,6 +135,62 @@ func (s *OutboxStore) decodePendingEvents(shard int, ids []string, vals []any) (
 		events = append(events, ev)
 	}
 	return events, nil
+}
+
+func outboxBridgeKeys(shard int) ([]string, error) {
+	itemsKey, err := OutboxItemsKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := OutboxPendingKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	streamKey, err := OutboxStreamKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	metaKey, err := OutboxStreamMetaKey(shard)
+	if err != nil {
+		return nil, err
+	}
+	return []string{itemsKey, pendingKey, streamKey, metaKey}, nil
+}
+
+// BridgeToStream atomically moves pending events into their shard stream and
+// removes them from the outbox in the same pinned single-slot script. Events
+// already bridged by a competing relay are skipped idempotently.
+func (s *OutboxStore) BridgeToStream(ctx context.Context, shard int, events []domain.Event) (int64, error) {
+	if shard < 0 || shard >= s.shardCount || len(events) == 0 {
+		return 0, ErrBadInput
+	}
+	keys, err := outboxBridgeKeys(shard)
+	if err != nil {
+		return 0, err
+	}
+	args := make([]any, 0, 2+len(events)*2)
+	args = append(args, s.clock.Now().UnixMilli(), len(events))
+	for _, event := range events {
+		if err := event.Validate(); err != nil {
+			return 0, err
+		}
+		if event.Shard != int64(shard) {
+			return 0, fmt.Errorf("%w: event %q shard %d does not match bridge shard %d", ErrBadInput, event.ID, event.Shard, shard)
+		}
+		args = append(args, event.ID, event.Type)
+	}
+	reply, err := s.pin.Run(ctx, ControlOutboxBridge, keys, args, s.writePin)
+	if err != nil {
+		return 0, translateControl(err)
+	}
+	bridged, err := int64Reply(reply)
+	if err != nil {
+		return 0, err
+	}
+	if bridged < 0 || bridged > int64(len(events)) {
+		return 0, fmt.Errorf("redisstore: invalid bridge count %d for %d events", bridged, len(events))
+	}
+	return bridged, nil
 }
 
 // Ack acknowledges and deletes event IDs, grouping by shard to avoid CROSSSLOT.

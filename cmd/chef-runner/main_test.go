@@ -171,6 +171,7 @@ func validTimerArgs() []string {
 		"--reaper-interval-ms", "5000",
 		"--failover-budget-ms", "15000",
 		"--self-fence-margin-ms", "5000",
+		"--output-drain-timeout-ms", "5000",
 		"--offline-log-buffer-bytes", "1048576",
 		"--node-max-response-bytes", "65536",
 	}
@@ -216,7 +217,7 @@ func TestValidateTimersFlagsInvalid(t *testing.T) {
 }
 
 func TestValidateTimersJSON(t *testing.T) {
-	j := `{"heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576,"limits":[{"name":"node_response_body","value":65536,"unit":"bytes"}],"dispatch_mode":"live","extra_unknown":true}`
+	j := `{"heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576,"limits":[{"name":"node_response_body","value":65536,"unit":"bytes"},{"name":"command_output_drain","value":5000,"unit":"milliseconds"}],"dispatch_mode":"live","extra_unknown":true}`
 	code, out, _ := runCLI(t, "--validate-timers", "--timers-json", j)
 	if code != 0 {
 		t.Fatalf("code=%d out=%s", code, out)
@@ -258,7 +259,7 @@ func TestValidateTimersBadJSON(t *testing.T) {
 }
 
 func TestValidateTimersFileAndStdin(t *testing.T) {
-	j := `{"heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576,"limits":[{"name":"node_response_body","value":65536,"unit":"bytes"}]}`
+	j := `{"heartbeat_interval_ms":5000,"accept_ttl_ms":20000,"running_lease_ttl_ms":45000,"reaper_interval_ms":5000,"failover_budget_ms":15000,"self_fence_margin_ms":5000,"offline_log_buffer_bytes":1048576,"limits":[{"name":"node_response_body","value":65536,"unit":"bytes"},{"name":"command_output_drain","value":5000,"unit":"milliseconds"}]}`
 	f := filepath.Join(t.TempDir(), "timers.json")
 	if err := os.WriteFile(f, []byte(j), 0o600); err != nil {
 		t.Fatal(err)
@@ -320,7 +321,7 @@ func TestRunAttemptEndToEndAgainstNodePlane(t *testing.T) {
 		"--token-file", tokenFile,
 		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
 		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "100",
-		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "128", "--node-max-response-bytes", "4096",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--output-drain-timeout-ms", "100", "--offline-log-buffer-bytes", "128", "--node-max-response-bytes", "4096",
 		"/bin/sh", "-c", "printf 'ok\\n'",
 	)
 	if code != 0 {
@@ -394,7 +395,7 @@ func runnerAttemptArgsWithLease(tokenFile, endpoint, runningLeaseMS string) []st
 		"--token-file", tokenFile,
 		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
 		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", runningLeaseMS,
-		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "5", "--output-drain-timeout-ms", "100", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
 	}
 }
 
@@ -554,7 +555,7 @@ func TestRunNextDiscoversOfferThroughNodeChannel(t *testing.T) {
 		"--token-file", tokenFile,
 		"--cpu-millis", "1000", "--memory-bytes", "1048576", "--disk-bytes", "1048576", "--available-slots", "1",
 		"--heartbeat-interval-ms", "20", "--accept-ttl-ms", "100", "--running-lease-ttl-ms", "100",
-		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "250", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
+		"--reaper-interval-ms", "10", "--failover-budget-ms", "10", "--self-fence-margin-ms", "250", "--output-drain-timeout-ms", "100", "--offline-log-buffer-bytes", "4096", "--node-max-response-bytes", "65536",
 		"/bin/sh", "-c", "printf 'discovered\\n'",
 	)
 	if code != 0 {

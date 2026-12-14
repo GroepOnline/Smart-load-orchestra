@@ -14,6 +14,7 @@ Binaries:
 | `cmd/chef-server` | Server binary; validates `--planes=control,node,telemetry`, serves the M0 observability surface with `--listen` (`/healthz`, `/readyz`, `/metrics`, opt-in pprof admin listener) and wired Plane 1 (`/v1/control/*`) handlers; M4 runtime, telemetry, recovery evidence (`#93`, `#105`) and atomic live dispatch placement (`#106`) are wired; unconfigured planes remain fail-closed `503` |
 | `cmd/chef-runner` | Job runner; ships the runtime primitives and the `--check-psi` / `--validate-timers` probes (with M4 runtime, telemetry, and atomic dispatch placement wired via `#93`/`#106`) |
 | `cmd/chef-bridge` | Bridge adapter with dry-run/canary inspection, explicit `dispatch-admission` and HMAC-verified `serve-webhook` ingress; the control plane remains the authoritative dispatcher |
+| `cmd/chef-relay` | Headless webhook relay worker; bridges sharded Valkey outbox events (`{ev:<shard>}`) into Valkey Streams (`{ev:<shard>}:stream`) consumer groups, delivers Standard Webhooks v1 signed payloads, isolates retryable failures in per-subscription DLQs (`{dlq:<subId>}`), and serves only `/healthz`, `/readyz`, and `/metrics`. Flags/env: `--config` (`CHEF_RELAY_CONFIG`, default `configs/relay.json`), `--listen` (`CHEF_LISTEN_ADDR`; empty validates config and exits), `--consumer` (`CHEF_RELAY_CONSUMER`), `--log-level` (`CHEF_LOG_LEVEL`); Valkey/secret env: `CHEF_REDIS_ADDR` or `CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`, `CHEF_REDIS_ACL_PASSWORD`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, `CHEF_SECRET_FILE_ROOT` |
 | `cmd/chef-cli` | Headless operator CLI with `version`, `whoami`, `apply`, `validate`, `validate-bootstrap`, `health`, `ready`, `job`, `system`, `attempt`, `logs`, `enrollment`, `export-config`, `import-config`, `migrate-config`, `import-ci-runners` and `insight` commands; `insight` aggregates CI failures, Alertmanager alerts, Sentry issues and structured error logs into deduplicated GitHub issues (`docs/runbooks/error-to-insight.md`) |
 
 Primary store is Valkey 9.x (Redis 7.2+/8.2+ compatible; Redis 8.0 is avoided —
@@ -160,8 +161,12 @@ API surface under contract (JWT-protected; see `api/openapi/`):
 `CHEF_BOOTSTRAP_OIDC_ISSUER`, `CHEF_BOOTSTRAP_OIDC_JWKS_URL`,
 `CHEF_AUTH_INTROSPECT_URL` (optional, fail-closed), `CHEF_REDIS_ADDR` or
 `CHEF_REDIS_CLUSTER_ADDRS`, `CHEF_REDIS_TLS_ENABLED`, `CHEF_REDIS_ACL_USER`,
-`CHEF_REDIS_ACL_PASSWORD` and `CHEF_KEK_FILE`. Everything else is Class C data, seeded from
-`configs/bootstrap/` and stored in Valkey.
+`CHEF_REDIS_ACL_PASSWORD` and `CHEF_KEK_FILE`. `cmd/chef-relay` additionally
+reads `CHEF_RELAY_CONFIG` (default `configs/relay.json`), `CHEF_LISTEN_ADDR`,
+`CHEF_RELAY_CONSUMER`, `CHEF_LOG_LEVEL`, `CHEF_REDIS_READINESS_TIMEOUT_MS`, and
+`CHEF_SECRET_FILE_ROOT`. Everything else is Class C data, seeded from
+`configs/bootstrap/` (and `configs/relay.json` for the relay worker) and stored
+in Valkey.
 
 ## Governance
 

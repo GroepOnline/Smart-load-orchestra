@@ -116,7 +116,16 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 	}
 	callRE := regexp.MustCompile(`redis\.call\(['"]([A-Z]+)`)
 	keyspaceRE := regexp.MustCompile(`\{([a-z][a-z0-9]*)[^}\n]*\}`)
+	nonControlScripts := map[string]bool{
+		"control_outbox_bridge.lua":      true, // owned by acl_relay
+		"control_webhook_dlq_put.lua":    true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_update.lua": true, // owned by acl_relay/acl_telemetry
+		"control_webhook_dlq_delete.lua": true, // owned by acl_relay/acl_telemetry
+	}
 	for _, script := range scripts {
+		if nonControlScripts[filepath.Base(script)] {
+			continue
+		}
 		body, err := os.ReadFile(script)
 		if err != nil {
 			t.Fatal(err)
@@ -132,6 +141,44 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 				t.Errorf("%s uses keyspace {%s:*} but acl_control lacks a write grant", filepath.Base(script), match[1])
 			}
 		}
+	}
+}
+
+func TestCanonicalRelayACLCoversOutboxBridge(t *testing.T) {
+	raw, err := os.ReadFile("../../configs/valkey-acl.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, err := bootstrap.ParseACLRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var relay *redisstore.ACLRole
+	for i := range roles {
+		if roles[i].Name == "acl_relay" {
+			relay = &roles[i]
+		}
+	}
+	if relay == nil {
+		t.Fatal("acl_relay missing")
+	}
+	commands := aclTokenSet(relay.Commands)
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+xadd", "+xlen", "+hget", "+hset", "+hdel", "+zrem", "+zscore"} {
+		if !commands[required] {
+			t.Errorf("acl_relay missing outbox bridge command %q", required)
+		}
+	}
+	for _, forbidden := range []string{"+xpending"} {
+		if commands[forbidden] {
+			t.Errorf("acl_relay unexpectedly grants unused command %q", forbidden)
+		}
+	}
+	keys := aclTokenSet(relay.KeyPatterns)
+	if !keys["%RW~{ev:*"] {
+		t.Errorf("acl_relay keys=%q, missing write grant for {ev:*", relay.KeyPatterns)
+	}
+	if keys["%R~{cfg}:*"] {
+		t.Errorf("acl_relay keys=%q, unexpectedly grants unused read access to {cfg:*", relay.KeyPatterns)
 	}
 }
 
@@ -194,8 +241,8 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	if keys["%RW~{tenant:*"] {
 		t.Error("acl_telemetry must not grant broad tenant keyspace %RW~{tenant:*")
 	}
-	if len(telemetry.Selectors) != 1 {
-		t.Fatalf("acl_telemetry selectors len=%d, want 1", len(telemetry.Selectors))
+	if len(telemetry.Selectors) != 4 {
+		t.Fatalf("acl_telemetry selectors len=%d, want 4", len(telemetry.Selectors))
 	}
 	selector := telemetry.Selectors[0]
 	selectorKeys := aclTokenSet(selector.KeyPatterns)
@@ -210,6 +257,27 @@ func TestCanonicalTelemetryACLCoversWSTickets(t *testing.T) {
 	}
 	if len(selectorCommands) != 2 {
 		t.Fatalf("WS-ticket selector commands=%q", selector.Commands)
+	}
+	dlqSelector := telemetry.Selectors[1]
+	dlqKeys := aclTokenSet(dlqSelector.KeyPatterns)
+	if !dlqKeys["%RW~{dlq:*"] || len(dlqKeys) != 1 {
+		t.Fatalf("DLQ selector keys=%q", dlqSelector.KeyPatterns)
+	}
+	dlqCommands := aclTokenSet(dlqSelector.Commands)
+	for _, required := range []string{"+evalsha", "+script|load", "+waitaof", "+hget", "+hset", "+hvals", "+hdel", "+hlen"} {
+		if !dlqCommands[required] {
+			t.Errorf("DLQ selector missing command %q", required)
+		}
+	}
+	readSelector := telemetry.Selectors[2]
+	readKeys := aclTokenSet(readSelector.KeyPatterns)
+	if !readKeys["%R~{tenant:ctl-secret-ref}:*"] || !readKeys["%R~{tenant:ctl-webhook-destination}:*"] || len(readKeys) != 2 {
+		t.Fatalf("webhook/secret-ref read selector keys=%q", readSelector.KeyPatterns)
+	}
+	replaySelector := telemetry.Selectors[3]
+	replayKeys := aclTokenSet(replaySelector.KeyPatterns)
+	if !replayKeys["%RW~{tenant:*}:idem:*"] || !replayKeys["%RW~{tenant:ctl-event}:*"] || len(replayKeys) != 2 {
+		t.Fatalf("replay idem/audit selector keys=%q", replaySelector.KeyPatterns)
 	}
 }
 

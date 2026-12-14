@@ -10,6 +10,15 @@ regexes = [
   '''sec_01ARZ3NDEKTSV4RRFFQ69G5FAV''',
   '''whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''',
   '''whsec_2buXeb1YzB7ZKz5xK3xKz5xK3xKz5xKz''',
+  # Webhook signer fixtures in secret_resolver_test.go and the Valkey cluster
+  # relay integration test. Allowlist the exact values; gitleaks scans the
+  # patches of every commit in the PR range, so these must stay listed even if
+  # a fixture later stops containing them literally.
+  '''whsec_ZmlsZV9zZWNyZXRfbWF0ZXJpYWxfMzJfYnl0ZXM=''',
+  '''whsec_ZW52X3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x''',
+  '''whsec_dmF1bHRfc2VjcmV0X21hdGVyaWFsXzMyX2J5dGVz''',
+  '''whsec_a21zX3NlY3JldF9tYXRlcmlhbF8zMl9ieXRlc18x''',
+  '''whsec_Y2x1c3Rlcl9yZWxheV90ZXN0X3NlY3JldF8zMmI=''',
   # A fake AWS-shaped value from scripts/tests/test_cloud_agent_learn.py. The
   # fixture no longer contains it literally, but gitleaks scans the patches of
   # every commit in the PR range, so the commit that introduced it still matches.

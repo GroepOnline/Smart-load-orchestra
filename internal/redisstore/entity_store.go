@@ -34,7 +34,7 @@ func NewEntityStore(pin SlotClientProvider, clock domain.Clock, writePin Pin) (*
 	if clock == nil {
 		return nil, errors.New("redisstore: nil Clock")
 	}
-	if err := writePin.validate(); err != nil {
+	if err := writePin.Validate(); err != nil {
 		return nil, err
 	}
 	return &EntityStore{pin: pin, clock: clock, writePin: writePin}, nil

@@ -43,6 +43,7 @@ only.
 | `reaper_interval_ms` | 5000 | expired-lease sweeper cadence |
 | `failover_budget_ms` | 15000 | max acceptable store failover |
 | `self_fence_margin_ms` | 5000 | monotone-clock self-fencing margin |
+| `command_output_drain` | 5000 milliseconds | post-exit stdout/stderr drain bound |
 | `node_jwt_max_ttl_sec` | 600 | max Plane-2 JWT lifetime |
 
 ## Tier-0 break-glass quick reference

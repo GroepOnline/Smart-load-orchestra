@@ -65,6 +65,8 @@ type controlPlaneFile struct {
 	NodeReaperBatchSize                       int                     `json:"node_reaper_batch_size"`
 	TelemetryStreamPollMS                     int64                   `json:"telemetry_stream_poll_ms"`
 	WebhookDeliveryTimeoutMS                  int64                   `json:"webhook_delivery_timeout_ms"`
+	SecretMaxBytes                            int64                   `json:"secret_max_bytes"`
+	WebhookSecretBinding                      string                  `json:"webhook_secret_binding"`
 	MaxPageLimit                              int                     `json:"max_page_limit"`
 	EventShardCount                           int                     `json:"event_shard_count"`
 	DefaultDispatchMode                       string                  `json:"default_dispatch_mode"`
@@ -156,8 +158,15 @@ func validateControlPlaneFile(cfg controlPlaneFile) error {
 	if cfg.WaitAOF.Local != 1 || cfg.WaitAOF.Replicas < 0 || cfg.WaitAOF.TimeoutMS <= 0 {
 		return fmt.Errorf("control plane config waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
 	}
-	if cfg.WAF.MaxEntries < 1 {
-		return fmt.Errorf("control plane config waf requires max_entries >= 1")
+	return validateControlPlaneSecrets(cfg)
+}
+
+func validateControlPlaneSecrets(cfg controlPlaneFile) error {
+	if cfg.SecretMaxBytes < 1 {
+		return fmt.Errorf("control plane config secret_max_bytes must be positive")
+	}
+	if cfg.WebhookSecretBinding == "" {
+		return fmt.Errorf("control plane config webhook_secret_binding is required")
 	}
 	return nil
 }
@@ -597,50 +606,53 @@ func nodePlaneAuthenticator(cfg controlPlaneFile, contract offlineContract) (aut
 	return auth.NewNodeAuthenticator(verifier, nil)
 }
 
-func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider) (http.Handler, error) {
+func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProvider) (http.Handler, io.Closer, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if pin == nil {
-		return nil, fmt.Errorf("telemetry plane requires a Valkey durability pin")
+		return nil, nil, fmt.Errorf("telemetry plane requires a Valkey durability pin")
 	}
 	authenticator, err := controlAuthenticator(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	clock := systemClock{}
 	writePin := redisstore.Pin{Local: cfg.WaitAOF.Local, Replicas: cfg.WaitAOF.Replicas, Timeout: time.Duration(cfg.WaitAOF.TimeoutMS) * time.Millisecond}
 	entities, err := redisstore.NewEntityStore(pin, clock, writePin)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	logs, ledger, err := telemetryapi.NewRedisReadModel(pin)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	idem, err := redisstore.NewIdempotencyStore(pin, clock, writePin)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ticketTTL := time.Duration(cfg.TelemetryWSTicketTTLMS) * time.Millisecond
 	tickets, err := telemetryapi.NewRedisTicketStore(pin, cfg.TelemetryWSTicketTenant, clock)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	dlq, err := webhook.NewRedisDeadLetterQueue(pin, "webhook-dlq")
-	if err != nil {
-		return nil, err
-	}
-	resolver := webhook.SecretResolver(func(ctx context.Context, refs []string) ([]string, error) {
-		if len(refs) != 0 {
-			return nil, fmt.Errorf("webhook secret backing unavailable")
-		}
-		return nil, nil
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
 	})
-	dispatcher, err := webhook.NewDispatcher(version, resolver, dlq, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	resolver, err := webhook.NewEntitySecretResolver(entities, authResolver, cfg.WebhookSecretBinding)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	dispatcher, err := webhook.NewSubscriptionDispatcher(version, resolver, pin, writePin, time.Duration(cfg.WebhookDeliveryTimeoutMS)*time.Millisecond)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
 	}
 	svc, err := telemetryapi.NewService(telemetryapi.Config{
 		PageLimit:              cfg.DefaultPageLimit,
@@ -659,9 +671,15 @@ func buildTelemetryPlaneRuntime(configPath string, pin redisstore.SlotClientProv
 		Clock:       clock,
 	})
 	if err != nil {
-		return nil, err
+		_ = authResolver.Close()
+		return nil, nil, err
 	}
-	return telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
+	handler, err := telemetryapi.NewHandler(svc, authenticator, telemetry.Config{}, cfg.Scopes)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, err
+	}
+	return handler, authResolver, nil
 }
 
 func defaultedControlPlaneConfigPath(controlConfig string) string {
@@ -705,11 +723,15 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			handlers.nodeReaperInterval = runtime.reaperInterval
 			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
 		case domain.Telemetry:
-			handler, err := buildTelemetryPlaneRuntime(controlConfig, pin)
+			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin)
 			if err != nil {
+				handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.telemetry = handler
+			if closer != nil {
+				handlers.closers = append(handlers.closers, closer)
+			}
 		}
 	}
 	return handlers, nil

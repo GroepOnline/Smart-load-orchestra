@@ -97,6 +97,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	defer handlers.Close()
 	handlers.controlMigration = controlMigration
 	for _, handler := range []*http.Handler{&handlers.control, &handlers.node, &handlers.telemetry} {
 		if *handler != nil {

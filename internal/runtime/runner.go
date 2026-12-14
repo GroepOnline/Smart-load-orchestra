@@ -646,7 +646,7 @@ func (r *AttemptRunner) waitForProcessAndCopies(processDone <-chan error, cmd *e
 	processFinishedAt := time.Now()
 	copiesDone := make(chan error, 1)
 	go func() { copiesDone <- pipes.waitForCopies() }()
-	timer := time.NewTimer(msDuration(r.cfg.Policy.SelfFenceMarginMs))
+	timer := time.NewTimer(msDuration(r.cfg.Policy.OutputDrainTimeoutMs))
 	defer timer.Stop()
 	select {
 	case copyErr := <-copiesDone:

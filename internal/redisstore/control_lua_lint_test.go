@@ -22,6 +22,7 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 		"control_idem_begin":              true,
 		"control_idem_commit":             true,
 		"control_pool_job_meta":           true,
+		"control_outbox_bridge":           true,
 	}
 	for _, s := range ControlScripts {
 		if strings.Contains(s.Src, "redis.call('TIME'") ||
@@ -51,8 +52,8 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 33 {
-		t.Fatalf("len(ControlScripts)=%d, want 33", len(ControlScripts))
+	if len(ControlScripts) != 37 {
+		t.Fatalf("len(ControlScripts)=%d, want 37", len(ControlScripts))
 	}
 	for _, s := range ControlScripts {
 		if ControlScriptBySHA(s.SHA) != s {

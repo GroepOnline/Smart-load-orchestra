@@ -40,6 +40,7 @@ type DeadLetterQueue interface {
 	Put(ctx context.Context, d DeadLetter) error
 	Get(ctx context.Context, id string) (DeadLetter, error)
 	List(ctx context.Context) ([]DeadLetter, error)
+	RecordRetry(ctx context.Context, id string, statusCode int, lastError string, failedAt time.Time) error
 	Delete(ctx context.Context, id string) error
 }
 
@@ -95,6 +96,23 @@ func (q *memoryDeadLetterQueue) List(_ context.Context) ([]DeadLetter, error) {
 	return out, nil
 }
 
+// RecordRetry atomically increments the stored retry count. A missing entry is
+// ignored because a concurrent successful replay may already have deleted it.
+func (q *memoryDeadLetterQueue) RecordRetry(_ context.Context, id string, statusCode int, lastError string, failedAt time.Time) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	d, ok := q.items[id]
+	if !ok {
+		return nil
+	}
+	d.Attempts++
+	d.StatusCode = statusCode
+	d.LastError = lastError
+	d.LastFailedAt = failedAt
+	q.items[id] = d
+	return nil
+}
+
 // Delete is idempotent: removing an unknown ID is not an error.
 func (q *memoryDeadLetterQueue) Delete(_ context.Context, id string) error {
 	q.mu.Lock()
@@ -104,21 +122,46 @@ func (q *memoryDeadLetterQueue) Delete(_ context.Context, id string) error {
 }
 
 type redisDeadLetterQueue struct {
-	slots redisstore.SlotClientProvider
-	key   string
+	slots    redisstore.SlotClientProvider
+	key      string
+	writePin redisstore.Pin
 }
 
 // NewRedisDeadLetterQueue stores dead letters as JSON fields in one Valkey
-// hash. The hash lives in a tenant slot, so restarts do not erase retry state.
-func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, tenant string) (DeadLetterQueue, error) {
+// hash keyed by "{dlq:<subId>}". Hash-tagging per subscription isolates DLQ
+// entries across subscriptions and matches the Valkey ACL contract.
+func NewRedisDeadLetterQueue(slots redisstore.SlotClientProvider, subID string, writePin redisstore.Pin) (DeadLetterQueue, error) {
 	if slots == nil {
 		return nil, fmt.Errorf("webhook: nil slot client provider")
 	}
-	base, err := redisstore.TenantKey(tenant)
+	if err := writePin.Validate(); err != nil {
+		return nil, fmt.Errorf("webhook: invalid dead-letter durability pin: %w", err)
+	}
+	if !writePin.Required() {
+		return nil, fmt.Errorf("webhook: durable dead-letter writes require a non-zero WAITAOF pin")
+	}
+	key, err := redisstore.DeadLetterKey(subID)
 	if err != nil {
 		return nil, err
 	}
-	return &redisDeadLetterQueue{slots: slots, key: base + ":deadletters"}, nil
+	return &redisDeadLetterQueue{slots: slots, key: key, writePin: writePin}, nil
+}
+
+// DeadLetterDepth returns the current number of dead-lettered entries stored
+// under "{dlq:<subId>}".
+func DeadLetterDepth(ctx context.Context, slots redisstore.SlotClientProvider, subID string) (int64, error) {
+	if slots == nil {
+		return 0, fmt.Errorf("webhook: nil slot client provider")
+	}
+	key, err := redisstore.DeadLetterKey(subID)
+	if err != nil {
+		return 0, err
+	}
+	c, err := slots.Cmdable(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	return c.HLen(ctx, key).Result()
 }
 
 func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error) {
@@ -126,15 +169,12 @@ func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error
 }
 
 func (q *redisDeadLetterQueue) Put(ctx context.Context, d DeadLetter) error {
-	c, err := q.client(ctx)
-	if err != nil {
-		return err
-	}
 	raw, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}
-	return c.HSet(ctx, q.key, d.ID, raw).Err()
+	_, err = q.slots.Run(ctx, redisstore.ControlWebhookDLQPut, []string{q.key}, []any{d.ID, string(raw)}, q.writePin)
+	return err
 }
 func (q *redisDeadLetterQueue) Get(ctx context.Context, id string) (DeadLetter, error) {
 	c, err := q.client(ctx)
@@ -173,10 +213,17 @@ func (q *redisDeadLetterQueue) List(ctx context.Context) ([]DeadLetter, error) {
 	}
 	return out, nil
 }
+func (q *redisDeadLetterQueue) RecordRetry(ctx context.Context, id string, statusCode int, lastError string, failedAt time.Time) error {
+	_, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQUpdate, []string{q.key}, []any{
+		id,
+		failedAt.UTC().Format(time.RFC3339Nano),
+		lastError,
+		statusCode,
+	}, q.writePin)
+	return err
+}
+
 func (q *redisDeadLetterQueue) Delete(ctx context.Context, id string) error {
-	c, err := q.client(ctx)
-	if err != nil {
-		return err
-	}
-	return c.HDel(ctx, q.key, id).Err()
+	_, err := q.slots.Run(ctx, redisstore.ControlWebhookDLQDelete, []string{q.key}, []any{id}, q.writePin)
+	return err
 }

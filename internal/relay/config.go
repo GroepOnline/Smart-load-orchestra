@@ -1,0 +1,226 @@
+package relay
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+)
+
+// MaxDurationMillis is the largest whole millisecond interval representable by time.Duration.
+const MaxDurationMillis int64 = math.MaxInt64 / int64(time.Millisecond)
+
+// WaitAOFConfig holds the Class-C durability pin settings for Valkey writes.
+type WaitAOFConfig struct {
+	Local     int   `json:"local"`
+	Replicas  int   `json:"replicas"`
+	TimeoutMS int64 `json:"timeout_ms"`
+}
+
+// FileConfig is the Class-C JSON configuration loaded from configs/relay.json.
+// Every operational interval, timeout, batch size, and limit is explicit with
+// zero hardcoded defaults.
+type FileConfig struct {
+	SchemaVersion            int           `json:"schema_version"`
+	EventShardCount          int           `json:"event_shard_count"`
+	StreamGroup              string        `json:"stream_group"`
+	OutboxPollIntervalMS     int64         `json:"outbox_poll_interval_ms"`
+	OutboxBatchSize          int           `json:"outbox_batch_size"`
+	StreamReadBlockMS        int64         `json:"stream_read_block_ms"`
+	StreamReadBatchSize      int           `json:"stream_read_batch_size"`
+	StreamClaimMinIdleMS     int64         `json:"stream_claim_min_idle_ms"`
+	StreamClaimIntervalMS    int64         `json:"stream_claim_interval_ms"`
+	StreamClaimBatchSize     int           `json:"stream_claim_batch_size"`
+	MaxDeliveryAttempts      int           `json:"max_delivery_attempts"`
+	WebhookDeliveryTimeoutMS int64         `json:"webhook_delivery_timeout_ms"`
+	DestinationScanPageLimit int           `json:"destination_scan_page_limit"`
+	SecretMaxBytes           int64         `json:"secret_max_bytes"`
+	WebhookSecretBinding     string        `json:"webhook_secret_binding"`
+	HTTPReadHeaderTimeoutMS  int64         `json:"http_read_header_timeout_ms"`
+	HTTPShutdownTimeoutMS    int64         `json:"http_shutdown_timeout_ms"`
+	WaitAOF                  WaitAOFConfig `json:"waitaof"`
+}
+
+// Config is the validated runtime configuration for a relay Worker.
+type Config struct {
+	EventShardCount          int
+	Shards                   []int
+	StreamGroup              string
+	ConsumerName             string
+	OutboxPollInterval       time.Duration
+	OutboxBatchSize          int
+	StreamReadBlock          time.Duration
+	StreamReadBatchSize      int
+	StreamClaimMinIdle       time.Duration
+	StreamClaimInterval      time.Duration
+	StreamClaimBatchSize     int
+	MaxDeliveryAttempts      int
+	WebhookDeliveryTimeout   time.Duration
+	DestinationScanPageLimit int
+	SecretMaxBytes           int64
+	WebhookSecretBinding     string
+	HTTPReadHeaderTimeout    time.Duration
+	HTTPShutdownTimeout      time.Duration
+	WritePin                 redisstore.Pin
+}
+
+// LoadFileConfig reads and strictly validates a Class-C relay configuration file.
+func LoadFileConfig(path string) (FileConfig, error) {
+	var cfg FileConfig
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return cfg, fmt.Errorf("relay: read config %s: %w", path, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return cfg, fmt.Errorf("relay: parse config %s: %w", path, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return cfg, fmt.Errorf("relay: parse config %s: trailing JSON data", path)
+	}
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+// Validate checks every Class-C field fail-closed.
+func (c FileConfig) Validate() error {
+	if c.SchemaVersion != 1 {
+		return fmt.Errorf("relay: config schema_version must be 1")
+	}
+	if !domain.ValidEventShardCount(c.EventShardCount) {
+		return fmt.Errorf("relay: event_shard_count %d must be between 1 and %d", c.EventShardCount, domain.EventShardCount)
+	}
+	if c.StreamGroup == "" {
+		return fmt.Errorf("relay: stream_group is required")
+	}
+	if err := c.validateTimersAndBatches(); err != nil {
+		return err
+	}
+	if c.SecretMaxBytes < 1 || c.WebhookSecretBinding == "" {
+		return fmt.Errorf("relay: secret_max_bytes must be positive and webhook_secret_binding is required")
+	}
+	if c.WaitAOF.Local != 1 || c.WaitAOF.Replicas < 0 || c.WaitAOF.TimeoutMS <= 0 {
+		return fmt.Errorf("relay: waitaof requires local=1, replicas >= 0 and timeout_ms > 0")
+	}
+	return nil
+}
+
+func (c FileConfig) validateTimersAndBatches() error {
+	if max(c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
+		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.HTTPReadHeaderTimeoutMS,
+		c.HTTPShutdownTimeoutMS, c.WaitAOF.TimeoutMS) > MaxDurationMillis {
+		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
+	}
+	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
+		return fmt.Errorf("relay: outbox_poll_interval_ms and outbox_batch_size must be positive")
+	}
+	if c.StreamReadBlockMS < 1 || c.StreamReadBatchSize < 1 {
+		return fmt.Errorf("relay: stream_read_block_ms and stream_read_batch_size must be positive")
+	}
+	if c.StreamClaimMinIdleMS < 1 || c.StreamClaimIntervalMS < 1 || c.StreamClaimBatchSize < 1 {
+		return fmt.Errorf("relay: stream claim idle, interval, and batch size must be positive")
+	}
+	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeoutMS < 1 || c.DestinationScanPageLimit < 1 {
+		return fmt.Errorf("relay: delivery attempts, timeout, and destination scan page limit must be positive")
+	}
+	if c.HTTPReadHeaderTimeoutMS < 1 || c.HTTPShutdownTimeoutMS < 1 {
+		return fmt.Errorf("relay: http_read_header_timeout_ms and http_shutdown_timeout_ms must be positive")
+	}
+	return nil
+}
+
+// RuntimeConfig converts a validated FileConfig into a typed runtime Config.
+func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	if consumerName == "" {
+		return Config{}, fmt.Errorf("relay: consumer name is required")
+	}
+	shards := make([]int, c.EventShardCount)
+	for i := range shards {
+		shards[i] = i
+	}
+	return Config{
+		EventShardCount:          c.EventShardCount,
+		Shards:                   shards,
+		StreamGroup:              c.StreamGroup,
+		ConsumerName:             consumerName,
+		OutboxPollInterval:       time.Duration(c.OutboxPollIntervalMS) * time.Millisecond,
+		OutboxBatchSize:          c.OutboxBatchSize,
+		StreamReadBlock:          time.Duration(c.StreamReadBlockMS) * time.Millisecond,
+		StreamReadBatchSize:      c.StreamReadBatchSize,
+		StreamClaimMinIdle:       time.Duration(c.StreamClaimMinIdleMS) * time.Millisecond,
+		StreamClaimInterval:      time.Duration(c.StreamClaimIntervalMS) * time.Millisecond,
+		StreamClaimBatchSize:     c.StreamClaimBatchSize,
+		MaxDeliveryAttempts:      c.MaxDeliveryAttempts,
+		WebhookDeliveryTimeout:   time.Duration(c.WebhookDeliveryTimeoutMS) * time.Millisecond,
+		DestinationScanPageLimit: c.DestinationScanPageLimit,
+		SecretMaxBytes:           c.SecretMaxBytes,
+		WebhookSecretBinding:     c.WebhookSecretBinding,
+		HTTPReadHeaderTimeout:    time.Duration(c.HTTPReadHeaderTimeoutMS) * time.Millisecond,
+		HTTPShutdownTimeout:      time.Duration(c.HTTPShutdownTimeoutMS) * time.Millisecond,
+		WritePin: redisstore.Pin{
+			Local:    c.WaitAOF.Local,
+			Replicas: c.WaitAOF.Replicas,
+			Timeout:  time.Duration(c.WaitAOF.TimeoutMS) * time.Millisecond,
+		},
+	}, nil
+}
+
+// Validate checks a runtime Config before constructing a Worker.
+func (c Config) Validate() error {
+	if !domain.ValidEventShardCount(c.EventShardCount) {
+		return fmt.Errorf("relay: event_shard_count %d out of range", c.EventShardCount)
+	}
+	if err := c.validateStreamSettings(); err != nil {
+		return err
+	}
+	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 {
+		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, and destination scan page limit must be positive")
+	}
+	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond {
+		return fmt.Errorf("relay: http read header and shutdown timeouts must be positive")
+	}
+	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
+		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
+	}
+	if err := c.WritePin.Validate(); err != nil {
+		return fmt.Errorf("relay: invalid write durability pin: %w", err)
+	}
+	if !c.WritePin.Required() {
+		return fmt.Errorf("relay: write durability pin must require WAITAOF")
+	}
+	for _, shard := range c.Shards {
+		if shard < 0 || shard >= c.EventShardCount {
+			return fmt.Errorf("relay: shard %d out of [0, %d)", shard, c.EventShardCount)
+		}
+	}
+	return nil
+}
+
+func (c Config) validateStreamSettings() error {
+	if c.StreamGroup == "" || c.ConsumerName == "" {
+		return fmt.Errorf("relay: stream group and consumer name are required")
+	}
+	if c.OutboxPollInterval < time.Millisecond || c.OutboxBatchSize < 1 {
+		return fmt.Errorf("relay: outbox poll interval and batch size must be positive")
+	}
+	if c.StreamReadBlock < time.Millisecond || c.StreamReadBatchSize < 1 {
+		return fmt.Errorf("relay: stream read block and batch size must be positive")
+	}
+	if c.StreamClaimMinIdle < time.Millisecond || c.StreamClaimInterval < time.Millisecond || c.StreamClaimBatchSize < 1 {
+		return fmt.Errorf("relay: stream claim min idle, interval, and batch size must be positive")
+	}
+	return nil
+}

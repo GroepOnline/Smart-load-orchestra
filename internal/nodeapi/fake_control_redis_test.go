@@ -50,9 +50,13 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_idem_abort":                         mirrorControlIdemAbort,
 	"control_outbox_append":                      mirrorControlOutboxAppend,
 	"control_outbox_ack":                         mirrorControlOutboxAck,
+	"control_outbox_bridge":                      mirrorControlOutboxBridge,
 	"control_pool_sync_sys":                      mirrorControlPoolSyncSys,
 	"control_pool_job_meta":                      mirrorControlPoolJobMeta,
 	"control_budget_sync":                        mirrorControlBudgetSync,
+	"control_webhook_dlq_put":                    mirrorControlWebhookDLQPut,
+	"control_webhook_dlq_update":                 mirrorControlWebhookDLQUpdate,
+	"control_webhook_dlq_delete":                 mirrorControlWebhookDLQDelete,
 	"control_pr_admission_barrier_acquire":       mirrorControlPRAdmissionBarrierAcquire,
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
@@ -1501,6 +1505,143 @@ func mirrorControlOutboxAck(f *fakeServer, keys, args []string) (any, *replyErro
 		delete(f.db[keys[0]], id)
 	}
 	return acked, nil
+}
+
+func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) < 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nowMs, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || nowMs < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	count64, err := strconv.ParseInt(args[1], 10, 64)
+	if err != nil || count64 < 1 || count64 > int64((len(args)-2)/2) || len(args) != 2+int(count64)*2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[3], ":stream_meta")
+	if !ok || keys[0] != base+":items" || keys[1] != base+":pending" || keys[2] != base+":stream" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	type bridgeEvent struct {
+		id        string
+		eventType string
+		payload   string
+	}
+	events := make([]bridgeEvent, 0, count64)
+	for i := 0; i < int(count64); i++ {
+		at := 2 + i*2
+		id, eventType := args[at], args[at+1]
+		if id == "" || eventType == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+		stored, storedOK := fakeGet(f, keys[0], id)
+		_, pendingOK := f.zsets[keys[1]][id]
+		switch {
+		case storedOK && pendingOK:
+			events = append(events, bridgeEvent{id: id, eventType: eventType, payload: stored})
+		case !storedOK && !pendingOK:
+			// Already atomically bridged by a competing relay.
+		default:
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+	}
+	if len(events) == 0 {
+		return int64(0), nil
+	}
+	lastMs, lastSeq := int64(-1), int64(-1)
+	if lastID := f.hash(keys[3])["last_id"]; lastID != "" {
+		parts := strings.SplitN(lastID, "-", 2)
+		if len(parts) != 2 {
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+		var err error
+		lastMs, err = strconv.ParseInt(parts[0], 10, 64)
+		if err != nil {
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+		lastSeq, err = strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || lastMs < 0 || lastSeq < 0 {
+			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+		}
+	}
+	bridged := int64(0)
+	for _, event := range events {
+		if nowMs > lastMs {
+			lastMs = nowMs
+			lastSeq = 0
+		} else {
+			lastSeq++
+		}
+		streamID := strconv.FormatInt(lastMs, 10) + "-" + strconv.FormatInt(lastSeq, 10)
+		f.streams[keys[2]] = append(f.streams[keys[2]], map[string]string{
+			"id":         streamID,
+			"event_id":   event.id,
+			"event_type": event.eventType,
+			"payload":    event.payload,
+		})
+		f.hash(keys[3])["last_id"] = streamID
+		delete(f.zsets[keys[1]], event.id)
+		delete(f.db[keys[0]], event.id)
+		bridged++
+	}
+	return bridged, nil
+}
+
+func validDLQKey(key string) bool {
+	return strings.HasPrefix(key, "{dlq:") && strings.HasSuffix(key, "}") && len(key) > len("{dlq:}")
+}
+
+func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 2 || !validDLQKey(keys[0]) || args[0] == "" || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])[args[0]] = args[1]
+	return int64(1), nil
+}
+
+func mirrorControlWebhookDLQUpdate(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 4 || !validDLQKey(keys[0]) || args[0] == "" || args[1] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	status, err := strconv.ParseInt(args[3], 10, 64)
+	if err != nil || status < 0 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	raw, ok := fakeGet(f, keys[0], args[0])
+	if !ok {
+		return int64(0), nil
+	}
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		return int64(0), nil
+	}
+	attempts, _ := entry["Attempts"].(float64)
+	if attempts < 0 {
+		attempts = 0
+	}
+	entry["Attempts"] = attempts + 1
+	entry["LastFailedAt"] = args[1]
+	entry["LastError"] = args[2]
+	entry["StatusCode"] = status
+	updated, err := json.Marshal(entry)
+	if err != nil {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	f.hash(keys[0])[args[0]] = string(updated)
+	return int64(1), nil
+}
+
+func mirrorControlWebhookDLQDelete(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 1 || len(args) != 1 || !validDLQKey(keys[0]) || args[0] == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	h := f.hash(keys[0])
+	if _, ok := h[args[0]]; !ok {
+		return int64(0), nil
+	}
+	delete(h, args[0])
+	return int64(1), nil
 }
 
 func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyError) {

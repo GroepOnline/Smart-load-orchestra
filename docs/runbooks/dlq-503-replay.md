@@ -11,6 +11,23 @@ the DLQ. A 60 s downstream outage is the canonical drill: events must
 dead-letter cleanly, be inspectable, and replay **only with operator
 authorization** — replay is a mutation with real-world side effects.
 
+## Durability and legacy cutover boundary
+
+`cmd/chef-relay` bridges pending outbox rows into the shard stream and removes
+those rows in one pinned single-slot Lua transition; DLQ put, retry-update and
+delete are likewise pinned scripts with WAITAOF evidence. Do not repair these
+paths with direct unpinned `XADD`, `HSET` or `HDEL` commands.
+
+The pre-relay tenant-wide durable replay hash `{tenant:webhook-dlq}:deadletters`
+is superseded and is intentionally not migrated into per-subscription
+`{dlq:<subId>}` keys. On exact pre-relay `main` there was no outbound webhook
+producer wired to write that legacy hash through a product path: the control
+plane constructed the dispatcher only as the replay port, while signing-secret
+backing returned unavailable for referenced secrets. Residual legacy entries
+are therefore test/manual state rather than canonical production DLQ data.
+Before first activation, verify the legacy key is absent or empty; do not
+replay or import it through the new per-subscription endpoint.
+
 ## Inspection
 
 1. Identify the DLQ depth per destination:
@@ -37,23 +54,13 @@ Replay is authorized only when **all** hold:
 
 ## Replay procedure
 
-**Current runtime limitation:** do not use this endpoint yet as a production
-recovery procedure. The standard control plane has no webhook secret backing:
-non-empty destination `secret_refs` cannot be resolved, while empty
-`secret_refs` produce no signing key and the signer refuses them. Replay then
-stops before delivery and surfaces as a failed replay. Treat the procedure
-below as the target contract until runtime secret resolution is wired and this
-runbook has exact-head evidence of one real replay.
-
-Current recovery path when DLQ entries accumulate:
-
-1. Keep the downstream endpoint healthy and retain the DLQ entries; do not
-   mutate payloads manually or run a retry loop.
-2. Escalate to the platform owner to restore webhook signing-secret backing.
-3. After that backing is deployed, prove one bounded replay in staging or the
-   incident environment before draining production entries.
-
-Target procedure once signing-secret backing is proven:
+Dead-letter entries are written by `cmd/chef-relay` (running under the
+least-privilege `acl_relay` Valkey role) into per-subscription hash-tagged keys
+`{dlq:<subId>}`. Authorized replays execute in the Telemetry Plane
+(`cmd/chef-server --planes=telemetry`, under `acl_telemetry`) using the shared
+`EntityStore` + `internal/auth.Resolver` secret adapter (`env`, root-confined
+`file` via `CHEF_SECRET_FILE_ROOT`, or pluggable custom backends such as
+`vault` / `kms_envelope`) with fail-closed `allowed_bindings` enforcement.
 
 1. Use `POST /v1/telemetry/dlq/{subId}/replay` with an operator credential
    that has a configured `scopes.approve` permission. The normal write scope
@@ -61,15 +68,21 @@ Target procedure once signing-secret backing is proven:
    above. Send `Content-Type: application/json`, a unique
    `Idempotency-Key` for this replay request, and the body
    `{"event_id":"<event-id>"}`. If the result is uncertain, retry the same
-   request with the same key and identical body. Use the Standard Webhooks
-   signer for delivery.
-2. Replay oldest-first in small batches; watch downstream `2xx` rate and
-   DLQ drain counters.
-3. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;
+   request with the same key and identical body. The server re-resolves active
+   signing secrets from `SecretRef` entities and re-signs using Standard
+   Webhooks v1 with a fresh timestamp while preserving `webhook-id`.
+2. On `2xx` from the downstream endpoint, the entry is automatically deleted
+   from `{dlq:<subId>}`. On a retryable failure (`5xx`, `429`, `408`, or
+   transport timeout), the entry's attempt count and `last_failed_at` are
+   updated and the entry is retained.
+3. Replay oldest-first in small batches; watch downstream `2xx` rate and
+   `chef_relay_dlq_depth{subscription="<subId>"}` on `chef-relay`'s `/metrics`.
+4. Idempotency: receivers must tolerate duplicate `webhook-id`/`event_id`;
    if the destination lacks idempotency keys, replay only events whose
    effect is still needed.
-4. After drain: confirm DLQ depth = 0 (or only intentionally-retained
-   entries), log replay counts per `destination_id`.
+5. After drain: confirm `chef_relay_dlq_depth{subscription="<subId>"} == 0`
+   (or only intentionally-retained entries), and log replay counts per
+   `destination_id`.
 
 ## Verification
 

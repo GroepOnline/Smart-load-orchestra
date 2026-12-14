@@ -221,6 +221,12 @@ type DeadLetterReplayer interface {
 	Replay(ctx context.Context, id string) webhook.Result
 }
 
+// SubscriptionDeadLetterReplayer extends DeadLetterReplayer for
+// per-subscription hash-tagged DLQ stores ("{dlq:<subId>}").
+type SubscriptionDeadLetterReplayer interface {
+	ReplaySubscription(ctx context.Context, subID, id string) webhook.Result
+}
+
 func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey string, rawBody []byte) (int, []byte, error) {
 	if s.deps.Replayer == nil {
 		return 0, nil, ErrNotImplemented
@@ -238,7 +244,12 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, subID, eventID, idemKey 
 	if rec.Outcome == redisstore.IdemReplay {
 		return rec.StatusCode, rec.Body, nil
 	}
-	result := s.deps.Replayer.Replay(ctx, eventID)
+	var result webhook.Result
+	if subReplayer, ok := s.deps.Replayer.(SubscriptionDeadLetterReplayer); ok {
+		result = subReplayer.ReplaySubscription(ctx, subID, eventID)
+	} else {
+		result = s.deps.Replayer.Replay(ctx, eventID)
+	}
 	if result.Err != nil {
 		_ = s.deps.Idempotency.Abort(ctx, s.cfg.TicketTenant, "dlq-replay:"+idemKey, requestHash(string(rawBody)))
 		return 0, nil, fmt.Errorf("%w: replay failed", ErrNotFound)

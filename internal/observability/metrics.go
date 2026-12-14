@@ -41,6 +41,7 @@ type MetricsConfig struct {
 	DurationBuckets        []float64
 	Readiness              func(ctx context.Context) map[string]error
 	BudgetSettlementCounts func() (settled, failed uint64)
+	ExtraExposition        func(ctx context.Context, out *strings.Builder)
 }
 
 type seriesKey struct {
@@ -190,6 +191,9 @@ func (m *Metrics) writeExposition(ctx context.Context, out *strings.Builder) {
 		writeMetricHead(out, metricSettlement, "Budget settlement calls by result, including retries.", "counter")
 		fmt.Fprintf(out, "%s{result=\"settled\"} %d\n", metricSettlement, settled)
 		fmt.Fprintf(out, "%s{result=\"failed\"} %d\n", metricSettlement, failed)
+	}
+	if m.cfg.ExtraExposition != nil {
+		m.cfg.ExtraExposition(ctx, out)
 	}
 
 	m.mu.Lock()

@@ -14,6 +14,7 @@ func validPolicy() RuntimePolicy {
 		ReaperIntervalMs:      5000,
 		FailoverBudgetMs:      15000,
 		SelfFenceMarginMs:     5000,
+		OutputDrainTimeoutMs:  5000,
 		OfflineLogBufferBytes: 1048576,
 		NodeMaxResponseBytes:  65536,
 	}
@@ -36,6 +37,7 @@ func TestRuntimePolicyValidateViolations(t *testing.T) {
 		{"running zero", func(p *RuntimePolicy) { p.RunningLeaseTTLMs = 0 }, "running_lease_ttl_ms"},
 		{"reaper zero", func(p *RuntimePolicy) { p.ReaperIntervalMs = 0 }, "reaper_interval_ms"},
 		{"margin zero", func(p *RuntimePolicy) { p.SelfFenceMarginMs = 0 }, "self_fence_margin_ms"},
+		{"output drain zero", func(p *RuntimePolicy) { p.OutputDrainTimeoutMs = 0 }, "output_drain_timeout_ms"},
 		{"buffer zero", func(p *RuntimePolicy) { p.OfflineLogBufferBytes = 0 }, "offline_log_buffer_bytes"},
 		{"node response zero", func(p *RuntimePolicy) { p.NodeMaxResponseBytes = 0 }, "node_max_response_bytes"},
 		{"failover negative", func(p *RuntimePolicy) { p.FailoverBudgetMs = -1 }, "failover_budget_ms"},
@@ -77,6 +79,7 @@ func TestRuntimePolicyValidateBoundaries(t *testing.T) {
 		ReaperIntervalMs:      1,
 		FailoverBudgetMs:      100,
 		SelfFenceMarginMs:     1,
+		OutputDrainTimeoutMs:  1,
 		OfflineLogBufferBytes: 1,
 		NodeMaxResponseBytes:  4096,
 	}
