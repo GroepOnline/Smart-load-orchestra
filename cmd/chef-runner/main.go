@@ -1,6 +1,6 @@
-// Command chef-runner is the headless workload runner entrypoint. This
-// milestone ships the runtime primitives and operational flags; the dispatch
-// loop lands in a later milestone.
+// Command chef-runner is the headless workload runner entrypoint supporting
+// one-shot execution (--run-attempt, --run-next) and continuous background
+// worker operation (--daemon).
 package main
 
 import (
@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
@@ -40,6 +42,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	validateTimers := fs.Bool("validate-timers", false, "validate Class-C timer policy and exit")
 	runAttempt := fs.String("run-attempt", "", "execute one explicitly assigned attempt and exit")
 	runNext := fs.Bool("run-next", false, "discover the next offered attempt through the node channel, execute it and exit")
+	daemonMode := fs.Bool("daemon", false, "run continuously, sending idle heartbeats and executing offered attempts until signaled")
 	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
@@ -78,7 +81,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, stderr); done {
+	if code, done := validateRunnerInvocation(fs, *runAttempt, *runNext, *daemonMode, *deriveJobCommand, *showVersion, *checkPSI, *validateTimers, stderr); done {
 		return code
 	}
 
@@ -88,6 +91,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case *checkPSI:
 		return checkPSIAction(*psiRoot, stdout, stderr)
+	case *daemonMode:
+		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile,
+			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
+			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
@@ -100,13 +108,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, deriveJobCommand, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
-	if code, done := validateRunnerPositionalCommand(fs, runAttempt, runNext, deriveJobCommand, stderr); done {
+func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand, showVersion, checkPSI, validateTimers bool, stderr io.Writer) (int, bool) {
+	if code, done := validateRunnerPositionalCommand(fs, runAttempt, runNext, daemonMode, deriveJobCommand, stderr); done {
 		return code, true
 	}
-	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext)
+	actions := countRunnerActions(showVersion, checkPSI, validateTimers, runAttempt != "", runNext, daemonMode)
 	if actions == 0 {
-		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers or --run-attempt/--run-next\n")
+		report(stderr, "chef-runner: an action flag is required: --version, --check-psi, --validate-timers, --run-attempt, --run-next or --daemon\n")
 		fs.Usage()
 		return 2, true
 	}
@@ -118,8 +126,8 @@ func validateRunnerInvocation(fs *flag.FlagSet, runAttempt string, runNext, deri
 	return 0, false
 }
 
-func validateRunnerPositionalCommand(fs *flag.FlagSet, runAttempt string, runNext, deriveJobCommand bool, stderr io.Writer) (int, bool) {
-	executes := runAttempt != "" || runNext
+func validateRunnerPositionalCommand(fs *flag.FlagSet, runAttempt string, runNext, daemonMode, deriveJobCommand bool, stderr io.Writer) (int, bool) {
+	executes := runAttempt != "" || runNext || daemonMode
 	switch {
 	case fs.NArg() > 0 && !executes:
 		report(stderr, "chef-runner: unexpected argument %q\n", fs.Arg(0))
@@ -399,7 +407,7 @@ func endpointsFromCSV(raw string) []string {
 	return endpoints
 }
 
-func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
+func buildNodeClient(in attemptCLIInput, token string) (*runtime.NodeClient, error) {
 	timeout := time.Duration(in.policy.RunningLeaseTTLMs) * time.Millisecond
 	client, err := runtime.NewNodeClient(runtime.NodeClientConfig{
 		Endpoints:        endpointsFromCSV(in.endpointsRaw),
@@ -410,16 +418,12 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 		RequestTimeout:   timeout, // lifecycle operations must finish inside the Class-C running lease window
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("node client: %w", err)
+		return nil, fmt.Errorf("node client: %w", err)
 	}
-	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
-	if err != nil {
-		return nil, nil, fmt.Errorf("self fence: %w", err)
-	}
-	logbuf, err := runtime.NewLogBuffer(in.policy.OfflineLogBufferBytes)
-	if err != nil {
-		return nil, nil, fmt.Errorf("log buffer: %w", err)
-	}
+	return client, nil
+}
+
+func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.RunnerConfig, error) {
 	runnerConfig := runtime.RunnerConfig{
 		Policy:         in.policy,
 		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
@@ -429,16 +433,57 @@ func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunne
 	if in.derivation.enabled {
 		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
 		if err != nil {
-			return nil, nil, err
+			return runtime.RunnerConfig{}, err
 		}
 		runnerConfig.Command = nil
 		runnerConfig.Prepare = prepare
+	}
+	return runnerConfig, nil
+}
+
+func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
+	client, err := buildNodeClient(in, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
+	if err != nil {
+		return nil, nil, fmt.Errorf("self fence: %w", err)
+	}
+	logbuf, err := runtime.NewLogBuffer(in.policy.OfflineLogBufferBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("log buffer: %w", err)
+	}
+	runnerConfig, err := buildRunnerConfig(client, in)
+	if err != nil {
+		return nil, nil, err
 	}
 	runner, err := runtime.NewAttemptRunner(client, runnerConfig, fence, logbuf)
 	if err != nil {
 		return nil, nil, fmt.Errorf("runner config: %w", err)
 	}
 	return runner, client, nil
+}
+
+func buildDaemon(in attemptCLIInput, token string, stdout, stderr io.Writer) (*runtime.Daemon, error) {
+	client, err := buildNodeClient(in, token)
+	if err != nil {
+		return nil, err
+	}
+	runnerConfig, err := buildRunnerConfig(client, in)
+	if err != nil {
+		return nil, err
+	}
+	daemon, err := runtime.NewDaemon(client, runtime.DaemonConfig{
+		Runner: runnerConfig,
+		Clock:  runnerClock{},
+		Stdout: stdout,
+		Stderr: stderr,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("daemon config: %w", err)
+	}
+	return daemon, nil
 }
 
 func csvValues(raw string) []string {
@@ -533,4 +578,70 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		return 1
 	}
 	return code
+}
+
+func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context.Context, stop func()) {
+	intakeCtx, stopIntake := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	attemptCtx, cancelAttempt := context.WithCancel(parent)
+	secondSig := make(chan os.Signal, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-parent.Done():
+			cancelAttempt()
+			return
+		case <-attemptCtx.Done():
+			return
+		case <-intakeCtx.Done():
+			stopIntake()
+		}
+		signal.Notify(secondSig, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(secondSig)
+		select {
+		case <-parent.Done():
+			cancelAttempt()
+		case <-secondSig:
+			cancelAttempt()
+		case <-attemptCtx.Done():
+		}
+	}()
+	return intakeCtx, attemptCtx, func() {
+		stopIntake()
+		cancelAttempt()
+		<-done
+	}
+}
+
+func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
+	endpointsRaw, systemID, tokenFile string,
+	cpuMillis, memoryBytes, diskBytes, availableSlots int64,
+	timersJSON, timersFile string,
+	hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes int64,
+	derivation derivationCLIInput, command []string) int {
+
+	in, err := loadAttemptCLIInput(fs, stdin, "", endpointsRaw, systemID, tokenFile,
+		cpuMillis, memoryBytes, diskBytes, availableSlots, timersJSON, timersFile,
+		hbMS, acceptMS, runningMS, reaperMS, failoverMS, marginMS, outputDrainMS, bufferBytes, nodeResponseBytes, derivation, command)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	tokenRaw, err := os.ReadFile(tokenFile)
+	if err != nil {
+		report(stderr, "chef-runner: read token file: %v\n", err)
+		return 2
+	}
+	daemon, err := buildDaemon(in, strings.TrimSpace(string(tokenRaw)), stdout, stderr)
+	if err != nil {
+		report(stderr, "chef-runner: %v\n", err)
+		return 2
+	}
+	intakeCtx, attemptCtx, stop := daemonSignalContexts(context.Background())
+	defer stop()
+	if err := daemon.Run(intakeCtx, attemptCtx); err != nil {
+		report(stderr, "chef-runner: daemon exited: %v\n", err)
+		return 1
+	}
+	return 0
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -11,7 +12,10 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -563,5 +567,159 @@ func TestRunNextDiscoversOfferThroughNodeChannel(t *testing.T) {
 	}
 	if !strings.Contains(out, `"attempt_id":"att_offer"`) || !strings.Contains(out, `"ok":true`) {
 		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestDaemonFlagValidation(t *testing.T) {
+	incompatible := [][]string{
+		{"--daemon", "--version", "/bin/true"},
+		{"--daemon", "--check-psi", "/bin/true"},
+		{"--daemon", "--validate-timers", "/bin/true"},
+		{"--daemon", "--run-attempt", "att_1", "/bin/true"},
+		{"--daemon", "--run-next", "/bin/true"},
+	}
+	for _, args := range incompatible {
+		code, _, errOut := runCLI(t, args...)
+		if code != 2 || !strings.Contains(errOut, "mutually exclusive") {
+			t.Fatalf("%v: code=%d err=%q; want 2 and mutually exclusive", args, code, errOut)
+		}
+	}
+
+	if code, _, errOut := runCLI(t, "--daemon"); code != 2 || !strings.Contains(errOut, "execution command is required") {
+		t.Fatalf("missing command: code=%d err=%q", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "--daemon", "--derive-job-command", "/bin/true"); code != 2 || !strings.Contains(errOut, "mutually exclusive") {
+		t.Fatalf("derive+positional: code=%d err=%q", code, errOut)
+	}
+	if code, _, errOut := runCLI(t, "--daemon", "/bin/true"); code != 2 || !strings.Contains(errOut, "timers source required") {
+		t.Fatalf("missing timers: code=%d err=%q", code, errOut)
+	}
+}
+
+func TestDaemonCLISIGTERMGracefulDrain(t *testing.T) {
+	attempt := map[string]any{
+		"id": "att_daemon_sig", "schema_version": "v1", "revision": 1,
+		"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "system_id": "sys_1", "fence_token": 1,
+		"lease_expires_at_ms": 4102444800000, "handoff_mode": "process", "isolation_class": "process",
+		"estimated_units": 1, "measured_usage": 0, "state": "CLAIMED",
+	}
+	var mu sync.Mutex
+	var slots []int64
+	claimedCh := make(chan struct{}, 1)
+	offers := make(chan string, 1)
+	offers <- "att_daemon_sig"
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/ws-ticket"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"ticket": "one-time", "expires_at": "2099-01-01T00:00:00Z"})
+		case strings.HasSuffix(r.URL.Path, "/channel"):
+			proto := r.Header.Get("Sec-WebSocket-Protocol")
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{proto}})
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "done") }()
+			select {
+			case <-r.Context().Done():
+			case id := <-offers:
+				_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"offer","sequence":0,"payload":{"attempt":{"id":"`+id+`"}}}`))
+				_, _, _ = conn.Read(r.Context())
+			}
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			var body struct {
+				AvailableSlots int64 `json:"available_slots"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			slots = append(slots, body.AvailableSlots)
+			mu.Unlock()
+			w.WriteHeader(202)
+		case strings.HasSuffix(r.URL.Path, "/leases/claim"):
+			select {
+			case claimedCh <- struct{}{}:
+			default:
+			}
+			_ = json.NewEncoder(w).Encode(attempt)
+		case strings.HasSuffix(r.URL.Path, "/lease/renew"), strings.HasSuffix(r.URL.Path, "/complete"):
+			_ = json.NewEncoder(w).Encode(attempt)
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.WriteHeader(202)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := append([]string{"--daemon"}, runnerAttemptArgs(tokenFile, srv.URL)...)
+	args = append(args, "/bin/sh", "-c", "sleep 0.15; printf 'sigterm-ok\\n'")
+
+	var out, errOut bytes.Buffer
+	codeCh := make(chan int, 1)
+	go func() {
+		codeCh <- run(args, strings.NewReader(""), &out, &errOut)
+	}()
+
+	select {
+	case <-claimedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for daemon claim; stderr=%q", errOut.String())
+	}
+
+	// Send real SIGTERM to this process; daemonSignalContexts catches it via signal.NotifyContext.
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM: %v", err)
+	}
+
+	select {
+	case code := <-codeCh:
+		if code != 0 {
+			t.Fatalf("code=%d out=%q err=%q; want 0 on graceful drain", code, out.String(), errOut.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for daemon graceful exit; stderr=%q", errOut.String())
+	}
+
+	if !strings.Contains(out.String(), `"attempt_id":"att_daemon_sig"`) || !strings.Contains(out.String(), `"ok":true`) {
+		t.Fatalf("out=%q", out.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(slots) == 0 || slots[len(slots)-1] != 0 {
+		t.Fatalf("heartbeat slots=%v, want trailing available_slots=0", slots)
+	}
+}
+
+func TestDaemonSignalContextsSecondSignalAbortsAttempt(t *testing.T) {
+	intakeCtx, attemptCtx, stop := daemonSignalContexts(context.Background())
+	defer stop()
+
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("first SIGTERM: %v", err)
+	}
+	select {
+	case <-intakeCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("first SIGTERM did not cancel intakeCtx")
+	}
+	if attemptCtx.Err() != nil {
+		t.Fatal("first SIGTERM must not cancel attemptCtx")
+	}
+
+	// Give the goroutine a brief moment to arm the second signal listener.
+	time.Sleep(25 * time.Millisecond)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatalf("second SIGTERM: %v", err)
+	}
+	select {
+	case <-attemptCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("second SIGTERM did not cancel attemptCtx")
 	}
 }
