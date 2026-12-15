@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisfake"
 )
 
 func newClient(t *testing.T, addr string) *redis.Client {
@@ -42,7 +43,7 @@ func TestClaimAttemptLifecycle(t *testing.T) {
 		t.Fatalf("inflight=%q, want 1", got)
 	}
 	actions, _ := PoolBudgetActionsKey("p1")
-	if got := env.fake.zsets[actions]["a1"]; got != env.clock.Now().UnixMilli() {
+	if got, _ := env.fake.ZSetScore(actions, "a1"); got != env.clock.Now().UnixMilli() {
 		t.Fatalf("claim lifecycle action due=%d, want %d", got, env.clock.Now().UnixMilli())
 	}
 }
@@ -61,7 +62,7 @@ func TestAckLifecycleActionComparesObservedState(t *testing.T) {
 	if err != nil || acked {
 		t.Fatalf("stale offered ack=%v err=%v, want false nil", acked, err)
 	}
-	if _, ok := env.fake.zsets[actions]["a1"]; !ok {
+	if _, ok := env.fake.ZSetScore(actions, "a1"); !ok {
 		t.Fatal("stale lifecycle acknowledgement removed a newer claim obligation")
 	}
 
@@ -69,7 +70,7 @@ func TestAckLifecycleActionComparesObservedState(t *testing.T) {
 	if err != nil || !acked {
 		t.Fatalf("exact claimed ack=%v err=%v, want true nil", acked, err)
 	}
-	if _, ok := env.fake.zsets[actions]["a1"]; ok {
+	if _, ok := env.fake.ZSetScore(actions, "a1"); ok {
 		t.Fatal("exact lifecycle acknowledgement did not remove the obligation")
 	}
 
@@ -141,7 +142,7 @@ func TestRenewLeaseFencing(t *testing.T) {
 			t.Fatalf("state=%q, want running", state)
 		}
 		actions, _ := PoolBudgetActionsKey("p1")
-		if got := env.fake.zsets[actions]["a1"]; got != env.clock.Now().UnixMilli() {
+		if got, _ := env.fake.ZSetScore(actions, "a1"); got != env.clock.Now().UnixMilli() {
 			t.Fatalf("first renew lifecycle action due=%d, want %d", got, env.clock.Now().UnixMilli())
 		}
 		if err := env.store.AckBudgetAction(ctx, "p1", "a1", Pin{}); err != nil {
@@ -151,7 +152,7 @@ func TestRenewLeaseFencing(t *testing.T) {
 		if _, err := env.store.RenewLease(ctx, "p1", "s1", "a1", fence, 45*time.Second, Pin{}); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := env.fake.zsets[actions]["a1"]; ok {
+		if _, ok := env.fake.ZSetScore(actions, "a1"); ok {
 			t.Fatal("steady-state heartbeat renewal requeued lifecycle reconciliation")
 		}
 	})
@@ -186,10 +187,8 @@ func TestRenewLeaseFencing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		env.fake.mu.Lock()
 		k, _ := PoolSystemKey("p1", "s1")
-		env.fake.hash(k)["status"] = "offline"
-		env.fake.mu.Unlock()
+		env.fake.HashSet(k, "status", "offline")
 		_, err = env.store.RenewLease(ctx, "p1", "s1", "a3", f3, time.Second, Pin{})
 		if !errors.Is(err, ErrSystemNotOnline) {
 			t.Fatalf("err=%v, want ErrSystemNotOnline", err)
@@ -430,13 +429,11 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	env.clock.Advance(2 * time.Second)
 
 	var evalArgs []string
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.fake.SetOnCommand(func(args []string) {
 		if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ReapExpiredLeases.SHA) {
 			evalArgs = append([]string(nil), args[1:]...)
 		}
-	}
-	env.fake.mu.Unlock()
+	})
 
 	reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 10, Pin{})
 	if err != nil || len(reaped) != 2 {
@@ -448,10 +445,10 @@ func TestReapDeclaresAttemptKeys(t *testing.T) {
 	att2, _ := PoolAttemptKey("p1", "a2")
 	want := []string{ReapExpiredLeases.SHA, "5", ctr, leases, strings.TrimSuffix(ctr, ":ctr") + ":budget_actions", att1, att2,
 		itoa(env.clock.Now().UnixMilli()), "a1", "a2"}
-	env.fake.mu.Lock()
-	defer env.fake.mu.Unlock()
-	if strings.Join(evalArgs, " ") != strings.Join(want, " ") {
-		t.Fatalf("EVALSHA args=%q, want %q", evalArgs, want)
+	var gotArgs []string
+	env.fake.Mutate(func(*redisfake.State) { gotArgs = append([]string(nil), evalArgs...) })
+	if strings.Join(gotArgs, " ") != strings.Join(want, " ") {
+		t.Fatalf("EVALSHA args=%q, want %q", gotArgs, want)
 	}
 }
 
@@ -476,13 +473,11 @@ func TestReapRechecksLeaseInsideScript(t *testing.T) {
 			env.clock.Advance(2 * time.Second)
 			leases, _ := PoolLeasesKey("p1")
 			now := env.clock.Now().UnixMilli()
-			env.fake.mu.Lock()
-			env.fake.onCommand = func(args []string) {
+			env.fake.SetOnCommandState(func(args []string, st *redisfake.State) {
 				if strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ReapExpiredLeases.SHA) {
-					tc.mutate(env.fake.zset(leases), now)
+					tc.mutate(st.ZSet(leases), now)
 				}
-			}
-			env.fake.mu.Unlock()
+			})
 
 			reaped, err := env.store.ReapExpiredLeases(ctx, "p1", 10, Pin{})
 			if err != nil || len(reaped) != 0 {
@@ -494,9 +489,7 @@ func TestReapRechecksLeaseInsideScript(t *testing.T) {
 			if got, _ := env.attemptField(t, "p1", "a1", "fence"); got != itoa(fence) {
 				t.Fatalf("fence rotated to %q", got)
 			}
-			env.fake.mu.Lock()
-			_, present := env.fake.zsets[leases]["a1"]
-			env.fake.mu.Unlock()
+			_, present := env.fake.ZSetScore(leases, "a1")
 			if present != tc.member {
 				t.Fatalf("lease member present=%v, want %v", present, tc.member)
 			}
@@ -518,12 +511,12 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 	ctr, _ := PoolCtrKey("p1")
 	leases, _ := PoolLeasesKey("p1")
 	start := env.clock.Now().UnixMilli()
-	env.fake.mu.Lock()
-	z := env.fake.zset(leases)
-	z["bad{1}"] = start - 2
-	z[""] = start - 1
-	z["late}"] = start + 60_000
-	env.fake.mu.Unlock()
+	env.fake.Mutate(func(st *redisfake.State) {
+		z := st.ZSet(leases)
+		z["bad{1}"] = start - 2
+		z[""] = start - 1
+		z["late}"] = start + 60_000
+	})
 	env.clock.Advance(2 * time.Second)
 
 	var reaped []string
@@ -550,9 +543,7 @@ func TestReapDropsUnaddressableLeaseMembers(t *testing.T) {
 		if items, ok := reply.([]interface{}); err != nil || !ok || len(items) != 0 {
 			t.Fatalf("reply=%v err=%v, want none", reply, err)
 		}
-		env.fake.mu.Lock()
-		defer env.fake.mu.Unlock()
-		left := env.fake.zsets[leases]
+		left := env.fake.ZSetCopy(leases)
 		if _, ok := left["late}"]; !ok || len(left) != 1 {
 			t.Fatalf("lease zset=%v, want only the unexpired member", left)
 		}

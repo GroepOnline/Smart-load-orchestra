@@ -1,256 +1,89 @@
 package redisstore
 
-import (
-	_ "embed"
-	"fmt"
-)
-
-//go:embed lua/control_entity_create.lua
-var controlEntityCreateLua string
-
-//go:embed lua/control_entity_create_lifecycle.lua
-var controlEntityCreateLifecycleLua string
-
-//go:embed lua/control_entity_save.lua
-var controlEntitySaveLua string
-
-//go:embed lua/control_entity_save_journal.lua
-var controlEntitySaveJournalLua string
-
-//go:embed lua/control_entity_remove.lua
-var controlEntityRemoveLua string
-
-//go:embed lua/control_entity_remove_journal.lua
-var controlEntityRemoveJournalLua string
-
-//go:embed lua/entity_journal_complete.lua
-var entityJournalCompleteLua string
-
-//go:embed lua/entity_journal_reap.lua
-var entityJournalReapLua string
-
-//go:embed lua/entity_journal_quarantine.lua
-var entityJournalQuarantineLua string
-
-//go:embed lua/control_job_admission_create.lua
-var controlJobAdmissionCreateLua string
-
-//go:embed lua/control_job_save.lua
-var controlJobSaveLua string
-
-//go:embed lua/control_job_remove.lua
-var controlJobRemoveLua string
-
-//go:embed lua/control_job_save_journal.lua
-var controlJobSaveJournalLua string
-
-//go:embed lua/control_job_remove_journal.lua
-var controlJobRemoveJournalLua string
-
-//go:embed lua/control_job_concurrency_promote.lua
-var controlJobConcurrencyPromoteLua string
-
-//go:embed lua/control_job_concurrency_migrate_legacy.lua
-var controlJobConcurrencyMigrateLegacyLua string
-
-//go:embed lua/control_job_concurrency_activate_migration.lua
-var controlJobConcurrencyActivateMigrationLua string
-
-//go:embed lua/control_pr_admission_barrier_acquire.lua
-var controlPRAdmissionBarrierAcquireLua string
-
-//go:embed lua/control_pr_admission_barrier_release.lua
-var controlPRAdmissionBarrierReleaseLua string
-
-//go:embed lua/control_rule_version_put.lua
-var controlRuleVersionPutLua string
-
-//go:embed lua/control_exl_acquire.lua
-var controlExlAcquireLua string
-
-//go:embed lua/control_exl_acquire_next.lua
-var controlExlAcquireNextLua string
-
-//go:embed lua/control_exl_renew.lua
-var controlExlRenewLua string
-
-//go:embed lua/control_exl_release.lua
-var controlExlReleaseLua string
-
-//go:embed lua/control_exl_reap.lua
-var controlExlReapLua string
-
-//go:embed lua/control_idem_begin.lua
-var controlIdemBeginLua string
-
-//go:embed lua/control_idem_commit.lua
-var controlIdemCommitLua string
-
-//go:embed lua/control_idem_abort.lua
-var controlIdemAbortLua string
-
-//go:embed lua/control_outbox_append.lua
-var controlOutboxAppendLua string
-
-//go:embed lua/control_outbox_ack.lua
-var controlOutboxAckLua string
-
-//go:embed lua/control_outbox_bridge.lua
-var controlOutboxBridgeLua string
-
-//go:embed lua/control_pool_sync_sys.lua
-var controlPoolSyncSysLua string
-
-//go:embed lua/control_pool_job_meta.lua
-var controlPoolJobMetaLua string
-
-//go:embed lua/control_budget_sync.lua
-var controlBudgetSyncLua string
-
-//go:embed lua/control_webhook_dlq_put.lua
-var controlWebhookDLQPutLua string
-
-//go:embed lua/control_webhook_dlq_update.lua
-var controlWebhookDLQUpdateLua string
-
-//go:embed lua/control_webhook_dlq_delete.lua
-var controlWebhookDLQDeleteLua string
+import "github.com/GroepOnline/Smart-load-orchestra/internal/redislua"
 
 var (
 	// ControlEntityCreate atomically creates a control entity and registers it in the kind index.
-	ControlEntityCreate = newScript("control_entity_create", controlEntityCreateLua)
+	ControlEntityCreate = redislua.ControlEntityCreate
 	// ControlEntityCreateLifecycle atomically creates a control entity and its persistent incarnation counter.
-	ControlEntityCreateLifecycle = newScript("control_entity_create_lifecycle", controlEntityCreateLifecycleLua)
+	ControlEntityCreateLifecycle = redislua.ControlEntityCreateLifecycle
 	// ControlEntitySave atomically updates a control entity with If-Match revision CAS.
-	ControlEntitySave = newScript("control_entity_save", controlEntitySaveLua)
+	ControlEntitySave = redislua.ControlEntitySave
 	// ControlEntityRemove atomically deletes a control entity with If-Match revision CAS.
-	ControlEntityRemove = newScript("control_entity_remove", controlEntityRemoveLua)
+	ControlEntityRemove = redislua.ControlEntityRemove
 	// ControlEntitySaveJournal atomically updates an entity and writes its same-slot mutation journal.
-	ControlEntitySaveJournal = newScript("control_entity_save_journal", controlEntitySaveJournalLua)
+	ControlEntitySaveJournal = redislua.ControlEntitySaveJournal
 	// ControlEntityRemoveJournal atomically deletes an entity and writes its same-slot mutation journal.
-	ControlEntityRemoveJournal = newScript("control_entity_remove_journal", controlEntityRemoveJournalLua)
+	ControlEntityRemoveJournal = redislua.ControlEntityRemoveJournal
 	// EntityJournalComplete marks one mutation journal published.
-	EntityJournalComplete = newScript("entity_journal_complete", entityJournalCompleteLua)
+	EntityJournalComplete = redislua.EntityJournalComplete
 	// EntityJournalReap deletes expired mutation journals.
-	EntityJournalReap = newScript("entity_journal_reap", entityJournalReapLua)
+	EntityJournalReap = redislua.EntityJournalReap
 	// EntityJournalQuarantine removes a malformed mutation journal from pending while retaining its payload.
-	EntityJournalQuarantine = newScript("entity_journal_quarantine", entityJournalQuarantineLua)
+	EntityJournalQuarantine = redislua.EntityJournalQuarantine
 	// ControlJobAdmissionCreate atomically admits and creates a Job with tenant quota counters.
-	ControlJobAdmissionCreate = newScript("control_job_admission_create", controlJobAdmissionCreateLua)
+	ControlJobAdmissionCreate = redislua.ControlJobAdmissionCreate
 	// ControlJobSave atomically saves a Job and moves its tenant admission counters.
-	ControlJobSave = newScript("control_job_save", controlJobSaveLua)
+	ControlJobSave = redislua.ControlJobSave
 	// ControlJobRemove atomically deletes a Job and releases its tenant admission counter.
-	ControlJobRemove = newScript("control_job_remove", controlJobRemoveLua)
+	ControlJobRemove = redislua.ControlJobRemove
 	// ControlJobSaveJournal atomically saves a Job, moves admission counters, and writes its mutation journal.
-	ControlJobSaveJournal = newScript("control_job_save_journal", controlJobSaveJournalLua)
+	ControlJobSaveJournal = redislua.ControlJobSaveJournal
 	// ControlJobRemoveJournal atomically deletes a Job, releases admission, and writes its mutation journal.
-	ControlJobRemoveJournal = newScript("control_job_remove_journal", controlJobRemoveJournalLua)
+	ControlJobRemoveJournal = redislua.ControlJobRemoveJournal
 	// ControlJobConcurrencyPromote atomically promotes the oldest pending workflow-concurrency job.
-	ControlJobConcurrencyPromote = newScript("control_job_concurrency_promote", controlJobConcurrencyPromoteLua)
+	ControlJobConcurrencyPromote = redislua.ControlJobConcurrencyPromote
 	// ControlJobConcurrencyMigrateLegacy atomically merges legacy repository-name-keyed occupancy into exact repository-ID occupancy.
-	ControlJobConcurrencyMigrateLegacy = newScript("control_job_concurrency_migrate_legacy", controlJobConcurrencyMigrateLegacyLua)
+	ControlJobConcurrencyMigrateLegacy = redislua.ControlJobConcurrencyMigrateLegacy
 	// ControlJobConcurrencyActivateMigration atomically publishes durable migration completion and exact-ID activation.
-	ControlJobConcurrencyActivateMigration = newScript("control_job_concurrency_activate_migration", controlJobConcurrencyActivateMigrationLua)
+	ControlJobConcurrencyActivateMigration = redislua.ControlJobConcurrencyActivateMigration
 	// ControlPRAdmissionBarrierAcquire atomically acquires or refreshes a pull-request admission barrier.
-	ControlPRAdmissionBarrierAcquire = newScript("control_pr_admission_barrier_acquire", controlPRAdmissionBarrierAcquireLua)
+	ControlPRAdmissionBarrierAcquire = redislua.ControlPRAdmissionBarrierAcquire
 	// ControlPRAdmissionBarrierRelease atomically releases a pull-request admission barrier.
-	ControlPRAdmissionBarrierRelease = newScript("control_pr_admission_barrier_release", controlPRAdmissionBarrierReleaseLua)
+	ControlPRAdmissionBarrierRelease = redislua.ControlPRAdmissionBarrierRelease
 	// ControlRuleVersionPut records an immutable rule revision snapshot.
-	ControlRuleVersionPut = newScript("control_rule_version_put", controlRuleVersionPutLua)
+	ControlRuleVersionPut = redislua.ControlRuleVersionPut
 	// ControlExlAcquire acquires or idempotently refreshes an exclusive deploy lease.
-	ControlExlAcquire = newScript("control_exl_acquire", controlExlAcquireLua)
+	ControlExlAcquire = redislua.ControlExlAcquire
 	// ControlExlAcquireNext atomically allocates the next fence and acquires an exclusive worker lease.
-	ControlExlAcquireNext = newScript("control_exl_acquire_next", controlExlAcquireNextLua)
+	ControlExlAcquireNext = redislua.ControlExlAcquireNext
 	// ControlExlRenew extends a held exclusive deploy lease under its fence.
-	ControlExlRenew = newScript("control_exl_renew", controlExlRenewLua)
+	ControlExlRenew = redislua.ControlExlRenew
 	// ControlExlRelease releases a held exclusive deploy lease under its fence.
-	ControlExlRelease = newScript("control_exl_release", controlExlReleaseLua)
+	ControlExlRelease = redislua.ControlExlRelease
 	// ControlExlReap expires held exclusive leases past their expiration timestamp.
-	ControlExlReap = newScript("control_exl_reap", controlExlReapLua)
+	ControlExlReap = redislua.ControlExlReap
 	// ControlIdemBegin begins or replays Phase 1 of an idempotency saga.
-	ControlIdemBegin = newScript("control_idem_begin", controlIdemBeginLua)
+	ControlIdemBegin = redislua.ControlIdemBegin
 	// ControlIdemCommit finalizes Phase 3 of an idempotency saga.
-	ControlIdemCommit = newScript("control_idem_commit", controlIdemCommitLua)
+	ControlIdemCommit = redislua.ControlIdemCommit
 	// ControlIdemAbort releases an inflight idempotency lock on failure.
-	ControlIdemAbort = newScript("control_idem_abort", controlIdemAbortLua)
+	ControlIdemAbort = redislua.ControlIdemAbort
 	// ControlOutboxAppend appends an event to its shard outbox.
-	ControlOutboxAppend = newScript("control_outbox_append", controlOutboxAppendLua)
+	ControlOutboxAppend = redislua.ControlOutboxAppend
 	// ControlOutboxAck acknowledges and deletes pending events within a shard outbox.
-	ControlOutboxAck = newScript("control_outbox_ack", controlOutboxAckLua)
+	ControlOutboxAck = redislua.ControlOutboxAck
 	// ControlOutboxBridge atomically moves pending outbox events into the same-slot stream.
-	ControlOutboxBridge = newScript("control_outbox_bridge", controlOutboxBridgeLua)
+	ControlOutboxBridge = redislua.ControlOutboxBridge
 	// ControlPoolSyncSys projects a System status into {pool:<pid>}:sys:<sid>.
-	ControlPoolSyncSys = newScript("control_pool_sync_sys", controlPoolSyncSysLua)
+	ControlPoolSyncSys = redislua.ControlPoolSyncSys
 	// ControlPoolJobMeta records the Phase 2 job marker {pool:<pid>}:job:<jid>:meta.
-	ControlPoolJobMeta = newScript("control_pool_job_meta", controlPoolJobMetaLua)
+	ControlPoolJobMeta = redislua.ControlPoolJobMeta
 	// ControlBudgetSync projects a Budget limit into {bud:<bid>}.
-	ControlBudgetSync = newScript("control_budget_sync", controlBudgetSyncLua)
+	ControlBudgetSync = redislua.ControlBudgetSync
 	// ControlWebhookDLQPut durably writes one webhook dead-letter entry.
-	ControlWebhookDLQPut = newScript("control_webhook_dlq_put", controlWebhookDLQPutLua)
+	ControlWebhookDLQPut = redislua.ControlWebhookDLQPut
 	// ControlWebhookDLQUpdate durably updates retry metadata for one webhook dead-letter entry.
-	ControlWebhookDLQUpdate = newScript("control_webhook_dlq_update", controlWebhookDLQUpdateLua)
+	ControlWebhookDLQUpdate = redislua.ControlWebhookDLQUpdate
 	// ControlWebhookDLQDelete durably deletes one webhook dead-letter entry.
-	ControlWebhookDLQDelete = newScript("control_webhook_dlq_delete", controlWebhookDLQDeleteLua)
+	ControlWebhookDLQDelete = redislua.ControlWebhookDLQDelete
 )
 
 // ControlScripts lists every Control Plane embedded Lua script in a stable order.
-var ControlScripts = []*Script{
-	ControlEntityCreate,
-	ControlEntityCreateLifecycle,
-	ControlEntitySave,
-	ControlEntityRemove,
-	ControlEntitySaveJournal,
-	ControlEntityRemoveJournal,
-	EntityJournalComplete,
-	EntityJournalReap,
-	EntityJournalQuarantine,
-	ControlJobAdmissionCreate,
-	ControlJobSave,
-	ControlJobRemove,
-	ControlJobSaveJournal,
-	ControlJobRemoveJournal,
-	ControlJobConcurrencyPromote,
-	ControlJobConcurrencyMigrateLegacy,
-	ControlJobConcurrencyActivateMigration,
-	ControlPRAdmissionBarrierAcquire,
-	ControlPRAdmissionBarrierRelease,
-	ControlRuleVersionPut,
-	ControlExlAcquire,
-	ControlExlAcquireNext,
-	ControlExlRenew,
-	ControlExlRelease,
-	ControlExlReap,
-	ControlIdemBegin,
-	ControlIdemCommit,
-	ControlIdemAbort,
-	ControlOutboxAppend,
-	ControlOutboxAck,
-	ControlOutboxBridge,
-	ControlPoolSyncSys,
-	ControlPoolJobMeta,
-	ControlBudgetSync,
-	ControlWebhookDLQPut,
-	ControlWebhookDLQUpdate,
-	ControlWebhookDLQDelete,
-}
-
-var controlScriptBySHA = func() map[string]*Script {
-	bySHA := make(map[string]*Script, len(ControlScripts))
-	for _, s := range ControlScripts {
-		bySHA[s.SHA] = s
-	}
-	return bySHA
-}()
+var ControlScripts = redislua.ControlScripts
 
 // ControlScriptBySHA resolves a control-plane script by SHA1, or nil.
-func ControlScriptBySHA(sha string) *Script { return controlScriptBySHA[sha] }
+func ControlScriptBySHA(sha string) *Script { return redislua.ControlScriptBySHA(sha) }
 
 // MustControlScript resolves a control-plane script by name and panics on a typo.
-func MustControlScript(name string) *Script {
-	for _, s := range ControlScripts {
-		if s.Name == name {
-			return s
-		}
-	}
-	panic(fmt.Sprintf("redisstore: unknown control script %q", name))
-}
+func MustControlScript(name string) *Script { return redislua.MustControlScript(name) }

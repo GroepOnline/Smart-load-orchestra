@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/control"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisfake"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
@@ -76,8 +78,16 @@ func (v *realSchemaValidator) Validate(_ context.Context, kind domain.EntityKind
 }
 
 func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
-	addr, writes := redisstore.TrackFakeServerWritesForTest(t)
-	client := redis.NewClient(&redis.Options{Addr: addr})
+	fake := redisfake.New(t)
+	var writesCount atomic.Int64
+	fake.SetOnCommand(func(args []string) {
+		switch args[0] {
+		case "SET", "DEL", "HSET", "HDEL", "HINCRBY", "ZADD", "ZREM", "EVALSHA", "EVAL", "PEXPIRE":
+			writesCount.Add(1)
+		}
+	})
+	writes := &writesCount
+	client := redis.NewClient(&redis.Options{Addr: fake.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 
 	pin := redisstore.NewStandalonePin(client)

@@ -15,10 +15,8 @@ func TestBudgetActionQueueAckDefer(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := env.clock.Now().UnixMilli()
-	env.fake.mu.Lock()
-	env.fake.zset(key)["a1"] = now - 2
-	env.fake.zset(key)["a2"] = now - 1
-	env.fake.mu.Unlock()
+	env.fake.ZSetSet(key, "a1", now-2)
+	env.fake.ZSetSet(key, "a2", now-1)
 
 	pending, err := env.store.PendingBudgetActions(ctx, "p1", 1)
 	if err != nil || len(pending) != 1 || pending[0] != "a1" {
@@ -82,10 +80,8 @@ func TestCancellationActionQueueAckDeferAndInputBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := env.clock.Now().UnixMilli()
-	env.fake.mu.Lock()
-	env.fake.zset(key)["a1"] = now - 2
-	env.fake.zset(key)["a2"] = now - 1
-	env.fake.mu.Unlock()
+	env.fake.ZSetSet(key, "a1", now-2)
+	env.fake.ZSetSet(key, "a2", now-1)
 
 	pending, err := env.store.PendingCancellationActions(ctx, "p1", 1)
 	if err != nil || len(pending) != 1 || pending[0] != "a1" {
@@ -112,7 +108,7 @@ func TestCancellationActionQueueAckDeferAndInputBoundaries(t *testing.T) {
 	if err := env.store.DeferCancellationAction(ctx, "p1", "ghost", retryAt, Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(key)["ghost"]; ok {
+	if _, ok := env.fake.ZSetScore(key, "ghost"); ok {
 		t.Fatal("ghost cancellation defer requeued absent work")
 	}
 	if _, err := env.store.PendingCancellationActions(ctx, "p1", 0); !errors.Is(err, ErrBadInput) {
@@ -143,13 +139,13 @@ func TestEnqueueBudgetActionIsDurableAndOnlyMovesEarlier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := env.fake.zsets[key]["a1"]; got != now+1000 {
+	if got, _ := env.fake.ZSetScore(key, "a1"); got != now+1000 {
 		t.Fatalf("later enqueue moved due time to %d, want %d", got, now+1000)
 	}
 	if err := env.store.EnqueueBudgetAction(ctx, "p1", "a1", now-1, Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := env.fake.zsets[key]["a1"]; got != now-1 {
+	if got, _ := env.fake.ZSetScore(key, "a1"); got != now-1 {
 		t.Fatalf("earlier enqueue due=%d, want %d", got, now-1)
 	}
 	pending, err := env.store.PendingBudgetActions(ctx, "p1", 10)
@@ -177,13 +173,13 @@ func TestExpiredOwnedReservationCanBePromotedBeforeReaper(t *testing.T) {
 	if err != nil || got != deadline {
 		t.Fatalf("expired owned reservation extension=%d err=%v, want %d", got, err, deadline)
 	}
-	if _, pending := env.fake.zsets["{bud:b1}:resv_exp"]["a1"]; pending {
+	if _, pending := env.fake.ZSetScore("{bud:b1}:resv_exp", "a1"); pending {
 		t.Fatal("promoted reservation remained pending")
 	}
-	if active := env.fake.zsets["{bud:b1}:resv_active_exp"]["a1"]; active != deadline {
+	if active, _ := env.fake.ZSetScore("{bud:b1}:resv_active_exp", "a1"); active != deadline {
 		t.Fatalf("active deadline = %d, want %d", active, deadline)
 	}
-	if reserved := env.fake.db["{bud:b1}"]["reserved"]; reserved != "1" {
+	if reserved, _ := env.fake.HashGet("{bud:b1}", "reserved"); reserved != "1" {
 		t.Fatalf("reserved units = %q, want 1", reserved)
 	}
 }
@@ -200,10 +196,10 @@ func TestProtectBudgetReservationExtendsWithoutActivating(t *testing.T) {
 	if err != nil || effective != protectedUntil {
 		t.Fatalf("protect effective=%d err=%v, want %d", effective, err, protectedUntil)
 	}
-	if got := env.fake.zsets["{bud:b1}:resv_exp"]["r1"]; got != protectedUntil {
+	if got, _ := env.fake.ZSetScore("{bud:b1}:resv_exp", "r1"); got != protectedUntil {
 		t.Fatalf("pending expiry=%d, want %d", got, protectedUntil)
 	}
-	if _, active := env.fake.zsets["{bud:b1}:resv_active_exp"]["r1"]; active {
+	if _, active := env.fake.ZSetScore("{bud:b1}:resv_active_exp", "r1"); active {
 		t.Fatal("protect activated lease ownership")
 	}
 	if _, err := env.store.ProtectBudgetReservation(ctx, "b1", "missing", protectedUntil, Pin{}); !errors.Is(err, ErrNoReservation) {

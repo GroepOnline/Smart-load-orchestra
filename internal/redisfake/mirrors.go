@@ -1,590 +1,36 @@
-package nodeapi
+package redisfake
 
 import (
-	"bufio"
-	"crypto/sha1"
-	"encoding/hex"
-	"fmt"
-	"io"
-	"net"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
-	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
-	"github.com/redis/go-redis/v9"
-	"time"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redislua"
 )
-
-// fakeServer is an in-process RESP2 endpoint. Its script engine mirrors the
-// embedded Lua branch-for-branch; the tripwire test in lua_lint_test.go pins
-// every script SHA to a mirror so drift fails loudly.
-type fakeServer struct {
-	t    *testing.T
-	ln   net.Listener
-	addr string
-
-	mu      sync.Mutex
-	db      map[string]map[string]string
-	zsets   map[string]map[string]int64
-	streams map[string][]map[string]string
-	scripts map[string]scriptImpl
-	loads   map[string]int
-	// test knobs
-	failWaitAOF bool
-	waitAOF     func(numLocal, numReplicas int, timeout int64) []int64
-	dropLoads   bool
-	onCommand   func(args []string)
-}
-
-type scriptImpl func(f *fakeServer, keys, args []string) (any, *replyError)
-
-type replyError struct{ msg string }
-
-func (e *replyError) Error() string { return e.msg }
-
-func errReply(msg string) *replyError { return &replyError{msg: msg} }
-
-func newFakeServer(t *testing.T) *fakeServer {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fakeServer{
-		t:       t,
-		ln:      ln,
-		addr:    ln.Addr().String(),
-		db:      map[string]map[string]string{},
-		zsets:   map[string]map[string]int64{},
-		streams: map[string][]map[string]string{},
-		scripts: map[string]scriptImpl{},
-		loads:   map[string]int{},
-	}
-	for _, s := range redisstore.Scripts {
-		f.scripts[s.SHA] = scriptImpls[s.Name]
-	}
-	go f.serve()
-	t.Cleanup(func() { _ = f.ln.Close() })
-	return f
-}
-
-func (f *fakeServer) serve() {
-	for {
-		conn, err := f.ln.Accept()
-		if err != nil {
-			return
-		}
-		go f.handle(conn)
-	}
-}
-
-func (f *fakeServer) handle(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
-	r := bufio.NewReader(conn)
-	for {
-		args, err := readCommand(r)
-		if err != nil {
-			return
-		}
-		reply := f.exec(args)
-		if err := writeReply(conn, reply); err != nil {
-			return
-		}
-	}
-}
-
-func readCommand(r *bufio.Reader) ([]string, error) {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return nil, err
-	}
-	line = strings.TrimRight(line, "\r\n")
-	if !strings.HasPrefix(line, "*") {
-		return nil, fmt.Errorf("fake: inline command %q", line)
-	}
-	n, err := strconv.Atoi(line[1:])
-	if err != nil {
-		return nil, err
-	}
-	args := make([]string, 0, n)
-	for i := 0; i < n; i++ {
-		head, err := r.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
-		head = strings.TrimRight(head, "\r\n")
-		if !strings.HasPrefix(head, "$") {
-			return nil, fmt.Errorf("fake: expected bulk head %q", head)
-		}
-		size, err := strconv.Atoi(head[1:])
-		if err != nil {
-			return nil, err
-		}
-		buf := make([]byte, size+2)
-		if _, err := io.ReadFull(r, buf); err != nil {
-			return nil, err
-		}
-		args = append(args, string(buf[:size]))
-	}
-	return args, nil
-}
-
-func writeReply(w io.Writer, v any) error {
-	var b strings.Builder
-	encode(&b, v)
-	_, err := io.WriteString(w, b.String())
-	return err
-}
-
-func encode(b *strings.Builder, v any) {
-	switch v := v.(type) {
-	case nil:
-		b.WriteString("$-1\r\n")
-	case simpleString:
-		b.WriteString("+" + string(v) + "\r\n")
-	case *replyError:
-		b.WriteString("-" + v.msg + "\r\n")
-	case int:
-		fmt.Fprintf(b, ":%d\r\n", v)
-	case int64:
-		fmt.Fprintf(b, ":%d\r\n", v)
-	case bool:
-		if v {
-			b.WriteString(":1\r\n")
-		} else {
-			b.WriteString(":0\r\n")
-		}
-	case string:
-		fmt.Fprintf(b, "$%d\r\n%s\r\n", len(v), v)
-	case []any:
-		fmt.Fprintf(b, "*%d\r\n", len(v))
-		for _, item := range v {
-			encode(b, item)
-		}
-	default:
-		b.WriteString("-ERR fake: cannot encode " + fmt.Sprintf("%T", v) + "\r\n")
-	}
-}
-
-func newClient(t *testing.T, addr string) *redis.Client {
-	t.Helper()
-	client := redis.NewClient(&redis.Options{Addr: addr, Protocol: 2})
-	t.Cleanup(func() { _ = client.Close() })
-	return client
-}
-
-type simpleString string
-
-const okReply = simpleString("OK")
-
-func (f *fakeServer) hash(key string) map[string]string {
-	h, ok := f.db[key]
-	if !ok {
-		h = map[string]string{}
-		f.db[key] = h
-	}
-	return h
-}
-
-func (f *fakeServer) zset(key string) map[string]int64 {
-	z, ok := f.zsets[key]
-	if !ok {
-		z = map[string]int64{}
-		f.zsets[key] = z
-	}
-	return z
-}
-
-func checkID(kind, id string) error {
-	if id == "" || len(id) > 256 {
-		return fmt.Errorf("invalid %s id", kind)
-	}
-	return nil
-}
-
-func atoi(s string) int64 {
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return n
-}
-
-func atof(s string) float64 {
-	n, _ := strconv.ParseFloat(s, 64)
-	return n
-}
-
-func (f *fakeServer) exec(args []string) any {
-	if len(args) == 0 {
-		return errReply("ERR empty command")
-	}
-	name := strings.ToUpper(args[0])
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.onCommand != nil {
-		f.onCommand(args)
-	}
-	switch name {
-	case "HELLO":
-		return errReply("ERR unsupported command 'HELLO'")
-	case "PING":
-		return simpleString("PONG")
-	case "CLIENT", "SELECT", "AUTH", "RESET":
-		return okReply
-	case "COMMAND":
-		return []any{}
-	case "INFO":
-		return "# Server\r\nredis_version:9.1.2\r\nmode:standalone\r\nrole:master\r\n"
-	case "ECHO":
-		if len(args) != 2 {
-			return errReply("ERR wrong number of arguments")
-		}
-		return args[1]
-	case "SET":
-		f.hash(args[1])["__str__"] = args[2]
-		return okReply
-	case "GET":
-		if v, ok := f.db[args[1]]["__str__"]; ok {
-			return v
-		}
-		return nil
-	case "EXISTS":
-		n := int64(0)
-		for _, k := range args[1:] {
-			if _, ok := f.db[k]; ok {
-				n++
-				continue
-			}
-			if _, ok := f.zsets[k]; ok {
-				n++
-			}
-		}
-		return n
-	case "PEXPIRE":
-		if _, ok := f.db[args[1]]; ok {
-			return int64(1)
-		}
-		if _, ok := f.zsets[args[1]]; ok {
-			return int64(1)
-		}
-		return int64(0)
-	case "DEL":
-		n := 0
-		for _, k := range args[1:] {
-			if _, ok := f.db[k]; ok {
-				delete(f.db, k)
-				n++
-			}
-			if _, ok := f.zsets[k]; ok {
-				delete(f.zsets, k)
-				n++
-			}
-		}
-		return int64(n)
-	case "FLUSHDB", "FLUSHALL":
-		f.db = map[string]map[string]string{}
-		f.zsets = map[string]map[string]int64{}
-		f.streams = map[string][]map[string]string{}
-		return okReply
-	case "HSET":
-		if len(args) < 4 || len(args)%2 != 0 {
-			return errReply("ERR wrong number of arguments")
-		}
-		h := f.hash(args[1])
-		n := int64(0)
-		for i := 2; i+1 < len(args)+1 && i < len(args); i += 2 {
-			if _, exists := h[args[i]]; !exists {
-				n++
-			}
-			h[args[i]] = args[i+1]
-		}
-		return n
-	case "HGET":
-		if v, ok := f.db[args[1]][args[2]]; ok {
-			return v
-		}
-		return nil
-	case "HMGET":
-		out := make([]any, 0, len(args)-2)
-		for _, field := range args[2:] {
-			if v, ok := f.db[args[1]][field]; ok {
-				out = append(out, v)
-			} else {
-				out = append(out, nil)
-			}
-		}
-		return out
-	case "HGETALL":
-		out := []any{}
-		for k, v := range f.db[args[1]] {
-			out = append(out, k, v)
-		}
-		return out
-	case "HDEL":
-		n := int64(0)
-		for _, field := range args[2:] {
-			if _, ok := f.db[args[1]][field]; ok {
-				delete(f.db[args[1]], field)
-				n++
-			}
-		}
-		return n
-	case "HINCRBY":
-		h := f.hash(args[1])
-		n := atoi(h[args[2]]) + atoi(args[3])
-		h[args[2]] = strconv.FormatInt(n, 10)
-		return n
-	case "ZADD":
-		z := f.zset(args[1])
-		n := int64(0)
-		for i := 2; i+1 < len(args); i += 2 {
-			if _, ok := z[args[i+1]]; !ok {
-				n++
-			}
-			z[args[i+1]] = atoi(args[i])
-		}
-		return n
-	case "ZREM":
-		z := f.zsets[args[1]]
-		n := int64(0)
-		for _, m := range args[2:] {
-			if _, ok := z[m]; ok {
-				delete(z, m)
-				n++
-			}
-		}
-		return n
-	case "ZCARD":
-		return int64(len(f.zsets[args[1]]))
-	case "ZSCORE":
-		if v, ok := f.zsets[args[1]][args[2]]; ok {
-			return strconv.FormatInt(v, 10)
-		}
-		return nil
-	case "ZRANGEBYSCORE":
-		return f.zrange(args)
-	case "ZRANGEBYLEX":
-		return f.zrangeLex(args)
-	case "ZRANGE":
-		return f.zrangeByScore(args)
-	case "SCRIPT":
-		return f.script(args[1:])
-	case "EVALSHA", "EVAL":
-		return f.eval(args)
-	case "WAITAOF":
-		numLocal, _ := strconv.Atoi(args[1])
-		numReplicas, _ := strconv.Atoi(args[2])
-		timeout := atoi(args[3])
-		if f.failWaitAOF {
-			return errReply("ERR WAITAOF failed by test")
-		}
-		if f.waitAOF != nil {
-			out := f.waitAOF(numLocal, numReplicas, timeout)
-			return []any{out[0], out[1]}
-		}
-		return []any{int64(numLocal), int64(numReplicas)}
-	case "CLUSTER":
-		if len(args) > 1 && strings.EqualFold(args[1], "KEYSLOT") {
-			return int64(redisstore.Slot(args[2]))
-		}
-		return errReply("ERR fake: unhandled CLUSTER subcommand")
-	case "KEYS":
-		return []any{}
-	}
-	return errReply("ERR unknown command '" + args[0] + "'")
-}
-
-func parseScoreBound(s string) (val float64, exclusive bool) {
-	if strings.HasPrefix(s, "(") {
-		return atof(s[1:]), true
-	}
-	return atof(s), false
-}
-
-func (f *fakeServer) zrange(args []string) any {
-	minVal, minExcl := parseScoreBound(args[2])
-	maxVal, maxExcl := parseScoreBound(args[3])
-	type pair struct {
-		m string
-		s int64
-	}
-	pairs := []pair{}
-	for m, s := range f.zsets[args[1]] {
-		fs := float64(s)
-		if (minExcl && fs <= minVal) || (!minExcl && fs < minVal) {
-			continue
-		}
-		if (maxExcl && fs >= maxVal) || (!maxExcl && fs > maxVal) {
-			continue
-		}
-		pairs = append(pairs, pair{m, s})
-	}
-	sort.Slice(pairs, func(i, j int) bool {
-		if pairs[i].s == pairs[j].s {
-			return pairs[i].m < pairs[j].m
-		}
-		return pairs[i].s < pairs[j].s
-	})
-	out := make([]any, 0, len(pairs))
-	for _, p := range pairs {
-		out = append(out, p.m)
-	}
-	return out
-}
-
-// zrangeByScore serves ZRANGE key min max (BYSCORE|BYLEX) [LIMIT offset count].
-func (f *fakeServer) zrangeByScore(args []string) any {
-	if len(args) < 5 {
-		return errReply("ERR fake: ZRANGE requires BYSCORE or BYLEX")
-	}
-	var out []any
-	switch {
-	case strings.EqualFold(args[4], "BYSCORE"):
-		out = f.zrange(args[:4]).([]any)
-	case strings.EqualFold(args[4], "BYLEX"):
-		out = f.zrangeLex(args[:4]).([]any)
-	default:
-		return errReply("ERR fake: only ZRANGE ... BYSCORE/BYLEX is supported")
-	}
-	if len(args) == 8 && strings.EqualFold(args[5], "LIMIT") {
-		off, count := int(atoi(args[6])), int(atoi(args[7]))
-		out = out[min(off, len(out)):]
-		out = out[:min(count, len(out))]
-	}
-	return out
-}
-
-func (f *fakeServer) zrangeLex(args []string) any {
-	minBound, maxBound := args[2], args[3]
-	members := make([]string, 0, len(f.zsets[args[1]]))
-	for m := range f.zsets[args[1]] {
-		if lexMatch(m, minBound, maxBound) {
-			members = append(members, m)
-		}
-	}
-	sort.Strings(members)
-	out := make([]any, 0, len(members))
-	for _, m := range members {
-		out = append(out, m)
-	}
-	if len(args) == 7 && strings.EqualFold(args[4], "LIMIT") {
-		off, count := int(atoi(args[5])), int(atoi(args[6]))
-		out = out[min(off, len(out)):]
-		out = out[:min(count, len(out))]
-	}
-	return out
-}
-
-func lexMatch(m, minB, maxB string) bool {
-	switch {
-	case minB == "-":
-	case strings.HasPrefix(minB, "["):
-		if m < minB[1:] {
-			return false
-		}
-	case strings.HasPrefix(minB, "("):
-		if m <= minB[1:] {
-			return false
-		}
-	default:
-		return false
-	}
-	switch {
-	case maxB == "+":
-	case strings.HasPrefix(maxB, "["):
-		if m > maxB[1:] {
-			return false
-		}
-	case strings.HasPrefix(maxB, "("):
-		if m >= maxB[1:] {
-			return false
-		}
-	default:
-		return false
-	}
-	return true
-}
-
-func (f *fakeServer) script(args []string) any {
-	sub := strings.ToUpper(args[0])
-	switch sub {
-	case "LOAD":
-		sum := sha1.Sum([]byte(args[1]))
-		sha := hex.EncodeToString(sum[:])
-		if impl, ok := scriptImpls[shaToName[sha]]; ok && !f.dropLoads {
-			f.scripts[sha] = impl
-		}
-		f.loads[sha]++
-		return sha
-	case "FLUSH":
-		for sha := range f.scripts {
-			delete(f.scripts, sha)
-		}
-		return okReply
-	case "EXISTS":
-		out := make([]any, 0, len(args)-1)
-		for _, sha := range args[1:] {
-			_, ok := f.scripts[sha]
-			out = append(out, ok)
-		}
-		return out
-	}
-	return errReply("ERR fake: unknown SCRIPT subcommand")
-}
-
-func (f *fakeServer) eval(args []string) any {
-	var sha string
-	if strings.EqualFold(args[0], "EVALSHA") {
-		sha = strings.ToLower(args[1])
-	} else {
-		sum := sha1.Sum([]byte(args[1]))
-		sha = hex.EncodeToString(sum[:])
-	}
-	numKeys, err := strconv.Atoi(args[2])
-	if err != nil || len(args) < 3+numKeys {
-		return errReply("ERR bad script arguments")
-	}
-	impl, ok := f.scripts[sha]
-	if !ok {
-		return errReply("NOSCRIPT No matching script. Please use EVAL.")
-	}
-	keys := args[3 : 3+numKeys]
-	for _, key := range keys {
-		if !redisstore.SameSlot(keys[0], key) {
-			return errReply("CROSSSLOT keys must share a slot")
-		}
-	}
-	res, rerr := impl(f, keys, args[3+numKeys:])
-	if rerr != nil {
-		return rerr
-	}
-	return res
-}
 
 // ---- Go mirrors of the embedded Lua, one per script, branch-for-branch ----
 
 var shaToName = map[string]string{}
 
 func init() {
-	for _, s := range redisstore.Scripts {
+	for _, s := range redislua.Scripts {
 		shaToName[s.SHA] = s.Name
 	}
-	for _, s := range redisstore.Scripts {
+	for _, s := range redislua.Scripts {
 		if scriptImpls[s.Name] == nil {
-			panic("redisstore: no fake mirror for " + s.Name)
+			panic("redisfake: no fake mirror for " + s.Name)
 		}
 	}
 }
 
-func fakeGet(f *fakeServer, key, field string) (string, bool) {
+func fakeGet(f *Server, key, field string) (string, bool) {
 	v, ok := f.db[key][field]
 	return v, ok
 }
 
-func fakeOnline(f *fakeServer, sysKey string) bool {
+func fakeOnline(f *Server, sysKey string) bool {
 	v, _ := fakeGet(f, sysKey, "status")
 	return v == "online"
 }
@@ -600,9 +46,9 @@ func poolShapeBase(key, suffix string) (string, bool) {
 	return base, true
 }
 
-func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorOffer(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 4 || len(args) < 13 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, leaseExp := atoi(args[0]), atoi(args[1])
 	sysID, aid, jobID, kind, isolation := args[2], args[3], args[4], args[5], args[6]
@@ -610,39 +56,39 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	capCount := int(atoi(args[11]))
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
 	if _, exists := att["state"]; exists {
 		if att["job"] != jobID {
-			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+			return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 		}
 		exp := atoi(att["lease_exp"])
 		if raw, ok := att["accept_lease_exp"]; ok {
 			exp = atoi(raw)
 		}
 		if att["sys"] == "" || atoi(att["fence"]) < 1 || exp == 0 {
-			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+			return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 		}
 		return []any{att["sys"], atoi(att["fence"]), exp}, nil
 	}
 	if pendingJob, exists := att["job"]; exists && pendingJob != jobID {
-		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 	}
 	if leaseExp <= now {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	sys := f.db[keys[1]]
 	if sys["status"] != "online" {
-		return nil, errReply("ERR_SYSTEM_NOT_ONLINE")
+		return nil, ErrReply("ERR_SYSTEM_NOT_ONLINE")
 	}
 	if sys["hm:"+kind] != "1" || sys["iso:"+isolation] != "1" {
-		return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
+		return nil, ErrReply("ERR_SYSTEM_NOT_ELIGIBLE")
 	}
 	for i := 0; i < capCount; i++ {
 		capability := args[12+i]
 		if capability == "" || sys["cap:"+capability] != "1" {
-			return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
+			return nil, ErrReply("ERR_SYSTEM_NOT_ELIGIBLE")
 		}
 	}
 	maxConcurrency := atoi(sys["max_concurrency"])
@@ -650,16 +96,16 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	reservedField := "reserved:" + sysID
 	reservedSlots := atoi(ctr[reservedField])
 	if maxConcurrency < 1 || reservedSlots < 0 || reservedSlots >= maxConcurrency {
-		return nil, errReply("ERR_SYSTEM_AT_CAPACITY")
+		return nil, ErrReply("ERR_SYSTEM_AT_CAPACITY")
 	}
 	if slots, ok := sys["available_slots"]; ok && atoi(slots) < 1 {
-		return nil, errReply("ERR_SYSTEM_AT_CAPACITY")
+		return nil, ErrReply("ERR_SYSTEM_AT_CAPACITY")
 	}
 	if atoi(sys["capacity_cpu_millis"]) < cpuNeed || atoi(sys["capacity_memory_bytes"]) < memNeed || atoi(sys["capacity_disk_bytes"]) < diskNeed {
-		return nil, errReply("ERR_SYSTEM_NOT_ELIGIBLE")
+		return nil, ErrReply("ERR_SYSTEM_NOT_ELIGIBLE")
 	}
 	if (sys["cpu_millis"] != "" && atoi(sys["cpu_millis"]) < cpuNeed) || (sys["memory_bytes"] != "" && atoi(sys["memory_bytes"]) < memNeed) || (sys["disk_bytes"] != "" && atoi(sys["disk_bytes"]) < diskNeed) {
-		return nil, errReply("ERR_SYSTEM_AT_CAPACITY")
+		return nil, ErrReply("ERR_SYSTEM_AT_CAPACITY")
 	}
 	fence := atoi(ctr["seq"]) + 1
 	ctr["seq"] = strconv.FormatInt(fence, 10)
@@ -682,21 +128,21 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{sysID, fence, leaseExp}, nil
 }
 
-func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorClaim(f *Server, keys, args []string) (any, *ReplyError) {
 	now, exp := atoi(args[0]), atoi(args[1])
 	sysID, aid := args[2], args[3]
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || exp <= now || sysID == "" || aid == "" || keys[1] != base+":sys:"+sysID ||
 		keys[2] != base+":att:"+aid || keys[3] != base+":leases" || keys[4] != base+":budget_actions" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[1]) {
-		return nil, errReply("ERR_SYSTEM_NOT_ONLINE")
+		return nil, ErrReply("ERR_SYSTEM_NOT_ONLINE")
 	}
 	att := f.db[keys[2]]
 	state, ok := att["state"]
 	if !ok {
-		return nil, errReply("ERR_NO_ATTEMPT")
+		return nil, ErrReply("ERR_NO_ATTEMPT")
 	}
 	claimRequest := ""
 	if len(args) > 4 {
@@ -707,13 +153,13 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 		if state == "claimed" && claimRequest != "" && att["sys"] == sysID && att["claim_request"] == claimRequest && fence >= 1 && expires > now {
 			return []any{fence, expires}, nil
 		}
-		return nil, errReply("ERR_ATTEMPT_NOT_CLAIMABLE")
+		return nil, ErrReply("ERR_ATTEMPT_NOT_CLAIMABLE")
 	}
 	if assigned := att["sys"]; assigned != "" && assigned != sysID {
-		return nil, errReply("ERR_NOT_HOLDER")
+		return nil, ErrReply("ERR_NOT_HOLDER")
 	}
 	if now >= atoi(att["lease_exp"]) {
-		return nil, errReply("ERR_NO_LEASE")
+		return nil, ErrReply("ERR_NO_LEASE")
 	}
 	ctr := f.hash(keys[0])
 	fence := atoi(att["fence"])
@@ -734,33 +180,33 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{fence, exp}, nil
 }
 
-func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorRenew(f *Server, keys, args []string) (any, *ReplyError) {
 	now, exp := atoi(args[0]), atoi(args[1])
 	fence, sysID, aid := args[2], args[3], args[4]
 	base, ok := poolShapeBase(keys[2], ":leases")
 	if !ok || exp < 1 || sysID == "" || aid == "" || keys[0] != base+":sys:"+sysID || keys[1] != base+":att:"+aid || keys[3] != base+":budget_actions" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[0]) {
-		return nil, errReply("ERR_SYSTEM_NOT_ONLINE")
+		return nil, ErrReply("ERR_SYSTEM_NOT_ONLINE")
 	}
 	att := f.db[keys[1]]
 	state, ok := att["state"]
 	if !ok {
-		return nil, errReply("ERR_NO_ATTEMPT")
+		return nil, ErrReply("ERR_NO_ATTEMPT")
 	}
 	cur, ok := att["fence"]
 	if !ok || fence != cur {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	if att["sys"] != sysID {
-		return nil, errReply("ERR_NOT_HOLDER")
+		return nil, ErrReply("ERR_NOT_HOLDER")
 	}
 	if state != "claimed" && state != "running" {
-		return nil, errReply("ERR_ATTEMPT_STATE")
+		return nil, ErrReply("ERR_ATTEMPT_STATE")
 	}
 	if now >= atoi(att["lease_exp"]) || now >= exp {
-		return nil, errReply("ERR_NO_LEASE")
+		return nil, ErrReply("ERR_NO_LEASE")
 	}
 	att["state"] = "running"
 	att["lease_exp"] = strconv.FormatInt(exp, 10)
@@ -773,31 +219,31 @@ func mirrorRenew(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{exp}, nil
 }
 
-func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorAppendAttemptLogs(f *Server, keys, args []string) (any, *ReplyError) {
 	now, fence, sysID, aid := atoi(args[0]), args[1], args[2], args[3]
 	offset, count := atoi(args[4]), int(atoi(args[5]))
 	maxTotal, ttl := atoi(args[6]), atoi(args[7])
 	base, ok := poolShapeBase(keys[1], ":att:"+aid)
 	if !ok || sysID == "" || aid == "" || offset < 0 || count < 1 || maxTotal < 1 || ttl < 1 || len(args) < 8+count ||
 		keys[0] != base+":sys:"+sysID || keys[2] != keys[1]+":logs" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
 	state, exists := att["state"]
 	if !exists {
-		return nil, errReply("ERR_NO_ATTEMPT")
+		return nil, ErrReply("ERR_NO_ATTEMPT")
 	}
 	if cur, ok := att["fence"]; !ok || fence != cur {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	if att["sys"] != sysID {
-		return nil, errReply("ERR_NOT_HOLDER")
+		return nil, ErrReply("ERR_NOT_HOLDER")
 	}
 	if state != "claimed" && state != "running" {
-		return nil, errReply("ERR_ATTEMPT_STATE")
+		return nil, ErrReply("ERR_ATTEMPT_STATE")
 	}
 	if now >= atoi(att["lease_exp"]) {
-		return nil, errReply("ERR_NO_LEASE")
+		return nil, ErrReply("ERR_NO_LEASE")
 	}
 	logs := f.hash(keys[2])
 	newFields := int64(0)
@@ -807,7 +253,7 @@ func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyErr
 		}
 	}
 	if int64(len(logs))+newFields > maxTotal {
-		return nil, errReply("ERR_LOG_LIMIT")
+		return nil, ErrReply("ERR_LOG_LIMIT")
 	}
 	for i := 0; i < count; i++ {
 		logs[strconv.FormatInt(offset+int64(i), 10)] = args[8+i]
@@ -815,9 +261,9 @@ func mirrorAppendAttemptLogs(f *fakeServer, keys, args []string) (any, *replyErr
 	return int64(count), nil
 }
 
-func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorHeartbeatSystem(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) < 6 || args[0] == "" || atoi(args[1]) < 0 || atoi(args[2]) < 1 || atoi(args[3]) < 1 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.hash(keys[0])
 	h["status"] = args[0]
@@ -827,16 +273,16 @@ func mirrorHeartbeatSystem(f *fakeServer, keys, args []string) (any, *replyError
 	h["heartbeat_ms"] = args[4]
 	if args[5] != "" {
 		if atoi(args[5]) < 1 {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		h["disk_bytes"] = args[5]
 	}
 	return int64(1), nil
 }
 
-func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorComplete(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 6 || len(args) != 12 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, fence, sysID, aid, outcome, reason := atoi(args[0]), args[1], args[2], args[3], args[4], args[5]
 	outcomeClass := args[7]
@@ -845,39 +291,39 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	measuredDuration := args[10]
 	logComplete := args[11]
 	if executorDigest != "" && !domain.ValidSHA256Digest(executorDigest) {
-		return nil, errReply("ERR_BAD_EXECUTOR_DIGEST")
+		return nil, ErrReply("ERR_BAD_EXECUTOR_DIGEST")
 	}
 	measured, err := strconv.ParseInt(args[6], 10, 64)
 	if err != nil || measured < 0 || measured > 1<<53-1 {
-		return nil, errReply("ERR_BAD_MEASURED_USAGE")
+		return nil, ErrReply("ERR_BAD_MEASURED_USAGE")
 	}
 	measuredDurationRaw := ""
 	if measuredDuration != "" {
 		parsedDuration, durationErr := strconv.ParseInt(measuredDuration, 10, 64)
 		if durationErr != nil || parsedDuration < 0 || parsedDuration > 1<<53-1 {
-			return nil, errReply("ERR_BAD_MEASURED_DURATION")
+			return nil, ErrReply("ERR_BAD_MEASURED_DURATION")
 		}
 		measuredDurationRaw = strconv.FormatInt(parsedDuration, 10)
 	}
 	if logComplete != "" && logComplete != "true" && logComplete != "false" {
-		return nil, errReply("ERR_BAD_LOG_COMPLETE")
+		return nil, ErrReply("ERR_BAD_LOG_COMPLETE")
 	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if len(keys) != 6 || len(args) != 12 || !ok || sysID == "" || aid == "" || keys[1] != base+":att:"+aid ||
 		keys[2] != base+":leases" || keys[3] != base+":sys:"+sysID || keys[4] != base+":budget_actions" || keys[5] != base+":cancel_actions" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	att := f.db[keys[1]]
 	state, ok := att["state"]
 	if !ok {
-		return nil, errReply("ERR_NO_ATTEMPT")
+		return nil, ErrReply("ERR_NO_ATTEMPT")
 	}
 	cur, ok := att["fence"]
 	if !ok || fence != cur {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	if att["sys"] != sysID {
-		return nil, errReply("ERR_NOT_HOLDER")
+		return nil, ErrReply("ERR_NOT_HOLDER")
 	}
 	snapshotLegacyBudget := func() {
 		if _, exists := att["budget_id"]; !exists {
@@ -885,19 +331,19 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		}
 	}
 	if outcome != "succeeded" && outcome != "failed" && outcome != "cancelled" {
-		return nil, errReply("ERR_BAD_OUTCOME")
+		return nil, ErrReply("ERR_BAD_OUTCOME")
 	}
 	validClass := map[string]bool{
 		"passed": true, "failed": true, "skipped": true, "cancelled": true,
 		"superseded": true, "timed_out": true, "infra_error": true, "missing_evidence": true,
 	}
 	if !validClass[outcomeClass] {
-		return nil, errReply("ERR_BAD_OUTCOME_CLASS")
+		return nil, ErrReply("ERR_BAD_OUTCOME_CLASS")
 	}
 	failedClass := outcomeClass == "failed" || outcomeClass == "timed_out" || outcomeClass == "infra_error" || outcomeClass == "missing_evidence"
 	cancelledClass := outcomeClass == "skipped" || outcomeClass == "cancelled" || outcomeClass == "superseded"
 	if (outcomeClass == "passed" && outcome != "succeeded") || (failedClass && outcome != "failed") || (cancelledClass && outcome != "cancelled") {
-		return nil, errReply("ERR_OUTCOME_CLASS_MISMATCH")
+		return nil, ErrReply("ERR_OUTCOME_CLASS_MISMATCH")
 	}
 	if (state == "succeeded" || state == "failed" || state == "cancelled") && state == outcome && att["outcome_reason"] == reason && att["measured_usage"] == strconv.FormatInt(measured, 10) && att["outcome_class"] == outcomeClass && att["measured_duration_ms"] == measuredDurationRaw && (logComplete == "" || att["log_complete"] == logComplete) && (executorDigest == "" || att["executor_digest"] == executorDigest) {
 		snapshotLegacyBudget()
@@ -909,13 +355,13 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 		return outcome, nil
 	}
 	if state != "claimed" && state != "running" {
-		return nil, errReply("ERR_ATTEMPT_STATE")
+		return nil, ErrReply("ERR_ATTEMPT_STATE")
 	}
 	if att["cancel_requested"] == "1" && outcomeClass != "cancelled" {
-		return nil, errReply("ERR_CANCELLATION_REQUIRED")
+		return nil, ErrReply("ERR_CANCELLATION_REQUIRED")
 	}
 	if _, ok := att["lease_exp"]; !ok {
-		return nil, errReply("ERR_NO_LEASE")
+		return nil, ErrReply("ERR_NO_LEASE")
 	}
 	att["state"] = outcome
 	att["completed_ms"] = strconv.FormatInt(now, 10)
@@ -961,24 +407,24 @@ func mirrorComplete(f *fakeServer, keys, args []string) (any, *replyError) {
 	return outcome, nil
 }
 
-func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorReapLeases(f *Server, keys, args []string) (any, *ReplyError) {
 	n := len(keys) - 3
 	if n < 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":leases")
 	if !ok || n < 0 || len(args) < n+1 || keys[0] != base+":ctr" || keys[2] != base+":budget_actions" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, aids, unaddressable := atoi(args[0]), args[1:n+1], args[n+1:]
 	for i, aid := range aids {
 		if checkID("attempt", aid) != nil || keys[i+3] != base+":att:"+aid {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 	}
 	for _, member := range unaddressable {
 		if checkID("attempt", member) == nil {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 	}
 	reaped := []any{}
@@ -1035,25 +481,25 @@ func mirrorReapLeases(f *fakeServer, keys, args []string) (any, *replyError) {
 	return reaped, nil
 }
 
-func mirrorReserve(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorReserve(f *Server, keys, args []string) (any, *ReplyError) {
 	now, ttl := atoi(args[0]), atoi(args[1])
 	rid := args[2]
 	est := atof(args[3])
 	if est <= 0 || est != float64(int64(est)) {
-		return nil, errReply("ERR_BAD_EST")
+		return nil, ErrReply("ERR_BAD_EST")
 	}
 	if _, ok := fakeGet(f, keys[1], rid); ok {
-		return nil, errReply("ERR_DUP_RESERVATION")
+		return nil, ErrReply("ERR_DUP_RESERVATION")
 	}
 	if _, ok := fakeGet(f, keys[3], rid); ok {
-		return nil, errReply("ERR_DUP_RESERVATION")
+		return nil, ErrReply("ERR_DUP_RESERVATION")
 	}
 	bud := f.hash(keys[0])
 	limit := atoi(bud["limit"])
 	spent := atoi(bud["spent"])
 	reserved := atoi(bud["reserved"])
 	if spent+reserved+int64(est) > limit {
-		return nil, errReply("ERR_BUDGET_EXCEEDED")
+		return nil, ErrReply("ERR_BUDGET_EXCEEDED")
 	}
 	reserved += int64(est)
 	bud["reserved"] = strconv.FormatInt(reserved, 10)
@@ -1062,17 +508,17 @@ func mirrorReserve(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{reserved, limit - spent - reserved}, nil
 }
 
-func mirrorExtendReservation(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorExtendReservation(f *Server, keys, args []string) (any, *ReplyError) {
 	rid := args[0]
 	expiry, now := atoi(args[1]), atoi(args[2])
 	if rid == "" || expiry <= now {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := fakeGet(f, keys[3], rid); ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	if _, ok := fakeGet(f, keys[1], rid); !ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	current, active := f.zsets[keys[4]][rid]
 	var ok bool
@@ -1082,7 +528,7 @@ func mirrorExtendReservation(f *fakeServer, keys, args []string) (any, *replyErr
 		current, ok = f.zsets[keys[2]][rid]
 	}
 	if !ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	effective := max(current, expiry)
 	f.zset(keys[4])[rid] = effective
@@ -1090,17 +536,17 @@ func mirrorExtendReservation(f *fakeServer, keys, args []string) (any, *replyErr
 	return effective, nil
 }
 
-func mirrorProtectReservation(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorProtectReservation(f *Server, keys, args []string) (any, *ReplyError) {
 	rid := args[0]
 	expiry, now := atoi(args[1]), atoi(args[2])
 	if rid == "" || expiry <= now {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := fakeGet(f, keys[3], rid); ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	if _, ok := fakeGet(f, keys[1], rid); !ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	current, active := f.zsets[keys[4]][rid]
 	var ok bool
@@ -1110,10 +556,10 @@ func mirrorProtectReservation(f *fakeServer, keys, args []string) (any, *replyEr
 		current, ok = f.zsets[keys[2]][rid]
 	}
 	if !ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	if !active && current <= now {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	effective := max(current, expiry)
 	if active {
@@ -1124,7 +570,7 @@ func mirrorProtectReservation(f *fakeServer, keys, args []string) (any, *replyEr
 	return effective, nil
 }
 
-func mirrorRelease(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorRelease(f *Server, keys, args []string) (any, *ReplyError) {
 	rid := args[0]
 	raw, ok := fakeGet(f, keys[1], rid)
 	if !ok {
@@ -1142,7 +588,7 @@ func mirrorRelease(f *fakeServer, keys, args []string) (any, *replyError) {
 	return int64(1), nil
 }
 
-func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorSettle(f *Server, keys, args []string) (any, *ReplyError) {
 	rid := args[0]
 	actual := atof(args[1])
 	bud := f.hash(keys[0])
@@ -1150,18 +596,18 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 		return []any{int64(0), atoi(prior), atoi(bud["spent"]), atoi(bud["reserved"])}, nil
 	}
 	if actual < 0 || actual != float64(int64(actual)) {
-		return nil, errReply("ERR_BAD_ACTUAL")
+		return nil, ErrReply("ERR_BAD_ACTUAL")
 	}
 	raw, ok := fakeGet(f, keys[1], rid)
 	if !ok {
-		return nil, errReply("ERR_NO_RESERVATION")
+		return nil, ErrReply("ERR_NO_RESERVATION")
 	}
 	nextReserved := atoi(bud["reserved"]) - atoi(raw)
 	if nextReserved < 0 {
 		nextReserved = 0
 	}
 	if int64(actual) > atoi(bud["limit"])-atoi(bud["spent"])-nextReserved {
-		return nil, errReply("ERR_BUDGET_EXCEEDED")
+		return nil, ErrReply("ERR_BUDGET_EXCEEDED")
 	}
 	spent := atoi(bud["spent"]) + int64(actual)
 	reserved := nextReserved
@@ -1174,13 +620,13 @@ func mirrorSettle(f *fakeServer, keys, args []string) (any, *replyError) {
 	return []any{int64(1), int64(actual), spent, reserved}, nil
 }
 
-func mirrorEnqueueBudgetAction(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorEnqueueBudgetAction(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) != 2 || !strings.HasSuffix(keys[0], ":budget_actions") || !poolBasePattern.MatchString(strings.TrimSuffix(keys[0], ":budget_actions")) || checkID("attempt", args[0]) != nil {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	due := atoi(args[1])
 	if due < 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if current, ok := f.zset(keys[0])[args[0]]; !ok || due < current {
 		f.zset(keys[0])[args[0]] = due
@@ -1188,23 +634,23 @@ func mirrorEnqueueBudgetAction(f *fakeServer, keys, args []string) (any, *replyE
 	return int64(1), nil
 }
 
-func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorRequestAttemptCancellation(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 3 || len(args) != 4 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, aid, jobID, mode := atoi(args[0]), args[1], args[2], args[3]
 	if mode != "pending" && mode != "active" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":cancel_actions" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[1])
 	state, exists := att["state"]
 	if !exists {
 		if existingJob, hasJob := att["job"]; hasJob && existingJob != jobID {
-			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+			return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 		}
 		dirty := false
 		if mode == "active" {
@@ -1225,13 +671,13 @@ func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, 
 		return "missing", nil
 	}
 	if att["job"] != jobID {
-		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 	}
 	if state == "succeeded" || state == "failed" || state == "cancelled" {
 		return state, nil
 	}
 	if state != "offered" && state != "claimed" && state != "running" && state != "reconciling" {
-		return nil, errReply("ERR_ATTEMPT_STATE")
+		return nil, ErrReply("ERR_ATTEMPT_STATE")
 	}
 	dirty := false
 	if mode == "active" {
@@ -1251,22 +697,22 @@ func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, 
 	return state, nil
 }
 
-func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorCancelOfferedAttempt(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 5 || len(args) != 3 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now, aid, jobID := atoi(args[0]), args[1], args[2]
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" || keys[4] != base+":cancel_actions" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[1])
 	state, exists := att["state"]
 	if !exists {
-		return nil, errReply("ERR_NO_ATTEMPT")
+		return nil, ErrReply("ERR_NO_ATTEMPT")
 	}
 	if att["job"] != jobID {
-		return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		return nil, ErrReply("ERR_ATTEMPT_CONFLICT")
 	}
 	if state == "succeeded" || state == "failed" || state == "cancelled" {
 		return state, nil
@@ -1298,15 +744,15 @@ func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *reply
 	return "cancelled", nil
 }
 
-func mirrorAckLifecycleAction(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorAckLifecycleAction(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 2 || len(args) != 2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[0], ":budget_actions")
 	observed := args[1]
 	if !ok || checkID("attempt", args[0]) != nil || keys[1] != base+":att:"+args[0] ||
 		(observed != "offered" && observed != "claimed" && observed != "running" && observed != "reconciling") {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := f.zset(keys[0])[args[0]]; !ok {
 		return int64(0), nil
@@ -1318,7 +764,7 @@ func mirrorAckLifecycleAction(f *fakeServer, keys, args []string) (any, *replyEr
 	return int64(1), nil
 }
 
-func mirrorAckBudgetAction(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorAckBudgetAction(f *Server, keys, args []string) (any, *ReplyError) {
 	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
 		return int64(0), nil
 	}
@@ -1326,7 +772,7 @@ func mirrorAckBudgetAction(f *fakeServer, keys, args []string) (any, *replyError
 	return int64(1), nil
 }
 
-func mirrorDeferBudgetAction(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorDeferBudgetAction(f *Server, keys, args []string) (any, *ReplyError) {
 	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
 		return int64(0), nil
 	}
@@ -1334,16 +780,16 @@ func mirrorDeferBudgetAction(f *fakeServer, keys, args []string) (any, *replyErr
 	return int64(1), nil
 }
 
-func mirrorDeferCancellationAction(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorDeferCancellationAction(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) != 2 || !strings.HasSuffix(keys[0], ":cancel_actions") {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	return mirrorDeferBudgetAction(f, keys, args)
 }
 
-func mirrorAckCancellationAction(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorAckCancellationAction(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) != 1 || !strings.HasSuffix(keys[0], ":cancel_actions") {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := f.zsets[keys[0]][args[0]]; !ok {
 		return int64(0), nil
@@ -1352,7 +798,7 @@ func mirrorAckCancellationAction(f *fakeServer, keys, args []string) (any, *repl
 	return int64(1), nil
 }
 
-func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorReapResv(f *Server, keys, args []string) (any, *ReplyError) {
 	now := atoi(args[0])
 	expired := []string{}
 	for m, s := range f.zsets[keys[2]] {
@@ -1385,7 +831,7 @@ func mirrorReapResv(f *fakeServer, keys, args []string) (any, *replyError) {
 	return reaped, nil
 }
 
-var scriptImpls = map[string]scriptImpl{
+var scriptImpls = map[string]ScriptFunc{
 	"offer_attempt":                mirrorOffer,
 	"claim_attempt":                mirrorClaim,
 	"renew_lease":                  mirrorRenew,
@@ -1407,27 +853,4 @@ var scriptImpls = map[string]scriptImpl{
 	"retry_cancellation_action":    mirrorDeferCancellationAction,
 	"ack_cancellation_action":      mirrorAckCancellationAction,
 	"reap_expired_reservations":    mirrorReapResv,
-}
-
-// --- shared test helpers ---
-
-type testClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
-func newTestClock() *testClock {
-	return &testClock{now: time.UnixMilli(1_700_000_000_000)}
 }

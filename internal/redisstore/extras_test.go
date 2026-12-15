@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisfake"
 )
 
 func TestNewStoreValidation(t *testing.T) {
@@ -180,17 +182,12 @@ func TestStoreBadReplies(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	env.fake.mu.Lock()
-	orig := env.fake.scripts[ClaimAttempt.SHA]
-	env.fake.scripts[ClaimAttempt.SHA] = func(*fakeServer, []string, []string) (any, *replyError) {
+	restore := env.fake.OverrideScript(ClaimAttempt.SHA, func(*redisfake.Server, []string, []string) (any, *redisfake.ReplyError) {
 		return "bogus", nil
-	}
-	env.fake.mu.Unlock()
+	})
+	defer restore()
 	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
 	if err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("err=%v, want malformed", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.scripts[ClaimAttempt.SHA] = orig
-	env.fake.mu.Unlock()
 }

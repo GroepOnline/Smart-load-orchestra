@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisfake"
 )
 
 func seedDispatchAdmissionSystem(t *testing.T, e *env, poolID, sysID string, maxConcurrency int64) {
@@ -16,17 +17,17 @@ func seedDispatchAdmissionSystem(t *testing.T, e *env, poolID, sysID string, max
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.fake.mu.Lock()
-	h := e.fake.hash(key)
-	h["status"] = "online"
-	h["max_concurrency"] = strconv.FormatInt(maxConcurrency, 10)
-	h["capacity_cpu_millis"] = "1000"
-	h["capacity_memory_bytes"] = "1024"
-	h["capacity_disk_bytes"] = "128"
-	h["hm:jit_ephemeral"] = "1"
-	h["iso:moby-rootless"] = "1"
-	h["cap:linux"] = "1"
-	e.fake.mu.Unlock()
+	e.fake.Mutate(func(st *redisfake.State) {
+		h := st.Hash(key)
+		h["status"] = "online"
+		h["max_concurrency"] = strconv.FormatInt(maxConcurrency, 10)
+		h["capacity_cpu_millis"] = "1000"
+		h["capacity_memory_bytes"] = "1024"
+		h["capacity_disk_bytes"] = "128"
+		h["hm:jit_ephemeral"] = "1"
+		h["iso:moby-rootless"] = "1"
+		h["cap:linux"] = "1"
+	})
 }
 
 func dispatchOfferInput(poolID, sysID, attemptID, jobID string) OfferAttemptInput {
@@ -75,9 +76,7 @@ func TestOfferAttemptAtomicAdmissionCapacityAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	env.fake.hash(sys3Key)["cpu_millis"] = "50"
-	env.fake.mu.Unlock()
+	env.fake.HashSet(sys3Key, "cpu_millis", "50")
 	liveHot := dispatchOfferInput("p1", "s3", "a6", "j6")
 	if _, err := env.store.OfferAttempt(ctx, liveHot, Pin{}); !errors.Is(err, ErrSystemAtCapacity) {
 		t.Fatalf("live capacity err=%v", err)
@@ -289,14 +288,14 @@ func TestCancelOfferedAttemptAtomicCapacityAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zsets[leases][in.AttemptID]; ok {
+	if _, ok := env.fake.ZSetScore(leases, in.AttemptID); ok {
 		t.Fatal("cancelled offer kept its lease zset member")
 	}
 	actions, err := PoolBudgetActionsKey("p1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zsets[actions][in.AttemptID]; !ok {
+	if _, ok := env.fake.ZSetScore(actions, in.AttemptID); !ok {
 		t.Fatal("cancelled offer did not queue terminal budget reconciliation")
 	}
 	replayed, err := env.store.CancelOfferedAttempt(ctx, "p1", in.AttemptID, in.JobID, Pin{})

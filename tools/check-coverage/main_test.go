@@ -27,8 +27,9 @@ func TestValidate(t *testing.T) {
 		skipEmpty bool
 		wantError string
 	}{
-		{"at thresholds", []*cover.Profile{profile("internal/domain", 85, 100), profile("internal/auth", 80, 100)}, false, ""},
+		{"at thresholds", []*cover.Profile{profile("internal/domain", 85, 100), profile("internal/redislua", 85, 100), profile("internal/auth", 80, 100)}, false, ""},
 		{"below core", []*cover.Profile{profile("internal/domain/sub", 84, 100)}, false, "internal/domain"},
+		{"below core redislua", []*cover.Profile{profile("internal/redislua", 84, 100)}, false, "internal/redislua"},
 		{"below other", []*cover.Profile{profile("internal/auth", 79, 100)}, false, "internal/auth"},
 		{"skip empty", []*cover.Profile{profile("cmd/empty", 0, 0)}, true, ""},
 		{"reject empty if strict", []*cover.Profile{profile("cmd/empty", 0, 0)}, false, "no statements"},

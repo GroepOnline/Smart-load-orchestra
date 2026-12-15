@@ -15,6 +15,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redislua"
 )
 
 // EntityStore implements domain.EntityStore and auxiliary Control Plane
@@ -676,10 +677,7 @@ func jobConcurrencyScriptKeyMode(payload json.RawMessage, admission bool) (strin
 // JobConcurrencyPendingEntry is one FIFO waiting occupant of a workflow
 // concurrency group. The ordering is maintained atomically inside the control
 // slot; external callers must treat it as read-only evidence.
-type JobConcurrencyPendingEntry struct {
-	ID      string `json:"id"`
-	SinceMS int64  `json:"since_ms"`
-}
+type JobConcurrencyPendingEntry = redislua.JobConcurrencyPendingEntry
 
 // JobConcurrencyState is the control-plane occupancy projection for one exact
 // GitHub repository id plus case-insensitively normalized workflow concurrency group.

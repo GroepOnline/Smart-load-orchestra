@@ -45,7 +45,7 @@ func validate(out io.Writer, profiles []*cover.Profile, coreMin, pkgMin int, ski
 			continue
 		}
 		minimum := pkgMin
-		for _, core := range []string{"/internal/domain", "/internal/ilb", "/internal/redisstore"} {
+		for _, core := range []string{"/internal/domain", "/internal/ilb", "/internal/redislua", "/internal/redisstore"} {
 			if strings.HasSuffix(name, core) || strings.Contains(name, core+"/") {
 				minimum = coreMin
 			}

@@ -1,27 +1,26 @@
-package nodeapi
+package redisfake
 
 import (
 	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
-	"testing"
 
-	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redislua"
 )
 
 func init() {
-	for _, s := range redisstore.ControlScripts {
+	for _, s := range redislua.ControlScripts {
 		impl := controlScriptImpls[s.Name]
 		if impl == nil {
-			panic("redisstore: no fake mirror for control script " + s.Name)
+			panic("redisfake: no fake mirror for control script " + s.Name)
 		}
 		shaToName[s.SHA] = s.Name
 		scriptImpls[s.Name] = impl
 	}
 }
 
-var controlScriptImpls = map[string]scriptImpl{
+var controlScriptImpls = map[string]ScriptFunc{
 	"control_entity_create":                      mirrorControlEntityCreate,
 	"control_entity_create_lifecycle":            mirrorControlEntityCreateLifecycle,
 	"control_entity_save":                        mirrorControlEntitySave,
@@ -61,18 +60,18 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
 
-func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlEntityCreate(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 3 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	id, payload := args[1], args[2]
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, exists := f.db[keys[0]]; exists {
-		return nil, errReply("ERR_ALREADY_EXISTS")
+		return nil, ErrReply("ERR_ALREADY_EXISTS")
 	}
 	h := f.hash(keys[0])
 	h["id"] = id
@@ -84,14 +83,14 @@ func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyE
 	return int64(1), nil
 }
 
-func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlEntityCreateLifecycle(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 3 || len(args) < 3 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id := args[1]
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || keys[2] != base+":life:"+id {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	res, rerr := mirrorControlEntityCreate(f, keys[:2], args)
 	if rerr != nil {
@@ -103,22 +102,22 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 	return res, nil
 }
 
-func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlEntitySave(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 4 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	id, ifMatch, payload := args[1], atoi(args[2]), args[3]
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || id == "" || ifMatch < 1 || payload == "" || keys[0] != base+":ent:"+id {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
 	if !ok {
-		return nil, errReply("ERR_NOT_FOUND")
+		return nil, ErrReply("ERR_NOT_FOUND")
 	}
 	if atoi(cur) != ifMatch {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	nextRev := ifMatch + 1
 	h := f.hash(keys[0])
@@ -129,21 +128,21 @@ func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyErr
 	return nextRev, nil
 }
 
-func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlEntityRemove(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch := args[0], atoi(args[1])
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || id == "" || ifMatch < 1 || keys[0] != base+":ent:"+id {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
 	if !ok {
-		return nil, errReply("ERR_NOT_FOUND")
+		return nil, ErrReply("ERR_NOT_FOUND")
 	}
 	if atoi(cur) != ifMatch {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
@@ -156,7 +155,7 @@ func validEntityJournalAt(base, mutationID, journal string, ttlMs int64, keys []
 		keys[at+2] == base+":outbox:expires" && keys[at+3] == base+":outbox:meta"
 }
 
-func writeEntityJournalAt(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string, at int) bool {
+func writeEntityJournalAt(f *Server, base, mutationID, journal string, nowMs, ttlMs int64, keys []string, at int) bool {
 	if !validEntityJournalAt(base, mutationID, journal, ttlMs, keys, at) {
 		return false
 	}
@@ -168,7 +167,7 @@ func writeEntityJournalAt(f *fakeServer, base, mutationID, journal string, nowMs
 	return true
 }
 
-func writeEntityJournal(f *fakeServer, base, mutationID, journal string, nowMs, ttlMs int64, keys []string) bool {
+func writeEntityJournal(f *Server, base, mutationID, journal string, nowMs, ttlMs int64, keys []string) bool {
 	return writeEntityJournalAt(f, base, mutationID, journal, nowMs, ttlMs, keys, 2)
 }
 
@@ -183,12 +182,12 @@ func entityJournalBase(keys []string) (string, bool) {
 	return base, true
 }
 
-func mirrorEntityJournalComplete(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorEntityJournalComplete(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 3 || len(args) < 1 || args[0] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := entityJournalBase(keys); !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := f.hash(keys[0])[args[0]]; !ok {
 		return int64(0), nil
@@ -197,13 +196,13 @@ func mirrorEntityJournalComplete(f *fakeServer, keys, args []string) (any, *repl
 	return int64(1), nil
 }
 
-func mirrorEntityJournalQuarantine(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorEntityJournalQuarantine(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 4 || len(args) < 2 || args[0] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := entityJournalBase(keys)
 	if !ok || keys[3] != base+":outbox:quarantine" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := f.hash(keys[0])[args[0]]; !ok {
 		return int64(0), nil
@@ -213,17 +212,17 @@ func mirrorEntityJournalQuarantine(f *fakeServer, keys, args []string) (any, *re
 	return int64(1), nil
 }
 
-func mirrorEntityJournalReap(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorEntityJournalReap(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 3 || len(args) < 2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, ok := entityJournalBase(keys); !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	now := atoi(args[0])
 	limit := atoi(args[1])
 	if limit < 1 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	ids := make([]string, 0, limit)
 	for id, exp := range f.zset(keys[2]) {
@@ -246,7 +245,7 @@ func mirrorEntityJournalReap(f *fakeServer, keys, args []string) (any, *replyErr
 	return reaped, nil
 }
 
-func fakeLifecycleMatches(f *fakeServer, entityKey, expected string) bool {
+func fakeLifecycleMatches(f *Server, entityKey, expected string) bool {
 	if expected == "" {
 		return true
 	}
@@ -254,44 +253,44 @@ func fakeLifecycleMatches(f *fakeServer, entityKey, expected string) bool {
 	return ok && generation == expected
 }
 
-func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlEntitySaveJournal(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 6 || len(args) < 8 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[6]), keys, 2) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeLifecycleMatches(f, keys[0], args[7]) {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
 	if rerr != nil {
 		return nil, rerr
 	}
 	if !writeEntityJournal(f, base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	return res, nil
 }
 
-func mirrorControlEntityRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlEntityRemoveJournal(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 6 || len(args) < 7 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[5]), keys, 2) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeLifecycleMatches(f, keys[0], args[6]) {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
 	if rerr != nil {
 		return nil, rerr
 	}
 	if !writeEntityJournal(f, base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	return res, nil
 }
@@ -315,11 +314,18 @@ func controlTenantField(tenant string) (string, bool) {
 	return string(raw), true
 }
 
-func fakeControlDecodeConcurrencyPending(raw string) ([]redisstore.JobConcurrencyPendingEntry, bool) {
-	if raw == "" {
-		return []redisstore.JobConcurrencyPendingEntry{}, true
+func validControlJobConcurrencyKey(base, key string, enabled bool) bool {
+	if !enabled {
+		return key == base+":conc:none"
 	}
-	var pending []redisstore.JobConcurrencyPendingEntry
+	return key != base+":conc:none" && strings.HasPrefix(key, base+":conc:")
+}
+
+func fakeDecodeJobConcurrencyPending(raw string) ([]redislua.JobConcurrencyPendingEntry, bool) {
+	if raw == "" {
+		return []redislua.JobConcurrencyPendingEntry{}, true
+	}
+	var pending []redislua.JobConcurrencyPendingEntry
 	if err := json.Unmarshal([]byte(raw), &pending); err != nil {
 		return nil, false
 	}
@@ -336,67 +342,12 @@ func fakeControlDecodeConcurrencyPending(raw string) ([]redisstore.JobConcurrenc
 	return pending, true
 }
 
-func fakeControlWriteConcurrencyState(f *fakeServer, key, holder string, holderExists bool, pending []redisstore.JobConcurrencyPendingEntry) {
-	fields := f.hash(key)
-	if holderExists {
-		fields["holder"] = holder
-	} else {
-		delete(fields, "holder")
-	}
-	if len(pending) == 0 {
-		delete(fields, "pending")
-		return
-	}
-	raw, err := json.Marshal(pending)
-	if err != nil {
-		panic(err)
-	}
-	fields["pending"] = string(raw)
-}
-
-func fakeControlReleaseConcurrencyJob(f *fakeServer, key, id string) bool {
-	fields := f.db[key]
-	pending, ok := fakeControlDecodeConcurrencyPending(fields["pending"])
-	if !ok {
-		return false
-	}
-	holder, holderExists := fields["holder"]
-	if holderExists && holder == "" {
-		return false
-	}
-	out := pending[:0]
-	for _, entry := range pending {
-		if entry.ID != id {
-			out = append(out, entry)
-		}
-	}
-	pending = out
-	if holderExists && holder == id {
-		if len(pending) > 0 {
-			holder = pending[0].ID
-			pending = pending[1:]
-		} else {
-			holder = ""
-			holderExists = false
-		}
-	}
-	fakeControlWriteConcurrencyState(f, key, holder, holderExists, pending)
-	return true
-}
-
-func validNodeControlJobConcurrencyKey(base, key string, enabled bool) bool {
-	if !enabled {
-		return key == base+":conc:none"
-	}
-	return key != base+":conc:none" && strings.HasPrefix(key, base+":conc:")
-}
-
-func fakeNodeControlConcurrencyState(f *fakeServer, key string) (string, bool, []redisstore.JobConcurrencyPendingEntry, bool) {
+func fakeConcurrencyState(f *Server, key string) (string, bool, []redislua.JobConcurrencyPendingEntry, bool) {
 	fields, exists := f.db[key]
 	if !exists {
-		return "", false, []redisstore.JobConcurrencyPendingEntry{}, true
+		return "", false, []redislua.JobConcurrencyPendingEntry{}, true
 	}
-	pending, ok := fakeControlDecodeConcurrencyPending(fields["pending"])
+	pending, ok := fakeDecodeJobConcurrencyPending(fields["pending"])
 	if !ok {
 		return "", false, nil, false
 	}
@@ -414,11 +365,57 @@ func fakeNodeControlConcurrencyState(f *fakeServer, key string) (string, bool, [
 	return holder, holderExists, pending, true
 }
 
-func fakeControlInsertPendingJob(pending []redisstore.JobConcurrencyPendingEntry, entry redisstore.JobConcurrencyPendingEntry) []redisstore.JobConcurrencyPendingEntry {
+func fakeWriteConcurrencyState(f *Server, key string, holder string, holderExists bool, pending []redislua.JobConcurrencyPendingEntry) {
+	fields := f.hash(key)
+	if holderExists {
+		fields["holder"] = holder
+	} else {
+		delete(fields, "holder")
+	}
+	if len(pending) == 0 {
+		delete(fields, "pending")
+		return
+	}
+	raw, err := json.Marshal(pending)
+	if err != nil {
+		panic(err)
+	}
+	fields["pending"] = string(raw)
+}
+
+func fakeRemovePendingJob(pending []redislua.JobConcurrencyPendingEntry, id string) []redislua.JobConcurrencyPendingEntry {
+	for i, entry := range pending {
+		if entry.ID == id {
+			return append(pending[:i], pending[i+1:]...)
+		}
+	}
+	return pending
+}
+
+func fakeReleaseConcurrencyJob(f *Server, key, id string) bool {
+	holder, holderExists, pending, ok := fakeConcurrencyState(f, key)
+	if !ok {
+		return false
+	}
+	pending = fakeRemovePendingJob(pending, id)
+	if holderExists && holder == id {
+		if len(pending) > 0 {
+			holder = pending[0].ID
+			pending = pending[1:]
+		} else {
+			holderExists = false
+			holder = ""
+		}
+	}
+	fakeWriteConcurrencyState(f, key, holder, holderExists, pending)
+	return true
+}
+
+func fakeInsertPendingJob(pending []redislua.JobConcurrencyPendingEntry, entry redislua.JobConcurrencyPendingEntry) []redislua.JobConcurrencyPendingEntry {
 	return append(pending, entry)
 }
 
-func fakeControlJobAdmissionClass(state string) string {
+func fakeJobAdmissionClass(state string) string {
 	if state == "queued" {
 		return "queued"
 	}
@@ -428,7 +425,7 @@ func fakeControlJobAdmissionClass(state string) string {
 	return "none"
 }
 
-func fakeControlPendingHas(pending []redisstore.JobConcurrencyPendingEntry, id string) bool {
+func fakePendingHas(pending []redislua.JobConcurrencyPendingEntry, id string) bool {
 	for _, entry := range pending {
 		if entry.ID == id {
 			return true
@@ -437,7 +434,7 @@ func fakeControlPendingHas(pending []redisstore.JobConcurrencyPendingEntry, id s
 	return false
 }
 
-func validNodePullRequestAdmissionBarrierKey(base, key string) bool {
+func validPullRequestAdmissionBarrierKey(base, key string) bool {
 	if key == base+":pr-cancel:none" {
 		return true
 	}
@@ -453,7 +450,7 @@ func validNodePullRequestAdmissionBarrierKey(base, key string) bool {
 	return true
 }
 
-func validNodePullRequestCancellationReportKeyShape(base, key string) bool {
+func validPullRequestCancellationReportKeyShape(base, key string) bool {
 	prefix := base + ":pr-cancel-report:"
 	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+64 {
 		return false
@@ -466,20 +463,20 @@ func validNodePullRequestCancellationReportKeyShape(base, key string) bool {
 	return true
 }
 
-func mirrorControlPRAdmissionBarrierAcquire(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlPRAdmissionBarrierAcquire(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 2 || len(args) != 5 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, repositoryID, pullNumber, holderID, ttlMS := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], atoi(args[4])
 	base, shapeOK := poolShapeBase(keys[1], ":adm")
-	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || ttlMS < 1 || !shapeOK || !validNodePullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" {
-		return nil, errReply("ERR_BAD_INPUT")
+	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || ttlMS < 1 || !shapeOK || !validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" {
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	expiresAt := nowMs + ttlMS
 	h := f.hash(keys[0])
 	curExpires := atoi(h["expires_at_ms"])
 	if curExpires > nowMs && h["holder_id"] != "" && h["holder_id"] != holderID {
-		return nil, errReply("ERR_ADMISSION_BARRIER_HELD")
+		return nil, ErrReply("ERR_ADMISSION_BARRIER_HELD")
 	}
 	h["holder_id"] = holderID
 	h["repository_id"] = strconv.FormatInt(repositoryID, 10)
@@ -489,14 +486,14 @@ func mirrorControlPRAdmissionBarrierAcquire(f *fakeServer, keys, args []string) 
 	return int64(expiresAt), nil
 }
 
-func mirrorControlPRAdmissionBarrierRelease(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlPRAdmissionBarrierRelease(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 3 || len(args) != 6 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, repositoryID, pullNumber, holderID, reportPayload, reportTTL := atoi(args[0]), atoi(args[1]), atoi(args[2]), args[3], args[4], atoi(args[5])
 	base, shapeOK := poolShapeBase(keys[1], ":adm")
-	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || (reportPayload != "" && reportTTL < 1) || !shapeOK || !validNodePullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" || !validNodePullRequestCancellationReportKeyShape(base, keys[2]) {
-		return nil, errReply("ERR_BAD_INPUT")
+	if len(holderID) == 0 || repositoryID < 1 || pullNumber < 1 || (reportPayload != "" && reportTTL < 1) || !shapeOK || !validPullRequestAdmissionBarrierKey(base, keys[0]) || keys[0] == base+":pr-cancel:none" || !validPullRequestCancellationReportKeyShape(base, keys[2]) {
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h, exists := f.db[keys[0]]
 	if !exists || atoi(h["expires_at_ms"]) <= nowMs {
@@ -506,7 +503,7 @@ func mirrorControlPRAdmissionBarrierRelease(f *fakeServer, keys, args []string) 
 		return int64(0), nil
 	}
 	if h["holder_id"] != holderID {
-		return nil, errReply("ERR_ADMISSION_BARRIER_HELD")
+		return nil, ErrReply("ERR_ADMISSION_BARRIER_HELD")
 	}
 	if reportPayload != "" {
 		f.hash(keys[2])["__str__"] = reportPayload
@@ -515,9 +512,9 @@ func mirrorControlPRAdmissionBarrierRelease(f *fakeServer, keys, args []string) 
 	return int64(1), nil
 }
 
-func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobAdmissionCreate(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(args) < 9 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, payload, tenant, class := atoi(args[0]), args[1], args[2], args[3], args[4]
 	maxQueued, maxActive := atoi(args[5]), atoi(args[6])
@@ -530,30 +527,30 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	}
 	var superseded []supersedeMutation
 	if err := json.Unmarshal([]byte(args[7]), &superseded); err != nil {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
 	if len(keys) != 7+len(superseded)*2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	barrierKey := keys[len(keys)-1]
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[4] != base+":life:"+id ||
 		(class != "queued" && class != "active") || maxQueued < 0 || maxActive < 0 ||
-		(args[8] != "" && args[8] != "1") || !validNodeControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) ||
-		!validNodePullRequestAdmissionBarrierKey(base, barrierKey) {
-		return nil, errReply("ERR_BAD_INPUT")
+		(args[8] != "" && args[8] != "1") || !validControlJobConcurrencyKey(base, keys[5], concurrencyEnabled) ||
+		!validPullRequestAdmissionBarrierKey(base, barrierKey) {
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if barrierKey != base+":pr-cancel:none" {
 		if barrier, exists := f.db[barrierKey]; exists && atoi(barrier["expires_at_ms"]) > nowMs {
-			return nil, errReply("ERR_PR_ADMISSION_BARRIER")
+			return nil, ErrReply("ERR_PR_ADMISSION_BARRIER")
 		}
 	}
 	tenantKey, ok := controlTenantField(tenant)
 	if !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if _, exists := f.db[keys[0]]; exists {
-		return nil, errReply("ERR_ALREADY_EXISTS")
+		return nil, ErrReply("ERR_ALREADY_EXISTS")
 	}
 	type concurrencyEvidence struct {
 		Group            string `json:"group"`
@@ -598,20 +595,20 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	}
 	var admitted jobPayload
 	if err := json.Unmarshal([]byte(payload), &admitted); err != nil {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	newRepositoryID, newGroup, newCancel, newHasConcurrency := identity(admitted)
 	if newHasConcurrency && (newRepositoryID <= 0 || newRepositoryID > 9007199254740991 || newGroup == "") {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	initialHolder := ""
 	initialHolderExists := false
-	initialPending := []redisstore.JobConcurrencyPendingEntry{}
+	initialPending := []redislua.JobConcurrencyPendingEntry{}
 	if concurrencyEnabled {
 		var valid bool
-		initialHolder, initialHolderExists, initialPending, valid = fakeNodeControlConcurrencyState(f, keys[5])
+		initialHolder, initialHolderExists, initialPending, valid = fakeConcurrencyState(f, keys[5])
 		if !valid {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 	}
 	type validatedMutation struct {
@@ -627,35 +624,35 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	seen := map[string]struct{}{}
 	for i, mutation := range superseded {
 		if mutation.ID == "" || mutation.ID == id || mutation.TenantID != tenant || mutation.IfMatch < 1 || mutation.Payload == "" {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		if _, duplicate := seen[mutation.ID]; duplicate {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		seen[mutation.ID] = struct{}{}
 		entKey, concKey := keys[6+i*2], keys[7+i*2]
 		if entKey != base+":ent:"+mutation.ID || (concKey != base+":conc:none" && !strings.HasPrefix(concKey, base+":conc:")) {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		currentRev, exists := fakeGet(f, entKey, "rev")
 		if !exists {
-			return nil, errReply("ERR_NOT_FOUND")
+			return nil, ErrReply("ERR_NOT_FOUND")
 		}
 		if int64(atoi(currentRev)) != mutation.IfMatch {
-			return nil, errReply("ERR_REVISION_MISMATCH")
+			return nil, ErrReply("ERR_REVISION_MISMATCH")
 		}
 		oldRaw, _ := fakeGet(f, entKey, "payload")
 		var oldJob, newJob jobPayload
 		if err := json.Unmarshal([]byte(oldRaw), &oldJob); err != nil {
-			return nil, errReply("ERR_REVISION_MISMATCH")
+			return nil, ErrReply("ERR_REVISION_MISMATCH")
 		}
 		if err := json.Unmarshal([]byte(mutation.Payload), &newJob); err != nil {
-			return nil, errReply("ERR_REVISION_MISMATCH")
+			return nil, ErrReply("ERR_REVISION_MISMATCH")
 		}
 		if oldJob.ID != mutation.ID || oldJob.TenantID != tenant ||
 			(oldJob.State != "queued" && oldJob.State != "dispatching" && oldJob.State != "running" && oldJob.State != "reconciling") ||
 			newJob.ID != mutation.ID || newJob.TenantID != tenant || newJob.State != "cancelled" || newJob.Revision != mutation.IfMatch+1 {
-			return nil, errReply("ERR_REVISION_MISMATCH")
+			return nil, ErrReply("ERR_REVISION_MISMATCH")
 		}
 		oldRepositoryID, oldGroup, oldCancel, oldHasConcurrency := identity(oldJob)
 		mutationRepositoryID, mutationGroup, mutationCancel, mutationHasConcurrency := identity(newJob)
@@ -664,13 +661,13 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		if !oldRepositoryValid || !mutationRepositoryValid ||
 			(oldHasConcurrency && (oldRepositoryID < 0 || oldRepositoryID > 9007199254740991 || oldGroup == "")) ||
 			(mutationHasConcurrency && (mutationRepositoryID < 0 || mutationRepositoryID > 9007199254740991 || mutationGroup == "")) {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		if oldHasConcurrency != mutationHasConcurrency || oldRepositoryKey != mutationRepositoryKey ||
 			oldRepositoryID != mutationRepositoryID || oldGroup != mutationGroup || oldCancel != mutationCancel {
-			return nil, errReply("ERR_REVISION_MISMATCH")
+			return nil, ErrReply("ERR_REVISION_MISMATCH")
 		}
-		oldClass := fakeControlJobAdmissionClass(oldJob.State)
+		oldClass := fakeJobAdmissionClass(oldJob.State)
 		switch oldClass {
 		case "queued":
 			supersededQueued++
@@ -679,17 +676,17 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		}
 		item := validatedMutation{mutation: mutation, entKey: entKey, concKey: concKey, oldClass: oldClass}
 		if concKey != base+":conc:none" {
-			mutationHolder, mutationHolderExists, mutationPending, valid := fakeNodeControlConcurrencyState(f, concKey)
+			mutationHolder, mutationHolderExists, mutationPending, valid := fakeConcurrencyState(f, concKey)
 			if !valid {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+				return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 			}
 			isHolder := mutationHolderExists && mutationHolder == mutation.ID
-			isPending := fakeControlPendingHas(mutationPending, mutation.ID)
+			isPending := fakePendingHas(mutationPending, mutation.ID)
 			if !isHolder && !isPending {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+				return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 			}
 			if concKey == keys[5] && isHolder && !newCancel {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+				return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 			}
 		}
 		mutations = append(mutations, item)
@@ -698,12 +695,12 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	if concurrencyEnabled {
 		for _, entry := range initialPending {
 			if _, ok := mutationByID[entry.ID]; !ok {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+				return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 			}
 		}
 		if initialHolderExists && newCancel {
 			if _, ok := mutationByID[initialHolder]; !ok {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+				return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 			}
 		}
 	}
@@ -718,10 +715,10 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 		effectiveActive = 0
 	}
 	if maxActive > 0 && effectiveActive >= maxActive {
-		return nil, errReply("ERR_QUOTA_EXCEEDED")
+		return nil, ErrReply("ERR_QUOTA_EXCEEDED")
 	}
 	if class == "queued" && maxQueued > 0 && effectiveQueued+1 > maxQueued {
-		return nil, errReply("ERR_QUOTA_EXCEEDED")
+		return nil, ErrReply("ERR_QUOTA_EXCEEDED")
 	}
 	for _, item := range mutations {
 		h := f.hash(item.entKey)
@@ -735,8 +732,8 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 			}
 		}
 		delete(f.hash(keys[3]), tenantKey+":"+item.mutation.ID)
-		if item.concKey != base+":conc:none" && !fakeControlReleaseConcurrencyJob(f, item.concKey, item.mutation.ID) {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		if item.concKey != base+":conc:none" && !fakeReleaseConcurrencyJob(f, item.concKey, item.mutation.ID) {
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 	}
 	generation := atoi(f.hash(keys[4])["value"]) + 1
@@ -753,43 +750,44 @@ func mirrorControlJobAdmissionCreate(f *fakeServer, keys, args []string) (any, *
 	f.hash(keys[3])[tenantKey+":"+id] = class
 	if concurrencyEnabled {
 		initialWaiting := initialHolderExists || len(initialPending) > 0
-		holder, holderExists, pending, valid := fakeNodeControlConcurrencyState(f, keys[5])
+		holder, holderExists, pending, valid := fakeConcurrencyState(f, keys[5])
 		if !valid {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		if initialWaiting {
-			pending = fakeControlInsertPendingJob(pending, redisstore.JobConcurrencyPendingEntry{ID: id, SinceMS: nowMs})
+			pending = fakeInsertPendingJob(pending, redislua.JobConcurrencyPendingEntry{ID: id, SinceMS: nowMs})
 		} else {
 			holder = id
 			holderExists = true
 		}
-		fakeControlWriteConcurrencyState(f, keys[5], holder, holderExists, pending)
+		fakeWriteConcurrencyState(f, keys[5], holder, holderExists, pending)
 	}
 	return int64(1), nil
 }
 
-func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobSave(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 5 || len(args) < 8 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, id, ifMatch, payload := atoi(args[0]), args[1], atoi(args[2]), args[3]
 	tenant, oldClass, newClass := args[4], args[5], args[6]
+	concurrencyEnabled := args[7] == "1"
 	base, ok := controlJobBase(keys)
 	validClass := func(v string) bool { return v == "queued" || v == "active" || v == "none" }
 	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || ifMatch < 1 || !validClass(oldClass) || !validClass(newClass) ||
-		(args[7] != "" && args[7] != "1") || (args[7] == "" && keys[4] != base+":conc:none") {
-		return nil, errReply("ERR_BAD_INPUT")
+		(args[7] != "" && args[7] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) {
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	tenantKey, ok := controlTenantField(tenant)
 	if !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
 	if !ok {
-		return nil, errReply("ERR_NOT_FOUND")
+		return nil, ErrReply("ERR_NOT_FOUND")
 	}
 	if atoi(cur) != ifMatch {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	nextRev := ifMatch + 1
 	h := f.hash(keys[0])
@@ -810,39 +808,43 @@ func mirrorControlJobSave(f *fakeServer, keys, args []string) (any, *replyError)
 	}
 	if newClass == "none" {
 		delete(f.hash(keys[3]), memberKey)
+		if concurrencyEnabled && !fakeReleaseConcurrencyJob(f, keys[4], id) {
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
+		}
 	} else {
 		f.hash(keys[3])[memberKey] = newClass
-	}
-	if args[7] == "1" && newClass == "none" && !fakeControlReleaseConcurrencyJob(f, keys[4], id) {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
 	}
 	return nextRev, nil
 }
 
-func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobRemove(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 5 || len(args) < 5 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch, tenant, oldClass := args[0], atoi(args[1]), args[2], args[3]
+	concurrencyEnabled := args[4] == "1"
 	base, ok := controlJobBase(keys)
 	if !ok || id == "" || keys[0] != base+":ent:"+id || ifMatch < 1 ||
 		(oldClass != "queued" && oldClass != "active" && oldClass != "none") ||
-		(args[4] != "" && args[4] != "1") || (args[4] == "" && keys[4] != base+":conc:none") {
-		return nil, errReply("ERR_BAD_INPUT")
+		(args[4] != "" && args[4] != "1") || !validControlJobConcurrencyKey(base, keys[4], concurrencyEnabled) {
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
 	if !ok {
-		return nil, errReply("ERR_NOT_FOUND")
+		return nil, ErrReply("ERR_NOT_FOUND")
 	}
 	if atoi(cur) != ifMatch {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
+	if concurrencyEnabled && !fakeReleaseConcurrencyJob(f, keys[4], id) {
+		return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
+	}
 	if oldClass != "none" {
 		tenantKey, ok := controlTenantField(tenant)
 		if !ok {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		field := tenantKey + ":" + oldClass
 		if n := atoi(f.hash(keys[2])[field]); n > 0 {
@@ -850,76 +852,70 @@ func mirrorControlJobRemove(f *fakeServer, keys, args []string) (any, *replyErro
 		}
 		delete(f.hash(keys[3]), tenantKey+":"+id)
 	}
-	if args[4] == "1" && !fakeControlReleaseConcurrencyJob(f, keys[4], id) {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
-	}
 	return int64(1), nil
 }
 
-func mirrorControlJobJournalMutation(f *fakeServer, keys, args []string, mutationArg, journalArg, ttlArg, lifecycleArg, nowArg int, inner func() (any, *replyError)) (any, *replyError) {
+func mirrorControlJobJournalMutation(f *Server, keys, args []string, mutationArg, journalArg, ttlArg, lifecycleArg, nowArg int, inner func() (any, *ReplyError)) (any, *ReplyError) {
 	if len(keys) < 9 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := controlJobBase(keys)
 	if !ok || !validEntityJournalAt(base, args[mutationArg], args[journalArg], atoi(args[ttlArg]), keys, 4) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if !fakeLifecycleMatches(f, keys[0], args[lifecycleArg]) {
-		return nil, errReply("ERR_REVISION_MISMATCH")
+		return nil, ErrReply("ERR_REVISION_MISMATCH")
 	}
 	res, rerr := inner()
 	if rerr != nil {
 		return nil, rerr
 	}
 	if !writeEntityJournalAt(f, base, args[mutationArg], args[journalArg], atoi(args[nowArg]), atoi(args[ttlArg]), keys, 4) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	return res, nil
 }
 
-func mirrorControlJobSaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobSaveJournal(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(args) < 12 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	return mirrorControlJobJournalMutation(f, keys, args, 7, 8, 9, 10, 0, func() (any, *replyError) {
+	return mirrorControlJobJournalMutation(f, keys, args, 7, 8, 9, 10, 0, func() (any, *ReplyError) {
 		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8]}
 		innerArgs := append(append([]string{}, args[:7]...), args[11])
 		return mirrorControlJobSave(f, innerKeys, innerArgs)
 	})
 }
 
-func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobRemoveJournal(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(args) < 10 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	return mirrorControlJobJournalMutation(f, keys, args, 5, 6, 7, 8, 4, func() (any, *replyError) {
+	return mirrorControlJobJournalMutation(f, keys, args, 5, 6, 7, 8, 4, func() (any, *ReplyError) {
 		innerKeys := []string{keys[0], keys[1], keys[2], keys[3], keys[8]}
 		innerArgs := append(append([]string{}, args[:4]...), args[9])
 		return mirrorControlJobRemove(f, innerKeys, innerArgs)
 	})
 }
 
-func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobConcurrencyPromote(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 2 || len(args) != 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[0], ":idx")
-	if !ok || !strings.HasPrefix(keys[1], base+":conc:") {
-		return nil, errReply("ERR_BAD_INPUT")
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") {
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
-	fields := f.db[keys[1]]
-	if fields["holder"] != "" {
-		return "", nil
-	}
-	pending, valid := fakeControlDecodeConcurrencyPending(fields["pending"])
+	_, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
 	if !valid {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 	}
-	if len(pending) == 0 {
+	if holderExists || len(pending) == 0 {
 		return "", nil
 	}
 	promoted := pending[0].ID
-	fakeControlWriteConcurrencyState(f, keys[1], promoted, true, pending[1:])
+	pending = pending[1:]
+	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
 	return promoted, nil
 }
 
@@ -940,10 +936,10 @@ func fakeMigrationConcurrencyKeyParts(key string) (string, bool) {
 	return base, true
 }
 
-func fakeMigrationConcurrencyState(f *fakeServer, key string) (string, bool, []redisstore.JobConcurrencyPendingEntry, bool, bool) {
+func fakeMigrationConcurrencyState(f *Server, key string) (string, bool, []redislua.JobConcurrencyPendingEntry, bool, bool) {
 	fields, exists := f.db[key]
 	if !exists {
-		return "", false, []redisstore.JobConcurrencyPendingEntry{}, false, true
+		return "", false, []redislua.JobConcurrencyPendingEntry{}, false, true
 	}
 	for field := range fields {
 		if field != "holder" && field != "pending" {
@@ -967,7 +963,7 @@ func fakeMigrationConcurrencyState(f *fakeServer, key string) (string, bool, []r
 			}
 		}
 	}
-	holder, holderExists, pending, valid := fakeNodeControlConcurrencyState(f, key)
+	holder, holderExists, pending, valid := fakeConcurrencyState(f, key)
 	if !valid {
 		return "", false, nil, false, false
 	}
@@ -975,28 +971,28 @@ func fakeMigrationConcurrencyState(f *fakeServer, key string) (string, bool, []r
 	return holder, holderExists, pending, empty, true
 }
 
-func mirrorControlJobConcurrencyActivateMigration(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobConcurrencyActivateMigration(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 2 || len(args) != 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	const completeSuffix = ":conc-id-migration-complete"
 	const activatedSuffix = ":conc-id-activated"
 	if !strings.HasSuffix(keys[0], completeSuffix) || !strings.HasSuffix(keys[1], activatedSuffix) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	completeBase := strings.TrimSuffix(keys[0], completeSuffix)
 	activatedBase := strings.TrimSuffix(keys[1], activatedSuffix)
 	if completeBase == "" || completeBase != activatedBase {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	f.hash(keys[0])["__str__"] = "1"
 	f.hash(keys[1])["__str__"] = "1"
 	return int64(1), nil
 }
 
-func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlJobConcurrencyMigrateLegacy(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) != 4 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	validPrintable := func(value string) bool {
 		if value == "" || len(value) > 256 || value[0] == ' ' || value[len(value)-1] == ' ' {
@@ -1011,38 +1007,38 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	}
 	repositoryID, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil || repositoryID < 1 || repositoryID > 9007199254740991 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	group := args[1]
 	if !validPrintable(group) || group != strings.ToLower(group) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	var legacyRepos []string
 	if err := json.Unmarshal([]byte(args[2]), &legacyRepos); err != nil {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	entityCount, err := strconv.Atoi(args[3])
 	if err != nil || entityCount < 0 || len(keys) != 1+len(legacyRepos)+entityCount {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	for _, repo := range legacyRepos {
 		if !validPrintable(repo) || repo != strings.ToLower(repo) {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 	}
 
 	base, ok := fakeMigrationConcurrencyKeyParts(keys[0])
 	if !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	seenKeys := map[string]struct{}{keys[0]: {}}
 	for i := 1; i <= len(legacyRepos); i++ {
 		legacyBase, valid := fakeMigrationConcurrencyKeyParts(keys[i])
 		if !valid || legacyBase != base {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		if _, duplicate := seenKeys[keys[i]]; duplicate {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		seenKeys[keys[i]] = struct{}{}
 	}
@@ -1065,20 +1061,20 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	seenEntityKeys := map[string]struct{}{}
 	for _, key := range keys[1+len(legacyRepos):] {
 		if !strings.HasPrefix(key, base+":ent:") || len(key) == len(base+":ent:") {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		if _, duplicate := seenEntityKeys[key]; duplicate {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		seenEntityKeys[key] = struct{}{}
 		entityID := strings.TrimPrefix(key, base+":ent:")
 		raw, exists := fakeGet(f, key, "payload")
 		if !exists {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		var decoded migrationEntity
 		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != entityID {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		entityPayloads[entityID] = decoded
 	}
@@ -1086,7 +1082,7 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	type migrationState struct {
 		holder       string
 		holderExists bool
-		pending      []redisstore.JobConcurrencyPendingEntry
+		pending      []redislua.JobConcurrencyPendingEntry
 		exists       bool
 		empty        bool
 	}
@@ -1132,7 +1128,7 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 
 	exact, valid := readState(keys[0])
 	if !valid || (exact.exists && exact.empty) || !validStateOccupants(exact, "", false) {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 	}
 	exactOccupied := exact.holderExists || len(exact.pending) > 0
 	legacyStates := make([]migrationState, 0, len(legacyRepos))
@@ -1140,7 +1136,7 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	for index := range legacyRepos {
 		state, stateValid := readState(keys[1+index])
 		if !stateValid || !validStateOccupants(state, legacyRepos[index], true) {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		legacyStates = append(legacyStates, state)
 		if state.exists && (state.holderExists || len(state.pending) > 0) {
@@ -1148,11 +1144,11 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 		}
 	}
 	if exactOccupied && legacyOccupied {
-		return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+		return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 	}
 	mergedHolder := ""
 	mergedHolderExists := false
-	mergedPending := []redisstore.JobConcurrencyPendingEntry{}
+	mergedPending := []redislua.JobConcurrencyPendingEntry{}
 	if exactOccupied {
 		mergedHolder = exact.holder
 		mergedHolderExists = exact.holderExists
@@ -1160,11 +1156,11 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	}
 	for _, state := range legacyStates {
 		if state.exists && state.empty {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		if state.holderExists {
 			if mergedHolderExists {
-				return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+				return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 			}
 			mergedHolder = state.holder
 			mergedHolderExists = true
@@ -1177,7 +1173,7 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	seenPending := map[string]struct{}{}
 	for _, entry := range mergedPending {
 		if _, duplicate := seenPending[entry.ID]; duplicate || entry.ID == mergedHolder {
-			return nil, errReply("ERR_CONCURRENCY_CONFLICT")
+			return nil, ErrReply("ERR_CONCURRENCY_CONFLICT")
 		}
 		seenPending[entry.ID] = struct{}{}
 	}
@@ -1189,7 +1185,7 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 		}
 	}
 	if mergedHolderExists || len(mergedPending) > 0 {
-		fakeControlWriteConcurrencyState(f, keys[0], mergedHolder, mergedHolderExists, mergedPending)
+		fakeWriteConcurrencyState(f, keys[0], mergedHolder, mergedHolderExists, mergedPending)
 	}
 	migrated := 0
 	if legacyOccupied {
@@ -1207,14 +1203,14 @@ func mirrorControlJobConcurrencyMigrateLegacy(f *fakeServer, keys, args []string
 	return string(reply), nil
 }
 
-func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlRuleVersionPut(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 3 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, rev, payload := atoi(args[0]), atoi(args[1]), args[2]
 	base, ok := poolShapeBase(keys[1], ":idx")
 	if !ok || rev < 1 || payload == "" || keys[0] != base+":v:"+strconv.FormatInt(rev, 10) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.hash(keys[0])
 	h["rev"] = strconv.FormatInt(rev, 10)
@@ -1224,15 +1220,15 @@ func mirrorControlRuleVersionPut(f *fakeServer, keys, args []string) (any, *repl
 	return int64(1), nil
 }
 
-func mirrorControlExlAcquire(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlExlAcquire(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 5 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, expMs := atoi(args[0]), atoi(args[1])
 	key, holderID, fence := args[2], args[3], atoi(args[4])
 	base, ok := poolShapeBase(keys[1], ":exp")
 	if !ok || expMs <= nowMs || key == "" || holderID == "" || fence < 1 || keys[0] != base+":lease:"+key {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.db[keys[0]]
 	state := h["state"]
@@ -1248,12 +1244,12 @@ func mirrorControlExlAcquire(f *fakeServer, keys, args []string) (any, *replyErr
 			return int64(0), nil
 		}
 		if fence <= lastFence {
-			return nil, errReply("ERR_FENCE_MISMATCH")
+			return nil, ErrReply("ERR_FENCE_MISMATCH")
 		}
-		return nil, errReply("ERR_LEASE_HELD")
+		return nil, ErrReply("ERR_LEASE_HELD")
 	}
 	if fence <= lastFence {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	h = f.hash(keys[0])
 	h["key"] = key
@@ -1267,24 +1263,24 @@ func mirrorControlExlAcquire(f *fakeServer, keys, args []string) (any, *replyErr
 	return int64(1), nil
 }
 
-func mirrorControlExlAcquireNext(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlExlAcquireNext(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 4 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, expMs := atoi(args[0]), atoi(args[1])
 	key, holderID := args[2], args[3]
 	base, ok := poolShapeBase(keys[1], ":exp")
 	if !ok || expMs <= nowMs || key == "" || holderID == "" || keys[0] != base+":lease:"+key {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.db[keys[0]]
 	lastFence := atoi(h["last_fence"])
 	curExp := atoi(h["exp_ms"])
 	if h["state"] == "held" && curExp > nowMs {
-		return nil, errReply("ERR_LEASE_HELD")
+		return nil, ErrReply("ERR_LEASE_HELD")
 	}
 	if lastFence >= 9007199254740991 {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	fence := lastFence + 1
 	h = f.hash(keys[0])
@@ -1299,32 +1295,32 @@ func mirrorControlExlAcquireNext(f *fakeServer, keys, args []string) (any, *repl
 	return fence, nil
 }
 
-func mirrorControlExlRenew(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlExlRenew(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 5 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, expMs := atoi(args[0]), atoi(args[1])
 	key, holderID, fence := args[2], args[3], atoi(args[4])
 	base, ok := poolShapeBase(keys[1], ":exp")
 	if !ok || expMs <= nowMs || key == "" || holderID == "" || fence < 1 || keys[0] != base+":lease:"+key {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.db[keys[0]]
 	if h["state"] != "held" {
-		return nil, errReply("ERR_NO_LEASE")
+		return nil, ErrReply("ERR_NO_LEASE")
 	}
 	if atoi(h["fence"]) != fence {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	if h["holder"] != holderID {
-		return nil, errReply("ERR_NOT_HOLDER")
+		return nil, ErrReply("ERR_NOT_HOLDER")
 	}
 	curExp := atoi(h["exp_ms"])
 	if nowMs >= curExp {
-		return nil, errReply("ERR_LEASE_EXPIRED")
+		return nil, ErrReply("ERR_LEASE_EXPIRED")
 	}
 	if expMs <= curExp {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h["exp_ms"] = strconv.FormatInt(expMs, 10)
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
@@ -1332,28 +1328,28 @@ func mirrorControlExlRenew(f *fakeServer, keys, args []string) (any, *replyError
 	return int64(1), nil
 }
 
-func mirrorControlExlRelease(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlExlRelease(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 4 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	key, holderID, fence := args[1], args[2], atoi(args[3])
 	base, ok := poolShapeBase(keys[1], ":exp")
 	if !ok || key == "" || holderID == "" || fence < 1 || keys[0] != base+":lease:"+key {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.db[keys[0]]
 	if h["state"] != "held" {
-		return nil, errReply("ERR_NO_LEASE")
+		return nil, ErrReply("ERR_NO_LEASE")
 	}
 	if atoi(h["fence"]) != fence {
-		return nil, errReply("ERR_FENCE_MISMATCH")
+		return nil, ErrReply("ERR_FENCE_MISMATCH")
 	}
 	if h["holder"] != holderID {
-		return nil, errReply("ERR_NOT_HOLDER")
+		return nil, ErrReply("ERR_NOT_HOLDER")
 	}
 	if nowMs >= atoi(h["exp_ms"]) {
-		return nil, errReply("ERR_LEASE_EXPIRED")
+		return nil, ErrReply("ERR_LEASE_EXPIRED")
 	}
 	h["state"] = "released"
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
@@ -1363,17 +1359,17 @@ func mirrorControlExlRelease(f *fakeServer, keys, args []string) (any, *replyErr
 	return int64(1), nil
 }
 
-func mirrorControlExlReap(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlExlReap(f *Server, keys, args []string) (any, *ReplyError) {
 	n := len(keys) - 1
 	base, ok := poolShapeBase(keys[0], ":exp")
 	if !ok || n < 0 || len(args) != n+1 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	for i := 1; i <= n; i++ {
 		k := args[i]
 		if k == "" || strings.ContainsAny(k, "{}") || keys[i] != base+":lease:"+k {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 	}
 	reaped := int64(0)
@@ -1395,14 +1391,14 @@ func mirrorControlExlReap(f *fakeServer, keys, args []string) (any, *replyError)
 	return reaped, nil
 }
 
-func mirrorControlIdemBegin(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlIdemBegin(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 1 || len(args) < 5 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, ttlMs := atoi(args[0]), atoi(args[1])
 	reqHash, resourceID, poolID := args[2], args[3], args[4]
 	if ttlMs < 1 || reqHash == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	cur := f.db[keys[0]]
 	state := cur["state"]
@@ -1411,15 +1407,15 @@ func mirrorControlIdemBegin(f *fakeServer, keys, args []string) (any, *replyErro
 
 	if state == "DONE" && expMs > nowMs {
 		if prevHash != reqHash {
-			return nil, errReply("ERR_IDEM_MISMATCH")
+			return nil, ErrReply("ERR_IDEM_MISMATCH")
 		}
 		return []any{"REPLAY", cur["status"], cur["etag"], cur["body"]}, nil
 	}
 	if state == "IN_PROGRESS" && expMs > nowMs {
 		if prevHash != reqHash {
-			return nil, errReply("ERR_IDEM_MISMATCH")
+			return nil, ErrReply("ERR_IDEM_MISMATCH")
 		}
-		return nil, errReply("ERR_IDEM_INFLIGHT")
+		return nil, ErrReply("ERR_IDEM_INFLIGHT")
 	}
 	if state == "IN_PROGRESS" && expMs <= nowMs && prevHash == reqHash && cur["resource_id"] != "" {
 		cur["exp_ms"] = strconv.FormatInt(nowMs+ttlMs, 10)
@@ -1437,17 +1433,17 @@ func mirrorControlIdemBegin(f *fakeServer, keys, args []string) (any, *replyErro
 	return []any{"STARTED", resourceID, poolID}, nil
 }
 
-func mirrorControlIdemCommit(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlIdemCommit(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 1 || len(args) < 6 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, ttlMs := atoi(args[0]), atoi(args[1])
 	reqHash, status, etag, body := args[2], args[3], args[4], args[5]
 	if ttlMs < 1 || reqHash == "" || status == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	if prevHash, ok := fakeGet(f, keys[0], "req_hash"); ok && prevHash != reqHash {
-		return nil, errReply("ERR_IDEM_MISMATCH")
+		return nil, ErrReply("ERR_IDEM_MISMATCH")
 	}
 	h := f.hash(keys[0])
 	h["state"] = "DONE"
@@ -1459,9 +1455,9 @@ func mirrorControlIdemCommit(f *fakeServer, keys, args []string) (any, *replyErr
 	return int64(1), nil
 }
 
-func mirrorControlIdemAbort(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlIdemAbort(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 1 || len(args) < 1 || args[0] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.db[keys[0]]
 	if h["state"] == "IN_PROGRESS" && h["req_hash"] == args[0] {
@@ -1471,32 +1467,32 @@ func mirrorControlIdemAbort(f *fakeServer, keys, args []string) (any, *replyErro
 	return int64(0), nil
 }
 
-func mirrorControlOutboxAppend(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlOutboxAppend(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id, payload := args[0], args[1]
 	base, ok := poolShapeBase(keys[1], ":pending")
 	if !ok || id == "" || payload == "" || keys[0] != base+":items" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	f.hash(keys[0])[id] = payload
 	f.zset(keys[1])[id] = 0
 	return int64(1), nil
 }
 
-func mirrorControlOutboxAck(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlOutboxAck(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 2 || len(args) < 1 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[1], ":pending")
 	if !ok || keys[0] != base+":items" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	acked := int64(0)
 	for _, id := range args {
 		if id == "" {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		if _, ok := f.zsets[keys[1]][id]; ok {
 			delete(f.zsets[keys[1]], id)
@@ -1507,21 +1503,21 @@ func mirrorControlOutboxAck(f *fakeServer, keys, args []string) (any, *replyErro
 	return acked, nil
 }
 
-func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlOutboxBridge(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 4 || len(args) < 2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil || nowMs < 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	count64, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || count64 < 1 || count64 > int64((len(args)-2)/2) || len(args) != 2+int(count64)*2 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[3], ":stream_meta")
 	if !ok || keys[0] != base+":items" || keys[1] != base+":pending" || keys[2] != base+":stream" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	type bridgeEvent struct {
 		id        string
@@ -1533,7 +1529,7 @@ func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyE
 		at := 2 + i*2
 		id, eventType := args[at], args[at+1]
 		if id == "" || eventType == "" {
-			return nil, errReply("ERR_BAD_INPUT")
+			return nil, ErrReply("ERR_BAD_INPUT")
 		}
 		stored, storedOK := fakeGet(f, keys[0], id)
 		_, pendingOK := f.zsets[keys[1]][id]
@@ -1543,7 +1539,7 @@ func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyE
 		case !storedOK && !pendingOK:
 			// Already atomically bridged by a competing relay.
 		default:
-			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+			return nil, ErrReply("ERR_OUTBOX_INCONSISTENT")
 		}
 	}
 	if len(events) == 0 {
@@ -1553,16 +1549,16 @@ func mirrorControlOutboxBridge(f *fakeServer, keys, args []string) (any, *replyE
 	if lastID := f.hash(keys[3])["last_id"]; lastID != "" {
 		parts := strings.SplitN(lastID, "-", 2)
 		if len(parts) != 2 {
-			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+			return nil, ErrReply("ERR_OUTBOX_INCONSISTENT")
 		}
 		var err error
 		lastMs, err = strconv.ParseInt(parts[0], 10, 64)
 		if err != nil {
-			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+			return nil, ErrReply("ERR_OUTBOX_INCONSISTENT")
 		}
 		lastSeq, err = strconv.ParseInt(parts[1], 10, 64)
 		if err != nil || lastMs < 0 || lastSeq < 0 {
-			return nil, errReply("ERR_OUTBOX_INCONSISTENT")
+			return nil, ErrReply("ERR_OUTBOX_INCONSISTENT")
 		}
 	}
 	bridged := int64(0)
@@ -1592,21 +1588,21 @@ func validDLQKey(key string) bool {
 	return strings.HasPrefix(key, "{dlq:") && strings.HasSuffix(key, "}") && len(key) > len("{dlq:}")
 }
 
-func mirrorControlWebhookDLQPut(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlWebhookDLQPut(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) != 2 || !validDLQKey(keys[0]) || args[0] == "" || args[1] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	f.hash(keys[0])[args[0]] = args[1]
 	return int64(1), nil
 }
 
-func mirrorControlWebhookDLQUpdate(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlWebhookDLQUpdate(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) != 4 || !validDLQKey(keys[0]) || args[0] == "" || args[1] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	status, err := strconv.ParseInt(args[3], 10, 64)
 	if err != nil || status < 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	raw, ok := fakeGet(f, keys[0], args[0])
 	if !ok {
@@ -1626,15 +1622,15 @@ func mirrorControlWebhookDLQUpdate(f *fakeServer, keys, args []string) (any, *re
 	entry["StatusCode"] = status
 	updated, err := json.Marshal(entry)
 	if err != nil {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	f.hash(keys[0])[args[0]] = string(updated)
 	return int64(1), nil
 }
 
-func mirrorControlWebhookDLQDelete(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlWebhookDLQDelete(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) != 1 || !validDLQKey(keys[0]) || args[0] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	h := f.hash(keys[0])
 	if _, ok := h[args[0]]; !ok {
@@ -1644,9 +1640,9 @@ func mirrorControlWebhookDLQDelete(f *fakeServer, keys, args []string) (any, *re
 	return int64(1), nil
 }
 
-func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlPoolSyncSys(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) != 1 || len(args) < 10 || args[0] == "" || atoi(args[1]) < 1 || atoi(args[2]) < 1 || atoi(args[3]) < 1 || atoi(args[4]) < 1 || atoi(args[5]) < 0 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	idx := 6
 	readList := func() ([]string, bool) {
@@ -1664,15 +1660,15 @@ func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyEr
 	}
 	modes, ok := readList()
 	if !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	isolations, ok := readList()
 	if !ok {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	capabilities, ok := readList()
 	if !ok || idx != len(args) {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	rev := atoi(args[1])
 	h := f.hash(keys[0])
@@ -1703,9 +1699,9 @@ func mirrorControlPoolSyncSys(f *fakeServer, keys, args []string) (any, *replyEr
 	return int64(1), nil
 }
 
-func mirrorControlPoolJobMeta(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlPoolJobMeta(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 1 || len(args) < 2 || args[1] == "" {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	h := f.hash(keys[0])
@@ -1714,9 +1710,9 @@ func mirrorControlPoolJobMeta(f *fakeServer, keys, args []string) (any, *replyEr
 	return int64(1), nil
 }
 
-func mirrorControlBudgetSync(f *fakeServer, keys, args []string) (any, *replyError) {
+func mirrorControlBudgetSync(f *Server, keys, args []string) (any, *ReplyError) {
 	if len(keys) < 1 || len(args) < 2 || atoi(args[0]) < 1 || atoi(args[1]) < 1 {
-		return nil, errReply("ERR_BAD_INPUT")
+		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	rev := atoi(args[1])
 	h := f.hash(keys[0])
@@ -1726,46 +1722,4 @@ func mirrorControlBudgetSync(f *fakeServer, keys, args []string) (any, *replyErr
 	h["limit"] = strconv.FormatInt(atoi(args[0]), 10)
 	h["entity_rev"] = strconv.FormatInt(rev, 10)
 	return int64(1), nil
-}
-
-type controlTestEnv struct {
-	fake     *fakeServer
-	clock    *testClock
-	pin      redisstore.SlotClientProvider
-	entities *redisstore.EntityStore
-	leases   *redisstore.ExclusiveLeaseStore
-	outbox   *redisstore.OutboxStore
-	idem     *redisstore.IdempotencyStore
-}
-
-func newControlTestEnv(t *testing.T, shardCount int) *controlTestEnv {
-	t.Helper()
-	f := newFakeServer(t)
-	clock := newTestClock()
-	pin := redisstore.NewStandalonePin(newClient(t, f.addr))
-	entities, err := redisstore.NewEntityStore(pin, clock, redisstore.Pin{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	leases, err := redisstore.NewExclusiveLeaseStore(pin, clock, redisstore.Pin{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	outbox, err := redisstore.NewOutboxStore(pin, clock, shardCount, redisstore.Pin{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	idem, err := redisstore.NewIdempotencyStore(pin, clock, redisstore.Pin{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &controlTestEnv{
-		fake:     f,
-		clock:    clock,
-		pin:      pin,
-		entities: entities,
-		leases:   leases,
-		outbox:   outbox,
-		idem:     idem,
-	}
 }

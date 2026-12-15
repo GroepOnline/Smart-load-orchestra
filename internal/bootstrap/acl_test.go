@@ -110,7 +110,7 @@ func TestCanonicalControlACLCoversControlLuaCommands(t *testing.T) {
 			writable[match[1]] = true
 		}
 	}
-	scripts, err := filepath.Glob("../redisstore/lua/control_*.lua")
+	scripts, err := filepath.Glob("../redislua/lua/control_*.lua")
 	if err != nil || len(scripts) == 0 {
 		t.Fatalf("control scripts glob=%v err=%v", scripts, err)
 	}

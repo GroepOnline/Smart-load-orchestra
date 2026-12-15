@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisfake"
 )
 
 // Static guards on the embedded Lua: deterministic time, single-slot keys,
@@ -136,7 +138,7 @@ func TestScriptRegistry(t *testing.T) {
 		if s.Name == "" || s.Src == "" || len(s.SHA) != 40 {
 			t.Fatalf("script %+v malformed", s)
 		}
-		if scriptImpls[s.Name] == nil {
+		if !redisfake.HasMirror(s.Name) {
 			t.Fatalf("no fake mirror registered for %s", s.Name)
 		}
 	}
