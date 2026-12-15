@@ -10,6 +10,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -48,17 +49,45 @@ type ValkeyInstance struct {
 	proxy     *TCPProxy
 }
 
+type proxiedValkeyContainer struct {
+	testcontainers.Container
+	proxy *TCPProxy
+}
+
+func (c *proxiedValkeyContainer) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
+	if c.proxy != nil {
+		c.proxy.Close()
+	}
+	return c.Container.Terminate(ctx, opts...)
+}
+
+func wrapValkeyWithProxy(c testcontainers.Container, endpoint string) (ValkeyInstance, error) {
+	proxy, err := newTCPProxy(endpoint)
+	if err != nil {
+		termCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		errTerminate := c.Terminate(termCtx, testcontainers.StopTimeout(0))
+		cancel()
+		if errTerminate != nil {
+			return ValkeyInstance{}, errors.Join(
+				fmt.Errorf("start valkey tcp proxy: %w", err),
+				fmt.Errorf("terminate valkey container after proxy failure: %w", errTerminate),
+			)
+		}
+		return ValkeyInstance{}, fmt.Errorf("start valkey tcp proxy: %w", err)
+	}
+	return ValkeyInstance{
+		Endpoint:  proxy.Addr(),
+		Container: &proxiedValkeyContainer{Container: c, proxy: proxy},
+		proxy:     proxy,
+	}, nil
+}
+
 // StartValkey starts one throwaway Valkey node published loopback-only and
 // returns its host endpoint. There is no service reuse: every test owns the
 // full container lifecycle.
 func StartValkey(t *testing.T) string {
 	t.Helper()
-	instance, err := RunValkeyInstance(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	testcontainers.CleanupContainer(t, instance.Container)
-	return instance.Endpoint
+	return StartValkeyInstance(t).Endpoint
 }
 
 // StartValkeyInstance starts one ephemeral Valkey node behind a stable loopback
@@ -71,14 +100,12 @@ func StartValkeyInstance(t *testing.T) ValkeyInstance {
 		t.Fatal(err)
 	}
 	testcontainers.CleanupContainer(t, instance.Container)
-	proxy := StartTCPProxy(t, instance.Endpoint)
-	instance.proxy = proxy
-	instance.Endpoint = proxy.Addr()
 	return instance
 }
 
 // RunValkeyInstance starts one ephemeral Valkey node without binding its
-// cleanup to a single test. Callers that reuse it across tests own termination.
+// cleanup to a single test. Callers that reuse it across tests own termination;
+// terminating the returned Container also closes its loopback proxy.
 func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
 	c, err := testcontainers.Run(ctx, ValkeyTestImage,
 		testcontainers.WithEntrypoint("valkey-server"),
@@ -94,15 +121,14 @@ func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
 	if err != nil {
 		return ValkeyInstance{}, err
 	}
-	return ValkeyInstance{Endpoint: endpoint, Container: c}, nil
+	return wrapValkeyWithProxy(c, endpoint)
 }
 
 func (v ValkeyInstance) Restart(t *testing.T) {
 	t.Helper()
-	if v.proxy == nil {
-		t.Fatalf("ValkeyInstance.Restart requires a proxied instance")
+	if v.proxy != nil {
+		v.proxy.Pause()
 	}
-	v.proxy.Pause()
 	timeout := 5 * time.Second
 	if err := v.Container.Stop(t.Context(), &timeout); err != nil {
 		t.Fatalf("stop valkey: %v", err)
@@ -129,8 +155,10 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	v.proxy.SetTarget(endpoint)
-	v.proxy.Resume()
+	if v.proxy != nil {
+		v.proxy.SetTarget(endpoint)
+		v.proxy.Resume()
+	}
 }
 
 // StartJWKS serves a one-key Ed25519 JWKS document over httptest and records
@@ -541,11 +569,10 @@ type TCPProxy struct {
 	dial     func(target string) (net.Conn, error)
 }
 
-func StartTCPProxy(t *testing.T, target string) *TCPProxy {
-	t.Helper()
+func newTCPProxy(target string) (*TCPProxy, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	proxy := &TCPProxy{
 		listener: ln,
@@ -556,6 +583,15 @@ func StartTCPProxy(t *testing.T, target string) *TCPProxy {
 		},
 	}
 	go proxy.acceptLoop()
+	return proxy, nil
+}
+
+func StartTCPProxy(t *testing.T, target string) *TCPProxy {
+	t.Helper()
+	proxy, err := newTCPProxy(target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(proxy.Close)
 	return proxy
 }

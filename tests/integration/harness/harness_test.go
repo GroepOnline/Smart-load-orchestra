@@ -131,6 +131,7 @@ type fakeRestartContainer struct {
 	testcontainers.Container
 	afterAddr   string
 	currentPort network.Port
+	terminated  bool
 }
 
 func (f *fakeRestartContainer) Stop(_ context.Context, _ *time.Duration) error {
@@ -148,6 +149,11 @@ func (f *fakeRestartContainer) Start(_ context.Context) error {
 
 func (f *fakeRestartContainer) MappedPort(_ context.Context, _ string) (network.Port, error) {
 	return f.currentPort, nil
+}
+
+func (f *fakeRestartContainer) Terminate(_ context.Context, _ ...testcontainers.TerminateOption) error {
+	f.terminated = true
+	return nil
 }
 
 func TestValkeyInstanceRestartKeepsStableProxyEndpoint(t *testing.T) {
@@ -174,10 +180,78 @@ func TestValkeyInstanceRestartKeepsStableProxyEndpoint(t *testing.T) {
 	var restarter interface{ Restart(*testing.T) } = instance
 	restarter.Restart(t)
 
-	if instance.Endpoint != stableAddr {
-		t.Fatalf("expected proxied Endpoint to remain %q after restart, got %q", stableAddr, instance.Endpoint)
+	if proxy.Addr() != stableAddr {
+		t.Fatalf("expected proxy Addr to remain %q after restart, got %q", stableAddr, proxy.Addr())
 	}
+	if got := readReply(t, stableAddr); got != "after-restart" {
+		t.Fatalf("expected after-restart reply via proxy, got %q", got)
+	}
+}
+
+func TestWrapValkeyWithProxySupportsRestartAndClosesOnTerminate(t *testing.T) {
+	t.Parallel()
+
+	beforeAddr := startEchoListener(t, "before-restart")
+	afterAddr := startEchoListener(t, "after-restart")
+	_, beforePort, err := net.SplitHostPort(beforeAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeRestartContainer{
+		afterAddr:   afterAddr,
+		currentPort: network.MustParsePort(beforePort + "/tcp"),
+	}
+	instance, err := wrapValkeyWithProxy(fake, beforeAddr)
+	if err != nil {
+		t.Fatalf("wrapValkeyWithProxy: %v", err)
+	}
+	t.Cleanup(func() { _ = instance.Container.Terminate(context.Background()) })
+
+	if got := readReply(t, instance.Endpoint); got != "before-restart" {
+		t.Fatalf("expected before-restart reply via proxy, got %q", got)
+	}
+
+	instance.Restart(t)
+
 	if got := readReply(t, instance.Endpoint); got != "after-restart" {
 		t.Fatalf("expected after-restart reply via proxy, got %q", got)
+	}
+
+	if err := instance.Container.Terminate(t.Context()); err != nil {
+		t.Fatalf("terminate proxied container: %v", err)
+	}
+	if !fake.terminated {
+		t.Fatal("expected underlying container Terminate to be called")
+	}
+	conn, err := net.DialTimeout("tcp", instance.Endpoint, 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatalf("expected proxy listener %s to be closed after Terminate", instance.Endpoint)
+	}
+}
+
+func TestValkeyInstanceRestartWithoutProxySucceeds(t *testing.T) {
+	t.Parallel()
+
+	beforeAddr := startEchoListener(t, "before-restart")
+	afterAddr := startEchoListener(t, "after-restart")
+	_, beforePort, err := net.SplitHostPort(beforeAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	instance := ValkeyInstance{
+		Endpoint: beforeAddr,
+		Container: &fakeRestartContainer{
+			afterAddr:   afterAddr,
+			currentPort: network.MustParsePort(beforePort + "/tcp"),
+		},
+	}
+
+	instance.Restart(t)
+
+	if got := readReply(t, afterAddr); got != "after-restart" {
+		t.Fatalf("expected restarted upstream reply, got %q", got)
 	}
 }
