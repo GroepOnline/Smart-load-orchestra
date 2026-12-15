@@ -42,6 +42,7 @@ type Dependencies struct {
 	Outbox       OutboxStore
 	Destinations DestinationStore
 	Deliverer    Deliverer
+	Clock        domain.Clock
 	Logger       *slog.Logger
 	Metrics      *Metrics
 }
@@ -56,8 +57,24 @@ func (d Dependencies) validate() error {
 		return errors.New("relay: nil destination store")
 	case d.Deliverer == nil:
 		return errors.New("relay: nil deliverer")
+	case d.Clock == nil:
+		return errors.New("relay: nil clock")
 	}
 	return nil
+}
+
+type destRefreshCall struct {
+	done  chan struct{}
+	dests []domain.WebhookDestination
+	err   error
+}
+
+type destinationCache struct {
+	mu        sync.Mutex
+	loaded    bool
+	expiresAt time.Time
+	dests     []domain.WebhookDestination
+	inFlight  *destRefreshCall
 }
 
 // Worker bridges OutboxStore shards into per-shard Valkey Streams
@@ -72,6 +89,7 @@ type Worker struct {
 	metrics       *Metrics
 	reclaimMu     sync.Mutex
 	reclaimStarts map[int]string
+	destCache     destinationCache
 }
 
 // NewWorker validates cfg and deps and constructs a relay Worker.
@@ -308,6 +326,57 @@ func (w *Worker) recordOutcome(ctx context.Context, subID, eventID string, res w
 }
 
 func (w *Worker) loadDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
+	now := w.deps.Clock.Now()
+	w.destCache.mu.Lock()
+	if w.destCache.loaded && now.Before(w.destCache.expiresAt) {
+		dests := w.destCache.dests
+		w.destCache.mu.Unlock()
+		return dests, nil
+	}
+	if call := w.destCache.inFlight; call != nil {
+		w.destCache.mu.Unlock()
+		return waitDestinationRefresh(ctx, call)
+	}
+	call := &destRefreshCall{done: make(chan struct{})}
+	w.destCache.inFlight = call
+	w.destCache.mu.Unlock()
+	return w.refreshDestinations(ctx, call)
+}
+
+func waitDestinationRefresh(ctx context.Context, call *destRefreshCall) ([]domain.WebhookDestination, error) {
+	select {
+	case <-call.done:
+		return call.dests, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (w *Worker) refreshDestinations(ctx context.Context, call *destRefreshCall) ([]domain.WebhookDestination, error) {
+	var (
+		dests []domain.WebhookDestination
+		err   error
+	)
+	defer func() {
+		w.destCache.mu.Lock()
+		if err == nil {
+			w.destCache.dests = dests
+			w.destCache.loaded = true
+			w.destCache.expiresAt = w.deps.Clock.Now().Add(w.cfg.DestinationCacheTTL)
+		}
+		if w.destCache.inFlight == call {
+			w.destCache.inFlight = nil
+		}
+		w.destCache.mu.Unlock()
+		call.dests = dests
+		call.err = err
+		close(call.done)
+	}()
+	dests, err = w.scanDestinations(ctx)
+	return dests, err
+}
+
+func (w *Worker) scanDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
 	var all []domain.WebhookDestination
 	cursor := ""
 	for {
@@ -428,21 +497,15 @@ func (w *Worker) shardLag(ctx context.Context, shard int) (int64, error) {
 // configured WebhookDestination subscription. Subscriptions that cannot be
 // inspected are omitted and reported through the returned error.
 func (w *Worker) DLQDepths(ctx context.Context) (map[string]int64, error) {
-	out := make(map[string]int64)
 	destinations, err := w.loadDestinations(ctx)
 	if err != nil {
-		return out, err
+		return make(map[string]int64), err
 	}
-	var errs []error
+	subIDs := make([]string, 0, len(destinations))
 	for _, dest := range destinations {
-		depth, err := webhook.DeadLetterDepth(ctx, w.deps.Slots, dest.ID)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", dest.ID, err))
-			continue
-		}
-		out[dest.ID] = depth
+		subIDs = append(subIDs, dest.ID)
 	}
-	return out, errors.Join(errs...)
+	return webhook.DeadLetterDepths(ctx, w.deps.Slots, subIDs)
 }
 
 // WriteMetrics renders stream lag, delivery outcomes, and per-subscription DLQ

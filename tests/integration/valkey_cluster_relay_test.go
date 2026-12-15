@@ -261,6 +261,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 		Outbox:       relayOutbox,
 		Destinations: relayEntities,
 		Deliverer:    relayDispatcher,
+		Clock:        clock,
 		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
@@ -390,6 +391,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 
 	worker1, err := relay.NewWorker(replica1Cfg, relay.Dependencies{
 		Slots: relayPin, Outbox: relayOutbox, Destinations: relayEntities, Deliverer: relayDispatcher,
+		Clock:  clock,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
@@ -397,6 +399,7 @@ func TestWebhookRelayClusterACLStreamsAndDLQReplay(t *testing.T) {
 	}
 	worker2, err := relay.NewWorker(replica2Cfg, relay.Dependencies{
 		Slots: relayPin, Outbox: relayOutbox, Destinations: relayEntities, Deliverer: relayDispatcher,
+		Clock:  clock,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {

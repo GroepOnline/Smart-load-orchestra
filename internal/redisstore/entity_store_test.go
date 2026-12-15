@@ -8,11 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
@@ -1912,5 +1916,111 @@ func TestPullRequestCancellationKeyValidation(t *testing.T) {
 	}
 	if first == second {
 		t.Fatal("distinct cancellation holders share one report key")
+	}
+}
+
+func TestEntityStoreScanPipelinedHMGet(t *testing.T) {
+	f := newFakeServer(t)
+	var rpcWrites atomic.Int64
+	client := redis.NewClient(&redis.Options{
+		Addr:            f.addr,
+		PoolSize:        1,
+		Protocol:        2,
+		DisableIdentity: true,
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			var d net.Dialer
+			conn, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &writeCountingConn{Conn: conn, writes: &rpcWrites}, nil
+		},
+		MaintNotificationsConfig: &maintnotifications.Config{Mode: maintnotifications.ModeDisabled},
+	})
+	t.Cleanup(func() { _ = client.Close() })
+	if err := client.Ping(context.Background()).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := NewEntityStore(NewStandalonePin(client), newTestClock(), Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for i := 1; i <= 4; i++ {
+		raw := json.RawMessage(fmt.Sprintf(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA%d","revision":1,"name":"p%d"}`, i, i))
+		if err := store.Create(ctx, domain.KindPool, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.Ping(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
+	warmPipe := client.Pipeline()
+	warmPipe.Ping(ctx)
+	if _, err := warmPipe.Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var cmdMu sync.Mutex
+	var cmds []string
+	f.onCommand = func(args []string) {
+		if len(args) == 0 {
+			return
+		}
+		cmdMu.Lock()
+		cmds = append(cmds, strings.ToUpper(args[0]))
+		cmdMu.Unlock()
+	}
+
+	// Page 1 (limit 2): 1 ZRANGE (count=3) + 1 pipelined batch of 3 HMGETs = 2 RPC writes.
+	rpcWrites.Store(0)
+	page1, next1, err := store.Scan(ctx, domain.KindPool, "", 2)
+	if err != nil || len(page1) != 2 || next1 != "polp_01ARZ3NDEKTSV4RRFFQ69G5FA2" {
+		t.Fatalf("page1 len=%d next=%q err=%v", len(page1), next1, err)
+	}
+	cmdMu.Lock()
+	gotCmds := append([]string(nil), cmds...)
+	cmds = nil
+	cmdMu.Unlock()
+	wantCmds := []string{"ZRANGE", "HMGET", "HMGET", "HMGET"}
+	if strings.Join(gotCmds, ",") != strings.Join(wantCmds, ",") {
+		t.Fatalf("page1 commands=%v, want %v", gotCmds, wantCmds)
+	}
+	if got := rpcWrites.Load(); got != 2 {
+		t.Fatalf("page1 RPC writes=%d (cmds=%v), want 2 (1 ZRANGE + 1 pipelined HMGET batch)", got, gotCmds)
+	}
+
+	// Insert a stale index entry with no backing hash between page 1 and page 2.
+	idxKey, err := EntityIndexKey(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.zset(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA2z"] = 0
+	f.mu.Unlock()
+
+	// Page 2 (limit 2) skips the missing hash and returns items 3 and 4 with empty cursor.
+	page2, next2, err := store.Scan(ctx, domain.KindPool, next1, 2)
+	if err != nil || len(page2) != 2 || next2 != "" {
+		t.Fatalf("page2 len=%d next=%q err=%v", len(page2), next2, err)
+	}
+	for i, wantID := range []string{"polp_01ARZ3NDEKTSV4RRFFQ69G5FA3", "polp_01ARZ3NDEKTSV4RRFFQ69G5FA4"} {
+		gotID, err := extractPayloadID(page2[i])
+		if err != nil || gotID != wantID {
+			t.Fatalf("page2[%d] id=%q err=%v, want %q", i, gotID, err, wantID)
+		}
+	}
+
+	// Corrupt one entity revision and verify Scan still surfaces malformed record errors.
+	badKey, err := EntitySlotKey(domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.db[badKey]["rev"] = "not-a-number"
+	f.mu.Unlock()
+	if _, _, err := store.Scan(ctx, domain.KindPool, "", 2); err == nil {
+		t.Fatal("expected error for malformed revision during pipelined Scan")
 	}
 }

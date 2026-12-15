@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -162,6 +163,116 @@ func DeadLetterDepth(ctx context.Context, slots redisstore.SlotClientProvider, s
 		return 0, err
 	}
 	return c.HLen(ctx, key).Result()
+}
+
+type dlqDepthItem struct {
+	subID string
+	key   string
+}
+
+type dlqMasterBatch struct {
+	client redis.Cmdable
+	items  []dlqDepthItem
+}
+
+// DeadLetterDepths returns the current "{dlq:<subId>}" entry count for each
+// subscription ID, grouping keys by resolved Valkey Cluster master and
+// pipelining HLen per master. Subscriptions that fail key validation, routing,
+// or HLen are omitted from the returned map and reported via errors.Join.
+func DeadLetterDepths(ctx context.Context, slots redisstore.SlotClientProvider, subIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(subIDs))
+	if slots == nil {
+		return out, fmt.Errorf("webhook: nil slot client provider")
+	}
+	if len(subIDs) == 0 {
+		return out, nil
+	}
+	batches, errs := groupDLQDepthBatches(ctx, slots, subIDs)
+	for _, batch := range batches {
+		errs = append(errs, execDLQDepthBatch(ctx, batch, out)...)
+	}
+	return out, errors.Join(errs...)
+}
+
+func groupDLQDepthBatches(ctx context.Context, slots redisstore.SlotClientProvider, subIDs []string) ([]dlqMasterBatch, []error) {
+	seen := make(map[string]struct{}, len(subIDs))
+	byMaster := make(map[redis.Cmdable]int)
+	var batches []dlqMasterBatch
+	var errs []error
+	for _, subID := range subIDs {
+		if _, dup := seen[subID]; dup {
+			continue
+		}
+		seen[subID] = struct{}{}
+		key, err := redisstore.DeadLetterKey(subID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", subID, err))
+			continue
+		}
+		c, err := slots.Cmdable(ctx, key)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", subID, err))
+			continue
+		}
+		if c == nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: nil redis client", subID))
+			continue
+		}
+		item := dlqDepthItem{subID: subID, key: key}
+		if t := reflect.TypeOf(c); t != nil && t.Comparable() {
+			if idx, ok := byMaster[c]; ok {
+				batches[idx].items = append(batches[idx].items, item)
+				continue
+			}
+			byMaster[c] = len(batches)
+		}
+		batches = append(batches, dlqMasterBatch{client: c, items: []dlqDepthItem{item}})
+	}
+	return batches, errs
+}
+
+func execDLQDepthBatch(ctx context.Context, batch dlqMasterBatch, out map[string]int64) []error {
+	if len(batch.items) == 1 {
+		return execDLQDepthSerial(ctx, batch, out)
+	}
+	pipe := batch.client.Pipeline()
+	if pipe == nil {
+		return execDLQDepthSerial(ctx, batch, out)
+	}
+	cmds := make([]*redis.IntCmd, len(batch.items))
+	for i, item := range batch.items {
+		cmds[i] = pipe.HLen(ctx, item.key)
+	}
+	_, execErr := pipe.Exec(ctx)
+	var errs []error
+	for i, item := range batch.items {
+		depth, err := cmds[i].Result()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", item.subID, err))
+			continue
+		}
+		out[item.subID] = depth
+	}
+	if execErr != nil && len(errs) == 0 {
+		for _, item := range batch.items {
+			delete(out, item.subID)
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", item.subID, execErr))
+		}
+	}
+	return errs
+}
+
+func execDLQDepthSerial(ctx context.Context, batch dlqMasterBatch, out map[string]int64) []error {
+	var errs []error
+	for _, item := range batch.items {
+		depth, err := batch.client.HLen(ctx, item.key).Result()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", item.subID, err))
+			continue
+		}
+		out[item.subID] = depth
+	}
+	return errs
 }
 
 func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error) {

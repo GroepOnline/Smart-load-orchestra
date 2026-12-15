@@ -18,6 +18,7 @@ func TestFileConfigMillisecondBounds(t *testing.T) {
 		"StreamClaimMinIdleMS":     &cfg.StreamClaimMinIdleMS,
 		"StreamClaimIntervalMS":    &cfg.StreamClaimIntervalMS,
 		"WebhookDeliveryTimeoutMS": &cfg.WebhookDeliveryTimeoutMS,
+		"DestinationCacheTTLMS":    &cfg.DestinationCacheTTLMS,
 		"HTTPReadHeaderTimeoutMS":  &cfg.HTTPReadHeaderTimeoutMS,
 		"HTTPShutdownTimeoutMS":    &cfg.HTTPShutdownTimeoutMS,
 		"WaitAOF.TimeoutMS":        &cfg.WaitAOF.TimeoutMS,

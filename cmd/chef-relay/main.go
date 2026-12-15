@@ -154,6 +154,7 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 		Outbox:       outbox,
 		Destinations: entities,
 		Deliverer:    dispatcher,
+		Clock:        clock,
 		Logger:       logger,
 	})
 	if err != nil {
