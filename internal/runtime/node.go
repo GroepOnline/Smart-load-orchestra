@@ -246,6 +246,24 @@ type logBatchRequest struct {
 	Messages []string `json:"messages"`
 }
 
+// PresignRequest mirrors api/openapi/node-v1.yaml#/components/schemas/PresignRequest.
+type PresignRequest struct {
+	ArtifactPath string `json:"artifact_path"`
+	Method       string `json:"method"`
+}
+
+// Presign mirrors api/openapi/node-v1.yaml#/components/schemas/Presign.
+type Presign struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// AttemptCredentials mirrors api/openapi/node-v1.yaml#/components/schemas/Credentials.
+type AttemptCredentials struct {
+	SecretRef string    `json:"secret_ref"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Problem mirrors the RFC 9457 problem document returned on errors.
 type Problem struct {
 	Type     string `json:"type"`
@@ -450,6 +468,51 @@ func (c *NodeClient) CompleteAttempt(ctx context.Context, attemptID string, fenc
 	err := c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
 		completion, &att, http.StatusOK, &fenceToken, completionIdempotencyKey(c.idemNamespace, attemptID, completion.CompletionID))
 	return att, err
+}
+
+// PresignArtifact requests a namespace-isolated presigned object-storage URL
+// for an active attempt under the presented fence token; expected status 200.
+func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenceToken int64, req PresignRequest) (Presign, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return Presign{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return Presign{}, err
+	}
+	if req.ArtifactPath == "" {
+		return Presign{}, errors.New("runtime: presign artifact path is required")
+	}
+	if req.Method != http.MethodGet && req.Method != http.MethodPut {
+		return Presign{}, fmt.Errorf("runtime: presign method must be GET or PUT (got %q)", req.Method)
+	}
+	var out Presign
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/artifacts/presign", req, &out, http.StatusOK, &fenceToken); err != nil {
+		return Presign{}, err
+	}
+	if out.URL == "" || out.ExpiresAt.IsZero() {
+		return Presign{}, errors.New("runtime: presign response missing url or expires_at")
+	}
+	return out, nil
+}
+
+// IssueAttemptCredentials requests the authorized SecretRef lease for an active
+// attempt under the presented fence token; expected status 200. The response
+// contains only the secret reference identifier and expiry, never raw secret bytes.
+func (c *NodeClient) IssueAttemptCredentials(ctx context.Context, attemptID string, fenceToken int64) (AttemptCredentials, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return AttemptCredentials{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return AttemptCredentials{}, err
+	}
+	var out AttemptCredentials
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, &out, http.StatusOK, &fenceToken); err != nil {
+		return AttemptCredentials{}, err
+	}
+	if out.SecretRef == "" || out.ExpiresAt.IsZero() {
+		return AttemptCredentials{}, errors.New("runtime: credentials response missing secret_ref or expires_at")
+	}
+	return out, nil
 }
 
 // Completion retries continue after one client call returns. A client-local

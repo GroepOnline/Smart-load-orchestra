@@ -36,7 +36,11 @@
     "log_batch_max_messages": 1000,
     "log_message_max_bytes": 16384,
     "log_max_stored_lines": 100000,
-    "log_retention_ttl_ms": 604800000
+    "log_retention_ttl_ms": 604800000,
+    "storage_region": "us-east-1",
+    "storage_use_path_style": true,
+    "storage_secret_binding": "storage",
+    "attempt_secret_binding": "runner"
   },
   "waf": {
     "max_body_bytes": 104857600,

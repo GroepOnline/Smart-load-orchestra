@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/coder/websocket"
 )
@@ -47,6 +48,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
 	gitTokenFile := fs.String("git-token-file", "", "optional file containing the git authentication token for private repositories")
+	secretDir := fs.String("secret-dir", "", "optional confined local secret directory resolved via Plane 2 IssueAttemptCredentials")
+	secretMaxBytes := fs.Int64("secret-max-bytes", 0, "maximum byte size for local secret files read from --secret-dir (Class-C policy)")
 	gitCAFile := fs.String("git-ca-file", "", "optional absolute CA bundle file for an https git remote")
 	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
 	toolchainProbeMS := fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds")
@@ -95,12 +98,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, secretDir: *secretDir, secretMaxBytes: *secretMaxBytes, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, secretDir: *secretDir, secretMaxBytes: *secretMaxBytes, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
@@ -319,11 +322,12 @@ type runnerClock struct{}
 func (runnerClock) Now() time.Time { return time.Now().UTC() }
 
 type derivationCLIInput struct {
-	enabled                                            bool
-	workspaceRoot, gitBaseURL, gitTokenFile, gitCAFile string
-	execEnvAllow                                       string
-	repoMaterializeMS                                  int64
-	toolchainProbeMS                                   int64
+	enabled                                                       bool
+	workspaceRoot, gitBaseURL, gitTokenFile, secretDir, gitCAFile string
+	execEnvAllow                                                  string
+	secretMaxBytes                                                int64
+	repoMaterializeMS                                             int64
+	toolchainProbeMS                                              int64
 }
 
 type attemptCLIInput struct {
@@ -371,7 +375,7 @@ func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy
 }
 
 func validateDerivationMode(in derivationCLIInput) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.secretDir != "" || in.secretMaxBytes != 0 || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
 	if !in.enabled && configured {
 		return fmt.Errorf("job derivation flags require --derive-job-command")
 	}
@@ -381,6 +385,15 @@ func validateDerivationMode(in derivationCLIInput) error {
 func validateDerivationRequiredFlags(in derivationCLIInput) error {
 	if in.workspaceRoot == "" || in.gitBaseURL == "" || in.execEnvAllow == "" || in.repoMaterializeMS == 0 || in.toolchainProbeMS == 0 {
 		return fmt.Errorf("--workspace-root, --git-base-url, --exec-env-allow, --repo-materialize-timeout-ms and --toolchain-probe-timeout-ms are required with --derive-job-command")
+	}
+	if in.gitTokenFile != "" && in.secretDir != "" {
+		return fmt.Errorf("--git-token-file and --secret-dir are mutually exclusive")
+	}
+	if in.secretDir != "" && in.secretMaxBytes <= 0 {
+		return fmt.Errorf("--secret-max-bytes must be positive when --secret-dir is set")
+	}
+	if in.secretDir == "" && in.secretMaxBytes != 0 {
+		return fmt.Errorf("--secret-max-bytes requires --secret-dir")
 	}
 	return nil
 }
@@ -423,7 +436,7 @@ func buildNodeClient(in attemptCLIInput, token string) (*runtime.NodeClient, err
 	return client, nil
 }
 
-func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.RunnerConfig, error) {
+func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.RunnerConfig, io.Closer, error) {
 	runnerConfig := runtime.RunnerConfig{
 		Policy:         in.policy,
 		Capacity:       runtime.Capacity{CPUMillis: in.cpuMillis, MemoryBytes: in.memoryBytes, DiskBytes: in.diskBytes},
@@ -431,48 +444,52 @@ func buildRunnerConfig(client *runtime.NodeClient, in attemptCLIInput) (runtime.
 		Command:        in.command,
 	}
 	if in.derivation.enabled {
-		prepare, err := jobImpactPrepareFromCLI(client, in.derivation)
+		prepare, closer, err := jobImpactPrepareFromCLI(client, in.derivation)
 		if err != nil {
-			return runtime.RunnerConfig{}, err
+			return runtime.RunnerConfig{}, nil, err
 		}
 		runnerConfig.Command = nil
 		runnerConfig.Prepare = prepare
+		return runnerConfig, closer, nil
 	}
-	return runnerConfig, nil
+	return runnerConfig, nil, nil
 }
 
-func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, error) {
+func buildAttemptRunner(in attemptCLIInput, token string) (*runtime.AttemptRunner, *runtime.NodeClient, io.Closer, error) {
 	client, err := buildNodeClient(in, token)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	fence, err := runtime.NewSelfFence(in.policy, runnerClock{}, func(runtime.FenceEvent) {})
 	if err != nil {
-		return nil, nil, fmt.Errorf("self fence: %w", err)
+		return nil, nil, nil, fmt.Errorf("self fence: %w", err)
 	}
 	logbuf, err := runtime.NewLogBuffer(in.policy.OfflineLogBufferBytes)
 	if err != nil {
-		return nil, nil, fmt.Errorf("log buffer: %w", err)
+		return nil, nil, nil, fmt.Errorf("log buffer: %w", err)
 	}
-	runnerConfig, err := buildRunnerConfig(client, in)
+	runnerConfig, closer, err := buildRunnerConfig(client, in)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	runner, err := runtime.NewAttemptRunner(client, runnerConfig, fence, logbuf)
 	if err != nil {
-		return nil, nil, fmt.Errorf("runner config: %w", err)
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, nil, fmt.Errorf("runner config: %w", err)
 	}
-	return runner, client, nil
+	return runner, client, closer, nil
 }
 
-func buildDaemon(in attemptCLIInput, token string, stdout, stderr io.Writer) (*runtime.Daemon, error) {
+func buildDaemon(in attemptCLIInput, token string, stdout, stderr io.Writer) (*runtime.Daemon, io.Closer, error) {
 	client, err := buildNodeClient(in, token)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	runnerConfig, err := buildRunnerConfig(client, in)
+	runnerConfig, closer, err := buildRunnerConfig(client, in)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	daemon, err := runtime.NewDaemon(client, runtime.DaemonConfig{
 		Runner: runnerConfig,
@@ -481,9 +498,12 @@ func buildDaemon(in attemptCLIInput, token string, stdout, stderr io.Writer) (*r
 		Stderr: stderr,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("daemon config: %w", err)
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("daemon config: %w", err)
 	}
-	return daemon, nil
+	return daemon, closer, nil
 }
 
 func csvValues(raw string) []string {
@@ -497,12 +517,12 @@ func csvValues(raw string) []string {
 	return values
 }
 
-func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, error) {
+func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, io.Closer, error) {
 	gitToken := ""
 	if in.gitTokenFile != "" {
 		raw, err := os.ReadFile(in.gitTokenFile)
 		if err != nil {
-			return nil, fmt.Errorf("read git token file: %w", err)
+			return nil, nil, fmt.Errorf("read git token file: %w", err)
 		}
 		gitToken = strings.TrimSpace(string(raw))
 	}
@@ -514,13 +534,34 @@ func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) 
 		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("repository materializer: %w", err)
+		return nil, nil, fmt.Errorf("repository materializer: %w", err)
 	}
-	prepare, err := runtime.NewJobImpactPrepareCommand(client, materializer, csvValues(in.execEnvAllow), time.Duration(in.toolchainProbeMS)*time.Millisecond)
+	var secretResolver *runtime.AttemptSecretResolver
+	var closer io.Closer
+	if in.secretDir != "" {
+		backend, err := auth.NewFileBackend(in.secretDir, in.secretMaxBytes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("local secret directory: %w", err)
+		}
+		if c, ok := backend.(io.Closer); ok {
+			closer = c
+		}
+		secretResolver, err = runtime.NewAttemptSecretResolver(client, backend, runnerClock{})
+		if err != nil {
+			if closer != nil {
+				_ = closer.Close()
+			}
+			return nil, nil, fmt.Errorf("attempt secret resolver: %w", err)
+		}
+	}
+	prepare, err := runtime.NewJobImpactPrepareCommandWithSecrets(client, materializer, csvValues(in.execEnvAllow), time.Duration(in.toolchainProbeMS)*time.Millisecond, secretResolver)
 	if err != nil {
-		return nil, fmt.Errorf("job impact execution: %w", err)
+		if closer != nil {
+			_ = closer.Close()
+		}
+		return nil, nil, fmt.Errorf("job impact execution: %w", err)
 	}
-	return prepare, nil
+	return prepare, closer, nil
 }
 
 func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer,
@@ -542,10 +583,13 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 		report(stderr, "chef-runner: read token file: %v\n", err)
 		return 2
 	}
-	runner, client, err := buildAttemptRunner(in, strings.TrimSpace(string(tokenRaw)))
+	runner, client, closer, err := buildAttemptRunner(in, strings.TrimSpace(string(tokenRaw)))
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
+	}
+	if closer != nil {
+		defer func() { _ = closer.Close() }()
 	}
 	if discover {
 		conn, err := client.OpenOfferChannel(context.Background())
@@ -635,10 +679,13 @@ func runDaemonAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Writer
 		report(stderr, "chef-runner: read token file: %v\n", err)
 		return 2
 	}
-	daemon, err := buildDaemon(in, strings.TrimSpace(string(tokenRaw)), stdout, stderr)
+	daemon, closer, err := buildDaemon(in, strings.TrimSpace(string(tokenRaw)), stdout, stderr)
 	if err != nil {
 		report(stderr, "chef-runner: %v\n", err)
 		return 2
+	}
+	if closer != nil {
+		defer func() { _ = closer.Close() }()
 	}
 	intakeCtx, attemptCtx, stop := daemonSignalContexts(context.Background())
 	defer stop()

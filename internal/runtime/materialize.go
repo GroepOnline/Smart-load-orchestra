@@ -63,11 +63,8 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 	if err := validateRemoteBase(cfg.RemoteBase); err != nil {
 		return nil, err
 	}
-	if strings.ContainsAny(cfg.GitToken, "\x00\r\n\t ") {
-		return nil, errors.New("runtime: git token contains whitespace or a control character")
-	}
-	if cfg.GitToken != "" && !strings.HasPrefix(strings.ToLower(cfg.RemoteBase), "https://") {
-		return nil, errors.New("runtime: git token requires an https remote base")
+	if err := validateGitToken(cfg.GitToken, cfg.RemoteBase); err != nil {
+		return nil, err
 	}
 	if err := validateGitCAFile(cfg.GitCAFile, cfg.RemoteBase); err != nil {
 		return nil, err
@@ -82,6 +79,16 @@ func NewExactRepoMaterializer(cfg ExactRepoMaterializerConfig) (*ExactRepoMateri
 		gitCAFile:     cfg.GitCAFile,
 		timeout:       cfg.MaterializeTimeout,
 	}, nil
+}
+
+func validateGitToken(gitToken, remoteBase string) error {
+	if strings.ContainsAny(gitToken, "\x00\r\n\t ") {
+		return errors.New("runtime: git token contains whitespace or a control character")
+	}
+	if gitToken != "" && !strings.HasPrefix(strings.ToLower(remoteBase), "https://") {
+		return errors.New("runtime: git token requires an https remote base")
+	}
+	return nil
 }
 
 func validateGitCAFile(path, remoteBase string) error {
@@ -196,6 +203,10 @@ func workspacePrefix(attemptID string) string {
 }
 
 func (m *ExactRepoMaterializer) gitEnv(workspace string, includeToken bool) ([]string, error) {
+	return m.gitEnvWithToken(workspace, includeToken, m.gitToken)
+}
+
+func (m *ExactRepoMaterializer) gitEnvWithToken(workspace string, includeToken bool, token string) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	tmp := filepath.Join(workspace, "tmp")
 	if err := os.MkdirAll(home, 0o700); err != nil {
@@ -221,8 +232,8 @@ func (m *ExactRepoMaterializer) gitEnv(workspace string, includeToken bool) ([]s
 	)
 	type gitConfigEntry struct{ key, value string }
 	entries := make([]gitConfigEntry, 0, 2)
-	if includeToken && m.gitToken != "" {
-		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + m.gitToken))
+	if includeToken && token != "" {
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
 		entries = append(entries, gitConfigEntry{key: "http." + m.remoteBase + ".extraheader", value: "AUTHORIZATION: basic " + basic})
 	}
 	if m.gitCAFile != "" {
@@ -352,6 +363,15 @@ func (m *ExactRepoMaterializer) fetchExactHead(ctx context.Context, env []string
 // Materialize fetches exactly impact.HeadSHA and proves that the checked-out
 // commit object has exactly impact.TreeSHA before returning the worktree.
 func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID string, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+	return m.MaterializeWithToken(ctx, attemptID, impact, m.gitToken)
+}
+
+// MaterializeWithToken fetches impact.HeadSHA using gitToken for HTTPS
+// authentication instead of the materializer's static token.
+func (m *ExactRepoMaterializer) MaterializeWithToken(ctx context.Context, attemptID string, impact domain.JobImpact, gitToken string) (*ExactRepoCheckout, error) {
+	if err := validateGitToken(gitToken, m.remoteBase); err != nil {
+		return nil, err
+	}
 	if !validExactSHA(impact.HeadSHA) || !validExactSHA(impact.TreeSHA) {
 		return nil, errors.New("runtime: impact head/tree must be lowercase 40-character hex SHA values")
 	}
@@ -370,7 +390,7 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	env, err := m.gitEnv(workspace, true)
+	env, err := m.gitEnvWithToken(workspace, true, gitToken)
 	if err != nil {
 		return fail(fmt.Errorf("runtime: prepare git environment: %w", err))
 	}

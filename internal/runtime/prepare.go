@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -42,11 +43,62 @@ type AttemptJobPlane interface {
 	GetAttemptJob(ctx context.Context, attemptID string) (AttemptJob, error)
 }
 
+// AttemptCredentialsPlane issues authorized SecretRef leases for an active
+// attempt. *NodeClient implements it in production.
+type AttemptCredentialsPlane interface {
+	IssueAttemptCredentials(ctx context.Context, attemptID string, fenceToken int64) (AttemptCredentials, error)
+}
+
+// AttemptSecretResolver asks Plane 2 for an attempt's authorized SecretRef
+// lease and resolves the matching entry from a local confined auth.Backend
+// (such as auth.NewFileBackend). Raw secret bytes are never logged.
+type AttemptSecretResolver struct {
+	plane   AttemptCredentialsPlane
+	backend auth.Backend
+	clock   domain.Clock
+}
+
+// NewAttemptSecretResolver constructs an AttemptSecretResolver.
+func NewAttemptSecretResolver(plane AttemptCredentialsPlane, backend auth.Backend, clock domain.Clock) (*AttemptSecretResolver, error) {
+	if plane == nil {
+		return nil, errors.New("runtime: nil attempt credentials plane")
+	}
+	if backend == nil {
+		return nil, errors.New("runtime: nil local secret backend")
+	}
+	if clock == nil {
+		return nil, errors.New("runtime: nil clock for secret lease verification")
+	}
+	return &AttemptSecretResolver{plane: plane, backend: backend, clock: clock}, nil
+}
+
+// ResolveAttemptToken validates the attempt's authorized SecretRef lease via
+// Plane 2 and resolves the matching local secret entry.
+func (r *AttemptSecretResolver) ResolveAttemptToken(ctx context.Context, attempt Attempt) (string, error) {
+	creds, err := r.plane.IssueAttemptCredentials(ctx, attempt.ID, attempt.FenceToken)
+	if err != nil {
+		return "", fmt.Errorf("runtime: issue attempt credentials: %w", err)
+	}
+	if !creds.ExpiresAt.After(r.clock.Now().UTC()) {
+		return "", errors.New("runtime: attempt credentials lease already expired")
+	}
+	raw, err := r.backend.Resolve(ctx, creds.SecretRef)
+	if err != nil {
+		return "", fmt.Errorf("runtime: resolve local secret ref %q: %w", creds.SecretRef, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("runtime: local secret ref %q is empty", creds.SecretRef)
+	}
+	return token, nil
+}
+
 type jobImpactPreparer struct {
 	plane        AttemptJobPlane
 	materializer *ExactRepoMaterializer
 	envAllow     []string
 	probeTimeout time.Duration
+	secrets      *AttemptSecretResolver
 }
 
 func validateEnvAllowlist(allow []string) error {
@@ -104,6 +156,13 @@ func forbiddenEnvOverride(name string) bool {
 // evidence-scope contract: the opaque policy command is interpreted by POSIX
 // sh, never split or expanded by the runner itself.
 func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMaterializer, envAllow []string, probeTimeout time.Duration) (PrepareCommand, error) {
+	return NewJobImpactPrepareCommandWithSecrets(plane, materializer, envAllow, probeTimeout, nil)
+}
+
+// NewJobImpactPrepareCommandWithSecrets behaves like NewJobImpactPrepareCommand
+// and, when secrets is non-nil, resolves per-attempt repository credentials
+// through Plane 2 IssueAttemptCredentials and a confined local secret backend.
+func NewJobImpactPrepareCommandWithSecrets(plane AttemptJobPlane, materializer *ExactRepoMaterializer, envAllow []string, probeTimeout time.Duration, secrets *AttemptSecretResolver) (PrepareCommand, error) {
 	if plane == nil {
 		return nil, errors.New("runtime: nil attempt job plane")
 	}
@@ -116,7 +175,7 @@ func NewJobImpactPrepareCommand(plane AttemptJobPlane, materializer *ExactRepoMa
 	if probeTimeout <= 0 {
 		return nil, errors.New("runtime: toolchain probe timeout must be positive")
 	}
-	p := &jobImpactPreparer{plane: plane, materializer: materializer, envAllow: append([]string(nil), envAllow...), probeTimeout: probeTimeout}
+	p := &jobImpactPreparer{plane: plane, materializer: materializer, envAllow: append([]string(nil), envAllow...), probeTimeout: probeTimeout, secrets: secrets}
 	return p.prepare, nil
 }
 
@@ -304,12 +363,27 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
-	checkout, err := p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
-	if err != nil {
-		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
-			return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+	var checkout *ExactRepoCheckout
+	if p.secrets != nil {
+		token, err := p.secrets.ResolveAttemptToken(executionCtx, attempt)
+		if err != nil {
+			return PreparedCommand{}, err
 		}
-		return PreparedCommand{}, err
+		checkout, err = p.materializer.MaterializeWithToken(executionCtx, attempt.ID, job.Impact, token)
+		if err != nil {
+			if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
+				return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+			}
+			return PreparedCommand{}, err
+		}
+	} else {
+		checkout, err = p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
+		if err != nil {
+			if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
+				return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)
+			}
+			return PreparedCommand{}, err
+		}
 	}
 	env, err := executableEnv(checkout.Workspace, p.envAllow)
 	if err != nil {

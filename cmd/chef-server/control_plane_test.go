@@ -21,7 +21,11 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwt"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
 )
 
 func TestControlPlaneConfigDecodesCanonicalILBKeys(t *testing.T) {
@@ -441,5 +445,74 @@ func TestTelemetryPlaneSecretConfigValidation(t *testing.T) {
 	}
 	if _, _, err := buildTelemetryPlaneRuntime("../../configs/control-plane.json", nil); err == nil {
 		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntime")
+	}
+	badRegion := cfg
+	badRegion.Node.StorageRegion = ""
+	if err := validateControlPlaneFile(badRegion); err == nil {
+		t.Fatal("expected error for empty node.storage_region")
+	}
+	badStorageBinding := cfg
+	badStorageBinding.Node.StorageSecretBinding = ""
+	if err := validateControlPlaneFile(badStorageBinding); err == nil {
+		t.Fatal("expected error for empty node.storage_secret_binding")
+	}
+	badAttemptBinding := cfg
+	badAttemptBinding.Node.AttemptSecretBinding = ""
+	if err := validateControlPlaneFile(badAttemptBinding); err == nil {
+		t.Fatal("expected error for empty node.attempt_secret_binding")
+	}
+}
+
+func TestTranslateStoragePresignErrAndAdapter(t *testing.T) {
+	if !errors.Is(translateStoragePresignErr(storage.ErrPresignForbidden), nodeapi.ErrForbidden) {
+		t.Fatal("expected ErrForbidden")
+	}
+	if !errors.Is(translateStoragePresignErr(storage.ErrCacheStoreNotFound), nodeapi.ErrNotFound) {
+		t.Fatal("expected ErrNotFound")
+	}
+	if !errors.Is(translateStoragePresignErr(storage.ErrPresignInvalid), nodeapi.ErrUnprocessable) {
+		t.Fatal("expected ErrUnprocessable")
+	}
+	other := errors.New("boom")
+	if !errors.Is(translateStoragePresignErr(other), other) {
+		t.Fatal("expected passthrough error")
+	}
+	resolver, err := auth.NewResolver(auth.ResolverConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entities, err := redisstore.NewEntityStore(redisstore.NewStandalonePin(redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})), systemClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, err := storage.NewEntityPresigner(storage.PresignerConfig{
+		Entities:  entities,
+		Resolver:  resolver,
+		Binding:   "storage",
+		Region:    "us-east-1",
+		Version:   "1.0.0",
+		ScanLimit: 10,
+		Clock:     systemClock{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := nodeStoragePresigner{presigner: ep, clock: systemClock{}}
+	_, err = adapter.PresignArtifact(t.Context(), nodeapi.ArtifactPresignInput{
+		Job: domain.Job{TrustTier: "invalid"},
+	})
+	if !errors.Is(err, nodeapi.ErrUnprocessable) {
+		t.Fatalf("invalid trust tier err = %v, want ErrUnprocessable", err)
+	}
+	_, err = adapter.PresignArtifact(t.Context(), nodeapi.ArtifactPresignInput{
+		Attempt:      nodeapi.Attempt{ID: "att_1"},
+		Job:          domain.Job{ID: "job_1", TenantID: "ten_1", TrustTier: "trusted"},
+		Profile:      domain.ExecutionProfile{CachePolicy: "none"},
+		ArtifactPath: "a.bin",
+		Method:       "GET",
+		LeaseExpiry:  time.Now().UTC().Add(time.Minute),
+	})
+	if !errors.Is(err, nodeapi.ErrForbidden) {
+		t.Fatalf("cache_policy=none err = %v, want ErrForbidden", err)
 	}
 }

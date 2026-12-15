@@ -358,13 +358,42 @@ func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, at
 	writeJSON(w, http.StatusAccepted, nodehttp.Accepted{Id: attId, State: "accepted"})
 }
 
-func unavailable(w http.ResponseWriter) { writeProblem(w, ErrNotImplemented) }
-
 func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignArtifactParams) {
-	unavailable(w)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	var body nodehttp.PresignRequest
+	if err := decodeRaw(raw, &body); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, out)
 }
+
 func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.IssueAttemptCredentialsParams) {
-	unavailable(w)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, out)
 }
 func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysId string, params nodehttp.IssueNodeTicketParams) {
 	if err := requireSubject(r, sysId); err != nil {

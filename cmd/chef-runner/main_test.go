@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime"
 	"github.com/coder/websocket"
 )
 
@@ -736,5 +737,155 @@ func TestDaemonSignalContextsSecondSignalAbortsAttempt(t *testing.T) {
 	case <-attemptCtx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("second SIGTERM did not cancel attemptCtx")
+	}
+}
+
+func TestRunAttemptSecretDirValidationAndConfinedResolution(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgsWithLease(tokenFile, "http://127.0.0.1:1", "4000")...)
+	common := []string{
+		"--workspace-root", t.TempDir(),
+		"--git-base-url", "https://git.local.test",
+		"--repo-materialize-timeout-ms", "500",
+		"--toolchain-probe-timeout-ms", "200",
+		"--exec-env-allow", "PATH",
+	}
+
+	// Mutually exclusive --git-token-file and --secret-dir.
+	bothArgs := append(append([]string{}, base...), common...)
+	bothArgs = append(bothArgs, "--git-token-file", tokenFile, "--secret-dir", t.TempDir(), "--secret-max-bytes", "1024")
+	if code, _, errOut := runCLI(t, bothArgs...); code != 2 || !strings.Contains(errOut, "mutually exclusive") {
+		t.Fatalf("both token-file and secret-dir code=%d err=%q", code, errOut)
+	}
+
+	// --secret-dir without --secret-max-bytes.
+	noMaxArgs := append(append([]string{}, base...), common...)
+	noMaxArgs = append(noMaxArgs, "--secret-dir", t.TempDir())
+	if code, _, errOut := runCLI(t, noMaxArgs...); code != 2 || !strings.Contains(errOut, "--secret-max-bytes") {
+		t.Fatalf("missing secret-max-bytes code=%d err=%q", code, errOut)
+	}
+
+	// --secret-max-bytes without --secret-dir.
+	noDirArgs := append(append([]string{}, base...), common...)
+	noDirArgs = append(noDirArgs, "--secret-max-bytes", "1024")
+	if code, _, errOut := runCLI(t, noDirArgs...); code != 2 || !strings.Contains(errOut, "requires --secret-dir") {
+		t.Fatalf("secret-max-bytes without secret-dir code=%d err=%q", code, errOut)
+	}
+
+	// End-to-end: runner calls /credentials, resolves returned secret_ref from
+	// confined local secret dir (no --git-token-file), and verifies presign endpoint.
+	remoteBase, sha, tree := createRunnerCLIExactGitRemote(t)
+	secID := "sec_01J00000000000000000000001"
+	secretDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secretDir, secID), []byte("ephemeral-local-git-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	attempt := map[string]any{
+		"id": "att_sec_1", "schema_version": "1.0", "revision": 1,
+		"created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "system_id": "sys_1", "fence_token": 3,
+		"lease_expires_at_ms": 4102444800000, "handoff_mode": "jit_ephemeral", "isolation_class": "process",
+		"estimated_units": 1, "measured_usage": 0, "state": "claimed",
+	}
+	impact := map[string]any{
+		"job_id": "job_01HF7YAT004ZTR3BYN73C0QP75", "source_id": "src_01HF7YAT00WBSRZFD8Z37HR6B7", "profile_id": "prf_01HF7YAT01JKA4Y4FW9RWGNGW3", "trust_tier": "trusted", "handoff_mode": "jit_ephemeral",
+		"impact": map[string]any{
+			"workload_id": "workload", "workload_version": "v1", "repo": "org/repo",
+			"head_sha": sha, "tree_sha": tree, "command": "test \"$(cat checked.txt)\" = exact-content",
+			"lockfile_digest":    "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+			"platform":           goruntime.GOOS + "/" + goruntime.GOARCH,
+			"policy_digest":      "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+			"scan_freshness_sec": 60, "scanned_at": "2026-01-01T00:00:00Z", "dependency_closure": []any{}, "unknown_changes": true,
+		},
+	}
+	var credsCalled, presignCalled bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/heartbeat"):
+			w.WriteHeader(202)
+		case strings.HasSuffix(r.URL.Path, "/job"):
+			_ = json.NewEncoder(w).Encode(impact)
+		case strings.HasSuffix(r.URL.Path, "/credentials"):
+			credsCalled = true
+			if r.Header.Get("X-Fence-Token") != "3" || r.Header.Get("Idempotency-Key") == "" {
+				w.WriteHeader(400)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"secret_ref": secID,
+				"expires_at": "2099-01-01T00:00:00Z",
+			})
+		case strings.HasSuffix(r.URL.Path, "/artifacts/presign"):
+			presignCalled = true
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"url":        "https://s3.local.test/artifacts/trusted/ten_1/job_1/att_sec_1/out.bin?X-Amz-Algorithm=AWS4-HMAC-SHA256",
+				"expires_at": "2099-01-01T00:00:00Z",
+			})
+		case strings.HasSuffix(r.URL.Path, "/leases/claim"), strings.HasSuffix(r.URL.Path, "/lease/renew"), strings.HasSuffix(r.URL.Path, "/complete"):
+			_ = json.NewEncoder(w).Encode(attempt)
+		case strings.HasSuffix(r.URL.Path, "/logs"):
+			w.WriteHeader(202)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+
+	// Note: local file:// mirror rejects non-HTTPS git tokens, so verify that
+	// --secret-dir called /credentials, resolved the token from secretDir, and
+	// reached MaterializeWithToken (which enforces the HTTPS remote guard).
+	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
+	args := append([]string{"--run-attempt", "att_sec_1", "--derive-job-command"}, runnerAttemptArgsWithLease(tokenFile, srv.URL, "4000")...)
+	args = append(args,
+		"--workspace-root", workspaceRoot,
+		"--git-base-url", remoteBase,
+		"--secret-dir", secretDir,
+		"--secret-max-bytes", "4096",
+		"--repo-materialize-timeout-ms", "2000", "--toolchain-probe-timeout-ms", "500",
+		"--exec-env-allow", "PATH",
+	)
+	code, _, errOut := runCLI(t, args...)
+	if !credsCalled {
+		t.Fatalf("expected /credentials to be called; code=%d err=%q", code, errOut)
+	}
+	if !strings.Contains(errOut, "git token requires an https remote base") {
+		t.Fatalf("expected resolved secret token to reach https guard, got code=%d err=%q", code, errOut)
+	}
+	if strings.Contains(errOut, "ephemeral-local-git-token") {
+		t.Fatalf("raw secret leaked into runner stderr: %q", errOut)
+	}
+
+	// Verify NodeClient built by chef-runner can call PresignArtifact directly.
+	client, err := buildNodeClient(attemptCLIInput{
+		endpointsRaw: srv.URL,
+		systemID:     "sys_1",
+		policy: runtime.RuntimePolicy{
+			HeartbeatIntervalMs:   20,
+			AcceptTTLMs:           100,
+			RunningLeaseTTLMs:     4000,
+			ReaperIntervalMs:      10,
+			FailoverBudgetMs:      10,
+			SelfFenceMarginMs:     5,
+			OutputDrainTimeoutMs:  100,
+			OfflineLogBufferBytes: 4096,
+			NodeMaxResponseBytes:  65536,
+		},
+	}, "test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presigned, err := client.PresignArtifact(t.Context(), "att_sec_1", 3, runtime.PresignRequest{
+		ArtifactPath: "out.bin",
+		Method:       "PUT",
+	})
+	if err != nil {
+		t.Fatalf("PresignArtifact: %v", err)
+	}
+	if !presignCalled || !strings.Contains(presigned.URL, "AWS4-HMAC-SHA256") {
+		t.Fatalf("unexpected presign result: called=%v res=%+v", presignCalled, presigned)
 	}
 }
