@@ -10,13 +10,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,8 +32,6 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
-	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/network"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -48,6 +46,40 @@ const ValkeyTestImage = "valkey/valkey@sha256:3ab0eca823ebbf0fe352476ebac330ac9e
 type ValkeyInstance struct {
 	Endpoint  string
 	Container testcontainers.Container
+	proxy     *TCPProxy
+}
+
+type proxiedValkeyContainer struct {
+	testcontainers.Container
+	proxy *TCPProxy
+}
+
+func (c *proxiedValkeyContainer) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
+	if c.proxy != nil {
+		c.proxy.Close()
+	}
+	return c.Container.Terminate(ctx, opts...)
+}
+
+func wrapValkeyWithProxy(c testcontainers.Container, endpoint string) (ValkeyInstance, error) {
+	proxy, err := newTCPProxy(endpoint)
+	if err != nil {
+		termCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		errTerminate := c.Terminate(termCtx, testcontainers.StopTimeout(0))
+		cancel()
+		if errTerminate != nil {
+			return ValkeyInstance{}, errors.Join(
+				fmt.Errorf("start valkey tcp proxy: %w", err),
+				fmt.Errorf("terminate valkey container after proxy failure: %w", errTerminate),
+			)
+		}
+		return ValkeyInstance{}, fmt.Errorf("start valkey tcp proxy: %w", err)
+	}
+	return ValkeyInstance{
+		Endpoint:  proxy.Addr(),
+		Container: &proxiedValkeyContainer{Container: c, proxy: proxy},
+		proxy:     proxy,
+	}, nil
 }
 
 // StartValkey starts one throwaway Valkey node published loopback-only and
@@ -58,6 +90,9 @@ func StartValkey(t *testing.T) string {
 	return StartValkeyInstance(t).Endpoint
 }
 
+// StartValkeyInstance starts one ephemeral Valkey node behind a stable loopback
+// proxy so callers that invoke Restart keep a constant Endpoint even when
+// Docker assigns a new ephemeral host port on container restart.
 func StartValkeyInstance(t *testing.T) ValkeyInstance {
 	t.Helper()
 	instance, err := RunValkeyInstance(t.Context())
@@ -69,36 +104,31 @@ func StartValkeyInstance(t *testing.T) ValkeyInstance {
 }
 
 // RunValkeyInstance starts one ephemeral Valkey node without binding its
-// cleanup to a single test. Callers that reuse it across tests own termination.
+// cleanup to a single test. Callers that reuse it across tests own termination;
+// terminating the returned Container also closes its loopback proxy.
 func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
-	const port = "6379/tcp"
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return ValkeyInstance{}, err
-	}
-	hostPort := fmt.Sprint(probe.Addr().(*net.TCPAddr).Port)
-	if err := probe.Close(); err != nil {
-		return ValkeyInstance{}, err
-	}
 	c, err := testcontainers.Run(ctx, ValkeyTestImage,
 		testcontainers.WithEntrypoint("valkey-server"),
 		testcontainers.WithCmd("--appendonly", "yes", "--appendfsync", "always"),
-		testcontainers.WithExposedPorts(port),
-		testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) {
-			cfg.PortBindings = network.PortMap{
-				network.MustParsePort(port): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: hostPort}},
-			}
-		}),
-		testcontainers.WithWaitStrategy(wait.ForListeningPort(port).WithStartupTimeout(60*time.Second)),
+		testcontainers.WithExposedPorts(valkeyContainerPort),
+		testcontainers.WithHostConfigModifier(applyValkeyLoopbackPortBinding),
+		testcontainers.WithWaitStrategy(wait.ForListeningPort(valkeyContainerPort).WithStartupTimeout(60*time.Second)),
 	)
 	if err != nil {
 		return ValkeyInstance{}, err
 	}
-	return ValkeyInstance{Endpoint: net.JoinHostPort("127.0.0.1", hostPort), Container: c}, nil
+	endpoint, err := resolveValkeyEndpointOrTerminate(ctx, c, valkeyContainerPort)
+	if err != nil {
+		return ValkeyInstance{}, err
+	}
+	return wrapValkeyWithProxy(c, endpoint)
 }
 
 func (v ValkeyInstance) Restart(t *testing.T) {
 	t.Helper()
+	if v.proxy != nil {
+		v.proxy.Pause()
+	}
 	timeout := 5 * time.Second
 	if err := v.Container.Stop(t.Context(), &timeout); err != nil {
 		t.Fatalf("stop valkey: %v", err)
@@ -108,16 +138,26 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 		t.Fatalf("start valkey: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
+	var endpoint string
 	for {
-		conn, err := net.DialTimeout("tcp", v.Endpoint, 200*time.Millisecond)
+		var err error
+		endpoint, err = discoverValkeyEndpoint(t.Context(), v.Container, valkeyContainerPort)
 		if err == nil {
-			_ = conn.Close()
-			return
+			conn, dialErr := net.DialTimeout("tcp", endpoint, 200*time.Millisecond)
+			if dialErr == nil {
+				_ = conn.Close()
+				break
+			}
+			err = dialErr
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("valkey did not listen after restart: %v", err)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if v.proxy != nil {
+		v.proxy.SetTarget(endpoint)
+		v.proxy.Resume()
 	}
 }
 
@@ -520,52 +560,97 @@ func BuildBridge(t *testing.T) string {
 // loopback port.
 type TCPProxy struct {
 	listener net.Listener
-	target   string
 	mu       sync.Mutex
+	target   string
 	conns    map[net.Conn]struct{}
-	paused   atomic.Bool
+	paused   bool
+	closed   bool
+	gen      uint64
+	dial     func(target string) (net.Conn, error)
+}
+
+func newTCPProxy(target string) (*TCPProxy, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	proxy := &TCPProxy{
+		listener: ln,
+		target:   target,
+		conns:    map[net.Conn]struct{}{},
+		dial: func(addr string) (net.Conn, error) {
+			return net.DialTimeout("tcp", addr, 2*time.Second)
+		},
+	}
+	go proxy.acceptLoop()
+	return proxy, nil
 }
 
 func StartTCPProxy(t *testing.T, target string) *TCPProxy {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	proxy, err := newTCPProxy(target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := &TCPProxy{listener: ln, target: target, conns: map[net.Conn]struct{}{}}
-	go proxy.acceptLoop()
-	t.Cleanup(func() {
-		_ = ln.Close()
-		proxy.closeConns()
-	})
+	t.Cleanup(proxy.Close)
 	return proxy
 }
 
-func (p *TCPProxy) URL() string { return "http://" + p.listener.Addr().String() }
+func (p *TCPProxy) Addr() string { return p.listener.Addr().String() }
 
-func (p *TCPProxy) Pause() {
-	p.paused.Store(true)
-	p.closeConns()
+func (p *TCPProxy) URL() string { return "http://" + p.Addr() }
+
+func (p *TCPProxy) SetTarget(target string) {
+	p.mu.Lock()
+	p.target = target
+	p.gen++
+	p.mu.Unlock()
 }
 
-func (p *TCPProxy) Resume() { p.paused.Store(false) }
-
-func (p *TCPProxy) closeConns() {
+func (p *TCPProxy) Pause() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.paused = true
+	p.gen++
+	conns := p.drainConnsLocked()
+	p.mu.Unlock()
+	closeConns(conns)
+}
+
+func (p *TCPProxy) Resume() {
+	p.mu.Lock()
+	p.paused = false
+	p.mu.Unlock()
+}
+
+func (p *TCPProxy) Close() {
+	_ = p.listener.Close()
+	p.mu.Lock()
+	p.closed = true
+	p.gen++
+	conns := p.drainConnsLocked()
+	p.mu.Unlock()
+	closeConns(conns)
+}
+
+func (p *TCPProxy) drainConnsLocked() []net.Conn {
+	conns := make([]net.Conn, 0, len(p.conns))
 	for conn := range p.conns {
+		conns = append(conns, conn)
+		delete(p.conns, conn)
+	}
+	return conns
+}
+
+func closeConns(conns []net.Conn) {
+	for _, conn := range conns {
 		_ = conn.Close()
 	}
 }
 
-func (p *TCPProxy) track(conn net.Conn, add bool) {
+func (p *TCPProxy) untrack(conn net.Conn) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if add {
-		p.conns[conn] = struct{}{}
-		return
-	}
 	delete(p.conns, conn)
+	p.mu.Unlock()
 }
 
 func (p *TCPProxy) acceptLoop() {
@@ -574,17 +659,35 @@ func (p *TCPProxy) acceptLoop() {
 		if err != nil {
 			return
 		}
-		if p.paused.Load() {
+		p.mu.Lock()
+		if p.paused || p.closed {
+			p.mu.Unlock()
 			_ = client.Close()
 			continue
 		}
-		upstream, err := net.DialTimeout("tcp", p.target, 2*time.Second)
+		target := p.target
+		gen := p.gen
+		p.conns[client] = struct{}{}
+		p.mu.Unlock()
+
+		upstream, err := p.dial(target)
 		if err != nil {
+			p.untrack(client)
 			_ = client.Close()
 			continue
 		}
-		p.track(client, true)
-		p.track(upstream, true)
+
+		p.mu.Lock()
+		if p.paused || p.closed || p.gen != gen {
+			delete(p.conns, client)
+			p.mu.Unlock()
+			_ = upstream.Close()
+			_ = client.Close()
+			continue
+		}
+		p.conns[upstream] = struct{}{}
+		p.mu.Unlock()
+
 		go proxyCopy(client, upstream, p)
 		go proxyCopy(upstream, client, p)
 	}
@@ -594,6 +697,6 @@ func proxyCopy(dst, src net.Conn, owner *TCPProxy) {
 	_, _ = io.Copy(dst, src)
 	_ = dst.Close()
 	_ = src.Close()
-	owner.track(dst, false)
-	owner.track(src, false)
+	owner.untrack(dst)
+	owner.untrack(src)
 }
