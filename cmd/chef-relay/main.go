@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -39,6 +40,11 @@ type valkeyConn interface {
 	Pin() redisstore.SlotClientProvider
 }
 
+type relayWorker interface {
+	Run(ctx context.Context) error
+	WriteMetrics(ctx context.Context, out *strings.Builder)
+}
+
 type standaloneConn struct{ *redis.Client }
 
 func (c standaloneConn) Pin() redisstore.SlotClientProvider {
@@ -61,7 +67,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	return runWithOutput(ctx, args, os.Stdout)
+}
+
+func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("chef-relay", flag.ContinueOnError)
+	showVersion := flags.Bool("version", false, "print version and exit")
 	configFlag := flags.String("config", "", "relay Class-C config file (env CHEF_RELAY_CONFIG)")
 	listenFlag := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty validates config and exits")
 	consumerFlag := flags.String("consumer", "", "Valkey Streams consumer name (env CHEF_RELAY_CONSUMER)")
@@ -71,6 +82,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if *showVersion {
+		_, err := fmt.Fprintf(stdout, "chef-relay %s\n", version)
+		return err
 	}
 
 	configPath := envOr(*configFlag, "CHEF_RELAY_CONFIG")
@@ -163,7 +178,7 @@ func buildWorker(cfg relay.Config, pin redisstore.SlotClientProvider, logger *sl
 	return worker, authResolver, nil
 }
 
-func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeout time.Duration, cfg relay.Config, worker *relay.Worker, logger *slog.Logger) error {
+func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeout time.Duration, cfg relay.Config, worker relayWorker, logger *slog.Logger) error {
 	health, err := observability.NewHealth([]string{"relay"}, []observability.Check{{
 		Name: "valkey",
 		Func: func(ctx context.Context) error {
@@ -207,9 +222,13 @@ func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeou
 
 	logger.LogAttrs(ctx, slog.LevelInfo, "chef-relay listening", slog.String("addr", ln.Addr().String()))
 
-	var runErr error
+	var (
+		runErr     error
+		workerDone bool
+	)
 	select {
 	case err := <-workerErr:
+		workerDone = true
 		runErr = err
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -224,8 +243,26 @@ func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeou
 	if err := srv.Shutdown(drainCtx); err != nil {
 		_ = srv.Close()
 	}
+	if !workerDone {
+		if err := waitWorkerDrain(drainCtx, workerErr, logger); runErr == nil && err != nil {
+			runErr = err
+		}
+	}
 	logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "chef-relay stopped")
 	return runErr
+}
+
+func waitWorkerDrain(drainCtx context.Context, workerErr <-chan error, logger *slog.Logger) error {
+	select {
+	case err := <-workerErr:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
+		return nil
+	case <-drainCtx.Done():
+		logger.LogAttrs(context.WithoutCancel(drainCtx), slog.LevelWarn, "chef-relay worker drain timed out")
+		return nil
+	}
 }
 
 func resolveConsumerName(flagValue string) (string, error) {

@@ -1,5 +1,6 @@
-# Prometheus alerting rules for chef-server (M0 observability surface).
-# Metric names are emitted by internal/observability; see docs/runbooks/observability.md.
+# Prometheus alerting rules for chef-server and chef-relay.
+# Metric names are emitted by internal/observability and internal/relay;
+# see docs/runbooks/observability.md and docs/runbooks/dlq-503-replay.md.
 groups:
   - name: chef-server-availability
     interval: 30s
@@ -52,3 +53,64 @@ groups:
         annotations:
           summary: "chef-server {{ $labels.instance }} p99 latency above 1s"
           description: "p99 request latency exceeds 1s for >15m on {{ $labels.instance }}. Tune bucket boundaries via CHEF_METRICS_DURATION_BUCKETS if needed."
+
+  - name: chef-relay-availability
+    interval: 30s
+    rules:
+      - alert: ChefRelayDown
+        expr: up{job="chef-relay"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: chef-relay
+        annotations:
+          summary: "chef-relay instance {{ $labels.instance }} is down"
+          description: "Prometheus can no longer scrape /metrics on {{ $labels.instance }}. Outbound webhook delivery is interrupted until a relay consumer is healthy."
+          runbook: docs/runbooks/observability.md
+
+      - alert: ChefRelayScrapeError
+        expr: chef_relay_scrape_error == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay metrics scrape failing for {{ $labels.scope }} on {{ $labels.instance }}"
+          description: "chef-relay failed to collect {{ $labels.scope }} metrics from Valkey for >5m on {{ $labels.instance }}. Verify Valkey connectivity and ACL permissions."
+          runbook: docs/runbooks/observability.md
+
+      - alert: ChefRelayStreamLagHigh
+        expr: chef_relay_stream_lag > 100
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay stream lag high on shard {{ $labels.shard }}"
+          description: "Valkey stream shard {{ $labels.shard }} has more than 100 pending/unacknowledged webhook events for >5m on {{ $labels.instance }}."
+          runbook: docs/runbooks/dlq-503-replay.md
+
+      - alert: ChefRelayDLQDepthNonZero
+        expr: chef_relay_dlq_depth > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay DLQ has {{ $value }} entries for subscription {{ $labels.subscription }}"
+          description: "Dead-letter queue {dlq:{{ $labels.subscription }}} has non-zero depth for >5m. Inspect downstream health and follow docs/runbooks/dlq-503-replay.md before authorizing replay."
+          runbook: docs/runbooks/dlq-503-replay.md
+
+      - alert: ChefRelayDeliveryFailureRatioHigh
+        expr: |
+          sum by (instance, subscription) (rate(chef_relay_deliveries_total{outcome!="ok"}[5m]))
+            / sum by (instance, subscription) (rate(chef_relay_deliveries_total[5m]))
+            > 0.05
+        for: 10m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay {{ $labels.instance }} delivery failure ratio above 5% for {{ $labels.subscription }}"
+          description: "More than 5% of outbound webhook deliveries for {{ $labels.subscription }} failed over the last 10 minutes. Check downstream status and docs/runbooks/dlq-503-replay.md."
+          runbook: docs/runbooks/dlq-503-replay.md

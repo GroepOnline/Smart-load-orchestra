@@ -38,13 +38,15 @@ for arch in amd64 arm64; do
   bundle="chef-orchestrator_${version}_linux_${arch}"
   pkgdir="$stage/$bundle"
   mkdir -p "$pkgdir"
-  for bin in chef-server chef-runner chef-bridge chef-cli; do
+  for bin in chef-server chef-runner chef-bridge chef-cli chef-relay; do
     ldflags="-s -w -X main.version=$version"
     if [[ "$bin" == chef-bridge ]]; then
       ldflags="$ldflags -X main.commit=$commit -X main.buildDate=$build_date"
     fi
     CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "$ldflags" -o "$pkgdir/$bin" "./cmd/$bin"
   done
+  mkdir -p "$pkgdir/configs"
+  cp configs/relay.json "$pkgdir/configs/relay.json"
   cp README.md "$pkgdir/README.md"
   if [[ -f docs/RELEASE.md ]]; then
     cp docs/RELEASE.md "$pkgdir/RELEASE.md"
@@ -53,6 +55,7 @@ for arch in amd64 arm64; do
     "$pkgdir/chef-cli" version | grep -F "version: $version" >/dev/null
     "$pkgdir/chef-runner" --version | grep -F "chef-runner $version" >/dev/null
     "$pkgdir/chef-bridge" version | grep -F "chef-bridge $version commit=$commit" >/dev/null
+    "$pkgdir/chef-relay" --version | grep -F "chef-relay $version" >/dev/null
     "$pkgdir/chef-server" --planes=control >/dev/null
   fi
   tar -C "$stage" \

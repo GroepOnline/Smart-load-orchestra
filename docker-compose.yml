@@ -14,5 +14,30 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  chef-relay:
+    profiles: ["relay"]
+    build:
+      context: .
+      dockerfile: Dockerfile.relay
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      CHEF_RELAY_CONFIG: /etc/chef-relay/relay.json
+      CHEF_LISTEN_ADDR: 0.0.0.0:8081
+      CHEF_REDIS_ADDR: valkey:6379
+      CHEF_LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./configs/relay.json:/etc/chef-relay/relay.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
 volumes:
   valkey-data:

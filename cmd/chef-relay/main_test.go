@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -291,5 +293,133 @@ func TestBuildWorkerAndRunErrors(t *testing.T) {
 	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:6379")
 	if err := run(context.Background(), []string{"-listen=invalid-listen-addr"}); err == nil {
 		t.Fatal("expected error for invalid listen address")
+	}
+}
+
+func TestRunVersionFlag(t *testing.T) {
+	prevVersion := version
+	version = "1.2.3-test"
+	t.Cleanup(func() { version = prevVersion })
+
+	// --version must succeed without requiring configs/relay.json or Valkey.
+	t.Setenv("CHEF_RELAY_CONFIG", "/nonexistent/relay.json")
+	t.Setenv("CHEF_REDIS_ADDR", "")
+	t.Setenv("CHEF_REDIS_CLUSTER_ADDRS", "")
+
+	var out bytes.Buffer
+	if err := runWithOutput(context.Background(), []string{"--version"}, &out); err != nil {
+		t.Fatalf("runWithOutput(--version): %v", err)
+	}
+	want := "chef-relay 1.2.3-test\n"
+	if out.String() != want {
+		t.Fatalf("version output = %q, want %q", out.String(), want)
+	}
+}
+
+type blockingWorker struct {
+	started   chan struct{}
+	release   chan struct{}
+	exited    atomic.Bool
+	returnErr error
+}
+
+func (w *blockingWorker) Run(ctx context.Context) error {
+	close(w.started)
+	<-ctx.Done()
+	<-w.release
+	w.exited.Store(true)
+	return w.returnErr
+}
+
+func (*blockingWorker) WriteMetrics(context.Context, *strings.Builder) {}
+
+type trackingValkeyConn struct {
+	fakeValkeyConn
+	workerExitedAtClose atomic.Bool
+	worker              *blockingWorker
+}
+
+func (c *trackingValkeyConn) Close() error {
+	c.workerExitedAtClose.Store(c.worker.exited.Load())
+	return nil
+}
+
+func TestServeRelayWaitsForWorkerDrainBeforeValkeyClose(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := relay.Config{
+		HTTPReadHeaderTimeout: time.Second,
+		HTTPShutdownTimeout:   2 * time.Second,
+	}
+	worker := &blockingWorker{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	vk := &trackingValkeyConn{
+		fakeValkeyConn: fakeValkeyConn{pin: noopSlotProvider{}},
+		worker:         worker,
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		defer func() { _ = vk.Close() }()
+		done <- serveRelay(ctx, ln, vk, time.Second, cfg, worker, logger)
+	}()
+
+	<-worker.started
+	cancel()
+
+	// serveRelay must not return while worker.Run is still draining.
+	select {
+	case err := <-done:
+		t.Fatalf("serveRelay returned before worker.Run exited (err=%v)", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(worker.release)
+	if err := <-done; err != nil {
+		t.Fatalf("serveRelay returned error: %v", err)
+	}
+	if !vk.workerExitedAtClose.Load() {
+		t.Fatal("vk.Close() ran before worker.Run returned")
+	}
+}
+
+func TestServeRelayDrainTimeoutBounded(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := relay.Config{
+		HTTPReadHeaderTimeout: time.Second,
+		HTTPShutdownTimeout:   50 * time.Millisecond,
+	}
+	worker := &blockingWorker{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	t.Cleanup(func() { close(worker.release) })
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveRelay(ctx, ln, fakeValkeyConn{pin: noopSlotProvider{}}, time.Second, cfg, worker, logger)
+	}()
+
+	<-worker.started
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serveRelay returned unexpected error on drain timeout: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("serveRelay did not respect HTTPShutdownTimeout drain bound")
 	}
 }

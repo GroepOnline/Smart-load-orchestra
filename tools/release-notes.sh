@@ -48,13 +48,13 @@ $milestone_line
 - Target commit: \`$commit\`
 - Binary version stamp: \`$version\`
 - Build: Linux static binaries, \`CGO_ENABLED=0\`
-- Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`
+- Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`, \`chef-relay\`
 - Architectures: \`linux/amd64\`, \`linux/arm64\`
 
 ### Verification
 
 The release workflow built these artifacts from the tagged checkout and smoke-tested the native linux/amd64 binaries:
-\`chef-cli version\`, \`chef-runner --version\`, \`chef-bridge version\` and non-listening \`chef-server --planes=control\`.
+\`chef-cli version\`, \`chef-runner --version\`, \`chef-bridge version\`, \`chef-relay --version\` and non-listening \`chef-server --planes=control\`.
 
 ### Scope boundary
 

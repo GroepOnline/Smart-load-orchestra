@@ -1,7 +1,7 @@
 # Release and deployment policy
 
 This repository now uses immutable Git tags plus GitHub Releases as the canonical
-artifact-distribution mechanism for the four Smart Workload Orchestrator
+artifact-distribution mechanism for the five Smart Workload Orchestrator
 binaries. A release is evidence that a tagged source revision built and passed
 its artifact smoke checks; it is not deployment evidence and not workload-cutover
 readiness evidence.
@@ -35,14 +35,16 @@ Release artifacts are static Linux binaries built with `CGO_ENABLED=0` and
 - `chef-runner`
 - `chef-bridge`
 - `chef-cli`
+- `chef-relay`
 
-Each tarball contains the binaries plus this policy and the README. The release
+Each tarball contains the binaries plus `configs/relay.json`, this policy and the README. The release
 contains one `SHA256SUMS` file covering both tarballs. The native amd64 artifact
 is smoke-tested with:
 
 - `chef-cli version`
 - `chef-runner --version`
 - `chef-bridge version`
+- `chef-relay --version`
 - non-listening `chef-server --planes=control`
 
 The arm64 binaries are cross-compiled in the release lane. Native arm64 source
