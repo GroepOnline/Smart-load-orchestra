@@ -107,12 +107,12 @@ func (d *Daemon) Run(intakeCtx, attemptCtx context.Context) error {
 
 	backoff := d.initialBackoff()
 	for {
-		if intakeCtx.Err() != nil {
+		if intakeCtx.Err() != nil || attemptCtx.Err() != nil {
 			d.sendDrainHeartbeat(attemptCtx)
 			return d.drainResult(attemptCtx)
 		}
 
-		attemptID, nextDelay, ok := d.awaitOffer(intakeCtx, backoff)
+		attemptID, nextDelay, ok := d.awaitOffer(intakeCtx, attemptCtx, backoff)
 		backoff = nextDelay
 		if !ok {
 			d.sendDrainHeartbeat(attemptCtx)
@@ -164,11 +164,29 @@ func waitBackoff(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
+func offerCloseReason(shuttingDown bool, err error) string {
+	if shuttingDown {
+		return "shutting down"
+	}
+	if err != nil {
+		return "offer channel closed"
+	}
+	return "attempt claimed"
+}
+
 // awaitOffer runs the idle heartbeat loop while maintaining the offer channel
-// until one offer arrives or intakeCtx is cancelled. The WebSocket is closed
-// before returning so single-slot execution never leaves an unread channel.
-func (d *Daemon) awaitOffer(intakeCtx context.Context, backoff time.Duration) (string, time.Duration, bool) {
-	idleCtx, stopIdle := context.WithCancel(intakeCtx)
+// until one offer arrives or either intakeCtx or attemptCtx is cancelled. The
+// WebSocket is closed before returning so single-slot execution never leaves an
+// unread channel.
+func (d *Daemon) awaitOffer(intakeCtx, attemptCtx context.Context, backoff time.Duration) (string, time.Duration, bool) {
+	waitCtx, cancelWait := context.WithCancel(intakeCtx)
+	stopAfter := context.AfterFunc(attemptCtx, cancelWait)
+	defer func() {
+		stopAfter()
+		cancelWait()
+	}()
+
+	idleCtx, stopIdle := context.WithCancel(waitCtx)
 	idleDone := d.startIdleHeartbeats(idleCtx)
 	defer func() {
 		stopIdle()
@@ -177,36 +195,33 @@ func (d *Daemon) awaitOffer(intakeCtx context.Context, backoff time.Duration) (s
 
 	maxDelay := d.maxBackoff()
 	for {
-		if intakeCtx.Err() != nil {
+		if waitCtx.Err() != nil {
 			return "", backoff, false
 		}
-		conn, err := d.node.OpenOfferChannel(intakeCtx)
+		conn, err := d.node.OpenOfferChannel(waitCtx)
 		if err != nil {
-			if intakeCtx.Err() != nil {
+			if waitCtx.Err() != nil {
 				return "", backoff, false
 			}
 			d.logErr("chef-runner: open offer channel: %v\n", err)
-			if !waitBackoff(intakeCtx, backoff) {
+			if !waitBackoff(waitCtx, backoff) {
 				return "", backoff, false
 			}
 			backoff = nextBackoff(backoff, maxDelay)
 			continue
 		}
 
-		attemptID, err := WaitOffer(intakeCtx, conn)
-		closeReason := "attempt claimed"
-		if err != nil {
-			closeReason = "offer channel closed"
-		}
-		_ = conn.Close(websocket.StatusNormalClosure, closeReason)
-		if err == nil && intakeCtx.Err() == nil {
-			return attemptID, d.initialBackoff(), true
-		}
-		if intakeCtx.Err() != nil {
+		attemptID, err := WaitOffer(waitCtx, conn)
+		shuttingDown := intakeCtx.Err() != nil || attemptCtx.Err() != nil
+		_ = conn.Close(websocket.StatusNormalClosure, offerCloseReason(shuttingDown, err))
+		if shuttingDown {
 			return "", backoff, false
 		}
+		if err == nil {
+			return attemptID, d.initialBackoff(), true
+		}
 		d.logErr("chef-runner: offer channel disconnected: %v\n", err)
-		if !waitBackoff(intakeCtx, backoff) {
+		if !waitBackoff(waitCtx, backoff) {
 			return "", backoff, false
 		}
 		backoff = nextBackoff(backoff, maxDelay)

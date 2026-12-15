@@ -581,33 +581,36 @@ func runAttemptAction(fs *flag.FlagSet, stdin io.Reader, stdout, stderr io.Write
 }
 
 func daemonSignalContexts(parent context.Context) (intakeCtx, attemptCtx context.Context, stop func()) {
-	intakeCtx, stopIntake := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	intakeCtx, cancelIntake := context.WithCancel(parent)
 	attemptCtx, cancelAttempt := context.WithCancel(parent)
-	secondSig := make(chan os.Signal, 1)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer signal.Stop(sigCh)
 		select {
 		case <-parent.Done():
+			cancelIntake()
 			cancelAttempt()
 			return
 		case <-attemptCtx.Done():
+			cancelIntake()
 			return
-		case <-intakeCtx.Done():
-			stopIntake()
+		case <-sigCh:
+			cancelIntake()
 		}
-		signal.Notify(secondSig, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(secondSig)
 		select {
 		case <-parent.Done():
 			cancelAttempt()
-		case <-secondSig:
-			cancelAttempt()
 		case <-attemptCtx.Done():
+		case <-sigCh:
+			cancelAttempt()
 		}
 	}()
 	return intakeCtx, attemptCtx, func() {
-		stopIntake()
+		signal.Stop(sigCh)
+		cancelIntake()
 		cancelAttempt()
 		<-done
 	}

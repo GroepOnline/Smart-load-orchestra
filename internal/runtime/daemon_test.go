@@ -19,6 +19,23 @@ type daemonTestClock struct{}
 
 func (daemonTestClock) Now() time.Time { return time.Now().UTC() }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 type recordedHeartbeat struct {
 	AvailableSlots int64 `json:"available_slots"`
 }
@@ -34,7 +51,7 @@ type daemonTestServer struct {
 	heartbeats   []recordedHeartbeat
 	completions  []recordedCompletion
 	offers       chan string
-	dropFirstWS  bool
+	dropAllWS    bool
 	wsConnects   int
 	claimHook    func(attemptID string)
 	completeHook func(attemptID string)
@@ -117,7 +134,7 @@ func (ds *daemonTestServer) serveChannel(w http.ResponseWriter, r *http.Request)
 	}
 	ds.mu.Lock()
 	ds.wsConnects++
-	shouldDrop := ds.dropFirstWS && ds.wsConnects == 1
+	shouldDrop := ds.dropAllWS
 	ds.mu.Unlock()
 	if shouldDrop {
 		_ = conn.Close(websocket.StatusGoingAway, "simulated drop")
@@ -366,10 +383,10 @@ func TestDaemonIdleHeartbeatsAndIsolatedConsecutiveAttempts(t *testing.T) {
 }
 
 func TestDaemonReconnectsWithEndpointFallbackAfterDrop(t *testing.T) {
-	// Primary server drops the first WebSocket connection and is then closed,
+	// Primary server drops all WebSocket connections and is then closed,
 	// forcing endpoint fallback to the healthy secondary server.
 	primaryDS, primarySrv := newDaemonTestServer(t, 1)
-	primaryDS.dropFirstWS = true
+	primaryDS.dropAllWS = true
 	secondaryDS, secondarySrv := newDaemonTestServer(t, 2)
 
 	completedCh := make(chan string, 1)
@@ -378,7 +395,7 @@ func TestDaemonReconnectsWithEndpointFallbackAfterDrop(t *testing.T) {
 	}
 
 	client := newDaemonTestClient(t, []string{primarySrv.URL, secondarySrv.URL})
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr syncBuffer
 	d, err := NewDaemon(client, DaemonConfig{
 		Runner: RunnerConfig{
 			Policy:         daemonTestPolicy(1024),
@@ -541,6 +558,58 @@ func TestDaemonGracefulDrainAndFastAbort(t *testing.T) {
 			t.Fatal("fast abort did not cancel active attempt promptly")
 		}
 	})
+
+	t.Run("cancelling attemptCtx stops idle daemon promptly", func(t *testing.T) {
+		ds, srv := newDaemonTestServer(t, 1)
+		client := newDaemonTestClient(t, []string{srv.URL})
+		d, err := NewDaemon(client, DaemonConfig{
+			Runner: RunnerConfig{
+				Policy:         daemonTestPolicy(1024),
+				Capacity:       Capacity{CPUMillis: 1000, MemoryBytes: 1048576},
+				AvailableSlots: 1,
+				Command:        []string{"/bin/true"},
+			},
+			Clock: daemonTestClock{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		attemptCtx, cancelAttempt := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() { errCh <- d.Run(context.Background(), attemptCtx) }()
+
+		waitForCondition(t, 2*time.Second, func() bool {
+			ds.mu.Lock()
+			defer ds.mu.Unlock()
+			return ds.wsConnects >= 1
+		}, "idle daemon offer channel connected")
+
+		cancelAttempt()
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("idle attemptCtx cancel err = %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("cancelling attemptCtx did not stop idle daemon promptly")
+		}
+	})
+}
+
+func TestOfferCloseReason(t *testing.T) {
+	if got := offerCloseReason(true, nil); got != "shutting down" {
+		t.Fatalf("shuttingDown+nil err = %q, want %q", got, "shutting down")
+	}
+	if got := offerCloseReason(true, context.Canceled); got != "shutting down" {
+		t.Fatalf("shuttingDown+err = %q, want %q", got, "shutting down")
+	}
+	if got := offerCloseReason(false, errors.New("eof")); got != "offer channel closed" {
+		t.Fatalf("err = %q, want %q", got, "offer channel closed")
+	}
+	if got := offerCloseReason(false, nil); got != "attempt claimed" {
+		t.Fatalf("ok = %q, want %q", got, "attempt claimed")
+	}
 }
 
 func TestDaemonContinuesAfterNonFatalAttemptFailure(t *testing.T) {

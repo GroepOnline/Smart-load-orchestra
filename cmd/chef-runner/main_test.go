@@ -596,6 +596,23 @@ func TestDaemonFlagValidation(t *testing.T) {
 	}
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestDaemonCLISIGTERMGracefulDrain(t *testing.T) {
 	attempt := map[string]any{
 		"id": "att_daemon_sig", "schema_version": "v1", "revision": 1,
@@ -660,7 +677,7 @@ func TestDaemonCLISIGTERMGracefulDrain(t *testing.T) {
 	args := append([]string{"--daemon"}, runnerAttemptArgs(tokenFile, srv.URL)...)
 	args = append(args, "/bin/sh", "-c", "sleep 0.15; printf 'sigterm-ok\\n'")
 
-	var out, errOut bytes.Buffer
+	var out, errOut syncBuffer
 	codeCh := make(chan int, 1)
 	go func() {
 		codeCh <- run(args, strings.NewReader(""), &out, &errOut)
@@ -672,7 +689,7 @@ func TestDaemonCLISIGTERMGracefulDrain(t *testing.T) {
 		t.Fatalf("timed out waiting for daemon claim; stderr=%q", errOut.String())
 	}
 
-	// Send real SIGTERM to this process; daemonSignalContexts catches it via signal.NotifyContext.
+	// Send real SIGTERM to this process; daemonSignalContexts catches it via signal.Notify.
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM: %v", err)
 	}
@@ -712,8 +729,6 @@ func TestDaemonSignalContextsSecondSignalAbortsAttempt(t *testing.T) {
 		t.Fatal("first SIGTERM must not cancel attemptCtx")
 	}
 
-	// Give the goroutine a brief moment to arm the second signal listener.
-	time.Sleep(25 * time.Millisecond)
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatalf("second SIGTERM: %v", err)
 	}

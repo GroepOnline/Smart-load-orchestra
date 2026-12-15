@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "11403ee03f2c49829641e0fc07683590c1272293",
   "base_tree_sha": "75b0a407a70f50382f451bd1efae03e1298f5b75",
-  "diff_digest_sha256": "56bffc8154b21269d050946ef3fdad5f1b21ff53fbddef4cb2ea27375785afb8",
+  "diff_digest_sha256": "7aca9fe6ba3adc6508f6debb3f0b22c0daa628648bbbde94714988b795ce755c",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,22 +24,22 @@
     {
       "path": "cmd/chef-runner/main.go",
       "status": "M",
-      "sha256": "36405ed1d1267559ea11fb61b9bf62fb2110eb52d00323fbf4b4da622d9082c3"
+      "sha256": "18ae747732206055562d8cb8ebabd706809b17f8da37d9deb5ff308f8a6a8339"
     },
     {
       "path": "cmd/chef-runner/main_test.go",
       "status": "M",
-      "sha256": "7336dbfc50a52a254a8a04a124f85597e64a1ad537a898f88c9220d5371f81fa"
+      "sha256": "ffd99c1d9eff48420ee4c3ccffa4df7ee44d0cf1579bb717860336d947707874"
     },
     {
       "path": "internal/runtime/daemon.go",
       "status": "A",
-      "sha256": "fa27fb6dc9727f5aec6729bbf298ac07f0d23095a203288191bade201f75fef1"
+      "sha256": "bf93f925682b84453cd8130ca6bc4bf905bf20787806be32b1cd50129dfe4ded"
     },
     {
       "path": "internal/runtime/daemon_test.go",
       "status": "A",
-      "sha256": "934743ae39285cf11809d3c8efee09d32b984aadc4a87d825eb78a5423953a6e"
+      "sha256": "e0f1cf218ffcde2b026e0f43a1fe64eda84e0ccfa065367db4f50d9683c8df8f"
     }
   ],
   "proof_artifacts": [
