@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "11403ee03f2c49829641e0fc07683590c1272293",
-  "base_tree_sha": "75b0a407a70f50382f451bd1efae03e1298f5b75",
-  "diff_digest_sha256": "7aca9fe6ba3adc6508f6debb3f0b22c0daa628648bbbde94714988b795ce755c",
+  "base_sha": "85a2f2b3d56676aa9cdc8b43044c2e9dae3bdb3a",
+  "base_tree_sha": "4462fa14abad02581bb094d224ca135ccedc8934",
+  "diff_digest_sha256": "be848ae6bae2b54aba361f0b1bce0fc6df8979b0c907be24248d8c4b3b931d9d",
   "checks": [
     "domain-proof",
     "go-build",
@@ -22,24 +22,24 @@
   ],
   "changed_files": [
     {
-      "path": "cmd/chef-runner/main.go",
+      "path": "tests/integration/harness/harness.go",
       "status": "M",
-      "sha256": "18ae747732206055562d8cb8ebabd706809b17f8da37d9deb5ff308f8a6a8339"
+      "sha256": "830a8eba593225730ce8ffdf449cf0765df44191218992361243ba5142fda7af"
     },
     {
-      "path": "cmd/chef-runner/main_test.go",
-      "status": "M",
-      "sha256": "ffd99c1d9eff48420ee4c3ccffa4df7ee44d0cf1579bb717860336d947707874"
-    },
-    {
-      "path": "internal/runtime/daemon.go",
+      "path": "tests/integration/harness/harness_test.go",
       "status": "A",
-      "sha256": "bf93f925682b84453cd8130ca6bc4bf905bf20787806be32b1cd50129dfe4ded"
+      "sha256": "be12f5af5fa5996fb4a769cb98d2d640d827bfa8afe1407500b6ffd731543b0c"
     },
     {
-      "path": "internal/runtime/daemon_test.go",
+      "path": "tests/integration/harness/port_binding.go",
       "status": "A",
-      "sha256": "e0f1cf218ffcde2b026e0f43a1fe64eda84e0ccfa065367db4f50d9683c8df8f"
+      "sha256": "456bfd42dd5d99556e65fac4f5875ab491b285b3e893470a9d59b36101c1b745"
+    },
+    {
+      "path": "tests/integration/harness/port_binding_test.go",
+      "status": "A",
+      "sha256": "24db446157728b0003875fe1adebf0d936a25b0818355f1c45e85a558733905c"
     }
   ],
   "proof_artifacts": [
