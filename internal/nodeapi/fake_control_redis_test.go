@@ -61,14 +61,19 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_pr_admission_barrier_release":       mirrorControlPRAdmissionBarrierRelease,
 }
 
+func bumpKindRev(f *fakeServer, metaKey string) {
+	rev := atoi(f.hash(metaKey)["kind_rev"]) + 1
+	f.hash(metaKey)["kind_rev"] = strconv.FormatInt(rev, 10)
+}
+
 func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 2 || len(args) < 3 {
+	if len(keys) < 3 || len(args) < 3 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	id, payload := args[1], args[2]
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id {
+	if !ok || id == "" || payload == "" || keys[0] != base+":ent:"+id || keys[2] != base+":meta" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if _, exists := f.db[keys[0]]; exists {
@@ -81,19 +86,20 @@ func mirrorControlEntityCreate(f *fakeServer, keys, args []string) (any, *replyE
 	h["created_ms"] = strconv.FormatInt(nowMs, 10)
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
 	f.zset(keys[1])[id] = 0
+	bumpKindRev(f, keys[2])
 	return int64(1), nil
 }
 
 func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 3 || len(args) < 3 {
+	if len(keys) < 4 || len(args) < 3 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id := args[1]
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || keys[2] != base+":life:"+id {
+	if !ok || keys[2] != base+":life:"+id || keys[3] != base+":meta" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	res, rerr := mirrorControlEntityCreate(f, keys[:2], args)
+	res, rerr := mirrorControlEntityCreate(f, []string{keys[0], keys[1], keys[3]}, args)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -104,13 +110,13 @@ func mirrorControlEntityCreateLifecycle(f *fakeServer, keys, args []string) (any
 }
 
 func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 2 || len(args) < 4 {
+	if len(keys) < 3 || len(args) < 4 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	nowMs := atoi(args[0])
 	id, ifMatch, payload := args[1], atoi(args[2]), args[3]
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || id == "" || ifMatch < 1 || payload == "" || keys[0] != base+":ent:"+id {
+	if !ok || id == "" || ifMatch < 1 || payload == "" || keys[0] != base+":ent:"+id || keys[2] != base+":meta" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
@@ -126,16 +132,17 @@ func mirrorControlEntitySave(f *fakeServer, keys, args []string) (any, *replyErr
 	h["payload"] = payload
 	h["updated_ms"] = strconv.FormatInt(nowMs, 10)
 	f.zset(keys[1])[id] = 0
+	bumpKindRev(f, keys[2])
 	return nextRev, nil
 }
 
 func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 2 || len(args) < 2 {
+	if len(keys) < 3 || len(args) < 2 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	id, ifMatch := args[0], atoi(args[1])
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || id == "" || ifMatch < 1 || keys[0] != base+":ent:"+id {
+	if !ok || id == "" || ifMatch < 1 || keys[0] != base+":ent:"+id || keys[2] != base+":meta" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	cur, ok := fakeGet(f, keys[0], "rev")
@@ -147,6 +154,7 @@ func mirrorControlEntityRemove(f *fakeServer, keys, args []string) (any, *replyE
 	}
 	delete(f.db, keys[0])
 	delete(f.zsets[keys[1]], id)
+	bumpKindRev(f, keys[2])
 	return int64(1), nil
 }
 
@@ -254,46 +262,53 @@ func fakeLifecycleMatches(f *fakeServer, entityKey, expected string) bool {
 	return ok && generation == expected
 }
 
-func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 6 || len(args) < 8 {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
+func mirrorControlEntityJournal(
+	f *fakeServer,
+	keys []string,
+	mutate func(*fakeServer, []string) (any, *replyError),
+	mutationID, journal string,
+	nowMs, ttlMs int64,
+	expectedLifecycle string,
+) (any, *replyError) {
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || !validEntityJournalAt(base, args[4], args[5], atoi(args[6]), keys, 2) {
+	if !ok || !validEntityJournalAt(base, mutationID, journal, ttlMs, keys, 2) || keys[6] != base+":meta" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	if !fakeLifecycleMatches(f, keys[0], args[7]) {
+	if !fakeLifecycleMatches(f, keys[0], expectedLifecycle) {
 		return nil, errReply("ERR_REVISION_MISMATCH")
 	}
-	res, rerr := mirrorControlEntitySave(f, keys[:2], args[:4])
+	res, rerr := mutate(f, []string{keys[0], keys[1], keys[6]})
 	if rerr != nil {
 		return nil, rerr
 	}
-	if !writeEntityJournal(f, base, args[4], args[5], atoi(args[0]), atoi(args[6]), keys) {
+	if !writeEntityJournal(f, base, mutationID, journal, nowMs, ttlMs, keys) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	return res, nil
 }
 
+func mirrorControlEntitySaveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) < 7 || len(args) < 8 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	return mirrorControlEntityJournal(
+		f,
+		keys,
+		func(s *fakeServer, k []string) (any, *replyError) { return mirrorControlEntitySave(s, k, args[:4]) },
+		args[4], args[5], atoi(args[0]), atoi(args[6]), args[7],
+	)
+}
+
 func mirrorControlEntityRemoveJournal(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) < 6 || len(args) < 7 {
+	if len(keys) < 7 || len(args) < 7 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || !validEntityJournalAt(base, args[3], args[4], atoi(args[5]), keys, 2) {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	if !fakeLifecycleMatches(f, keys[0], args[6]) {
-		return nil, errReply("ERR_REVISION_MISMATCH")
-	}
-	res, rerr := mirrorControlEntityRemove(f, keys[:2], args[:2])
-	if rerr != nil {
-		return nil, rerr
-	}
-	if !writeEntityJournal(f, base, args[3], args[4], atoi(args[2]), atoi(args[5]), keys) {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	return res, nil
+	return mirrorControlEntityJournal(
+		f,
+		keys,
+		func(s *fakeServer, k []string) (any, *replyError) { return mirrorControlEntityRemove(s, k, args[:2]) },
+		args[3], args[4], atoi(args[2]), atoi(args[5]), args[6],
+	)
 }
 
 func controlJobBase(keys []string) (string, bool) {

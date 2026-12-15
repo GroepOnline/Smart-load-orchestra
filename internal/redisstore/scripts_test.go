@@ -13,7 +13,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func newClient(t *testing.T, addr string) *redis.Client {
+func newClient(t testing.TB, addr string) *redis.Client {
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: addr})
 	t.Cleanup(func() { _ = client.Close() })

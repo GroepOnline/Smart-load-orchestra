@@ -1,12 +1,13 @@
 -- control_entity_remove_journal.lua — revision-checked delete and same-slot outbox journal write.
 --
--- Single slot: KEYS[1] and KEYS[2] share the same {tenant:ctl-...} hash tag.
+-- Single slot: KEYS[1]..KEYS[7] share the same {tenant:ctl-...} hash tag.
 -- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
 -- KEYS[3] = {tenant:ctl-<kind>}:outbox:items
 -- KEYS[4] = {tenant:ctl-<kind>}:outbox:pending
 -- KEYS[5] = {tenant:ctl-<kind>}:outbox:expires
 -- KEYS[6] = {tenant:ctl-<kind>}:outbox:meta
+-- KEYS[7] = {tenant:ctl-<kind>}:meta
 -- ARGV[1] = id
 -- ARGV[2] = if_match (integer >= 1)
 -- ARGV[3] = now_ms
@@ -35,7 +36,7 @@ local function strip_suffix(key, suffix)
 end
 
 local base = strip_suffix(KEYS[2], ':idx')
-if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':outbox:items' or KEYS[4] ~= base .. ':outbox:pending' or KEYS[5] ~= base .. ':outbox:expires' or KEYS[6] ~= base .. ':outbox:meta' then
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':outbox:items' or KEYS[4] ~= base .. ':outbox:pending' or KEYS[5] ~= base .. ':outbox:expires' or KEYS[6] ~= base .. ':outbox:meta' or KEYS[7] ~= base .. ':meta' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -60,4 +61,5 @@ local seq = redis.call('HINCRBY', KEYS[6], 'seq', 1)
 redis.call('HSET', KEYS[3], mutation_id, journal)
 redis.call('ZADD', KEYS[4], seq, mutation_id)
 redis.call('ZADD', KEYS[5], now_ms + ttl_ms, mutation_id)
+redis.call('HINCRBY', KEYS[7], 'kind_rev', 1)
 return 1

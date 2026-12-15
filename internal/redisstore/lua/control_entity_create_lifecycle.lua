@@ -1,9 +1,10 @@
 -- control_entity_create_lifecycle.lua — atomically create a control-plane entity, index it, and advance its persistent incarnation counter.
 --
--- Single slot: KEYS[1] and KEYS[2] share the same {tenant:ctl-...} hash tag.
+-- Single slot: KEYS[1]..KEYS[4] share the same {tenant:ctl-...} hash tag.
 -- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
 -- KEYS[3] = {tenant:ctl-<kind>}:life:<id>
+-- KEYS[4] = {tenant:ctl-<kind>}:meta
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = payload
@@ -27,7 +28,7 @@ local function strip_suffix(key, suffix)
 end
 
 local base = strip_suffix(KEYS[2], ':idx')
-if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':life:' .. id then
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':life:' .. id or KEYS[4] ~= base .. ':meta' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -44,4 +45,5 @@ redis.call('HSET', KEYS[1],
   'created_ms', now_ms,
   'updated_ms', now_ms)
 redis.call('ZADD', KEYS[2], 0, id)
+redis.call('HINCRBY', KEYS[4], 'kind_rev', 1)
 return 1

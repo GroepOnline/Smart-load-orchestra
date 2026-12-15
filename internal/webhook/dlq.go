@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -162,6 +163,85 @@ func DeadLetterDepth(ctx context.Context, slots redisstore.SlotClientProvider, s
 		return 0, err
 	}
 	return c.HLen(ctx, key).Result()
+}
+
+type dlqDepthTarget struct {
+	subID string
+	key   string
+}
+
+type dlqMasterGroup struct {
+	client redis.Cmdable
+	items  []dlqDepthTarget
+}
+
+// DeadLetterDepths returns the current "{dlq:<subId>}" entry count for every
+// subscription in subIDs by grouping keys per Valkey master client and
+// pipelining HLen calls. Subscriptions that cannot be inspected are omitted
+// and reported through the returned joined error.
+func DeadLetterDepths(ctx context.Context, slots redisstore.SlotClientProvider, subIDs []string) (map[string]int64, error) {
+	if slots == nil {
+		return nil, fmt.Errorf("webhook: nil slot client provider")
+	}
+	out := make(map[string]int64, len(subIDs))
+	if len(subIDs) == 0 {
+		return out, nil
+	}
+	groups, errs := groupDLQTargets(ctx, slots, subIDs)
+	for _, group := range groups {
+		errs = append(errs, execDLQDepthGroup(ctx, group, out)...)
+	}
+	return out, errors.Join(errs...)
+}
+
+func groupDLQTargets(ctx context.Context, slots redisstore.SlotClientProvider, subIDs []string) ([]*dlqMasterGroup, []error) {
+	var groups []*dlqMasterGroup
+	var errs []error
+	groupIdx := make(map[redis.Cmdable]int)
+	for _, subID := range subIDs {
+		key, err := redisstore.DeadLetterKey(subID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", subID, err))
+			continue
+		}
+		c, err := slots.Cmdable(ctx, key)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", subID, err))
+			continue
+		}
+		target := dlqDepthTarget{subID: subID, key: key}
+		if t := reflect.TypeOf(c); t != nil && t.Comparable() {
+			if idx, ok := groupIdx[c]; ok {
+				groups[idx].items = append(groups[idx].items, target)
+				continue
+			}
+			groupIdx[c] = len(groups)
+		}
+		groups = append(groups, &dlqMasterGroup{client: c, items: []dlqDepthTarget{target}})
+	}
+	return groups, errs
+}
+
+func execDLQDepthGroup(ctx context.Context, group *dlqMasterGroup, out map[string]int64) []error {
+	pipe := group.client.Pipeline()
+	cmds := make([]*redis.IntCmd, len(group.items))
+	for i, item := range group.items {
+		cmds[i] = pipe.HLen(ctx, item.key)
+	}
+	_, execErr := pipe.Exec(ctx)
+	var errs []error
+	for i, item := range group.items {
+		depth, err := cmds[i].Result()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", item.subID, err))
+			continue
+		}
+		out[item.subID] = depth
+	}
+	if execErr != nil && len(errs) == 0 {
+		errs = append(errs, fmt.Errorf("dlq depth pipeline: %w", execErr))
+	}
+	return errs
 }
 
 func (q *redisDeadLetterQueue) client(ctx context.Context) (redis.Cmdable, error) {

@@ -36,6 +36,18 @@ func EntityIndexKey(kind domain.EntityKind) (string, error) {
 	return base + ":idx", nil
 }
 
+// EntityKindMetaKey returns the single-slot per-kind metadata hash "{tenant:ctl-<kind>}:meta".
+func EntityKindMetaKey(kind domain.EntityKind) (string, error) {
+	if !kind.Valid() {
+		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
+	}
+	base, err := TenantKey("ctl-" + string(kind))
+	if err != nil {
+		return "", err
+	}
+	return base + ":meta", nil
+}
+
 func entityOutboxKey(kind domain.EntityKind, suffix string) (string, error) {
 	if !kind.Valid() {
 		return "", fmt.Errorf("%w: unknown entity kind %q", ErrKey, kind)
@@ -95,6 +107,9 @@ func RuleOrderSlotKey() string { return "{tenant:ctl-rule-order}:ent:order" }
 // RuleOrderIndexKey returns "{tenant:ctl-rule-order}:idx".
 func RuleOrderIndexKey() string { return "{tenant:ctl-rule-order}:idx" }
 
+// RuleOrderMetaKey returns "{tenant:ctl-rule-order}:meta".
+func RuleOrderMetaKey() string { return "{tenant:ctl-rule-order}:meta" }
+
 // RuleVersionKey returns "{tenant:ctl-rule-ver-<ruleID>}:v:<rev>".
 func RuleVersionKey(ruleID string, rev int64) (string, error) {
 	if rev < 1 {
@@ -127,6 +142,9 @@ func SchemaDocKey(kind domain.EntityKind) (string, error) {
 // SchemaIndexKey returns "{tenant:ctl-schema}:idx".
 func SchemaIndexKey() string { return "{tenant:ctl-schema}:idx" }
 
+// SchemaMetaKey returns "{tenant:ctl-schema}:meta".
+func SchemaMetaKey() string { return "{tenant:ctl-schema}:meta" }
+
 // SyncProposalDocKey returns "{tenant:ctl-sync-proposal}:ent:<id>".
 func SyncProposalDocKey(id string) (string, error) {
 	if err := checkID("sync-proposal", id); err != nil {
@@ -138,11 +156,17 @@ func SyncProposalDocKey(id string) (string, error) {
 // SyncProposalIndexKey returns "{tenant:ctl-sync-proposal}:idx".
 func SyncProposalIndexKey() string { return "{tenant:ctl-sync-proposal}:idx" }
 
+// SyncProposalMetaKey returns "{tenant:ctl-sync-proposal}:meta".
+func SyncProposalMetaKey() string { return "{tenant:ctl-sync-proposal}:meta" }
+
 // ConfigRevisionKey returns "{tenant:ctl-config-rev}:ent:rev".
 func ConfigRevisionKey() string { return "{tenant:ctl-config-rev}:ent:rev" }
 
 // ConfigRevisionIndexKey returns "{tenant:ctl-config-rev}:idx".
 func ConfigRevisionIndexKey() string { return "{tenant:ctl-config-rev}:idx" }
+
+// ConfigRevisionMetaKey returns "{tenant:ctl-config-rev}:meta".
+func ConfigRevisionMetaKey() string { return "{tenant:ctl-config-rev}:meta" }
 
 // ExclusiveLeaseKey returns "{tenant:exl}:lease:<key>".
 func ExclusiveLeaseKey(key string) (string, error) {

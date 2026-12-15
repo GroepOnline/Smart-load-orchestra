@@ -80,6 +80,31 @@ func (s *EntityStore) LoadLifecycle(ctx context.Context, kind domain.EntityKind,
 	return generation, nil
 }
 
+// KindRevision returns the monotonic per-kind mutation revision stored in
+// "{tenant:ctl-<kind>}:meta", returning 0 when no mutations have occurred yet.
+func (s *EntityStore) KindRevision(ctx context.Context, kind domain.EntityKind) (int64, error) {
+	metaKey, err := EntityKindMetaKey(kind)
+	if err != nil {
+		return 0, err
+	}
+	c, err := s.pin.Cmdable(ctx, metaKey)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := c.HGet(ctx, metaKey, "kind_rev").Result()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("redisstore: load kind revision %q: %w", metaKey, err)
+	}
+	rev, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || rev < 0 {
+		return 0, fmt.Errorf("redisstore: invalid kind revision %q at %q", raw, metaKey)
+	}
+	return rev, nil
+}
+
 // Create stores a new entity (If-None-Match: * semantics, ErrAlreadyExists on conflict).
 func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payload json.RawMessage) error {
 	id, err := extractPayloadID(payload)
@@ -98,7 +123,11 @@ func (s *EntityStore) Create(ctx context.Context, kind domain.EntityKind, payloa
 	if err != nil {
 		return err
 	}
-	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, id, payload)
+	kindMetaKey, err := EntityKindMetaKey(kind)
+	if err != nil {
+		return err
+	}
+	return s.createEntityDoc(ctx, entKey, idxKey, lifeKey, kindMetaKey, id, payload)
 }
 
 // Save updates an existing entity if its current revision equals ifMatch.
@@ -121,11 +150,15 @@ func (s *EntityStore) Save(ctx context.Context, kind domain.EntityKind, payload 
 	if err != nil {
 		return 0, err
 	}
+	kindMetaKey, err := EntityKindMetaKey(kind)
+	if err != nil {
+		return 0, err
+	}
 	stamped, err := stampPayloadRevision(payload, ifMatch+1)
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, entKey, idxKey, id, ifMatch, stamped)
+	return s.saveDoc(ctx, entKey, idxKey, kindMetaKey, id, ifMatch, stamped)
 }
 
 // Remove deletes an entity if its current revision equals ifMatch.
@@ -141,7 +174,43 @@ func (s *EntityStore) Remove(ctx context.Context, kind domain.EntityKind, id str
 	if err != nil {
 		return err
 	}
-	return s.removeDoc(ctx, entKey, idxKey, id, ifMatch)
+	kindMetaKey, err := EntityKindMetaKey(kind)
+	if err != nil {
+		return err
+	}
+	return s.removeDoc(ctx, entKey, idxKey, kindMetaKey, id, ifMatch)
+}
+
+func entityJournalKeys(kind domain.EntityKind, id string) ([]string, error) {
+	entKey, err := EntitySlotKey(kind, id)
+	if err != nil {
+		return nil, err
+	}
+	idxKey, err := EntityIndexKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	itemsKey, err := EntityOutboxItemsKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	pendingKey, err := EntityOutboxPendingKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	expiresKey, err := EntityOutboxExpiresKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	metaKey, err := EntityOutboxMetaKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	kindMetaKey, err := EntityKindMetaKey(kind)
+	if err != nil {
+		return nil, err
+	}
+	return []string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey, kindMetaKey}, nil
 }
 
 // SaveWithJournal atomically updates an entity and writes its same-slot mutation journal.
@@ -159,27 +228,7 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 	if err != nil {
 		return 0, err
 	}
-	entKey, err := EntitySlotKey(kind, id)
-	if err != nil {
-		return 0, err
-	}
-	idxKey, err := EntityIndexKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	itemsKey, err := EntityOutboxItemsKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	pendingKey, err := EntityOutboxPendingKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	expiresKey, err := EntityOutboxExpiresKey(kind)
-	if err != nil {
-		return 0, err
-	}
-	metaKey, err := EntityOutboxMetaKey(kind)
+	keys, err := entityJournalKeys(kind, id)
 	if err != nil {
 		return 0, err
 	}
@@ -188,7 +237,7 @@ func (s *EntityStore) SaveWithJournal(ctx context.Context, kind domain.EntityKin
 		return 0, err
 	}
 	reply, err := s.pin.Run(ctx, ControlEntitySaveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
+		keys,
 		[]any{s.nowMs(), id, ifMatch, string(stamped), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	if err != nil {
@@ -205,32 +254,12 @@ func (s *EntityStore) RemoveWithJournal(ctx context.Context, kind domain.EntityK
 	if mutationID == "" || len(journal) == 0 || journalTTL < time.Millisecond {
 		return ErrBadInput
 	}
-	entKey, err := EntitySlotKey(kind, id)
-	if err != nil {
-		return err
-	}
-	idxKey, err := EntityIndexKey(kind)
-	if err != nil {
-		return err
-	}
-	itemsKey, err := EntityOutboxItemsKey(kind)
-	if err != nil {
-		return err
-	}
-	pendingKey, err := EntityOutboxPendingKey(kind)
-	if err != nil {
-		return err
-	}
-	expiresKey, err := EntityOutboxExpiresKey(kind)
-	if err != nil {
-		return err
-	}
-	metaKey, err := EntityOutboxMetaKey(kind)
+	keys, err := entityJournalKeys(kind, id)
 	if err != nil {
 		return err
 	}
 	_, err = s.pin.Run(ctx, ControlEntityRemoveJournal,
-		[]string{entKey, idxKey, itemsKey, pendingKey, expiresKey, metaKey},
+		keys,
 		[]any{id, ifMatch, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle},
 		s.writePin)
 	return translateControl(err)
@@ -450,28 +479,72 @@ func (s *EntityStore) scanIndex(ctx context.Context, idxKey, cursor string, limi
 		if len(ids) == 0 {
 			return items, "", nil
 		}
-		for _, id := range ids {
-			cur = id
-			entKey, err := keyFor(id)
-			if err != nil {
-				continue
-			}
-			raw, _, err := s.loadDoc(ctx, entKey)
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, "", err
-			}
-			if len(items) == limit {
-				return items, itemsLastID(items, id), nil
-			}
-			items = append(items, raw)
+		var next string
+		var done bool
+		items, cur, next, done, err = loadScanPage(ctx, c, ids, items, limit, keyFor)
+		if err != nil {
+			return nil, "", err
+		}
+		if done {
+			return items, next, nil
 		}
 		if int64(len(ids)) < batch {
 			return items, "", nil
 		}
 	}
+}
+
+type scanPipeEntry struct {
+	id     string
+	entKey string
+	cmd    *redis.SliceCmd
+}
+
+func loadScanPage(
+	ctx context.Context,
+	c redis.Cmdable,
+	ids []string,
+	items []json.RawMessage,
+	limit int,
+	keyFor func(string) (string, error),
+) ([]json.RawMessage, string, string, bool, error) {
+	pipe := c.Pipeline()
+	entries := make([]scanPipeEntry, 0, len(ids))
+	for _, id := range ids {
+		entKey, err := keyFor(id)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, scanPipeEntry{
+			id:     id,
+			entKey: entKey,
+			cmd:    pipe.HMGet(ctx, entKey, "payload", "rev"),
+		})
+	}
+	if len(entries) == 0 {
+		return items, ids[len(ids)-1], "", false, nil
+	}
+	_, _ = pipe.Exec(ctx)
+	cur := ids[len(ids)-1]
+	for _, entry := range entries {
+		cur = entry.id
+		vals, err := entry.cmd.Result()
+		if err != nil {
+			return nil, "", "", false, fmt.Errorf("redisstore: load %q: %w", entry.entKey, err)
+		}
+		raw, _, err := parseDocHMGet(entry.entKey, vals)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, "", "", false, err
+		}
+		if len(items) == limit {
+			return items, cur, itemsLastID(items, entry.id), true, nil
+		}
+		items = append(items, raw)
+	}
+	return items, cur, "", false, nil
 }
 
 func itemsLastID(items []json.RawMessage, fallback string) string {
@@ -509,15 +582,7 @@ func (s *EntityStore) loadDocWithLifecycle(ctx context.Context, entKey string) (
 	return json.RawMessage(payloadStr), rev, lifecycle, nil
 }
 
-func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessage, int64, error) {
-	c, err := s.pin.Cmdable(ctx, entKey)
-	if err != nil {
-		return nil, 0, err
-	}
-	vals, err := c.HMGet(ctx, entKey, "payload", "rev").Result()
-	if err != nil {
-		return nil, 0, fmt.Errorf("redisstore: load %q: %w", entKey, err)
-	}
+func parseDocHMGet(entKey string, vals []any) (json.RawMessage, int64, error) {
 	if len(vals) != 2 || vals[0] == nil || vals[1] == nil {
 		return nil, 0, ErrNotFound
 	}
@@ -533,25 +598,37 @@ func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessa
 	return json.RawMessage(payloadStr), rev, nil
 }
 
-func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, id string, payload json.RawMessage) error {
+func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessage, int64, error) {
+	c, err := s.pin.Cmdable(ctx, entKey)
+	if err != nil {
+		return nil, 0, err
+	}
+	vals, err := c.HMGet(ctx, entKey, "payload", "rev").Result()
+	if err != nil {
+		return nil, 0, fmt.Errorf("redisstore: load %q: %w", entKey, err)
+	}
+	return parseDocHMGet(entKey, vals)
+}
+
+func (s *EntityStore) createDoc(ctx context.Context, entKey, idxKey, metaKey, id string, payload json.RawMessage) error {
 	_, err := s.pin.Run(ctx, ControlEntityCreate,
-		[]string{entKey, idxKey},
+		[]string{entKey, idxKey, metaKey},
 		[]any{s.nowMs(), id, string(payload)},
 		s.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) createEntityDoc(ctx context.Context, entKey, idxKey, lifeKey, id string, payload json.RawMessage) error {
+func (s *EntityStore) createEntityDoc(ctx context.Context, entKey, idxKey, lifeKey, metaKey, id string, payload json.RawMessage) error {
 	_, err := s.pin.Run(ctx, ControlEntityCreateLifecycle,
-		[]string{entKey, idxKey, lifeKey},
+		[]string{entKey, idxKey, lifeKey, metaKey},
 		[]any{s.nowMs(), id, string(payload)},
 		s.writePin)
 	return translateControl(err)
 }
 
-func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
+func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, metaKey, id string, ifMatch int64, payload json.RawMessage) (int64, error) {
 	reply, err := s.pin.Run(ctx, ControlEntitySave,
-		[]string{entKey, idxKey},
+		[]string{entKey, idxKey, metaKey},
 		[]any{s.nowMs(), id, ifMatch, string(payload)},
 		s.writePin)
 	if err != nil {
@@ -560,9 +637,9 @@ func (s *EntityStore) saveDoc(ctx context.Context, entKey, idxKey, id string, if
 	return int64Reply(reply)
 }
 
-func (s *EntityStore) removeDoc(ctx context.Context, entKey, idxKey, id string, ifMatch int64) error {
+func (s *EntityStore) removeDoc(ctx context.Context, entKey, idxKey, metaKey, id string, ifMatch int64) error {
 	_, err := s.pin.Run(ctx, ControlEntityRemove,
-		[]string{entKey, idxKey},
+		[]string{entKey, idxKey, metaKey},
 		[]any{id, ifMatch},
 		s.writePin)
 	return translateControl(err)
@@ -1149,7 +1226,7 @@ func (s *EntityStore) LoadRuleOrder(ctx context.Context) (json.RawMessage, int64
 
 // CreateRuleOrder initializes the singleton RuleOrder document (revision 1).
 func (s *EntityStore) CreateRuleOrder(ctx context.Context, payload json.RawMessage) error {
-	return s.createDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", payload)
+	return s.createDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), RuleOrderMetaKey(), "order", payload)
 }
 
 // SaveRuleOrder updates the singleton RuleOrder document with If-Match CAS.
@@ -1157,7 +1234,7 @@ func (s *EntityStore) SaveRuleOrder(ctx context.Context, payload json.RawMessage
 	if ifMatch < 1 {
 		return 0, ErrPreconditionRequired
 	}
-	return s.saveDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), "order", ifMatch, payload)
+	return s.saveDoc(ctx, RuleOrderSlotKey(), RuleOrderIndexKey(), RuleOrderMetaKey(), "order", ifMatch, payload)
 }
 
 // RecordRuleVersion stores an immutable revision snapshot for ruleID.
@@ -1282,7 +1359,7 @@ func (s *EntityStore) CreateSchema(ctx context.Context, kind domain.EntityKind, 
 	if err != nil {
 		return err
 	}
-	return s.createDoc(ctx, docKey, SchemaIndexKey(), string(kind), payload)
+	return s.createDoc(ctx, docKey, SchemaIndexKey(), SchemaMetaKey(), string(kind), payload)
 }
 
 // SaveSchema updates an existing schema document with If-Match CAS.
@@ -1294,7 +1371,7 @@ func (s *EntityStore) SaveSchema(ctx context.Context, kind domain.EntityKind, pa
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch, payload)
+	return s.saveDoc(ctx, docKey, SchemaIndexKey(), SchemaMetaKey(), string(kind), ifMatch, payload)
 }
 
 // RemoveSchema deletes a stored schema document with If-Match CAS.
@@ -1306,7 +1383,7 @@ func (s *EntityStore) RemoveSchema(ctx context.Context, kind domain.EntityKind, 
 	if err != nil {
 		return err
 	}
-	return s.removeDoc(ctx, docKey, SchemaIndexKey(), string(kind), ifMatch)
+	return s.removeDoc(ctx, docKey, SchemaIndexKey(), SchemaMetaKey(), string(kind), ifMatch)
 }
 
 type storedSyncProposal struct {
@@ -1324,7 +1401,7 @@ func (s *EntityStore) CreateSyncProposal(ctx context.Context, p domain.SyncPropo
 	if err != nil {
 		return err
 	}
-	return s.createDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, raw)
+	return s.createDoc(ctx, docKey, SyncProposalIndexKey(), SyncProposalMetaKey(), p.ID, raw)
 }
 
 // LoadSyncProposal loads a SyncProposal with its persisted ProposalState and revision.
@@ -1358,7 +1435,7 @@ func (s *EntityStore) SaveSyncProposal(ctx context.Context, p domain.SyncProposa
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, docKey, SyncProposalIndexKey(), p.ID, ifMatch, raw)
+	return s.saveDoc(ctx, docKey, SyncProposalIndexKey(), SyncProposalMetaKey(), p.ID, ifMatch, raw)
 }
 
 type configRevisionDocument struct {
@@ -1381,7 +1458,7 @@ func (s *EntityStore) LoadConfigRevision(ctx context.Context) (int64, string, er
 
 // InitConfigRevision creates the ConfigBundle revision record at revision 1.
 func (s *EntityStore) InitConfigRevision(ctx context.Context) error {
-	return s.createDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", json.RawMessage(`{"kind":"config_revision"}`))
+	return s.createDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), ConfigRevisionMetaKey(), "rev", json.RawMessage(`{"kind":"config_revision"}`))
 }
 
 // BumpConfigRevision atomically advances ConfigBundle revision from ifMatch to ifMatch+1.
@@ -1395,7 +1472,7 @@ func (s *EntityStore) BumpConfigRevision(ctx context.Context, ifMatch int64, imp
 	if err != nil {
 		return 0, err
 	}
-	return s.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), "rev", ifMatch, raw)
+	return s.saveDoc(ctx, ConfigRevisionKey(), ConfigRevisionIndexKey(), ConfigRevisionMetaKey(), "rev", ifMatch, raw)
 }
 
 // --- Pool & Budget Projections ---

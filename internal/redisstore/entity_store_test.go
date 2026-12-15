@@ -1914,3 +1914,140 @@ func TestPullRequestCancellationKeyValidation(t *testing.T) {
 		t.Fatal("distinct cancellation holders share one report key")
 	}
 }
+
+func TestEntityKindMetaKeyAndKindRevisionMutations(t *testing.T) {
+	if _, err := EntityKindMetaKey("unknown"); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad meta kind err=%v", err)
+	}
+	entKey, err := EntitySlotKey(domain.KindWebhookDestination, "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idxKey, err := EntityIndexKey(domain.KindWebhookDestination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metaKey, err := EntityKindMetaKey(domain.KindWebhookDestination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metaKey != "{tenant:ctl-webhook-destination}:meta" {
+		t.Fatalf("metaKey=%q, want {tenant:ctl-webhook-destination}:meta", metaKey)
+	}
+	if !SameSlot(entKey, metaKey) || !SameSlot(idxKey, metaKey) {
+		t.Fatalf("metaKey %q does not share slot with %q / %q", metaKey, entKey, idxKey)
+	}
+
+	env := newControlTestEnv(t, 16)
+	ctx := context.Background()
+
+	// Missing meta key reads as revision 0.
+	rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination)
+	if err != nil || rev != 0 {
+		t.Fatalf("initial KindRevision=%d err=%v, want 0", rev, err)
+	}
+	if _, err := env.entities.KindRevision(ctx, "unknown"); !errors.Is(err, ErrKey) {
+		t.Fatalf("invalid kind KindRevision err=%v", err)
+	}
+
+	d1 := json.RawMessage(`{"id":"sub_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"endpoint":"https://a.example/hook"}`)
+	if err := env.entities.Create(ctx, domain.KindWebhookDestination, d1); err != nil {
+		t.Fatal(err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 1 {
+		t.Fatalf("post-Create KindRevision=%d err=%v, want 1", rev, err)
+	}
+
+	// Failed Create (duplicate) must not bump kind_rev.
+	if err := env.entities.Create(ctx, domain.KindWebhookDestination, d1); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("duplicate Create err=%v", err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 1 {
+		t.Fatalf("post-duplicate KindRevision=%d err=%v, want 1", rev, err)
+	}
+
+	// Failed Save (CAS mismatch) must not bump kind_rev.
+	d1v2 := json.RawMessage(`{"id":"sub_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"endpoint":"https://b.example/hook"}`)
+	if _, err := env.entities.Save(ctx, domain.KindWebhookDestination, d1v2, 9); !errors.Is(err, ErrRevisionMismatch) {
+		t.Fatalf("stale Save err=%v", err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 1 {
+		t.Fatalf("post-stale-Save KindRevision=%d err=%v, want 1", rev, err)
+	}
+
+	// Save bumps kind_rev to 2.
+	if newRev, err := env.entities.Save(ctx, domain.KindWebhookDestination, d1v2, 1); err != nil || newRev != 2 {
+		t.Fatalf("Save newRev=%d err=%v", newRev, err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 2 {
+		t.Fatalf("post-Save KindRevision=%d err=%v, want 2", rev, err)
+	}
+
+	// SaveWithJournal bumps kind_rev to 3.
+	d1v3 := json.RawMessage(`{"id":"sub_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"endpoint":"https://c.example/hook"}`)
+	journal := json.RawMessage(`{"mutation_id":"mut_kind_rev_1"}`)
+	if newRev, err := env.entities.SaveWithJournal(ctx, domain.KindWebhookDestination, d1v3, 2, "mut_kind_rev_1", journal, time.Minute, "1"); err != nil || newRev != 3 {
+		t.Fatalf("SaveWithJournal newRev=%d err=%v", newRev, err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 3 {
+		t.Fatalf("post-SaveWithJournal KindRevision=%d err=%v, want 3", rev, err)
+	}
+
+	// RemoveWithJournal bumps kind_rev to 4.
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindWebhookDestination, "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", 3, "mut_kind_rev_2", journal, time.Minute, "1"); err != nil {
+		t.Fatalf("RemoveWithJournal err=%v", err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 4 {
+		t.Fatalf("post-RemoveWithJournal KindRevision=%d err=%v, want 4", rev, err)
+	}
+
+	// Recreate (kind_rev -> 5) and Remove (kind_rev -> 6).
+	if err := env.entities.Create(ctx, domain.KindWebhookDestination, d1); err != nil {
+		t.Fatal(err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 5 {
+		t.Fatalf("post-recreate KindRevision=%d err=%v, want 5", rev, err)
+	}
+	if err := env.entities.Remove(ctx, domain.KindWebhookDestination, "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if rev, err := env.entities.KindRevision(ctx, domain.KindWebhookDestination); err != nil || rev != 6 {
+		t.Fatalf("post-Remove KindRevision=%d err=%v, want 6", rev, err)
+	}
+
+	// Unrelated kind remains at revision 0.
+	if otherRev, err := env.entities.KindRevision(ctx, domain.KindPool); err != nil || otherRev != 0 {
+		t.Fatalf("KindPool KindRevision=%d err=%v, want 0", otherRev, err)
+	}
+}
+
+func TestEntityStoreScanUsesPipelinedHMGet(t *testing.T) {
+	f := newFakeServer(t)
+	client := newClient(t, f.addr)
+	hook := &rpcCountHook{}
+	client.AddHook(hook)
+	store, err := NewEntityStore(NewStandalonePin(client), newTestClock(), Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const count = 25
+	for i := range count {
+		raw := json.RawMessage(fmt.Sprintf(`{"id":"sub_%026d","revision":1,"endpoint":"https://example.test/%d"}`, i, i))
+		if err := store.Create(ctx, domain.KindWebhookDestination, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hook.rpcs.Store(0)
+	items, next, err := store.Scan(ctx, domain.KindWebhookDestination, "", count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != count || next != "" {
+		t.Fatalf("len=%d next=%q, want %d and empty", len(items), next, count)
+	}
+	if got := hook.rpcs.Load(); got != 2 {
+		t.Fatalf("Scan issued %d RPCs for %d items, want 2 (1 ZRangeArgs + 1 pipelined HMGet)", got, count)
+	}
+}

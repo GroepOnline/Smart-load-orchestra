@@ -30,6 +30,12 @@ type DestinationStore interface {
 	Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error)
 }
 
+// KindRevisionReader optionally exposes the monotonic per-kind mutation
+// revision so Worker can validate cached destination snapshots with one HGet.
+type KindRevisionReader interface {
+	KindRevision(ctx context.Context, kind domain.EntityKind) (int64, error)
+}
+
 // Deliverer sends signed webhooks and persists exhausted retryable failures to
 // per-subscription "{dlq:<subId>}" queues.
 type Deliverer interface {
@@ -60,6 +66,22 @@ func (d Dependencies) validate() error {
 	return nil
 }
 
+type destinationRefresh struct {
+	done  chan struct{}
+	dests []domain.WebhookDestination
+	err   error
+}
+
+type destinationCache struct {
+	mu     sync.RWMutex
+	loaded bool
+	rev    int64
+	dests  []domain.WebhookDestination
+
+	flightMu sync.Mutex
+	inFlight *destinationRefresh
+}
+
 // Worker bridges OutboxStore shards into per-shard Valkey Streams
 // ("{ev:<shard>}:stream"), consumes entries via Valkey consumer groups,
 // reclaims stalled pending messages after the configured idle timeout, and
@@ -70,6 +92,7 @@ type Worker struct {
 	shards        []int
 	logger        *slog.Logger
 	metrics       *Metrics
+	destCache     destinationCache
 	reclaimMu     sync.Mutex
 	reclaimStarts map[int]string
 }
@@ -184,9 +207,11 @@ func (w *Worker) ConsumeShard(ctx context.Context, shard int) (int, error) {
 		return 0, fmt.Errorf("relay: xreadgroup %q: %w", streamKey, err)
 	}
 	processed := 0
+	var batchDests []domain.WebhookDestination
+	var batchLoaded bool
 	for _, stream := range streams {
 		for _, msg := range stream.Messages {
-			if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
+			if err := w.processMessage(ctx, c, streamKey, msg, &batchDests, &batchLoaded); err != nil {
 				return processed, err
 			}
 			processed++
@@ -227,8 +252,10 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)
 	}
 	processed := 0
+	var batchDests []domain.WebhookDestination
+	var batchLoaded bool
 	for _, msg := range msgs {
-		if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
+		if err := w.processMessage(ctx, c, streamKey, msg, &batchDests, &batchLoaded); err != nil {
 			w.reclaimMu.Lock()
 			w.reclaimStarts[shard] = "0-0"
 			w.reclaimMu.Unlock()
@@ -245,7 +272,14 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 	return processed, nil
 }
 
-func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey string, msg redis.XMessage) error {
+func (w *Worker) processMessage(
+	ctx context.Context,
+	c redis.Cmdable,
+	streamKey string,
+	msg redis.XMessage,
+	batchDests *[]domain.WebhookDestination,
+	batchLoaded *bool,
+) error {
 	rawPayload, ok := msg.Values["payload"].(string)
 	if !ok || rawPayload == "" {
 		w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping malformed stream entry without payload",
@@ -258,11 +292,15 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 			slog.String("stream", streamKey), slog.String("message_id", msg.ID), slog.String("error", err.Error()))
 		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
 	}
-	destinations, err := w.loadDestinations(ctx)
-	if err != nil {
-		return err
+	if !*batchLoaded {
+		destinations, err := w.loadDestinations(ctx)
+		if err != nil {
+			return err
+		}
+		*batchDests = destinations
+		*batchLoaded = true
 	}
-	for _, dest := range destinations {
+	for _, dest := range *batchDests {
 		if !slices.Contains(dest.EventTypes, ev.Type) {
 			continue
 		}
@@ -308,6 +346,65 @@ func (w *Worker) recordOutcome(ctx context.Context, subID, eventID string, res w
 }
 
 func (w *Worker) loadDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
+	revReader, ok := w.deps.Destinations.(KindRevisionReader)
+	if !ok {
+		return w.scanDestinations(ctx)
+	}
+	return w.loadCachedDestinations(ctx, revReader)
+}
+
+func (w *Worker) loadCachedDestinations(ctx context.Context, revReader KindRevisionReader) ([]domain.WebhookDestination, error) {
+	w.destCache.flightMu.Lock()
+	if call := w.destCache.inFlight; call != nil {
+		w.destCache.flightMu.Unlock()
+		select {
+		case <-call.done:
+			return call.dests, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &destinationRefresh{done: make(chan struct{})}
+	w.destCache.inFlight = call
+	w.destCache.flightMu.Unlock()
+
+	dests, err := w.refreshDestinations(ctx, revReader)
+	call.dests = dests
+	call.err = err
+	close(call.done)
+
+	w.destCache.flightMu.Lock()
+	w.destCache.inFlight = nil
+	w.destCache.flightMu.Unlock()
+	return dests, err
+}
+
+func (w *Worker) refreshDestinations(ctx context.Context, revReader KindRevisionReader) ([]domain.WebhookDestination, error) {
+	rev, err := revReader.KindRevision(ctx, domain.KindWebhookDestination)
+	if err != nil {
+		return nil, fmt.Errorf("relay: read webhook destination revision: %w", err)
+	}
+	w.destCache.mu.RLock()
+	if w.destCache.loaded && w.destCache.rev == rev {
+		cached := w.destCache.dests
+		w.destCache.mu.RUnlock()
+		return cached, nil
+	}
+	w.destCache.mu.RUnlock()
+
+	scanned, err := w.scanDestinations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w.destCache.mu.Lock()
+	w.destCache.loaded = true
+	w.destCache.rev = rev
+	w.destCache.dests = scanned
+	w.destCache.mu.Unlock()
+	return scanned, nil
+}
+
+func (w *Worker) scanDestinations(ctx context.Context) ([]domain.WebhookDestination, error) {
 	var all []domain.WebhookDestination
 	cursor := ""
 	for {
@@ -428,21 +525,15 @@ func (w *Worker) shardLag(ctx context.Context, shard int) (int64, error) {
 // configured WebhookDestination subscription. Subscriptions that cannot be
 // inspected are omitted and reported through the returned error.
 func (w *Worker) DLQDepths(ctx context.Context) (map[string]int64, error) {
-	out := make(map[string]int64)
 	destinations, err := w.loadDestinations(ctx)
 	if err != nil {
-		return out, err
+		return make(map[string]int64), err
 	}
-	var errs []error
-	for _, dest := range destinations {
-		depth, err := webhook.DeadLetterDepth(ctx, w.deps.Slots, dest.ID)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", dest.ID, err))
-			continue
-		}
-		out[dest.ID] = depth
+	subIDs := make([]string, len(destinations))
+	for i, dest := range destinations {
+		subIDs[i] = dest.ID
 	}
-	return out, errors.Join(errs...)
+	return webhook.DeadLetterDepths(ctx, w.deps.Slots, subIDs)
 }
 
 // WriteMetrics renders stream lag, delivery outcomes, and per-subscription DLQ

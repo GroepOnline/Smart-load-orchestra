@@ -1,8 +1,9 @@
 -- control_entity_save.lua — revision-checked CAS update for a control-plane entity.
 --
--- Single slot: KEYS[1] and KEYS[2] share the same {tenant:ctl-...} hash tag.
+-- Single slot: KEYS[1], KEYS[2], and KEYS[3] share the same {tenant:ctl-...} hash tag.
 -- KEYS[1] = {tenant:ctl-<kind>}:ent:<id>
 -- KEYS[2] = {tenant:ctl-<kind>}:idx
+-- KEYS[3] = {tenant:ctl-<kind>}:meta
 -- ARGV[1] = now_ms
 -- ARGV[2] = id
 -- ARGV[3] = if_match (integer >= 1)
@@ -31,7 +32,7 @@ local function strip_suffix(key, suffix)
 end
 
 local base = strip_suffix(KEYS[2], ':idx')
-if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id then
+if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or KEYS[3] ~= base .. ':meta' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -49,4 +50,5 @@ redis.call('HSET', KEYS[1],
   'payload', payload,
   'updated_ms', now_ms)
 redis.call('ZADD', KEYS[2], 0, id)
+redis.call('HINCRBY', KEYS[3], 'kind_rev', 1)
 return next_rev

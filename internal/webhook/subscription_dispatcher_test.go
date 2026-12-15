@@ -408,3 +408,114 @@ func TestSubscriptionDispatcherNoSecretRefsIsPermanent(t *testing.T) {
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+type countingMasterCmdable struct {
+	redis.Cmdable
+	depths    map[string]int64
+	keyErrors map[string]error
+	execCalls atomic.Int32
+}
+
+type countingMasterPipeliner struct {
+	redis.Pipeliner
+	master *countingMasterCmdable
+	cmds   []redis.Cmder
+}
+
+func (p *countingMasterPipeliner) HLen(_ context.Context, key string) *redis.IntCmd {
+	cmd := redis.NewIntCmd(context.Background())
+	if err := p.master.keyErrors[key]; err != nil {
+		cmd.SetErr(err)
+	} else {
+		cmd.SetVal(p.master.depths[key])
+	}
+	p.cmds = append(p.cmds, cmd)
+	return cmd
+}
+
+func (p *countingMasterPipeliner) Exec(_ context.Context) ([]redis.Cmder, error) {
+	p.master.execCalls.Add(1)
+	var firstErr error
+	for _, cmd := range p.cmds {
+		if cmd.Err() != nil && firstErr == nil {
+			firstErr = cmd.Err()
+		}
+	}
+	return p.cmds, firstErr
+}
+
+func (c *countingMasterCmdable) Pipeline() redis.Pipeliner {
+	return &countingMasterPipeliner{master: c}
+}
+
+type multiMasterSlotProvider struct {
+	redisstore.SlotClientProvider
+	byKey map[string]*countingMasterCmdable
+	errs  map[string]error
+}
+
+func (p *multiMasterSlotProvider) Cmdable(_ context.Context, key string) (redis.Cmdable, error) {
+	if err := p.errs[key]; err != nil {
+		return nil, err
+	}
+	c, ok := p.byKey[key]
+	if !ok {
+		return nil, errors.New("unknown master for " + key)
+	}
+	return c, nil
+}
+
+func TestDeadLetterDepthsPipelinesPerMasterAndJoinsPartialErrors(t *testing.T) {
+	ctx := context.Background()
+	if _, err := DeadLetterDepths(ctx, nil, []string{"sub_a"}); err == nil {
+		t.Fatal("expected nil slot provider error")
+	}
+
+	keyA, _ := redisstore.DeadLetterKey("sub_a")
+	keyB, _ := redisstore.DeadLetterKey("sub_b")
+	keyC, _ := redisstore.DeadLetterKey("sub_c")
+	keyD, _ := redisstore.DeadLetterKey("sub_d")
+	keyE, _ := redisstore.DeadLetterKey("sub_e")
+
+	errKeyC := errors.New("hlen denied on sub_c")
+	errRouteE := errors.New("slot route unavailable for sub_e")
+
+	master1 := &countingMasterCmdable{
+		depths:    map[string]int64{keyA: 3, keyB: 7},
+		keyErrors: map[string]error{},
+	}
+	master2 := &countingMasterCmdable{
+		depths:    map[string]int64{keyD: 2},
+		keyErrors: map[string]error{keyC: errKeyC},
+	}
+	slots := &multiMasterSlotProvider{
+		byKey: map[string]*countingMasterCmdable{
+			keyA: master1,
+			keyB: master1,
+			keyC: master2,
+			keyD: master2,
+		},
+		errs: map[string]error{
+			keyE: errRouteE,
+		},
+	}
+
+	empty, err := DeadLetterDepths(ctx, slots, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty depths=%v err=%v", empty, err)
+	}
+
+	depths, err := DeadLetterDepths(ctx, slots, []string{"sub_a", "sub_b", "sub_c", "sub_d", "sub_e", "bad{sub"})
+	if !errors.Is(err, errKeyC) || !errors.Is(err, errRouteE) || !errors.Is(err, redisstore.ErrKey) {
+		t.Fatalf("joined err=%v, want errKeyC, errRouteE, and ErrKey", err)
+	}
+	if len(depths) != 3 || depths["sub_a"] != 3 || depths["sub_b"] != 7 || depths["sub_d"] != 2 {
+		t.Fatalf("depths=%v, want sub_a=3 sub_b=7 sub_d=2", depths)
+	}
+	if _, ok := depths["sub_c"]; ok {
+		t.Fatalf("failed sub_c should be omitted: %v", depths)
+	}
+	if master1.execCalls.Load() != 1 || master2.execCalls.Load() != 1 {
+		t.Fatalf("pipeline execs master1=%d master2=%d, want 1 and 1", master1.execCalls.Load(), master2.execCalls.Load())
+	}
+}

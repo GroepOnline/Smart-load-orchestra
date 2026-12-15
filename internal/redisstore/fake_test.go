@@ -23,7 +23,7 @@ import (
 // embedded Lua branch-for-branch; the tripwire test in lua_lint_test.go pins
 // every script SHA to a mirror so drift fails loudly.
 type fakeServer struct {
-	t    *testing.T
+	t    testing.TB
 	ln   net.Listener
 	addr string
 
@@ -49,7 +49,7 @@ func (e *replyError) Error() string { return e.msg }
 
 func errReply(msg string) *replyError { return &replyError{msg: msg} }
 
-func newFakeServer(t *testing.T) *fakeServer {
+func newFakeServer(t testing.TB) *fakeServer {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

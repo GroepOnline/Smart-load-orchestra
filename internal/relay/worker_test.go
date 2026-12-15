@@ -158,12 +158,38 @@ func (c *memStreamCmdable) XInfoGroups(ctx context.Context, stream string) *redi
 	return cmd
 }
 
+type memHLenPipeliner struct {
+	redis.Pipeliner
+	hlen func(context.Context, string) *redis.IntCmd
+	cmds []redis.Cmder
+}
+
+func (p *memHLenPipeliner) HLen(ctx context.Context, key string) *redis.IntCmd {
+	cmd := p.hlen(ctx, key)
+	p.cmds = append(p.cmds, cmd)
+	return cmd
+}
+
+func (p *memHLenPipeliner) Exec(_ context.Context) ([]redis.Cmder, error) {
+	var firstErr error
+	for _, cmd := range p.cmds {
+		if cmd.Err() != nil && firstErr == nil {
+			firstErr = cmd.Err()
+		}
+	}
+	return p.cmds, firstErr
+}
+
 func (c *memStreamCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
 	cmd := redis.NewIntCmd(context.Background())
 	c.store.mu.Lock()
 	defer c.store.mu.Unlock()
 	cmd.SetVal(c.store.dlqDepth[key])
 	return cmd
+}
+
+func (c *memStreamCmdable) Pipeline() redis.Pipeliner {
+	return &memHLenPipeliner{hlen: c.HLen}
 }
 
 type memOutbox struct {
@@ -653,6 +679,10 @@ func (c failingHLenCmdable) HLen(context.Context, string) *redis.IntCmd {
 	return cmd
 }
 
+func (c failingHLenCmdable) Pipeline() redis.Pipeliner {
+	return &memHLenPipeliner{hlen: c.HLen}
+}
+
 func TestStreamLagScrapeErrorIsExplicit(t *testing.T) {
 	cause := errors.New("xinfo groups unavailable")
 	w, err := NewWorker(testRelayConfig(t), Dependencies{
@@ -724,4 +754,264 @@ func TestDLQDepthScrapeErrorIsExplicit(t *testing.T) {
 	if strings.Contains(out, `chef_relay_dlq_depth{subscription="sub_01ARZ3NDEKTSV4RRFFQ69G5FE2"} 0`) {
 		t.Fatalf("metrics emitted false zero DLQ depth:\n%s", out)
 	}
+}
+
+type revisionedDestinations struct {
+	mu          sync.Mutex
+	rev         int64
+	dests       []domain.WebhookDestination
+	scanCalls   int
+	revCalls    int
+	revErr      error
+	scanStarted chan struct{}
+	scanRelease chan struct{}
+}
+
+func (d *revisionedDestinations) KindRevision(_ context.Context, _ domain.EntityKind) (int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.revCalls++
+	if d.revErr != nil {
+		return 0, d.revErr
+	}
+	return d.rev, nil
+}
+
+func (d *revisionedDestinations) Scan(_ context.Context, _ domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
+	d.mu.Lock()
+	d.scanCalls++
+	started := d.scanStarted
+	release := d.scanRelease
+	dests := append([]domain.WebhookDestination(nil), d.dests...)
+	d.mu.Unlock()
+
+	if started != nil {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+	}
+	if release != nil {
+		<-release
+	}
+
+	out := make([]json.RawMessage, 0, len(dests))
+	for _, dest := range dests {
+		raw, err := json.Marshal(dest)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, raw)
+	}
+	return out, "", nil
+}
+
+func TestWorkerDestinationCachePerBatchReuseAndImmediateInvalidation(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	streams := newMemStreamStore()
+	streamKey, err := redisstore.OutboxStreamKey(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dests := &revisionedDestinations{
+		rev: 1,
+		dests: []domain.WebhookDestination{{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://v1.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.failed"},
+		}},
+	}
+	var endpointsMu sync.Mutex
+	var endpoints []string
+	w, err := NewWorker(testRelayConfig(t), Dependencies{
+		Slots:        streams,
+		Outbox:       &memOutbox{streams: streams, events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			endpointsMu.Lock()
+			endpoints = append(endpoints, del.Endpoint)
+			endpointsMu.Unlock()
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := w.EnsureGroups(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.failed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enqueueBatch := func(n int) {
+		msgs := make([]redis.XMessage, n)
+		for i := range n {
+			msgs[i] = redis.XMessage{
+				ID:     "1700000000000-" + strconv.Itoa(i+1),
+				Values: map[string]any{"payload": string(rawEv)},
+			}
+		}
+		streams.mu.Lock()
+		streams.streams[streamKey] = msgs
+		streams.mu.Unlock()
+	}
+
+	// Batch 1 (32 messages): 1 KindRevision + 1 Scan (cold cache).
+	enqueueBatch(32)
+	if n, err := w.ConsumeShard(ctx, 0); err != nil || n != 32 {
+		t.Fatalf("batch1 n=%d err=%v", n, err)
+	}
+	dests.mu.Lock()
+	if dests.revCalls != 1 || dests.scanCalls != 1 {
+		t.Fatalf("after batch1 revCalls=%d scanCalls=%d, want 1 and 1", dests.revCalls, dests.scanCalls)
+	}
+	dests.mu.Unlock()
+
+	// Batch 2 (32 messages, unchanged rev): 1 KindRevision + 0 additional Scans.
+	enqueueBatch(32)
+	if n, err := w.ConsumeShard(ctx, 0); err != nil || n != 32 {
+		t.Fatalf("batch2 n=%d err=%v", n, err)
+	}
+	dests.mu.Lock()
+	if dests.revCalls != 2 || dests.scanCalls != 1 {
+		t.Fatalf("after batch2 revCalls=%d scanCalls=%d, want 2 and 1", dests.revCalls, dests.scanCalls)
+	}
+	dests.mu.Unlock()
+
+	// DLQDepths on unchanged rev reuses cached snapshot with 1 KindRevision + 0 Scans.
+	if _, err := w.DLQDepths(ctx); err != nil {
+		t.Fatalf("DLQDepths: %v", err)
+	}
+	dests.mu.Lock()
+	if dests.revCalls != 3 || dests.scanCalls != 1 {
+		t.Fatalf("after DLQDepths revCalls=%d scanCalls=%d, want 3 and 1", dests.revCalls, dests.scanCalls)
+	}
+	// Control-plane edit bumps kind_rev to 2 and rotates endpoint.
+	dests.rev = 2
+	dests.dests[0].Endpoint = "https://v2.example/hook"
+	dests.mu.Unlock()
+
+	// Batch 3 immediately sees rev=2, refreshes once, and delivers to v2 endpoint.
+	endpointsMu.Lock()
+	endpoints = nil
+	endpointsMu.Unlock()
+	enqueueBatch(4)
+	if n, err := w.ConsumeShard(ctx, 0); err != nil || n != 4 {
+		t.Fatalf("batch3 n=%d err=%v", n, err)
+	}
+	dests.mu.Lock()
+	if dests.revCalls != 4 || dests.scanCalls != 2 {
+		t.Fatalf("after batch3 revCalls=%d scanCalls=%d, want 4 and 2", dests.revCalls, dests.scanCalls)
+	}
+	dests.mu.Unlock()
+	endpointsMu.Lock()
+	if len(endpoints) != 4 || endpoints[0] != "https://v2.example/hook" {
+		t.Fatalf("endpoints=%v, want 4 deliveries to https://v2.example/hook", endpoints)
+	}
+	endpointsMu.Unlock()
+}
+
+func TestWorkerDestinationCacheSingleFlightCoalescing(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	dests := &revisionedDestinations{
+		rev: 1,
+		dests: []domain.WebhookDestination{{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://coalesced.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.failed"},
+		}},
+		scanStarted: make(chan struct{}, 1),
+		scanRelease: make(chan struct{}),
+	}
+	w, err := NewWorker(testRelayConfig(t), Dependencies{
+		Slots:        newMemStreamStore(),
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const callers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, callers)
+	results := make(chan int, callers)
+
+	// Start leader first and wait until it enters Scan.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		got, err := w.loadDestinations(context.Background())
+		if err != nil {
+			errs <- err
+			return
+		}
+		results <- len(got)
+	}()
+	<-dests.scanStarted
+
+	// Launch concurrent callers while refresh is in-flight and wait for them to enter loadDestinations.
+	var entered sync.WaitGroup
+	entered.Add(callers - 1)
+	for range callers - 1 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			entered.Done()
+			got, err := w.loadDestinations(context.Background())
+			if err != nil {
+				errs <- err
+				return
+			}
+			results <- len(got)
+		}()
+	}
+	entered.Wait()
+	time.Sleep(10 * time.Millisecond)
+
+	// Also verify waiter context cancellation does not block on in-flight leader.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := w.loadDestinations(cancelCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled waiter err=%v, want context.Canceled", err)
+	}
+
+	close(dests.scanRelease)
+	wg.Wait()
+	close(errs)
+	close(results)
+
+	for err := range errs {
+		t.Fatalf("concurrent loadDestinations error: %v", err)
+	}
+	count := 0
+	for n := range results {
+		if n != 1 {
+			t.Fatalf("loaded %d destinations, want 1", n)
+		}
+		count++
+	}
+	if count != callers {
+		t.Fatalf("got %d results, want %d", count, callers)
+	}
+	dests.mu.Lock()
+	if dests.revCalls != 1 || dests.scanCalls != 1 {
+		t.Fatalf("single-flight revCalls=%d scanCalls=%d, want 1 and 1", dests.revCalls, dests.scanCalls)
+	}
+	dests.mu.Unlock()
 }
