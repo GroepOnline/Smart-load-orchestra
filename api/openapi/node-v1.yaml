@@ -1428,17 +1428,21 @@ components:
         - completion_id
       additionalProperties: false
     Credentials:
-      description: Scoped short-lived credentials reference issued for an active attempt.
+      description: Scoped short-lived credentials reference and minted ephemeral token issued for an active attempt.
       type: object
       properties:
         secret_ref:
           type: string
+        token:
+          type: string
+          description: Ephemeral, single-repository credential minted for the active attempt.
         expires_at:
           type: string
           format: date-time
           pattern: Z$
       required:
         - secret_ref
+        - token
         - expires_at
       additionalProperties: false
     PresignRequest:

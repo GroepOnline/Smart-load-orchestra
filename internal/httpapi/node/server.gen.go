@@ -836,10 +836,13 @@ type Completion struct {
 // CompletionOutcomeClass Semantic terminal outcome classification. Omitted values derive passed from exit_code 0 and failed otherwise; non-passed classes never map to a succeeded attempt state.
 type CompletionOutcomeClass string
 
-// Credentials Scoped short-lived credentials reference issued for an active attempt.
+// Credentials Scoped short-lived credentials reference and minted ephemeral token issued for an active attempt.
 type Credentials struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	SecretRef string    `json:"secret_ref"`
+
+	// Token Ephemeral, single-repository credential minted for the active attempt.
+	Token string `json:"token"`
 }
 
 // Enrollment Node enrollment request advertising hardware resources and isolation capabilities.

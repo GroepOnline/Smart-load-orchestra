@@ -1570,6 +1570,7 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 	valkeyAddr := harness.StartValkey(t)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntitiesWithTimingAndNode(t, valkeyAddr, int64(acceptLeaseMS), int64(runningLeaseMS), nodeVersion)
+	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         strconv.Itoa(acceptLeaseMS),
 		"CHEF_RUNNING_LEASE_TTL_MS":  strconv.Itoa(runningLeaseMS),
@@ -1577,6 +1578,8 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+		"CHEF_GITHUB_API_BASE_URL":   brokerURL,
+		"CHEF_TEST_GH_APP_SECRET":    brokerSecret,
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
 	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
@@ -1621,7 +1624,6 @@ func TestLivePrivateGitHubDiscoveryEvidenceEndToEnd(t *testing.T) {
 		triggerEvents:     liveEvidenceStringListJSON(t, "SMART_LIVE_TRIGGER_EVENTS_JSON", []string{scenario.eventType}, 64),
 		concurrencyGroup:  os.Getenv("SMART_LIVE_CONCURRENCY_GROUP"),
 		concurrencyCancel: liveEvidenceOptionalBool(t, "SMART_LIVE_CONCURRENCY_CANCEL_IN_PROGRESS"),
-		gitTokenFile:      tokenFile,
 		githubURL:         github.URL,
 		checksToken:       checksToken,
 		checks:            checks,
@@ -2732,6 +2734,8 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	harness.ActivateDrainedJobConcurrencyIdentityCutover(t, valkeyAddr)
 	jwks, key, _ := harness.StartJWKS(t)
 	poolID, systemID, profileID, sourceID := seedRuntimeEntities(t, valkeyAddr)
+	const gitToken = "private-git-token"
+	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
 		"CHEF_RUNNING_LEASE_TTL_MS":  "4000",
@@ -2739,11 +2743,12 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
 		"CHEF_SELF_FENCE_MARGIN_MS":  "20",
+		"CHEF_GITHUB_API_BASE_URL":   brokerURL,
+		"CHEF_TEST_GH_APP_SECRET":    brokerSecret,
 	})
 	controlReader := harness.ControlToken(t, key, jwks.URL, "control:read")
 	controlEvidence := harness.ControlToken(t, key, jwks.URL, "control:read control:lease:worker")
 	controlWriter := harness.ControlToken(t, key, jwks.URL, "control:write")
-	const gitToken = "private-git-token"
 	fixture := createLocalEvidenceGitRemote(t, scenario, gitToken)
 	remoteBase, repo, headSHA, treeSHA, gitCAFile := fixture.remoteBase, fixture.repo, fixture.headSHA, fixture.treeSHA, fixture.caFile
 	executionHeadSHA := fixture.executionHeadSHA(scenario)
@@ -2991,7 +2996,6 @@ type localEvidenceExecutionInput struct {
 	probeFile         string
 	logMarker         string
 	expectedExitCode  int
-	gitTokenFile      string
 	probeContent      string
 	commandParts      []string
 	triggerEvents     []string
@@ -3126,10 +3130,6 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		t.Fatal(err)
 	}
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
-	gitTokenFile := in.gitTokenFile
-	if gitTokenFile == "" {
-		gitTokenFile = writeLocalEvidenceSecret(t, "git-token", in.gitToken)
-	}
 	ctx, cancel := contextWithLocalEvidenceTimeout(t)
 	defer cancel()
 	runner := exec.CommandContext(ctx, in.runnerBin,
@@ -3137,7 +3137,7 @@ func proveLocalEvidenceExecution(t *testing.T, in localEvidenceExecutionInput) {
 		"--cpu-millis", "100", "--memory-bytes", "67108864", "--disk-bytes", "1073741824", "--available-slots", "1",
 		"--heartbeat-interval-ms", "100", "--accept-ttl-ms", strconv.Itoa(acceptLeaseMS), "--running-lease-ttl-ms", strconv.Itoa(runningLeaseMS),
 		"--reaper-interval-ms", "100", "--failover-budget-ms", "100", "--self-fence-margin-ms", "20", "--output-drain-timeout-ms", "1000", "--offline-log-buffer-bytes", "65536", "--node-max-response-bytes", "65536",
-		"--workspace-root", workspaceRoot, "--git-base-url", in.remoteBase, "--git-token-file", gitTokenFile, "--git-ca-file", in.gitCAFile, "--repo-materialize-timeout-ms", strconv.Itoa(materializeMS), "--toolchain-probe-timeout-ms", strconv.Itoa(materializeMS), "--exec-env-allow", "PATH",
+		"--workspace-root", workspaceRoot, "--git-base-url", in.remoteBase, "--git-ca-file", in.gitCAFile, "--repo-materialize-timeout-ms", strconv.Itoa(materializeMS), "--toolchain-probe-timeout-ms", strconv.Itoa(materializeMS), "--exec-env-allow", "PATH",
 	)
 	out, err := runner.CombinedOutput()
 	runnerOut := string(out)

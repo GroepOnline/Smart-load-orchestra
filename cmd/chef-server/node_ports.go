@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
+	"github.com/aws/aws-sdk-go-v2/aws"
+)
+
+type githubBrokerAdapter struct {
+	broker *auth.GitHubAppBroker
+}
+
+func (a githubBrokerAdapter) IssueAttemptToken(ctx context.Context, req nodeapi.CredentialRequest) (nodeapi.IssuedCredential, error) {
+	minted, err := a.broker.IssueAttemptToken(ctx, auth.AttemptCredentialRequest{
+		AttemptID:   req.AttemptID,
+		Repository:  req.Repository,
+		SecretRefID: req.SecretRef.ID,
+		SecretRef: auth.SecretRef{
+			Provider:        string(req.SecretRef.Provider),
+			ExternalURI:     req.SecretRef.ExternalURI,
+			AllowedBindings: req.SecretRef.AllowedBindings,
+		},
+		LeaseTTL: req.LeaseTTL,
+	})
+	if err != nil {
+		return nodeapi.IssuedCredential{}, err
+	}
+	return nodeapi.IssuedCredential{
+		SecretRef: minted.SecretRef,
+		Token:     minted.Token,
+		ExpiresAt: minted.ExpiresAt,
+	}, nil
+}
+
+func (a githubBrokerAdapter) RevokeAttemptToken(ctx context.Context, attemptID string) error {
+	return a.broker.RevokeAttemptToken(ctx, attemptID)
+}
+
+type storagePresignerAdapter struct {
+	presigner *storage.Presigner
+}
+
+func (a storagePresignerAdapter) PresignArtifact(ctx context.Context, req nodeapi.ArtifactPresignRequest) (nodeapi.PresignedArtifact, error) {
+	scope, err := storage.ScopeForTrustTier(req.TrustTier)
+	if err != nil {
+		return nodeapi.PresignedArtifact{}, err
+	}
+	res, err := a.presigner.Presign(ctx, scope, req.TenantID, req.AttemptID, req.ArtifactPath, req.Method)
+	if err != nil {
+		return nodeapi.PresignedArtifact{}, err
+	}
+	return nodeapi.PresignedArtifact{
+		URL:       res.URL,
+		ExpiresAt: res.ExpiresAt,
+	}, nil
+}
+
+type staticAWSCreds struct {
+	accessKeyID     string
+	secretAccessKey string
+}
+
+func (c staticAWSCreds) Retrieve(_ context.Context) (aws.Credentials, error) {
+	return aws.Credentials{
+		AccessKeyID:     c.accessKeyID,
+		SecretAccessKey: c.secretAccessKey,
+		Source:          "env",
+	}, nil
+}
+
+func buildNodeBrokerAndPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.DynamicCredentialBroker, nodeapi.ArtifactPresigner, io.Closer, error) {
+	broker, resolver, err := buildNodeCredentialBroker(cfg, contract)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	presigner, err := buildNodeArtifactPresigner(cfg, contract)
+	if err != nil {
+		if resolver != nil {
+			_ = resolver.Close()
+		}
+		return nil, nil, nil, err
+	}
+	var closer io.Closer
+	if resolver != nil {
+		closer = resolver
+	}
+	return broker, presigner, closer, nil
+}
+
+func readVaultTokenFromEnv() (string, error) {
+	if token := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN")); token != "" {
+		return token, nil
+	}
+	if file := strings.TrimSpace(os.Getenv("CHEF_VAULT_TOKEN_FILE")); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("node plane: read CHEF_VAULT_TOKEN_FILE: %w", err)
+		}
+		tok := strings.TrimSpace(string(raw))
+		if tok == "" {
+			return "", fmt.Errorf("node plane: CHEF_VAULT_TOKEN_FILE is empty")
+		}
+		return tok, nil
+	}
+	return "", fmt.Errorf("node plane: CHEF_VAULT_ADDR requires CHEF_VAULT_TOKEN or CHEF_VAULT_TOKEN_FILE")
+}
+
+func buildNodeCredentialBroker(cfg controlPlaneFile, contract offlineContract) (nodeapi.DynamicCredentialBroker, *auth.Resolver, error) {
+	apiBaseURL := strings.TrimSpace(os.Getenv("CHEF_GITHUB_API_BASE_URL"))
+	if apiBaseURL == "" {
+		return nil, nil, nil
+	}
+	if cfg.Node.CredentialMintTimeoutMS <= 0 || cfg.Node.CredentialMintTimeoutMS >= contract.RunningLeaseTTLMS {
+		return nil, nil, fmt.Errorf("node plane: credential_mint_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	}
+	timeout := time.Duration(cfg.Node.CredentialMintTimeoutMS) * time.Millisecond
+	var custom []auth.Backend
+	if vaultAddr := strings.TrimSpace(os.Getenv("CHEF_VAULT_ADDR")); vaultAddr != "" {
+		token, err := readVaultTokenFromEnv()
+		if err != nil {
+			return nil, nil, err
+		}
+		vb, err := auth.NewVaultBackend(auth.VaultBackendConfig{
+			Address:          vaultAddr,
+			Token:            token,
+			Version:          version,
+			Timeout:          timeout,
+			MaxResponseBytes: cfg.SecretMaxBytes,
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("node plane: vault backend: %w", err)
+		}
+		custom = append(custom, vb)
+	}
+	resolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       os.Getenv("CHEF_SECRET_FILE_ROOT"),
+		MaxSecretBytes: cfg.SecretMaxBytes,
+		Custom:         custom,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("node plane: secret resolver: %w", err)
+	}
+	broker, err := auth.NewGitHubAppBroker(auth.GitHubAppBrokerConfig{
+		Resolver:         resolver,
+		APIBaseURL:       apiBaseURL,
+		Binding:          cfg.Node.CredentialSecretBinding,
+		Version:          version,
+		Timeout:          timeout,
+		MaxResponseBytes: cfg.SecretMaxBytes,
+	})
+	if err != nil {
+		_ = resolver.Close()
+		return nil, nil, fmt.Errorf("node plane: github app broker: %w", err)
+	}
+	return githubBrokerAdapter{broker: broker}, resolver, nil
+}
+
+func buildNodeArtifactPresigner(cfg controlPlaneFile, contract offlineContract) (nodeapi.ArtifactPresigner, error) {
+	endpoint := strings.TrimSpace(os.Getenv("CHEF_STORAGE_ENDPOINT"))
+	if endpoint == "" {
+		return nil, nil
+	}
+	if cfg.Node.StorageSTSTimeoutMS <= 0 || cfg.Node.StorageSTSTimeoutMS >= contract.RunningLeaseTTLMS {
+		return nil, fmt.Errorf("node plane: storage_sts_timeout_ms must be positive and shorter than running_lease_ttl_ms")
+	}
+	if cfg.Node.StoragePresignTTLSec <= 0 {
+		return nil, fmt.Errorf("node plane: storage_presign_ttl_sec must be positive")
+	}
+	usePathStyle, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("CHEF_STORAGE_USE_PATH_STYLE")))
+	presigner, err := storage.NewPresigner(storage.PresignerConfig{
+		Endpoint:    endpoint,
+		Bucket:      strings.TrimSpace(os.Getenv("CHEF_STORAGE_BUCKET")),
+		Region:      strings.TrimSpace(os.Getenv("CHEF_STORAGE_REGION")),
+		STSEndpoint: strings.TrimSpace(os.Getenv("CHEF_STORAGE_STS_ENDPOINT")),
+		STSRoleARN:  strings.TrimSpace(os.Getenv("CHEF_STORAGE_STS_ROLE_ARN")),
+		BaseCredentials: staticAWSCreds{
+			accessKeyID:     strings.TrimSpace(os.Getenv("CHEF_STORAGE_ACCESS_KEY_ID")),
+			secretAccessKey: strings.TrimSpace(os.Getenv("CHEF_STORAGE_SECRET_ACCESS_KEY")),
+		},
+		Namespaces: storage.NamespacePolicy{
+			Trusted:   cfg.Node.StorageTrustedPrefix,
+			Untrusted: cfg.Node.StorageUntrustedPrefix,
+		},
+		PresignTTL:       time.Duration(cfg.Node.StoragePresignTTLSec) * time.Second,
+		STSTimeout:       time.Duration(cfg.Node.StorageSTSTimeoutMS) * time.Millisecond,
+		MaxResponseBytes: cfg.SecretMaxBytes,
+		UsePathStyle:     usePathStyle,
+		Version:          version,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("node plane: artifact presigner: %w", err)
+	}
+	return storagePresignerAdapter{presigner: presigner}, nil
+}

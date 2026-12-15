@@ -226,6 +226,27 @@ type AttemptJob struct {
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
+// Credentials mirrors the node Credentials schema returned by
+// POST /v1/node/attempts/{attId}/credentials.
+type Credentials struct {
+	SecretRef string    `json:"secret_ref"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// PresignRequest is the POST /v1/node/attempts/{attId}/artifacts/presign body.
+type PresignRequest struct {
+	ArtifactPath string `json:"artifact_path"`
+	Method       string `json:"method"`
+}
+
+// Presign mirrors the node Presign schema returned by
+// POST /v1/node/attempts/{attId}/artifacts/presign.
+type Presign struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
 	ExitCode           int64   `json:"exit_code"`
@@ -450,6 +471,116 @@ func (c *NodeClient) CompleteAttempt(ctx context.Context, attemptID string, fenc
 	err := c.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/complete",
 		completion, &att, http.StatusOK, &fenceToken, completionIdempotencyKey(c.idemNamespace, attemptID, completion.CompletionID))
 	return att, err
+}
+
+// IssueAttemptCredentials mints a single-repository, lease-bounded ephemeral
+// token for the active attempt under the presented fence token; expected status
+// 200 with Credentials.
+func (c *NodeClient) IssueAttemptCredentials(ctx context.Context, attemptID string, fenceToken int64) (Credentials, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return Credentials{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return Credentials{}, err
+	}
+	var creds Credentials
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials", nil, &creds, http.StatusOK, &fenceToken); err != nil {
+		return Credentials{}, err
+	}
+	if creds.SecretRef == "" || creds.Token == "" || creds.ExpiresAt.IsZero() {
+		return Credentials{}, errors.New("runtime: attempt credentials response missing secret_ref, token or expires_at")
+	}
+	return creds, nil
+}
+
+// PresignArtifact requests an STS-scoped presigned GET or PUT artifact URL for
+// the active attempt under the presented fence token; expected status 200.
+func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenceToken int64, req PresignRequest) (Presign, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return Presign{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return Presign{}, err
+	}
+	if strings.TrimSpace(req.ArtifactPath) == "" || (req.Method != http.MethodGet && req.Method != http.MethodPut) {
+		return Presign{}, errors.New("runtime: presign requires artifact_path and GET or PUT method")
+	}
+	var out Presign
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/artifacts/presign", req, &out, http.StatusOK, &fenceToken); err != nil {
+		return Presign{}, err
+	}
+	if strings.TrimSpace(out.URL) == "" || out.ExpiresAt.IsZero() {
+		return Presign{}, errors.New("runtime: presign response missing url or expires_at")
+	}
+	return out, nil
+}
+
+// UploadArtifact requests an STS-scoped presigned PUT URL from Plane 2 and
+// streams body directly to object storage without attaching the node bearer
+// JWT.
+func (c *NodeClient) UploadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string, body io.Reader) error {
+	presigned, err := c.PresignArtifact(ctx, attemptID, fenceToken, PresignRequest{
+		ArtifactPath: artifactPath,
+		Method:       http.MethodPut,
+	})
+	if err != nil {
+		return err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPut, presigned.URL, body)
+	if err != nil {
+		return fmt.Errorf("runtime: build presigned artifact PUT: %w", err)
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("runtime: upload presigned artifact: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, c.maxResponse))
+	_ = res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return fmt.Errorf("runtime: upload presigned artifact returned HTTP %d", res.StatusCode)
+	}
+	return nil
+}
+
+// DownloadArtifact requests an STS-scoped presigned GET URL from Plane 2 and
+// reads the bounded artifact body from object storage without attaching the
+// node bearer JWT.
+func (c *NodeClient) DownloadArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath string) ([]byte, error) {
+	presigned, err := c.PresignArtifact(ctx, attemptID, fenceToken, PresignRequest{
+		ArtifactPath: artifactPath,
+		Method:       http.MethodGet,
+	})
+	if err != nil {
+		return nil, err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, presigned.URL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: build presigned artifact GET: %w", err)
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: download presigned artifact: %w", err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	readCap := c.maxResponse
+	if readCap < math.MaxInt64 {
+		readCap++
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, readCap))
+	if err != nil {
+		return nil, fmt.Errorf("runtime: read presigned artifact: %w", err)
+	}
+	if int64(len(data)) > c.maxResponse {
+		return nil, fmt.Errorf("runtime: presigned artifact exceeds %d bytes", c.maxResponse)
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("runtime: download presigned artifact returned HTTP %d", res.StatusCode)
+	}
+	return data, nil
 }
 
 // Completion retries continue after one client call returns. A client-local

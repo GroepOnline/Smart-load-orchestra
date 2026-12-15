@@ -311,5 +311,6 @@ func (s *Service) CompleteAttemptWithOutcomeClass(ctx context.Context, sysID, at
 	}
 	// Terminal replays must settle the amount stored by the first completion.
 	s.logDeferredSettlement(ctx, att, s.settleAttemptBudget(ctx, att))
+	s.revokeAttemptCredentials(ctx, att, "attempt_completed")
 	return s.commitAttemptMutation(ctx, m, att)
 }
