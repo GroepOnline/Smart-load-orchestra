@@ -41,6 +41,7 @@ type FileConfig struct {
 	MaxDeliveryAttempts      int           `json:"max_delivery_attempts"`
 	WebhookDeliveryTimeoutMS int64         `json:"webhook_delivery_timeout_ms"`
 	DestinationScanPageLimit int           `json:"destination_scan_page_limit"`
+	DLQDepthConcurrency      int           `json:"dlq_depth_concurrency"`
 	SecretMaxBytes           int64         `json:"secret_max_bytes"`
 	WebhookSecretBinding     string        `json:"webhook_secret_binding"`
 	HTTPReadHeaderTimeoutMS  int64         `json:"http_read_header_timeout_ms"`
@@ -64,6 +65,7 @@ type Config struct {
 	MaxDeliveryAttempts      int
 	WebhookDeliveryTimeout   time.Duration
 	DestinationScanPageLimit int
+	DLQDepthConcurrency      int
 	SecretMaxBytes           int64
 	WebhookSecretBinding     string
 	HTTPReadHeaderTimeout    time.Duration
@@ -130,8 +132,8 @@ func (c FileConfig) validateTimersAndBatches() error {
 	if c.StreamClaimMinIdleMS < 1 || c.StreamClaimIntervalMS < 1 || c.StreamClaimBatchSize < 1 {
 		return fmt.Errorf("relay: stream claim idle, interval, and batch size must be positive")
 	}
-	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeoutMS < 1 || c.DestinationScanPageLimit < 1 {
-		return fmt.Errorf("relay: delivery attempts, timeout, and destination scan page limit must be positive")
+	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeoutMS < 1 || c.DestinationScanPageLimit < 1 || c.DLQDepthConcurrency < 1 {
+		return fmt.Errorf("relay: delivery attempts, timeout, destination scan page limit, and dlq depth concurrency must be positive")
 	}
 	if c.HTTPReadHeaderTimeoutMS < 1 || c.HTTPShutdownTimeoutMS < 1 {
 		return fmt.Errorf("relay: http_read_header_timeout_ms and http_shutdown_timeout_ms must be positive")
@@ -166,6 +168,7 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 		MaxDeliveryAttempts:      c.MaxDeliveryAttempts,
 		WebhookDeliveryTimeout:   time.Duration(c.WebhookDeliveryTimeoutMS) * time.Millisecond,
 		DestinationScanPageLimit: c.DestinationScanPageLimit,
+		DLQDepthConcurrency:      c.DLQDepthConcurrency,
 		SecretMaxBytes:           c.SecretMaxBytes,
 		WebhookSecretBinding:     c.WebhookSecretBinding,
 		HTTPReadHeaderTimeout:    time.Duration(c.HTTPReadHeaderTimeoutMS) * time.Millisecond,
@@ -186,14 +189,8 @@ func (c Config) Validate() error {
 	if err := c.validateStreamSettings(); err != nil {
 		return err
 	}
-	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 {
-		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, and destination scan page limit must be positive")
-	}
-	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond {
-		return fmt.Errorf("relay: http read header and shutdown timeouts must be positive")
-	}
-	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
-		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
+	if err := c.validateDeliveryAndHTTP(); err != nil {
+		return err
 	}
 	if err := c.WritePin.Validate(); err != nil {
 		return fmt.Errorf("relay: invalid write durability pin: %w", err)
@@ -205,6 +202,19 @@ func (c Config) Validate() error {
 		if shard < 0 || shard >= c.EventShardCount {
 			return fmt.Errorf("relay: shard %d out of [0, %d)", shard, c.EventShardCount)
 		}
+	}
+	return nil
+}
+
+func (c Config) validateDeliveryAndHTTP() error {
+	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 || c.DLQDepthConcurrency < 1 {
+		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, destination scan page limit, and dlq depth concurrency must be positive")
+	}
+	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond {
+		return fmt.Errorf("relay: http read header and shutdown timeouts must be positive")
+	}
+	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
+		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
 	}
 	return nil
 }

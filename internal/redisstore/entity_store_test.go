@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1912,5 +1914,211 @@ func TestPullRequestCancellationKeyValidation(t *testing.T) {
 	}
 	if first == second {
 		t.Fatal("distinct cancellation holders share one report key")
+	}
+}
+
+type scanPipelineHook struct {
+	mu               sync.Mutex
+	pipelineBatches  [][]string
+	unpipelinedHMGet int
+}
+
+func (h *scanPipelineHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+
+func (h *scanPipelineHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		if strings.EqualFold(cmd.Name(), "hmget") {
+			h.mu.Lock()
+			h.unpipelinedHMGet++
+			h.mu.Unlock()
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *scanPipelineHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		names := make([]string, len(cmds))
+		for i, cmd := range cmds {
+			names[i] = strings.ToUpper(cmd.Name())
+		}
+		h.mu.Lock()
+		h.pipelineBatches = append(h.pipelineBatches, names)
+		h.mu.Unlock()
+		return next(ctx, cmds)
+	}
+}
+
+func TestEntityStoreScanPipelinedHMGet(t *testing.T) {
+	f := newFakeServer(t)
+	client := newClient(t, f.addr)
+	hook := &scanPipelineHook{}
+	client.AddHook(hook)
+
+	store, err := NewEntityStore(NewStandalonePin(client), newTestClock(), Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	ids := []string{
+		"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1",
+		"polp_01ARZ3NDEKTSV4RRFFQ69G5FA2",
+		"polp_01ARZ3NDEKTSV4RRFFQ69G5FA3",
+	}
+	for _, id := range ids {
+		payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1,"name":"n"}`, id))
+		if err := store.Create(ctx, domain.KindPool, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Inject a stale index member (no entity hash) before FA1 to verify ErrNotFound skipping.
+	idxKey, err := EntityIndexKey(domain.KindPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.zset(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"] = 0
+	var recorded [][]string
+	f.onCommand = func(args []string) {
+		recorded = append(recorded, append([]string(nil), args...))
+	}
+	f.mu.Unlock()
+
+	// Page 1: limit=2 (batch=3). First ZRANGE returns [FA0(stale), FA1, FA2] -> 2 items,
+	// second ZRANGE returns [FA3] -> hits limit and returns cursor FA2.
+	page1, next1, err := store.Scan(ctx, domain.KindPool, "", 2)
+	if err != nil {
+		t.Fatalf("page1 err=%v", err)
+	}
+	if len(page1) != 2 || next1 != ids[1] {
+		t.Fatalf("page1 len=%d next=%q, want 2 and %q", len(page1), next1, ids[1])
+	}
+
+	// Reset counters and verify a clean single-page scan with 2 items + 1 lookahead (limit=2, no stale entries).
+	f.mu.Lock()
+	delete(f.zset(idxKey), "polp_01ARZ3NDEKTSV4RRFFQ69G5FA0")
+	recorded = nil
+	f.mu.Unlock()
+	hook.mu.Lock()
+	hook.pipelineBatches = nil
+	hook.unpipelinedHMGet = 0
+	hook.mu.Unlock()
+
+	page1Clean, next1Clean, err := store.Scan(ctx, domain.KindPool, "", 2)
+	if err != nil {
+		t.Fatalf("clean page1 err=%v", err)
+	}
+	if len(page1Clean) != 2 || next1Clean != ids[1] {
+		t.Fatalf("clean page1 len=%d next=%q, want 2 and %q", len(page1Clean), next1Clean, ids[1])
+	}
+
+	f.mu.Lock()
+	cmds := append([][]string(nil), recorded...)
+	f.mu.Unlock()
+
+	var zrangeCount, hmgetCount int
+	for _, cmd := range cmds {
+		if len(cmd) == 0 {
+			continue
+		}
+		switch strings.ToUpper(cmd[0]) {
+		case "ZRANGE":
+			zrangeCount++
+		case "HMGET":
+			hmgetCount++
+			if !SameSlot(idxKey, cmd[1]) {
+				t.Fatalf("HMGET key %q not in same slot as index %q", cmd[1], idxKey)
+			}
+		}
+	}
+	if zrangeCount != 1 || hmgetCount != 3 {
+		t.Fatalf("commands zrange=%d hmget=%d, want 1 and 3 (all=%v)", zrangeCount, hmgetCount, cmds)
+	}
+	hook.mu.Lock()
+	batches := append([][]string(nil), hook.pipelineBatches...)
+	unpipelined := hook.unpipelinedHMGet
+	hook.mu.Unlock()
+	if unpipelined != 0 {
+		t.Fatalf("unpipelined HMGET count=%d, want 0", unpipelined)
+	}
+	if len(batches) != 1 || len(batches[0]) != 3 {
+		t.Fatalf("pipeline batches=%v, want 1 batch of 3 HMGETs", batches)
+	}
+
+	// Page 2 from cursor returns remaining item and empty cursor.
+	page2, next2, err := store.Scan(ctx, domain.KindPool, next1Clean, 2)
+	if err != nil {
+		t.Fatalf("page2 err=%v", err)
+	}
+	if len(page2) != 1 || next2 != "" {
+		t.Fatalf("page2 len=%d next=%q, want 1 and empty", len(page2), next2)
+	}
+
+	// Verify HMGET error propagation through the pipeline.
+	f.mu.Lock()
+	f.commandError = func(args []string) *replyError {
+		if len(args) > 0 && strings.EqualFold(args[0], "HMGET") {
+			return errReply("ERR hmget boom")
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	if _, _, err := store.Scan(ctx, domain.KindPool, "", 2); err == nil {
+		t.Fatal("expected Scan error when pipelined HMGET fails")
+	}
+}
+
+func newBenchFakeServer(b *testing.B) *fakeServer {
+	b.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		b.Fatal(err)
+	}
+	f := &fakeServer{
+		ln:      ln,
+		addr:    ln.Addr().String(),
+		db:      map[string]map[string]string{},
+		zsets:   map[string]map[string]int64{},
+		streams: map[string][]map[string]string{},
+		scripts: map[string]scriptImpl{},
+		loads:   map[string]int{},
+	}
+	for _, s := range Scripts {
+		f.scripts[s.SHA] = scriptImpls[s.Name]
+	}
+	go f.serve()
+	b.Cleanup(func() { _ = f.ln.Close() })
+	return f
+}
+
+func BenchmarkEntityStoreScan(b *testing.B) {
+	f := newBenchFakeServer(b)
+	client := redis.NewClient(&redis.Options{Addr: f.addr})
+	b.Cleanup(func() { _ = client.Close() })
+	store, err := NewEntityStore(NewStandalonePin(client), newTestClock(), Pin{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	const total = 100
+	for i := range total {
+		id := fmt.Sprintf("sub_01ARZ3NDEKTSV4RRFFQ69G%04d", i)
+		payload := json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1,"endpoint":"https://hook.example/%d"}`, id, i))
+		if err := store.Create(ctx, domain.KindWebhookDestination, payload); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		items, next, err := store.Scan(ctx, domain.KindWebhookDestination, "", total)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(items) != total || next != "" {
+			b.Fatalf("Scan len=%d next=%q, want %d and empty", len(items), next, total)
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -183,13 +184,13 @@ func (w *Worker) ConsumeShard(ctx context.Context, shard int) (int, error) {
 		}
 		return 0, fmt.Errorf("relay: xreadgroup %q: %w", streamKey, err)
 	}
+	var dests batchDestinations
 	processed := 0
 	for _, stream := range streams {
-		for _, msg := range stream.Messages {
-			if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
-				return processed, err
-			}
-			processed++
+		n, err := w.processMessageBatch(ctx, c, streamKey, stream.Messages, &dests)
+		processed += n
+		if err != nil {
+			return processed, err
 		}
 	}
 	return processed, nil
@@ -226,15 +227,13 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 		}
 		return 0, fmt.Errorf("relay: xautoclaim %q: %w", streamKey, err)
 	}
-	processed := 0
-	for _, msg := range msgs {
-		if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
-			w.reclaimMu.Lock()
-			w.reclaimStarts[shard] = "0-0"
-			w.reclaimMu.Unlock()
-			return processed, err
-		}
-		processed++
+	var dests batchDestinations
+	processed, err := w.processMessageBatch(ctx, c, streamKey, msgs, &dests)
+	if err != nil {
+		w.reclaimMu.Lock()
+		w.reclaimStarts[shard] = "0-0"
+		w.reclaimMu.Unlock()
+		return processed, err
 	}
 	w.reclaimMu.Lock()
 	if next == "" {
@@ -245,23 +244,64 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 	return processed, nil
 }
 
-func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey string, msg redis.XMessage) error {
+type batchDestinations struct {
+	loaded bool
+	items  []domain.WebhookDestination
+}
+
+func (b *batchDestinations) get(ctx context.Context, w *Worker) ([]domain.WebhookDestination, error) {
+	if b.loaded {
+		return b.items, nil
+	}
+	dests, err := w.loadDestinations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.items = dests
+	b.loaded = true
+	return b.items, nil
+}
+
+func (w *Worker) processMessageBatch(ctx context.Context, c redis.Cmdable, streamKey string, msgs []redis.XMessage, dests *batchDestinations) (int, error) {
+	processed := 0
+	for _, msg := range msgs {
+		rawPayload, ev, valid, err := w.decodeOrDropMessage(ctx, c, streamKey, msg)
+		if err != nil {
+			return processed, err
+		}
+		if !valid {
+			processed++
+			continue
+		}
+		destinations, err := dests.get(ctx, w)
+		if err != nil {
+			return processed, err
+		}
+		if err := w.processMessage(ctx, c, streamKey, msg.ID, rawPayload, ev, destinations); err != nil {
+			return processed, err
+		}
+		processed++
+	}
+	return processed, nil
+}
+
+func (w *Worker) decodeOrDropMessage(ctx context.Context, c redis.Cmdable, streamKey string, msg redis.XMessage) (string, domain.Event, bool, error) {
 	rawPayload, ok := msg.Values["payload"].(string)
 	if !ok || rawPayload == "" {
 		w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping malformed stream entry without payload",
 			slog.String("stream", streamKey), slog.String("message_id", msg.ID))
-		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
+		return "", domain.Event{}, false, c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
 	}
 	var ev domain.Event
 	if err := json.Unmarshal([]byte(rawPayload), &ev); err != nil {
 		w.logger.LogAttrs(ctx, slog.LevelWarn, "relay dropping undecodable event payload",
 			slog.String("stream", streamKey), slog.String("message_id", msg.ID), slog.String("error", err.Error()))
-		return c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
+		return "", domain.Event{}, false, c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err()
 	}
-	destinations, err := w.loadDestinations(ctx)
-	if err != nil {
-		return err
-	}
+	return rawPayload, ev, true, nil
+}
+
+func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey, msgID, rawPayload string, ev domain.Event, destinations []domain.WebhookDestination) error {
 	for _, dest := range destinations {
 		if !slices.Contains(dest.EventTypes, ev.Type) {
 			continue
@@ -281,8 +321,8 @@ func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey 
 		}
 		w.recordOutcome(ctx, dest.ID, ev.ID, res)
 	}
-	if err := c.XAck(ctx, streamKey, w.cfg.StreamGroup, msg.ID).Err(); err != nil {
-		return fmt.Errorf("relay: xack %q %q: %w", streamKey, msg.ID, err)
+	if err := c.XAck(ctx, streamKey, w.cfg.StreamGroup, msgID).Err(); err != nil {
+		return fmt.Errorf("relay: xack %q %q: %w", streamKey, msgID, err)
 	}
 	return nil
 }
@@ -424,6 +464,11 @@ func (w *Worker) shardLag(ctx context.Context, shard int) (int64, error) {
 	return 0, fmt.Errorf("stream group %s missing", w.cfg.StreamGroup)
 }
 
+type dlqDepthResult struct {
+	depth int64
+	err   error
+}
+
 // DLQDepths reports the current "{dlq:<subId>}" entry count for every
 // configured WebhookDestination subscription. Subscriptions that cannot be
 // inspected are omitted and reported through the returned error.
@@ -433,16 +478,42 @@ func (w *Worker) DLQDepths(ctx context.Context) (map[string]int64, error) {
 	if err != nil {
 		return out, err
 	}
+	if len(destinations) == 0 {
+		return out, nil
+	}
+	results := w.fetchDLQDepths(ctx, destinations)
 	var errs []error
-	for _, dest := range destinations {
-		depth, err := webhook.DeadLetterDepth(ctx, w.deps.Slots, dest.ID)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", dest.ID, err))
+	for i, res := range results {
+		if res.err != nil {
+			errs = append(errs, fmt.Errorf("subscription %s dlq depth: %w", destinations[i].ID, res.err))
 			continue
 		}
-		out[dest.ID] = depth
+		out[destinations[i].ID] = res.depth
 	}
 	return out, errors.Join(errs...)
+}
+
+func (w *Worker) fetchDLQDepths(ctx context.Context, destinations []domain.WebhookDestination) []dlqDepthResult {
+	results := make([]dlqDepthResult, len(destinations))
+	workers := min(w.cfg.DLQDepthConcurrency, len(destinations))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(destinations) {
+					return
+				}
+				depth, err := webhook.DeadLetterDepth(ctx, w.deps.Slots, destinations[idx].ID)
+				results[idx] = dlqDepthResult{depth: depth, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+	return results
 }
 
 // WriteMetrics renders stream lag, delivery outcomes, and per-subscription DLQ

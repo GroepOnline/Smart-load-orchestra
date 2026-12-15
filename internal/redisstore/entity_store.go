@@ -450,28 +450,66 @@ func (s *EntityStore) scanIndex(ctx context.Context, idxKey, cursor string, limi
 		if len(ids) == 0 {
 			return items, "", nil
 		}
-		for _, id := range ids {
-			cur = id
-			entKey, err := keyFor(id)
-			if err != nil {
-				continue
-			}
-			raw, _, err := s.loadDoc(ctx, entKey)
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, "", err
-			}
-			if len(items) == limit {
-				return items, itemsLastID(items, id), nil
-			}
-			items = append(items, raw)
+		cur = ids[len(ids)-1]
+		var next string
+		var done bool
+		items, next, done, err = scanIndexPage(ctx, c, idxKey, ids, limit, items, keyFor)
+		if err != nil {
+			return nil, "", err
+		}
+		if done {
+			return items, next, nil
 		}
 		if int64(len(ids)) < batch {
 			return items, "", nil
 		}
 	}
+}
+
+type scanPageEntry struct {
+	id     string
+	entKey string
+	cmd    *redis.SliceCmd
+}
+
+func scanIndexPage(ctx context.Context, c redis.Cmdable, idxKey string, ids []string, limit int, items []json.RawMessage, keyFor func(string) (string, error)) ([]json.RawMessage, string, bool, error) {
+	entries := make([]scanPageEntry, 0, len(ids))
+	for _, id := range ids {
+		entKey, err := keyFor(id)
+		if err != nil {
+			continue
+		}
+		entries = append(entries, scanPageEntry{id: id, entKey: entKey})
+	}
+	if len(entries) == 0 {
+		return items, "", false, nil
+	}
+	pipe := c.Pipeline()
+	for i := range entries {
+		entries[i].cmd = pipe.HMGet(ctx, entries[i].entKey, "payload", "rev")
+	}
+	_, execErr := pipe.Exec(ctx)
+	for _, entry := range entries {
+		vals, err := entry.cmd.Result()
+		if err != nil {
+			return nil, "", false, fmt.Errorf("redisstore: load %q: %w", entry.entKey, err)
+		}
+		raw, _, err := decodeEntityDoc(entry.entKey, vals)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, "", false, err
+		}
+		if len(items) == limit {
+			return items, itemsLastID(items, entry.id), true, nil
+		}
+		items = append(items, raw)
+	}
+	if execErr != nil && !errors.Is(execErr, redis.Nil) {
+		return nil, "", false, fmt.Errorf("redisstore: scan pipeline %q: %w", idxKey, execErr)
+	}
+	return items, "", false, nil
 }
 
 func itemsLastID(items []json.RawMessage, fallback string) string {
@@ -518,6 +556,10 @@ func (s *EntityStore) loadDoc(ctx context.Context, entKey string) (json.RawMessa
 	if err != nil {
 		return nil, 0, fmt.Errorf("redisstore: load %q: %w", entKey, err)
 	}
+	return decodeEntityDoc(entKey, vals)
+}
+
+func decodeEntityDoc(entKey string, vals []any) (json.RawMessage, int64, error) {
 	if len(vals) != 2 || vals[0] == nil || vals[1] == nil {
 		return nil, 0, ErrNotFound
 	}

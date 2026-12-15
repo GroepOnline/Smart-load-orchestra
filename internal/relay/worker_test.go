@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -291,15 +292,16 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*FileConfig){
-		"shards":        func(c *FileConfig) { c.EventShardCount = 0 },
-		"group":         func(c *FileConfig) { c.StreamGroup = "" },
-		"outbox":        func(c *FileConfig) { c.OutboxPollIntervalMS = 0 },
-		"stream_read":   func(c *FileConfig) { c.StreamReadBlockMS = 0 },
-		"stream_claim":  func(c *FileConfig) { c.StreamClaimMinIdleMS = 0 },
-		"delivery":      func(c *FileConfig) { c.MaxDeliveryAttempts = 0 },
-		"http_timeouts": func(c *FileConfig) { c.HTTPReadHeaderTimeoutMS = 0 },
-		"secret":        func(c *FileConfig) { c.SecretMaxBytes = 0 },
-		"waitaof":       func(c *FileConfig) { c.WaitAOF.Local = 0 },
+		"shards":         func(c *FileConfig) { c.EventShardCount = 0 },
+		"group":          func(c *FileConfig) { c.StreamGroup = "" },
+		"outbox":         func(c *FileConfig) { c.OutboxPollIntervalMS = 0 },
+		"stream_read":    func(c *FileConfig) { c.StreamReadBlockMS = 0 },
+		"stream_claim":   func(c *FileConfig) { c.StreamClaimMinIdleMS = 0 },
+		"delivery":       func(c *FileConfig) { c.MaxDeliveryAttempts = 0 },
+		"dlq_concurrent": func(c *FileConfig) { c.DLQDepthConcurrency = 0 },
+		"http_timeouts":  func(c *FileConfig) { c.HTTPReadHeaderTimeoutMS = 0 },
+		"secret":         func(c *FileConfig) { c.SecretMaxBytes = 0 },
+		"waitaof":        func(c *FileConfig) { c.WaitAOF.Local = 0 },
 	} {
 		fc := validFC
 		mutate(&fc)
@@ -318,6 +320,7 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		"stream_claim":      func(c *Config) { c.StreamClaimBatchSize = 0 },
 		"delivery":          func(c *Config) { c.MaxDeliveryAttempts = 0 },
 		"delivery_timeout":  func(c *Config) { c.WebhookDeliveryTimeout = 0 },
+		"dlq_concurrency":   func(c *Config) { c.DLQDepthConcurrency = 0 },
 		"http_read_header":  func(c *Config) { c.HTTPReadHeaderTimeout = 0 },
 		"http_shutdown":     func(c *Config) { c.HTTPShutdownTimeout = 0 },
 		"secret_max_bytes":  func(c *Config) { c.SecretMaxBytes = 0 },
@@ -724,4 +727,329 @@ func TestDLQDepthScrapeErrorIsExplicit(t *testing.T) {
 	if strings.Contains(out, `chef_relay_dlq_depth{subscription="sub_01ARZ3NDEKTSV4RRFFQ69G5FE2"} 0`) {
 		t.Fatalf("metrics emitted false zero DLQ depth:\n%s", out)
 	}
+}
+
+func TestWorkerBatchReusesDestinationsOncePerBatch(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{"job_id": "job_1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := make([]redis.XMessage, 32)
+	for i := range batch {
+		batch[i] = redis.XMessage{
+			ID:     "1700000000000-" + strconv.Itoa(i+1),
+			Values: map[string]any{"payload": string(rawEv)},
+		}
+	}
+
+	var scanCalls int64
+	dests := &countingDestinations{
+		count: &scanCalls,
+		dests: []domain.WebhookDestination{{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FB1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://batch.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.completed"},
+		}},
+	}
+	slots := newMemStreamStore()
+	var delivered int
+	w, err := NewWorker(testRelayConfig(t), Dependencies{
+		Slots:        slots,
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			delivered++
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// ConsumeShard processes 32 messages with a single Destinations.Scan call.
+	slots.streams["{ev:0}:stream"] = append([]redis.XMessage(nil), batch...)
+	consumed, err := w.ConsumeShard(ctx, 0)
+	if err != nil || consumed != 32 {
+		t.Fatalf("ConsumeShard consumed=%d err=%v, want 32, nil", consumed, err)
+	}
+	if scanCalls != 1 {
+		t.Fatalf("ConsumeShard Destinations.Scan calls=%d, want 1", scanCalls)
+	}
+	if delivered != 32 {
+		t.Fatalf("ConsumeShard delivered=%d, want 32", delivered)
+	}
+	if len(slots.acked["{ev:0}:stream"]) != 32 {
+		t.Fatalf("ConsumeShard acked=%d, want 32", len(slots.acked["{ev:0}:stream"]))
+	}
+
+	// ReclaimShard processes 32 reclaimed messages with a single Destinations.Scan call.
+	scanCalls = 0
+	delivered = 0
+	reclaimed, err := w.ReclaimShard(ctx, 0)
+	if err != nil || reclaimed != 32 {
+		t.Fatalf("ReclaimShard reclaimed=%d err=%v, want 32, nil", reclaimed, err)
+	}
+	if scanCalls != 1 {
+		t.Fatalf("ReclaimShard Destinations.Scan calls=%d, want 1", scanCalls)
+	}
+	if delivered != 32 {
+		t.Fatalf("ReclaimShard delivered=%d, want 32", delivered)
+	}
+}
+
+func TestWorkerMalformedOnlyBatchSkipsDestinationScan(t *testing.T) {
+	var scanCalls int64
+	dests := &countingDestinations{count: &scanCalls}
+	slots := newMemStreamStore()
+	w, err := NewWorker(testRelayConfig(t), Dependencies{
+		Slots:        slots,
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			t.Fatalf("unexpected delivery for malformed message %s", del.ID)
+			return webhook.Result{}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	malformed := []redis.XMessage{
+		{ID: "1-0", Values: map[string]any{}},
+		{ID: "2-0", Values: map[string]any{"payload": ""}},
+		{ID: "3-0", Values: map[string]any{"payload": "{invalid-json"}},
+	}
+
+	slots.streams["{ev:0}:stream"] = append([]redis.XMessage(nil), malformed...)
+	consumed, err := w.ConsumeShard(ctx, 0)
+	if err != nil || consumed != len(malformed) {
+		t.Fatalf("ConsumeShard malformed=%d err=%v, want %d, nil", consumed, err, len(malformed))
+	}
+	if scanCalls != 0 {
+		t.Fatalf("ConsumeShard malformed-only Destinations.Scan calls=%d, want 0", scanCalls)
+	}
+	if len(slots.acked["{ev:0}:stream"]) != len(malformed) {
+		t.Fatalf("ConsumeShard acked=%d, want %d", len(slots.acked["{ev:0}:stream"]), len(malformed))
+	}
+
+	// ReclaimShard on malformed-only pending entries also skips Destinations.Scan.
+	reclaimed, err := w.ReclaimShard(ctx, 0)
+	if err != nil || reclaimed != len(malformed) {
+		t.Fatalf("ReclaimShard malformed=%d err=%v, want %d, nil", reclaimed, err, len(malformed))
+	}
+	if scanCalls != 0 {
+		t.Fatalf("ReclaimShard malformed-only Destinations.Scan calls=%d, want 0", scanCalls)
+	}
+}
+
+type partialHLenCmdable struct {
+	redis.Cmdable
+	depths      map[string]int64
+	errs        map[string]error
+	inFlight    atomic.Int64
+	maxInFlight atomic.Int64
+	entered     atomic.Int64
+	gateLimit   int64
+	gateOnce    sync.Once
+	gate        chan struct{}
+}
+
+func (c *partialHLenCmdable) HLen(_ context.Context, key string) *redis.IntCmd {
+	cur := c.inFlight.Add(1)
+	for {
+		prev := c.maxInFlight.Load()
+		if cur <= prev || c.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	if c.gate != nil {
+		if c.entered.Add(1) >= c.gateLimit {
+			c.gateOnce.Do(func() { close(c.gate) })
+		}
+		<-c.gate
+	}
+	defer c.inFlight.Add(-1)
+
+	cmd := redis.NewIntCmd(context.Background())
+	if err := c.errs[key]; err != nil {
+		cmd.SetErr(err)
+		return cmd
+	}
+	cmd.SetVal(c.depths[key])
+	return cmd
+}
+
+func TestWorkerDLQDepthsPartialErrorsAndBoundedConcurrency(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	errSub2 := errors.New("sub2 hlen failed")
+	errSub5 := errors.New("sub5 hlen failed")
+	subIDs := []string{
+		"sub_01ARZ3NDEKTSV4RRFFQ69G5FC1",
+		"sub_01ARZ3NDEKTSV4RRFFQ69G5FC2",
+		"sub_01ARZ3NDEKTSV4RRFFQ69G5FC3",
+		"sub_01ARZ3NDEKTSV4RRFFQ69G5FC4",
+		"sub_01ARZ3NDEKTSV4RRFFQ69G5FC5",
+		"sub_01ARZ3NDEKTSV4RRFFQ69G5FC6",
+	}
+	destList := make([]domain.WebhookDestination, len(subIDs))
+	for i, id := range subIDs {
+		destList[i] = domain.WebhookDestination{
+			Envelope:   domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://dlq.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.failed"},
+		}
+	}
+	cmdable := &partialHLenCmdable{
+		depths: map[string]int64{
+			"{dlq:" + subIDs[0] + "}": 3,
+			"{dlq:" + subIDs[2] + "}": 0,
+			"{dlq:" + subIDs[3] + "}": 7,
+			"{dlq:" + subIDs[5] + "}": 12,
+		},
+		errs: map[string]error{
+			"{dlq:" + subIDs[1] + "}": errSub2,
+			"{dlq:" + subIDs[4] + "}": errSub5,
+		},
+		gateLimit: 2,
+		gate:      make(chan struct{}),
+	}
+	cfg := testRelayConfig(t)
+	cfg.DLQDepthConcurrency = 2
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        staticCmdableProvider{cmd: cmdable},
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: &memDestinations{dests: destList},
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	depths, scrapeErr := w.DLQDepths(context.Background())
+	if !errors.Is(scrapeErr, errSub2) || !errors.Is(scrapeErr, errSub5) {
+		t.Fatalf("DLQDepths err=%v, want joined errSub2 and errSub5", scrapeErr)
+	}
+	wantDepths := map[string]int64{
+		subIDs[0]: 3,
+		subIDs[2]: 0,
+		subIDs[3]: 7,
+		subIDs[5]: 12,
+	}
+	if len(depths) != len(wantDepths) {
+		t.Fatalf("depths=%v, want %v", depths, wantDepths)
+	}
+	for id, want := range wantDepths {
+		if got, ok := depths[id]; !ok || got != want {
+			t.Fatalf("depths[%s]=%d (ok=%v), want %d", id, got, ok, want)
+		}
+	}
+	if gotMax := cmdable.maxInFlight.Load(); gotMax != 2 {
+		t.Fatalf("max in-flight HLen=%d, want 2", gotMax)
+	}
+}
+
+func BenchmarkWorkerConsumeShardBatch(b *testing.B) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	fc, err := LoadFileConfig("../../configs/relay.json")
+	if err != nil {
+		b.Fatalf("LoadFileConfig: %v", err)
+	}
+	cfg, err := fc.RuntimeConfig("relay-bench-1")
+	if err != nil {
+		b.Fatalf("RuntimeConfig: %v", err)
+	}
+	cfg.Shards = []int{0}
+	destList := make([]domain.WebhookDestination, 20)
+	for i := range destList {
+		destList[i] = domain.WebhookDestination{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G" + strconv.Itoa(1000+i), SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://bench.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.completed"},
+		}
+	}
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FA1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{"job_id": "job_1"},
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	batch := make([]redis.XMessage, 32)
+	for i := range batch {
+		batch[i] = redis.XMessage{
+			ID:     "1700000000000-" + strconv.Itoa(i+1),
+			Values: map[string]any{"payload": string(rawEv)},
+		}
+	}
+	var scanCalls int64
+	dests := &countingDestinations{dests: destList, count: &scanCalls}
+	slots := newMemStreamStore()
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       &memOutbox{events: map[int64][]domain.Event{}},
+		Destinations: dests,
+		Deliverer: stubDeliverer{fn: func(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+		}},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	var batches int64
+	for b.Loop() {
+		slots.mu.Lock()
+		slots.streams["{ev:0}:stream"] = append(slots.streams["{ev:0}:stream"][:0], batch...)
+		slots.pending["{ev:0}:stream"] = slots.pending["{ev:0}:stream"][:0]
+		slots.acked["{ev:0}:stream"] = slots.acked["{ev:0}:stream"][:0]
+		slots.mu.Unlock()
+		n, err := w.ConsumeShard(ctx, 0)
+		if err != nil || n != len(batch) {
+			b.Fatalf("ConsumeShard n=%d err=%v", n, err)
+		}
+		batches++
+	}
+	b.ReportMetric(float64(scanCalls)/float64(max(batches, 1)), "scans/batch")
+}
+
+type countingDestinations struct {
+	mu    sync.Mutex
+	dests []domain.WebhookDestination
+	count *int64
+}
+
+func (d *countingDestinations) Scan(_ context.Context, _ domain.EntityKind, _ string, _ int) ([]json.RawMessage, string, error) {
+	d.mu.Lock()
+	if d.count != nil {
+		*d.count++
+	}
+	d.mu.Unlock()
+	out := make([]json.RawMessage, 0, len(d.dests))
+	for _, dest := range d.dests {
+		raw, err := json.Marshal(dest)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, raw)
+	}
+	return out, "", nil
 }

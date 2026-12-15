@@ -12,6 +12,7 @@
   "max_delivery_attempts": 3,
   "webhook_delivery_timeout_ms": 2000,
   "destination_scan_page_limit": 100,
+  "dlq_depth_concurrency": 16,
   "secret_max_bytes": 65536,
   "webhook_secret_binding": "webhook",
   "http_read_header_timeout_ms": 5000,
