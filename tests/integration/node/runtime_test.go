@@ -106,12 +106,12 @@ func seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t *testing.T, slots rediss
 		}},
 		{domain.KindAdapterType, domain.AdapterType{Envelope: env(adapterID), Name: domain.AdapterNodeDaemon, ConfigSchema: map[string]any{}}},
 		{domain.KindRateCard, domain.RateCard{Envelope: env(rateCardID), Unit: domain.UnitCredits, UnitMultiplier: 1.5, FreeAllowance: 10, Source: domain.RateCardManual, EffectiveAt: now}},
-		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "env://S", RotationVersion: 1, AllowedBindings: []string{"src"}}},
+		{domain.KindSecretRef, domain.SecretRef{Envelope: env(secretID), Provider: domain.SecretEnv, ExternalURI: "CHEF_TEST_GH_APP_SECRET", RotationVersion: 1, AllowedBindings: []string{"src", "attempt_git"}}},
 		{domain.KindPool, domain.Pool{Envelope: env(poolID), Name: "m4-integration", Tiers: []domain.PoolTier{{Tier: 1, Placement: domain.PlacementSpread}}}},
 		{domain.KindExecutionProfile, domain.ExecutionProfile{
 			Envelope: env(profileID), PreferredIsolationOrder: []string{"moby-rootless"},
 			SpecsByIsolation: map[string]map[string]any{"moby-rootless": {}}, DefaultResources: domain.Resources{CPUMillis: 100, MemoryBytes: 64 << 20, DiskBytes: &disk},
-			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{},
+			TimeoutSec: 60, CachePolicy: "none", AllowedSecretRefs: []string{secretID},
 		}},
 		{domain.KindSystem, domain.System{
 			Envelope: env(systemID), AdapterTypeID: adapterID, PoolID: poolID, Tier: 1,

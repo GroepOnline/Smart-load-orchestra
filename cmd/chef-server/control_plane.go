@@ -83,10 +83,16 @@ type controlPlaneFile struct {
 		MaxEntries        int   `json:"max_entries"`
 	} `json:"waf"`
 	Node struct {
-		LogBatchMaxMessages int   `json:"log_batch_max_messages"`
-		LogMessageMaxBytes  int64 `json:"log_message_max_bytes"`
-		LogMaxStoredLines   int64 `json:"log_max_stored_lines"`
-		LogRetentionTTLMS   int64 `json:"log_retention_ttl_ms"`
+		LogBatchMaxMessages     int    `json:"log_batch_max_messages"`
+		LogMessageMaxBytes      int64  `json:"log_message_max_bytes"`
+		LogMaxStoredLines       int64  `json:"log_max_stored_lines"`
+		LogRetentionTTLMS       int64  `json:"log_retention_ttl_ms"`
+		CredentialSecretBinding string `json:"credential_secret_binding"`
+		CredentialMintTimeoutMS int64  `json:"credential_mint_timeout_ms"`
+		StoragePresignTTLSec    int64  `json:"storage_presign_ttl_sec"`
+		StorageSTSTimeoutMS     int64  `json:"storage_sts_timeout_ms"`
+		StorageTrustedPrefix    string `json:"storage_trusted_prefix"`
+		StorageUntrustedPrefix  string `json:"storage_untrusted_prefix"`
 	} `json:"node"`
 	WaitAOF struct {
 		Local     int   `json:"local"`
@@ -207,6 +213,7 @@ type controlPlaneRuntime struct {
 type nodePlaneRuntime struct {
 	handler         http.Handler
 	service         *nodeapi.Service
+	closer          io.Closer
 	reaperInterval  time.Duration
 	reaperBatchSize int
 }
@@ -529,6 +536,10 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	credBroker, artifactPresigner, closer, err := buildNodeBrokerAndPresigner(cfg, contract)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -556,19 +567,28 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		Slots:       pin,
 		Idempotency: idem,
 		Tickets:     tickets,
+		Presigner:   artifactPresigner,
+		Credentials: credBroker,
 		Clock:       clock,
 		IDs:         ids,
 	})
 	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
 		return nodePlaneRuntime{}, err
 	}
 	handler, err := nodeapi.NewHandler(svc, authenticator)
 	if err != nil {
+		if closer != nil {
+			_ = closer.Close()
+		}
 		return nodePlaneRuntime{}, err
 	}
 	return nodePlaneRuntime{
 		handler:         handler,
 		service:         svc,
+		closer:          closer,
 		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
 		reaperBatchSize: cfg.NodeReaperBatchSize,
 	}, nil
@@ -722,6 +742,9 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			handlers.nodeService = runtime.service
 			handlers.nodeReaperInterval = runtime.reaperInterval
 			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
+			if runtime.closer != nil {
+				handlers.closers = append(handlers.closers, runtime.closer)
+			}
 		case domain.Telemetry:
 			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin)
 			if err != nil {

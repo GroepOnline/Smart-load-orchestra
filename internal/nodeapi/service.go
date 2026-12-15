@@ -75,9 +75,61 @@ func (c Config) validate() error {
 	return nil
 }
 
+// ArtifactPresignRequest carries the resolved attempt/job storage context for
+// one presigned artifact transfer.
+type ArtifactPresignRequest struct {
+	AttemptID    string
+	JobID        string
+	TenantID     string
+	TrustTier    string
+	ArtifactPath string
+	Method       string
+}
+
+// PresignedArtifact is a time-bounded presigned object storage URL.
+type PresignedArtifact struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ArtifactPresigner signs STS-scoped GET/PUT artifact URLs for an active
+// attempt.
+type ArtifactPresigner interface {
+	PresignArtifact(ctx context.Context, req ArtifactPresignRequest) (PresignedArtifact, error)
+}
+
+// CredentialRequest carries the validated attempt, job, source, profile, and
+// SecretRef metadata required to mint a single-repository ephemeral token.
+type CredentialRequest struct {
+	AttemptID  string
+	JobID      string
+	TenantID   string
+	SourceID   string
+	ProfileID  string
+	Repository string
+	SecretRef  domain.SecretRef
+	LeaseTTL   time.Duration
+}
+
+// IssuedCredential is the ephemeral, revocable credential returned for an
+// active attempt.
+type IssuedCredential struct {
+	SecretRef string    `json:"secret_ref"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// DynamicCredentialBroker mints single-repository, lease-bounded tokens for
+// active attempts and revokes them on completion or lease reaping.
+type DynamicCredentialBroker interface {
+	IssueAttemptToken(ctx context.Context, req CredentialRequest) (IssuedCredential, error)
+	RevokeAttemptToken(ctx context.Context, attemptID string) error
+}
+
 // Dependencies are the production ports the node plane uses. The lease
 // mutations themselves stay inside redisstore Lua; entity documents remain in
-// the control-plane entity store.
+// the control-plane entity store. Presigner and Credentials are optional; when
+// nil, the corresponding Plane 2 routes fail closed with ErrNotImplemented.
 type Dependencies struct {
 	Entities    domain.EntityStore
 	Outbox      domain.EventOutbox
@@ -85,6 +137,8 @@ type Dependencies struct {
 	Slots       redisstore.SlotClientProvider
 	Idempotency *redisstore.IdempotencyStore
 	Tickets     wsticket.Store
+	Presigner   ArtifactPresigner
+	Credentials DynamicCredentialBroker
 	Clock       domain.Clock
 	IDs         *domain.ULIDGenerator
 }
@@ -121,6 +175,8 @@ type Service struct {
 
 	settlementOK     atomic.Uint64
 	settlementErrors atomic.Uint64
+	credRevokeOK     atomic.Uint64
+	credRevokeErrors atomic.Uint64
 }
 
 func NewService(cfg Config, deps Dependencies) (*Service, error) {
@@ -740,6 +796,7 @@ func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string
 		if err != nil {
 			return fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
 		}
+		s.revokeAttemptCredentials(ctx, att, "lease_expired")
 		if err := s.releaseAttemptBudget(ctx, att); err != nil {
 			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)
 		}
@@ -816,6 +873,12 @@ type attemptBudgetSettler interface {
 // BudgetSettlementCounts reports settlement calls by result, including retries.
 func (s *Service) BudgetSettlementCounts() (settled, failed uint64) {
 	return s.settlementOK.Load(), s.settlementErrors.Load()
+}
+
+// CredentialRevocationCounts reports best-effort credential revocation calls
+// by result across attempt completions and lease reapings.
+func (s *Service) CredentialRevocationCounts() (revoked, failed uint64) {
+	return s.credRevokeOK.Load(), s.credRevokeErrors.Load()
 }
 
 func (s *Service) settleAttemptBudget(ctx context.Context, att Attempt) (err error) {

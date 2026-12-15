@@ -46,7 +46,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
-	gitTokenFile := fs.String("git-token-file", "", "optional file containing the git authentication token for private repositories")
 	gitCAFile := fs.String("git-ca-file", "", "optional absolute CA bundle file for an https git remote")
 	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
 	toolchainProbeMS := fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds")
@@ -95,12 +94,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runDaemonAction(fs, stdin, stdout, stderr, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	case *runAttempt != "" || *runNext:
 		return runAttemptAction(fs, stdin, stdout, stderr, *runAttempt, *nodeEndpoints, *systemID, *tokenFile,
 			*cpuMillis, *memoryBytes, *diskBytes, *availableSlots,
 			*timersJSON, *timersFile, *hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes, *runNext,
-			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitTokenFile: *gitTokenFile, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
+			derivationCLIInput{enabled: *deriveJobCommand, workspaceRoot: *workspaceRoot, gitBaseURL: *gitBaseURL, gitCAFile: *gitCAFile, repoMaterializeMS: *repoMaterializeMS, toolchainProbeMS: *toolchainProbeMS, execEnvAllow: *execEnvAllow}, fs.Args())
 	default:
 		return validateTimersAction(fs, stdin, *timersJSON, *timersFile,
 			*hbMS, *acceptMS, *runningMS, *reaperMS, *failoverMS, *marginMS, *outputDrainMS, *bufferBytes, *nodeResponseBytes,
@@ -319,11 +318,11 @@ type runnerClock struct{}
 func (runnerClock) Now() time.Time { return time.Now().UTC() }
 
 type derivationCLIInput struct {
-	enabled                                            bool
-	workspaceRoot, gitBaseURL, gitTokenFile, gitCAFile string
-	execEnvAllow                                       string
-	repoMaterializeMS                                  int64
-	toolchainProbeMS                                   int64
+	enabled                              bool
+	workspaceRoot, gitBaseURL, gitCAFile string
+	execEnvAllow                         string
+	repoMaterializeMS                    int64
+	toolchainProbeMS                     int64
 }
 
 type attemptCLIInput struct {
@@ -371,7 +370,7 @@ func validateDerivationInput(in derivationCLIInput, policy runtime.RuntimePolicy
 }
 
 func validateDerivationMode(in derivationCLIInput) error {
-	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitTokenFile != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
+	configured := in.workspaceRoot != "" || in.gitBaseURL != "" || in.gitCAFile != "" || in.execEnvAllow != "" || in.repoMaterializeMS != 0 || in.toolchainProbeMS != 0
 	if !in.enabled && configured {
 		return fmt.Errorf("job derivation flags require --derive-job-command")
 	}
@@ -498,18 +497,9 @@ func csvValues(raw string) []string {
 }
 
 func jobImpactPrepareFromCLI(client *runtime.NodeClient, in derivationCLIInput) (runtime.PrepareCommand, error) {
-	gitToken := ""
-	if in.gitTokenFile != "" {
-		raw, err := os.ReadFile(in.gitTokenFile)
-		if err != nil {
-			return nil, fmt.Errorf("read git token file: %w", err)
-		}
-		gitToken = strings.TrimSpace(string(raw))
-	}
 	materializer, err := runtime.NewExactRepoMaterializer(runtime.ExactRepoMaterializerConfig{
 		WorkspaceRoot:      in.workspaceRoot,
 		RemoteBase:         in.gitBaseURL,
-		GitToken:           gitToken,
 		GitCAFile:          in.gitCAFile,
 		MaterializeTimeout: time.Duration(in.repoMaterializeMS) * time.Millisecond,
 	})
