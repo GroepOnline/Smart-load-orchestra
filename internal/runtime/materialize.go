@@ -195,7 +195,22 @@ func workspacePrefix(attemptID string) string {
 	return b.String() + "-"
 }
 
+// HasStaticToken reports whether the materializer was configured with an
+// explicit fallback static git token.
+func (m *ExactRepoMaterializer) HasStaticToken() bool {
+	return m != nil && m.gitToken != ""
+}
+
+// IsHTTPS reports whether the configured remote base uses HTTPS.
+func (m *ExactRepoMaterializer) IsHTTPS() bool {
+	return m != nil && strings.HasPrefix(strings.ToLower(m.remoteBase), "https://")
+}
+
 func (m *ExactRepoMaterializer) gitEnv(workspace string, includeToken bool) ([]string, error) {
+	return m.gitEnvWithToken(workspace, includeToken, m.gitToken)
+}
+
+func (m *ExactRepoMaterializer) gitEnvWithToken(workspace string, includeToken bool, token string) ([]string, error) {
 	home := filepath.Join(workspace, "home")
 	tmp := filepath.Join(workspace, "tmp")
 	if err := os.MkdirAll(home, 0o700); err != nil {
@@ -221,8 +236,8 @@ func (m *ExactRepoMaterializer) gitEnv(workspace string, includeToken bool) ([]s
 	)
 	type gitConfigEntry struct{ key, value string }
 	entries := make([]gitConfigEntry, 0, 2)
-	if includeToken && m.gitToken != "" {
-		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + m.gitToken))
+	if includeToken && token != "" {
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
 		entries = append(entries, gitConfigEntry{key: "http." + m.remoteBase + ".extraheader", value: "AUTHORIZATION: basic " + basic})
 	}
 	if m.gitCAFile != "" {
@@ -352,6 +367,28 @@ func (m *ExactRepoMaterializer) fetchExactHead(ctx context.Context, env []string
 // Materialize fetches exactly impact.HeadSHA and proves that the checked-out
 // commit object has exactly impact.TreeSHA before returning the worktree.
 func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID string, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+	return m.MaterializeWithToken(ctx, attemptID, impact, m.gitToken)
+}
+
+func (m *ExactRepoMaterializer) validateMaterializeToken(token string) error {
+	if token == "" {
+		return nil
+	}
+	if strings.ContainsAny(token, "\x00\r\n\t ") {
+		return errors.New("runtime: git token contains whitespace or a control character")
+	}
+	if !m.IsHTTPS() {
+		return errors.New("runtime: git token requires an https remote base")
+	}
+	return nil
+}
+
+// MaterializeWithToken fetches impact.HeadSHA using an attempt-scoped git
+// token kept strictly in memory (never written to disk or git config).
+func (m *ExactRepoMaterializer) MaterializeWithToken(ctx context.Context, attemptID string, impact domain.JobImpact, token string) (*ExactRepoCheckout, error) {
+	if err := m.validateMaterializeToken(token); err != nil {
+		return nil, err
+	}
 	if !validExactSHA(impact.HeadSHA) || !validExactSHA(impact.TreeSHA) {
 		return nil, errors.New("runtime: impact head/tree must be lowercase 40-character hex SHA values")
 	}
@@ -366,11 +403,11 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 	checkout := &ExactRepoCheckout{Workspace: workspace, Dir: repoDir, cleanup: func() error { return os.RemoveAll(workspace) }}
 	fail := func(err error) (*ExactRepoCheckout, error) {
 		_ = checkout.Cleanup()
-		return nil, err
+		return nil, redactGitTokenErr(err, token)
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	env, err := m.gitEnv(workspace, true)
+	env, err := m.gitEnvWithToken(workspace, true, token)
 	if err != nil {
 		return fail(fmt.Errorf("runtime: prepare git environment: %w", err))
 	}
@@ -396,6 +433,20 @@ func (m *ExactRepoMaterializer) Materialize(ctx context.Context, attemptID strin
 		return fail(err)
 	}
 	return checkout, nil
+}
+
+func redactGitTokenErr(err error, token string) error {
+	if err == nil || token == "" {
+		return err
+	}
+	msg := err.Error()
+	basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	if !strings.Contains(msg, token) && !strings.Contains(msg, basic) {
+		return err
+	}
+	msg = strings.ReplaceAll(msg, basic, "[REDACTED]")
+	msg = strings.ReplaceAll(msg, token, "[REDACTED]")
+	return errors.New(msg)
 }
 
 func (m *ExactRepoMaterializer) materializeSecondaryCheckout(ctx context.Context, env []string, repoDir string, checkout domain.ImpactSecondaryCheckout) error {

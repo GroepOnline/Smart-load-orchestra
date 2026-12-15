@@ -42,6 +42,13 @@ type AttemptJobPlane interface {
 	GetAttemptJob(ctx context.Context, attemptID string) (AttemptJob, error)
 }
 
+// AttemptCredentialPlane is the Plane 2 surface for fetching lease-bounded
+// attempt credentials before repository checkout. *NodeClient implements both
+// AttemptJobPlane and AttemptCredentialPlane.
+type AttemptCredentialPlane interface {
+	IssueAttemptCredentials(ctx context.Context, attemptID string, fenceToken int64) (AttemptCredentials, error)
+}
+
 type jobImpactPreparer struct {
 	plane        AttemptJobPlane
 	materializer *ExactRepoMaterializer
@@ -291,6 +298,22 @@ func (p *jobImpactPreparer) failIfCancellationRequested(ctx context.Context, att
 	return nil
 }
 
+func (p *jobImpactPreparer) materializeForAttempt(ctx context.Context, attempt Attempt, impact domain.JobImpact) (*ExactRepoCheckout, error) {
+	if !p.materializer.HasStaticToken() && p.materializer.IsHTTPS() && attempt.FenceToken >= 1 {
+		if credPlane, ok := p.plane.(AttemptCredentialPlane); ok {
+			creds, err := credPlane.IssueAttemptCredentials(ctx, attempt.ID, attempt.FenceToken)
+			if err != nil {
+				if errors.Is(context.Cause(ctx), errImpactExecutionTimeout) {
+					return nil, fmt.Errorf("%w during attempt credential issuance", errImpactExecutionTimeout)
+				}
+				return nil, fmt.Errorf("runtime: issue attempt credentials: %w", err)
+			}
+			return p.materializer.MaterializeWithToken(ctx, attempt.ID, impact, creds.Token)
+		}
+	}
+	return p.materializer.Materialize(ctx, attempt.ID, impact)
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := time.Now()
 	defer func() {
@@ -304,7 +327,7 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
-	checkout, err := p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
+	checkout, err := p.materializeForAttempt(executionCtx, attempt, job.Impact)
 	if err != nil {
 		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
 			return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)

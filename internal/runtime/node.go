@@ -226,6 +226,36 @@ type AttemptJob struct {
 	ToolchainBindings []domain.ToolchainBinding `json:"toolchain_bindings,omitempty"`
 }
 
+// AttemptCredentials mirrors the node Credentials schema returned by
+// POST /v1/node/attempts/{attId}/credentials. Token is redacted in String and
+// GoString formatting so credential material is never logged.
+type AttemptCredentials struct {
+	SecretRef string    `json:"secret_ref"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Token     string    `json:"token,omitempty"`
+	TokenType string    `json:"token_type,omitempty"`
+}
+
+// String redacts Token for fmt rendering.
+func (c AttemptCredentials) String() string {
+	return fmt.Sprintf("AttemptCredentials{SecretRef:%q, ExpiresAt:%s, TokenType:%q, Token:[REDACTED]}", c.SecretRef, c.ExpiresAt.UTC().Format(time.RFC3339), c.TokenType)
+}
+
+// GoString redacts Token for %#v rendering.
+func (c AttemptCredentials) GoString() string { return c.String() }
+
+// PresignRequest is the POST /v1/node/attempts/{attId}/artifacts/presign body.
+type PresignRequest struct {
+	ArtifactPath string `json:"artifact_path"`
+	Method       string `json:"method"`
+}
+
+// PresignedArtifact mirrors the node Presign schema.
+type PresignedArtifact struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Completion is the POST /v1/node/attempts/{attId}/complete request body.
 type Completion struct {
 	ExitCode           int64   `json:"exit_code"`
@@ -435,6 +465,52 @@ func (c *NodeClient) AppendLogs(ctx context.Context, attemptID string, fenceToke
 	}
 	return c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/logs",
 		logBatchRequest{Offset: offset, Messages: messages}, nil, http.StatusAccepted, &fenceToken)
+}
+
+// IssueAttemptCredentials requests lease-bounded attempt credentials under the
+// presented fence token; expected status 200.
+func (c *NodeClient) IssueAttemptCredentials(ctx context.Context, attemptID string, fenceToken int64) (AttemptCredentials, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return AttemptCredentials{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return AttemptCredentials{}, err
+	}
+	var out AttemptCredentials
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/credentials",
+		nil, &out, http.StatusOK, &fenceToken); err != nil {
+		return AttemptCredentials{}, err
+	}
+	if out.SecretRef == "" || out.ExpiresAt.IsZero() {
+		return AttemptCredentials{}, errors.New("runtime: attempt credentials response missing secret_ref or expires_at")
+	}
+	return out, nil
+}
+
+// PresignArtifact requests a namespace-isolated pre-signed object-storage URL
+// for an active attempt under the presented fence token; expected status 200.
+func (c *NodeClient) PresignArtifact(ctx context.Context, attemptID string, fenceToken int64, artifactPath, method string) (PresignedArtifact, error) {
+	if err := validatePathID("attempt id", attemptID); err != nil {
+		return PresignedArtifact{}, err
+	}
+	if err := validateFenceToken(fenceToken); err != nil {
+		return PresignedArtifact{}, err
+	}
+	if artifactPath == "" {
+		return PresignedArtifact{}, errors.New("runtime: artifact path is required")
+	}
+	if method != http.MethodGet && method != http.MethodPut {
+		return PresignedArtifact{}, fmt.Errorf("runtime: presign method must be GET or PUT (got %q)", method)
+	}
+	var out PresignedArtifact
+	if err := c.do(ctx, http.MethodPost, "/v1/node/attempts/"+attemptID+"/artifacts/presign",
+		PresignRequest{ArtifactPath: artifactPath, Method: method}, &out, http.StatusOK, &fenceToken); err != nil {
+		return PresignedArtifact{}, err
+	}
+	if out.URL == "" || out.ExpiresAt.IsZero() {
+		return PresignedArtifact{}, errors.New("runtime: presign response missing url or expires_at")
+	}
+	return out, nil
 }
 
 // CompleteAttempt finishes the attempt under the presented fence token;

@@ -83,10 +83,16 @@ type controlPlaneFile struct {
 		MaxEntries        int   `json:"max_entries"`
 	} `json:"waf"`
 	Node struct {
-		LogBatchMaxMessages int   `json:"log_batch_max_messages"`
-		LogMessageMaxBytes  int64 `json:"log_message_max_bytes"`
-		LogMaxStoredLines   int64 `json:"log_max_stored_lines"`
-		LogRetentionTTLMS   int64 `json:"log_retention_ttl_ms"`
+		LogBatchMaxMessages  int    `json:"log_batch_max_messages"`
+		LogMessageMaxBytes   int64  `json:"log_message_max_bytes"`
+		LogMaxStoredLines    int64  `json:"log_max_stored_lines"`
+		LogRetentionTTLMS    int64  `json:"log_retention_ttl_ms"`
+		SecretBinding        string `json:"secret_binding"`
+		StorageSecretBinding string `json:"storage_secret_binding"`
+		StorageRegion        string `json:"storage_region"`
+		StorageUsePathStyle  bool   `json:"storage_use_path_style"`
+		FileRoot             string `json:"file_root"`
+		MaxSecretBytes       int64  `json:"max_secret_bytes"`
 	} `json:"node"`
 	WaitAOF struct {
 		Local     int   `json:"local"`
@@ -168,6 +174,18 @@ func validateControlPlaneSecrets(cfg controlPlaneFile) error {
 	if cfg.WebhookSecretBinding == "" {
 		return fmt.Errorf("control plane config webhook_secret_binding is required")
 	}
+	if cfg.Node.MaxSecretBytes < 1 {
+		return fmt.Errorf("control plane config node.max_secret_bytes must be positive")
+	}
+	if cfg.Node.SecretBinding == "" {
+		return fmt.Errorf("control plane config node.secret_binding is required")
+	}
+	if cfg.Node.StorageSecretBinding == "" {
+		return fmt.Errorf("control plane config node.storage_secret_binding is required")
+	}
+	if cfg.Node.StorageRegion == "" {
+		return fmt.Errorf("control plane config node.storage_region is required")
+	}
 	return nil
 }
 
@@ -207,6 +225,7 @@ type controlPlaneRuntime struct {
 type nodePlaneRuntime struct {
 	handler         http.Handler
 	service         *nodeapi.Service
+	closer          io.Closer
 	reaperInterval  time.Duration
 	reaperBatchSize int
 }
@@ -491,6 +510,40 @@ func controlAuthenticator(cfg controlPlaneFile) (auth.Authenticator, error) {
 	return auth.NewIntrospectingAuthenticator(introspector, verifier)
 }
 
+func buildNodePlaneSecretPorts(cfg controlPlaneFile, entities domain.EntityStore, clock domain.Clock) (nodeapi.ArtifactPresigner, nodeapi.CredentialIssuer, io.Closer, error) {
+	fileRoot := cfg.Node.FileRoot
+	if fileRoot == "" {
+		fileRoot = os.Getenv("CHEF_SECRET_FILE_ROOT")
+	}
+	authResolver, err := auth.NewResolver(auth.ResolverConfig{
+		FileRoot:       fileRoot,
+		MaxSecretBytes: cfg.Node.MaxSecretBytes,
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	credIssuer, err := nodeapi.NewEntityCredentialIssuer(entities, authResolver, cfg.Node.SecretBinding, clock)
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, nil, err
+	}
+	presigner, err := nodeapi.NewCacheStorePresigner(nodeapi.CacheStorePresignerConfig{
+		Entities:      entities,
+		Resolver:      authResolver,
+		SecretBinding: cfg.Node.StorageSecretBinding,
+		Region:        cfg.Node.StorageRegion,
+		UsePathStyle:  cfg.Node.StorageUsePathStyle,
+		Version:       version,
+		ScanPageLimit: cfg.DefaultPageLimit,
+		Clock:         clock,
+	})
+	if err != nil {
+		_ = authResolver.Close()
+		return nil, nil, nil, err
+	}
+	return presigner, credIssuer, authResolver, nil
+}
+
 func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider, contract offlineContract, logger *slog.Logger) (nodePlaneRuntime, error) {
 	cfg, err := loadControlPlaneFile(configPath)
 	if err != nil {
@@ -529,6 +582,10 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 	if err != nil {
 		return nodePlaneRuntime{}, err
 	}
+	presigner, credIssuer, closer, err := buildNodePlaneSecretPorts(cfg, entities, clock)
+	if err != nil {
+		return nodePlaneRuntime{}, err
+	}
 	svc, err := nodeapi.NewService(nodeapi.Config{
 		AcceptLeaseTTL:          time.Duration(contract.AcceptTTLMS) * time.Millisecond,
 		RunningLeaseTTL:         time.Duration(contract.RunningLeaseTTLMS) * time.Millisecond,
@@ -550,25 +607,30 @@ func buildNodePlaneRuntime(configPath string, pin redisstore.SlotClientProvider,
 		WritePin:                writePin,
 		Logger:                  logger,
 	}, nodeapi.Dependencies{
-		Entities:    entities,
-		Outbox:      outbox,
-		Store:       store,
-		Slots:       pin,
-		Idempotency: idem,
-		Tickets:     tickets,
-		Clock:       clock,
-		IDs:         ids,
+		Entities:          entities,
+		Outbox:            outbox,
+		Store:             store,
+		Slots:             pin,
+		Idempotency:       idem,
+		Tickets:           tickets,
+		Clock:             clock,
+		IDs:               ids,
+		ArtifactPresigner: presigner,
+		CredentialIssuer:  credIssuer,
 	})
 	if err != nil {
+		_ = closer.Close()
 		return nodePlaneRuntime{}, err
 	}
 	handler, err := nodeapi.NewHandler(svc, authenticator)
 	if err != nil {
+		_ = closer.Close()
 		return nodePlaneRuntime{}, err
 	}
 	return nodePlaneRuntime{
 		handler:         handler,
 		service:         svc,
+		closer:          closer,
 		reaperInterval:  time.Duration(contract.ReaperIntervalMS) * time.Millisecond,
 		reaperBatchSize: cfg.NodeReaperBatchSize,
 	}, nil
@@ -716,12 +778,16 @@ func buildPlaneHandlersWithBootstrap(ctx context.Context, planes []string, contr
 			}
 			runtime, err := buildNodePlaneRuntime(controlConfig, pin, contracts[0], logger)
 			if err != nil {
+				handlers.Close()
 				return planeHandlers{}, err
 			}
 			handlers.node = runtime.handler
 			handlers.nodeService = runtime.service
 			handlers.nodeReaperInterval = runtime.reaperInterval
 			handlers.nodeReaperBatchSize = runtime.reaperBatchSize
+			if runtime.closer != nil {
+				handlers.closers = append(handlers.closers, runtime.closer)
+			}
 		case domain.Telemetry:
 			handler, closer, err := buildTelemetryPlaneRuntime(controlConfig, pin)
 			if err != nil {

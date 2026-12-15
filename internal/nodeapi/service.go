@@ -79,14 +79,16 @@ func (c Config) validate() error {
 // mutations themselves stay inside redisstore Lua; entity documents remain in
 // the control-plane entity store.
 type Dependencies struct {
-	Entities    domain.EntityStore
-	Outbox      domain.EventOutbox
-	Store       *redisstore.Store
-	Slots       redisstore.SlotClientProvider
-	Idempotency *redisstore.IdempotencyStore
-	Tickets     wsticket.Store
-	Clock       domain.Clock
-	IDs         *domain.ULIDGenerator
+	Entities          domain.EntityStore
+	Outbox            domain.EventOutbox
+	Store             *redisstore.Store
+	Slots             redisstore.SlotClientProvider
+	Idempotency       *redisstore.IdempotencyStore
+	Tickets           wsticket.Store
+	Clock             domain.Clock
+	IDs               *domain.ULIDGenerator
+	ArtifactPresigner ArtifactPresigner
+	CredentialIssuer  CredentialIssuer
 }
 
 func (d Dependencies) validate() error {

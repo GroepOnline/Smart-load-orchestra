@@ -132,14 +132,21 @@ func TestHTTPAuthzValidationAndUnavailable(t *testing.T) {
 	if rec.Code != 400 {
 		t.Fatalf("missing idempotency status=%d", rec.Code)
 	}
-	for _, tc := range []struct{ method, path string }{
-		{"POST", "/v1/node/attempts/att_x/credentials"},
-		{"POST", "/v1/node/attempts/att_x/artifacts/presign"},
-	} {
-		rec = doJSON(t, h, tc.method, tc.path, map[string]any{}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
-		if rec.Code != 501 {
-			t.Fatalf("%s %s status=%d", tc.method, tc.path, rec.Code)
-		}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/credentials", map[string]any{}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
+	if rec.Code != 501 {
+		t.Fatalf("unwired credentials status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/artifacts/presign", map[string]any{"artifact_path": "build/out.tar.gz", "method": "PUT"}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
+	if rec.Code != 501 {
+		t.Fatalf("unwired presign status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/artifacts/presign", map[string]any{"unknown": true}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
+	if rec.Code != 422 {
+		t.Fatalf("unknown field presign status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(t, h, "POST", "/v1/node/attempts/att_x/credentials", map[string]any{"unexpected": 1}, map[string]string{"Idempotency-Key": "x", "X-Fence-Token": "1"})
+	if rec.Code != 422 {
+		t.Fatalf("unexpected body credentials status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

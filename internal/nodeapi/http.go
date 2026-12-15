@@ -358,13 +358,65 @@ func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, at
 	writeJSON(w, http.StatusAccepted, nodehttp.Accepted{Id: attId, State: "accepted"})
 }
 
-func unavailable(w http.ResponseWriter) { writeProblem(w, ErrNotImplemented) }
-
 func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignArtifactParams) {
-	unavailable(w)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	var body nodehttp.PresignRequest
+	if err := decodeRaw(raw, &body); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, out)
 }
+
 func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.IssueAttemptCredentialsParams) {
-	unavailable(w)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		var empty struct{}
+		if err := decodeRaw(raw, &empty); err != nil {
+			writeProblem(w, err)
+			return
+		}
+	}
+	cred, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	resp := nodehttp.Credentials{
+		SecretRef: cred.SecretRef,
+		ExpiresAt: cred.ExpiresAt.UTC(),
+	}
+	if token := strings.TrimRight(cred.Token.Reveal(), "\r\n"); token != "" {
+		resp.Token = &token
+	}
+	if cred.TokenType != "" {
+		tt := cred.TokenType
+		resp.TokenType = &tt
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysId string, params nodehttp.IssueNodeTicketParams) {
 	if err := requireSubject(r, sysId); err != nil {

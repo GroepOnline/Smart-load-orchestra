@@ -46,7 +46,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	deriveJobCommand := fs.Bool("derive-job-command", false, "derive the exact command and repository checkout from canonical job impact")
 	workspaceRoot := fs.String("workspace-root", "", "absolute root for fresh per-attempt execution workspaces")
 	gitBaseURL := fs.String("git-base-url", "", "git remote base URL or absolute mirror root used to resolve owner/repo")
-	gitTokenFile := fs.String("git-token-file", "", "optional file containing the git authentication token for private repositories")
+	gitTokenFile := fs.String("git-token-file", "", "deprecated fallback: optional file containing a static git authentication token when Plane 2 credential issuance is not used")
 	gitCAFile := fs.String("git-ca-file", "", "optional absolute CA bundle file for an https git remote")
 	repoMaterializeMS := fs.Int64("repo-materialize-timeout-ms", 0, "exact repository materialization timeout in milliseconds")
 	toolchainProbeMS := fs.Int64("toolchain-probe-timeout-ms", 0, "exact toolchain version probe timeout in milliseconds")

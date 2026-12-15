@@ -840,6 +840,12 @@ type CompletionOutcomeClass string
 type Credentials struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	SecretRef string    `json:"secret_ref"`
+
+	// Token Short-lived resolved credential value scoped to the active attempt lease.
+	Token *string `json:"token,omitempty"`
+
+	// TokenType Credential scheme describing how the runner presents the token.
+	TokenType *string `json:"token_type,omitempty"`
 }
 
 // Enrollment Node enrollment request advertising hardware resources and isolation capabilities.

@@ -442,4 +442,28 @@ func TestTelemetryPlaneSecretConfigValidation(t *testing.T) {
 	if _, _, err := buildTelemetryPlaneRuntime("../../configs/control-plane.json", nil); err == nil {
 		t.Fatal("expected error for nil Valkey pin in buildTelemetryPlaneRuntime")
 	}
+
+	nodeCases := []struct {
+		name   string
+		mutate func(*controlPlaneFile)
+	}{
+		{"node.max_secret_bytes <= 0", func(c *controlPlaneFile) { c.Node.MaxSecretBytes = 0 }},
+		{"node.secret_binding empty", func(c *controlPlaneFile) { c.Node.SecretBinding = "" }},
+		{"node.storage_secret_binding empty", func(c *controlPlaneFile) { c.Node.StorageSecretBinding = "" }},
+		{"node.storage_region empty", func(c *controlPlaneFile) { c.Node.StorageRegion = "" }},
+	}
+	for _, tc := range nodeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := cfg
+			tc.mutate(&bad)
+			if err := validateControlPlaneFile(bad); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+	badRoot := cfg
+	badRoot.Node.FileRoot = "/nonexistent/node/secret/root"
+	if _, _, _, err := buildNodePlaneSecretPorts(badRoot, nil, systemClock{}); err == nil {
+		t.Fatal("expected error for nonexistent node.file_root")
+	}
 }

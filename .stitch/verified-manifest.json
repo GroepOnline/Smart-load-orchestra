@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "11403ee03f2c49829641e0fc07683590c1272293",
-  "base_tree_sha": "75b0a407a70f50382f451bd1efae03e1298f5b75",
-  "diff_digest_sha256": "7aca9fe6ba3adc6508f6debb3f0b22c0daa628648bbbde94714988b795ce755c",
+  "base_sha": "85a2f2b3d56676aa9cdc8b43044c2e9dae3bdb3a",
+  "base_tree_sha": "4462fa14abad02581bb094d224ca135ccedc8934",
+  "diff_digest_sha256": "f6973748fd8a4dd045623bf68009422886417df8acb3f6ca8d8b9bc1dc04721a",
   "checks": [
     "domain-proof",
     "go-build",
@@ -22,27 +22,111 @@
   ],
   "changed_files": [
     {
+      "path": "api/openapi/node-v1.yaml",
+      "status": "M",
+      "sha256": "1b29a3d16fdb499c501d241834856bca9181a2c204f5babaea041a901a7fd272"
+    },
+    {
       "path": "cmd/chef-runner/main.go",
       "status": "M",
-      "sha256": "18ae747732206055562d8cb8ebabd706809b17f8da37d9deb5ff308f8a6a8339"
+      "sha256": "08f4dc5ea67a955d1f749784c8e1655a46fa99caa1837d68b5c267a88eadfe0a"
     },
     {
-      "path": "cmd/chef-runner/main_test.go",
+      "path": "cmd/chef-server/control_plane.go",
       "status": "M",
-      "sha256": "ffd99c1d9eff48420ee4c3ccffa4df7ee44d0cf1579bb717860336d947707874"
+      "sha256": "4886087986a1ceb747c4f080a6a5a986db9caef750d373d82fbc41be73fe5849"
     },
     {
-      "path": "internal/runtime/daemon.go",
-      "status": "A",
-      "sha256": "bf93f925682b84453cd8130ca6bc4bf905bf20787806be32b1cd50129dfe4ded"
+      "path": "cmd/chef-server/control_plane_test.go",
+      "status": "M",
+      "sha256": "d6783705a5ffc7f339bb6ace0e2054a22a214c05ecc44a34fd9ef85b15ad105a"
     },
     {
-      "path": "internal/runtime/daemon_test.go",
+      "path": "configs/control-plane.json",
+      "status": "M",
+      "sha256": "06ae62a1e9413238fb8cd44e348c079c878c9a7916b45c66194da50b03fa942b"
+    },
+    {
+      "path": "docs/READINESS.md",
+      "status": "M",
+      "sha256": "4eb9308c4d2fc5c017aafacc21d7c4a602cb2cf3ef6d0c14e9c52a76c9f43e51"
+    },
+    {
+      "path": "internal/httpapi/node/server.gen.go",
+      "status": "M",
+      "sha256": "0eee965f38cee6983902272f750b8b0502db45b8990cb3c19e2976fffe644dc7"
+    },
+    {
+      "path": "internal/nodeapi/credentials.go",
       "status": "A",
-      "sha256": "e0f1cf218ffcde2b026e0f43a1fe64eda84e0ccfa065367db4f50d9683c8df8f"
+      "sha256": "67c4109f175a68dfd53c554a3ab2db70412db901b4124563fbc9e26785d57119"
+    },
+    {
+      "path": "internal/nodeapi/http.go",
+      "status": "M",
+      "sha256": "a5eeb68c8bd8f57b8d109a68f9509ea1705e68bb14923d0aa560a4fbb14187ac"
+    },
+    {
+      "path": "internal/nodeapi/http_test.go",
+      "status": "M",
+      "sha256": "cf3fd8e6deb53557bc371afb167f5ea01687e6b3aa30faef56203db8fb2b2afe"
+    },
+    {
+      "path": "internal/nodeapi/presign.go",
+      "status": "A",
+      "sha256": "0a7426544ae6bb1e0fa2074254e4b541045cc843db679badb6d1110f523d1a17"
+    },
+    {
+      "path": "internal/nodeapi/presign_credentials_test.go",
+      "status": "A",
+      "sha256": "572ae6108ba75de1b44576e887cb2b863f7e0d77d6ec7b2bd576c368c7ec257a"
+    },
+    {
+      "path": "internal/nodeapi/secretless_e2e_test.go",
+      "status": "A",
+      "sha256": "44ba70ba30ae7ee3384fb9f37587efa78804f45f95cdd9840480affb7014f2fe"
+    },
+    {
+      "path": "internal/nodeapi/service.go",
+      "status": "M",
+      "sha256": "751b317b89c4d5bcc75ae4f5acfd91dbec1822152a9225f65dcba128caa31708"
+    },
+    {
+      "path": "internal/runtime/credentials_presign_test.go",
+      "status": "A",
+      "sha256": "746b3887fd136ae89ed8471bc3b04a337e8d5f767c2ded1658c4c7702c958391"
+    },
+    {
+      "path": "internal/runtime/materialize.go",
+      "status": "M",
+      "sha256": "510647b67eb52a1d38d6920e555e4c0f2aa30b682c5c52aecd06823a1fb7c768"
+    },
+    {
+      "path": "internal/runtime/node.go",
+      "status": "M",
+      "sha256": "73256f829026db51de0811105a39e708a03892db03af720e1cd47881d295a8be"
+    },
+    {
+      "path": "internal/runtime/prepare.go",
+      "status": "M",
+      "sha256": "2f72622c7a1712a405eb6be6e174c945b6ccdf0dd7e9f1e35092860dfd169f96"
+    },
+    {
+      "path": "internal/storage/presign.go",
+      "status": "A",
+      "sha256": "4ecf17ae4855f7c6f921cf19cdb22c0a977b48c0e7916d4d77bca30890f8b212"
+    },
+    {
+      "path": "internal/storage/presign_test.go",
+      "status": "A",
+      "sha256": "1819b447c7d8c9f78e9eaf8815c0dd1c60c88a2ce8d993fc8f88d57c19c16e25"
     }
   ],
   "proof_artifacts": [
+    {
+      "path": "api/openapi/node-v1.yaml",
+      "sha256": "1b29a3d16fdb499c501d241834856bca9181a2c204f5babaea041a901a7fd272"
+    },
     {
       "path": "internal/bootstrap/testdata/bootstrap-mapping.json",
       "sha256": "9316913d534aa0ca0928b5f7da3cc428c6d22cee8c08debf22ab26fb73828f8b"
@@ -58,6 +142,10 @@
     {
       "path": "internal/bootstrap/testdata/workflow-routing.json",
       "sha256": "c13c1f2789306ee1f2bfec3ee126b68d749c69e75cf0e00e698299735b51b040"
+    },
+    {
+      "path": "internal/httpapi/node/server.gen.go",
+      "sha256": "0eee965f38cee6983902272f750b8b0502db45b8990cb3c19e2976fffe644dc7"
     }
   ]
 }
