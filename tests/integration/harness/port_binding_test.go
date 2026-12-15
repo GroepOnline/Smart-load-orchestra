@@ -85,11 +85,11 @@ func TestDiscoverValkeyEndpoint(t *testing.T) {
 
 	t.Run("mapped port lookup error", func(t *testing.T) {
 		t.Parallel()
-		sentinel := errors.New("docker inspect failed")
-		fake := &fakeValkeyContainer{mappedErr: sentinel}
+		errInspect := errors.New("docker inspect failed")
+		fake := &fakeValkeyContainer{mappedErr: errInspect}
 		_, err := discoverValkeyEndpoint(t.Context(), fake, valkeyContainerPort)
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("expected wrapped sentinel error, got %v", err)
+		if !errors.Is(err, errInspect) {
+			t.Fatalf("expected wrapped inspect error, got %v", err)
 		}
 	})
 
@@ -137,11 +137,28 @@ func TestResolveValkeyEndpointOrTerminate(t *testing.T) {
 
 	t.Run("failure terminates container to avoid leaks", func(t *testing.T) {
 		t.Parallel()
-		sentinel := errors.New("port not mapped")
-		fake := &fakeValkeyContainer{mappedErr: sentinel}
+		errMappedPort := errors.New("port not mapped")
+		fake := &fakeValkeyContainer{mappedErr: errMappedPort}
 		_, err := resolveValkeyEndpointOrTerminate(t.Context(), fake, valkeyContainerPort)
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("expected wrapped sentinel error, got %v", err)
+		if !errors.Is(err, errMappedPort) {
+			t.Fatalf("expected wrapped mapped port error, got %v", err)
+		}
+		if !fake.terminated {
+			t.Fatal("container must be terminated when port discovery fails")
+		}
+	})
+
+	t.Run("failure preserves discovery error when terminate also fails", func(t *testing.T) {
+		t.Parallel()
+		errMappedPort := errors.New("port not mapped")
+		errTerminate := errors.New("docker rm failed")
+		fake := &fakeValkeyContainer{
+			mappedErr:    errMappedPort,
+			terminateErr: errTerminate,
+		}
+		_, err := resolveValkeyEndpointOrTerminate(t.Context(), fake, valkeyContainerPort)
+		if !errors.Is(err, errMappedPort) {
+			t.Fatalf("expected wrapped mapped port error, got %v", err)
 		}
 		if !fake.terminated {
 			t.Fatal("container must be terminated when port discovery fails")

@@ -3,10 +3,14 @@
 package harness
 
 import (
+	"context"
 	"io"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/moby/moby/api/types/network"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 func startEchoListener(t *testing.T, reply string) string {
@@ -70,5 +74,130 @@ func TestTCPProxySetTargetPreservesStableAddr(t *testing.T) {
 	}
 	if got := readReply(t, stableAddr); got != "upstream-b" {
 		t.Fatalf("expected upstream-b after retarget, got %q", got)
+	}
+}
+
+func TestTCPProxyPauseClosesConnectionAcceptedDuringDial(t *testing.T) {
+	t.Parallel()
+
+	upstream := startEchoListener(t, "stale-upstream")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dialStarted := make(chan struct{})
+	releaseDial := make(chan struct{})
+	proxy := &TCPProxy{
+		listener: ln,
+		target:   upstream,
+		conns:    map[net.Conn]struct{}{},
+		dial: func(addr string) (net.Conn, error) {
+			close(dialStarted)
+			<-releaseDial
+			return net.DialTimeout("tcp", addr, 2*time.Second)
+		},
+	}
+	go proxy.acceptLoop()
+	t.Cleanup(proxy.Close)
+
+	client, err := net.DialTimeout("tcp", proxy.Addr(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	<-dialStarted
+	proxy.Pause()
+	close(releaseDial)
+
+	if err := client.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(client)
+	if err == nil && len(data) > 0 {
+		t.Fatalf("expected paused proxy to close in-flight connection, got %q", string(data))
+	}
+}
+
+type fakeRestartContainer struct {
+	testcontainers.Container
+	afterAddr   string
+	currentPort network.Port
+}
+
+func (f *fakeRestartContainer) Stop(_ context.Context, _ *time.Duration) error {
+	return nil
+}
+
+func (f *fakeRestartContainer) Start(_ context.Context) error {
+	_, portStr, err := net.SplitHostPort(f.afterAddr)
+	if err != nil {
+		return err
+	}
+	f.currentPort = network.MustParsePort(portStr + "/tcp")
+	return nil
+}
+
+func (f *fakeRestartContainer) MappedPort(_ context.Context, _ string) (network.Port, error) {
+	return f.currentPort, nil
+}
+
+func TestValkeyInstanceRestartUpdatesEndpointWithoutProxy(t *testing.T) {
+	t.Parallel()
+
+	beforeAddr := startEchoListener(t, "before-restart")
+	afterAddr := startEchoListener(t, "after-restart")
+	_, beforePort, err := net.SplitHostPort(beforeAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	instance := ValkeyInstance{
+		Endpoint: beforeAddr,
+		Container: &fakeRestartContainer{
+			afterAddr:   afterAddr,
+			currentPort: network.MustParsePort(beforePort + "/tcp"),
+		},
+	}
+
+	instance.Restart(t)
+
+	if instance.Endpoint != afterAddr {
+		t.Fatalf("expected non-proxied Endpoint %q after restart, got %q", afterAddr, instance.Endpoint)
+	}
+	if got := readReply(t, instance.Endpoint); got != "after-restart" {
+		t.Fatalf("expected after-restart reply, got %q", got)
+	}
+}
+
+func TestValkeyInstanceRestartKeepsStableProxyEndpoint(t *testing.T) {
+	t.Parallel()
+
+	beforeAddr := startEchoListener(t, "before-restart")
+	afterAddr := startEchoListener(t, "after-restart")
+	_, beforePort, err := net.SplitHostPort(beforeAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proxy := StartTCPProxy(t, beforeAddr)
+	stableAddr := proxy.Addr()
+	instance := ValkeyInstance{
+		Endpoint: stableAddr,
+		Container: &fakeRestartContainer{
+			afterAddr:   afterAddr,
+			currentPort: network.MustParsePort(beforePort + "/tcp"),
+		},
+		proxy: proxy,
+	}
+
+	instance.Restart(t)
+
+	if instance.Endpoint != stableAddr {
+		t.Fatalf("expected proxied Endpoint to remain %q after restart, got %q", stableAddr, instance.Endpoint)
+	}
+	if got := readReply(t, instance.Endpoint); got != "after-restart" {
+		t.Fatalf("expected after-restart reply via proxy, got %q", got)
 	}
 }

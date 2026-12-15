@@ -97,7 +97,7 @@ func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
 	return ValkeyInstance{Endpoint: endpoint, Container: c}, nil
 }
 
-func (v ValkeyInstance) Restart(t *testing.T) {
+func (v *ValkeyInstance) Restart(t *testing.T) {
 	t.Helper()
 	if v.proxy != nil {
 		v.proxy.Pause()
@@ -131,7 +131,9 @@ func (v ValkeyInstance) Restart(t *testing.T) {
 	if v.proxy != nil {
 		v.proxy.SetTarget(endpoint)
 		v.proxy.Resume()
+		return
 	}
+	v.Endpoint = endpoint
 }
 
 // StartJWKS serves a one-key Ed25519 JWKS document over httptest and records
@@ -533,10 +535,13 @@ func BuildBridge(t *testing.T) string {
 // loopback port.
 type TCPProxy struct {
 	listener net.Listener
-	target   string
 	mu       sync.Mutex
+	target   string
 	conns    map[net.Conn]struct{}
-	paused   atomic.Bool
+	paused   bool
+	closed   bool
+	gen      uint64
+	dial     func(target string) (net.Conn, error)
 }
 
 func StartTCPProxy(t *testing.T, target string) *TCPProxy {
@@ -545,12 +550,16 @@ func StartTCPProxy(t *testing.T, target string) *TCPProxy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy := &TCPProxy{listener: ln, target: target, conns: map[net.Conn]struct{}{}}
+	proxy := &TCPProxy{
+		listener: ln,
+		target:   target,
+		conns:    map[net.Conn]struct{}{},
+		dial: func(addr string) (net.Conn, error) {
+			return net.DialTimeout("tcp", addr, 2*time.Second)
+		},
+	}
 	go proxy.acceptLoop()
-	t.Cleanup(func() {
-		_ = ln.Close()
-		proxy.closeConns()
-	})
+	t.Cleanup(proxy.Close)
 	return proxy
 }
 
@@ -561,38 +570,54 @@ func (p *TCPProxy) URL() string { return "http://" + p.Addr() }
 func (p *TCPProxy) SetTarget(target string) {
 	p.mu.Lock()
 	p.target = target
+	p.gen++
 	p.mu.Unlock()
 }
 
-func (p *TCPProxy) currentTarget() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.target
-}
-
 func (p *TCPProxy) Pause() {
-	p.paused.Store(true)
-	p.closeConns()
+	p.mu.Lock()
+	p.paused = true
+	p.gen++
+	conns := p.drainConnsLocked()
+	p.mu.Unlock()
+	closeConns(conns)
 }
 
-func (p *TCPProxy) Resume() { p.paused.Store(false) }
-
-func (p *TCPProxy) closeConns() {
+func (p *TCPProxy) Resume() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.paused = false
+	p.mu.Unlock()
+}
+
+func (p *TCPProxy) Close() {
+	_ = p.listener.Close()
+	p.mu.Lock()
+	p.closed = true
+	p.gen++
+	conns := p.drainConnsLocked()
+	p.mu.Unlock()
+	closeConns(conns)
+}
+
+func (p *TCPProxy) drainConnsLocked() []net.Conn {
+	conns := make([]net.Conn, 0, len(p.conns))
 	for conn := range p.conns {
+		conns = append(conns, conn)
+		delete(p.conns, conn)
+	}
+	return conns
+}
+
+func closeConns(conns []net.Conn) {
+	for _, conn := range conns {
 		_ = conn.Close()
 	}
 }
 
-func (p *TCPProxy) track(conn net.Conn, add bool) {
+func (p *TCPProxy) untrack(conn net.Conn) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if add {
-		p.conns[conn] = struct{}{}
-		return
-	}
 	delete(p.conns, conn)
+	p.mu.Unlock()
 }
 
 func (p *TCPProxy) acceptLoop() {
@@ -601,17 +626,35 @@ func (p *TCPProxy) acceptLoop() {
 		if err != nil {
 			return
 		}
-		if p.paused.Load() {
+		p.mu.Lock()
+		if p.paused || p.closed {
+			p.mu.Unlock()
 			_ = client.Close()
 			continue
 		}
-		upstream, err := net.DialTimeout("tcp", p.currentTarget(), 2*time.Second)
+		target := p.target
+		gen := p.gen
+		p.conns[client] = struct{}{}
+		p.mu.Unlock()
+
+		upstream, err := p.dial(target)
 		if err != nil {
+			p.untrack(client)
 			_ = client.Close()
 			continue
 		}
-		p.track(client, true)
-		p.track(upstream, true)
+
+		p.mu.Lock()
+		if p.paused || p.closed || p.gen != gen {
+			delete(p.conns, client)
+			p.mu.Unlock()
+			_ = upstream.Close()
+			_ = client.Close()
+			continue
+		}
+		p.conns[upstream] = struct{}{}
+		p.mu.Unlock()
+
 		go proxyCopy(client, upstream, p)
 		go proxyCopy(upstream, client, p)
 	}
@@ -621,6 +664,6 @@ func proxyCopy(dst, src net.Conn, owner *TCPProxy) {
 	_, _ = io.Copy(dst, src)
 	_ = dst.Close()
 	_ = src.Close()
-	owner.track(dst, false)
-	owner.track(src, false)
+	owner.untrack(dst)
+	owner.untrack(src)
 }

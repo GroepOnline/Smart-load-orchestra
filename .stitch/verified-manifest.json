@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "85a2f2b3d56676aa9cdc8b43044c2e9dae3bdb3a",
   "base_tree_sha": "4462fa14abad02581bb094d224ca135ccedc8934",
-  "diff_digest_sha256": "725e4ec27f4802134c12fb7e9f4e16a769df9887e8e0db58a22e23be76d08cf4",
+  "diff_digest_sha256": "e0200f4dc021ef559d955b2409f23797957983db073bb66d8dda045a2e6a5e4d",
   "checks": [
     "domain-proof",
     "go-build",
@@ -24,12 +24,12 @@
     {
       "path": "tests/integration/harness/harness.go",
       "status": "M",
-      "sha256": "ec88244f447e53facedb78f2bb2fef4d0ad494b20646d585422dd5a924b45bef"
+      "sha256": "b4628b55e93e44307b81332e7dc2492808737128877ac1a7f66433c9237f18f7"
     },
     {
       "path": "tests/integration/harness/harness_test.go",
       "status": "A",
-      "sha256": "5da0362177c2c20f35889648878d891137070997ed82680c4596bc24aeb70c3c"
+      "sha256": "bd74cea7b59a5dd8a1d075a7975357fa58590011b16e82a9e303516cb6cd6a14"
     },
     {
       "path": "tests/integration/harness/port_binding.go",
@@ -39,7 +39,7 @@
     {
       "path": "tests/integration/harness/port_binding_test.go",
       "status": "A",
-      "sha256": "20529518eed41669605fbcd391420ad12f9d15fc66f8d70d50499e42b44ded31"
+      "sha256": "01447e0b9e12c03db96bf3440bee03fe19f58d3d1b2229e2c2ec10e93f431f4d"
     }
   ],
   "proof_artifacts": [
