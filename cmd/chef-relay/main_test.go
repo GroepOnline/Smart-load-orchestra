@@ -1,19 +1,25 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/relay"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
 type fakeValkeyConn struct {
@@ -291,5 +297,183 @@ func TestBuildWorkerAndRunErrors(t *testing.T) {
 	t.Setenv("CHEF_REDIS_ADDR", "127.0.0.1:6379")
 	if err := run(context.Background(), []string{"-listen=invalid-listen-addr"}); err == nil {
 		t.Fatal("expected error for invalid listen address")
+	}
+}
+
+func TestVersionFlagSkipsConfigRead(t *testing.T) {
+	t.Setenv("CHEF_RELAY_CONFIG", "/nonexistent/relay.json")
+	var out bytes.Buffer
+	if err := runWithOutput(context.Background(), []string{"--version"}, &out); err != nil {
+		t.Fatalf("--version failed: %v", err)
+	}
+	got := out.String()
+	for _, want := range []string{"chef-relay ", "commit=", "built="} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("--version output %q missing %q", got, want)
+		}
+	}
+}
+
+type drainOrderCmdable struct {
+	noopCmdable
+	mu         sync.Mutex
+	msgs       []redis.XMessage
+	acked      []string
+	vkClosed   *atomic.Bool
+	ackAfterCl *atomic.Bool
+}
+
+func (c *drainOrderCmdable) XReadGroup(ctx context.Context, a *redis.XReadGroupArgs) *redis.XStreamSliceCmd {
+	cmd := redis.NewXStreamSliceCmd(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.msgs) == 0 {
+		cmd.SetErr(redis.Nil)
+		return cmd
+	}
+	out := c.msgs
+	c.msgs = nil
+	cmd.SetVal([]redis.XStream{{Stream: a.Streams[0], Messages: out}})
+	return cmd
+}
+
+func (c *drainOrderCmdable) XAck(ctx context.Context, _, _ string, ids ...string) *redis.IntCmd {
+	cmd := redis.NewIntCmd(ctx)
+	if c.vkClosed.Load() {
+		c.ackAfterCl.Store(true)
+	}
+	c.mu.Lock()
+	c.acked = append(c.acked, ids...)
+	c.mu.Unlock()
+	cmd.SetVal(int64(len(ids)))
+	return cmd
+}
+
+type drainSlotProvider struct {
+	redisstore.SlotClientProvider
+	cmd redis.Cmdable
+}
+
+func (p drainSlotProvider) Cmdable(context.Context, string) (redis.Cmdable, error) { return p.cmd, nil }
+
+type emptyOutbox struct{}
+
+func (emptyOutbox) Pending(context.Context, int64, string, int) ([]domain.Event, error) {
+	return nil, nil
+}
+
+func (emptyOutbox) BridgeToStream(context.Context, int, []domain.Event) (int64, error) {
+	return 0, nil
+}
+
+type staticDestStore struct{ dest domain.WebhookDestination }
+
+func (s staticDestStore) Scan(context.Context, domain.EntityKind, string, int) ([]json.RawMessage, string, error) {
+	raw, err := json.Marshal(s.dest)
+	if err != nil {
+		return nil, "", err
+	}
+	return []json.RawMessage{raw}, "", nil
+}
+
+type blockingDeliverer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (d blockingDeliverer) DeliverWithRetries(ctx context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+	close(d.started)
+	select {
+	case <-d.release:
+		return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+	case <-ctx.Done():
+		return webhook.Result{}, ctx.Err()
+	}
+}
+
+func TestServeRelayAwaitsWorkerDrainBeforeValkeyClose(t *testing.T) {
+	fc, err := relay.LoadFileConfig("../../configs/relay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fc.RuntimeConfig("relay-test-drain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Shards = []int{0}
+	cfg.OutboxPollInterval = 10 * time.Millisecond
+	cfg.StreamReadBlock = 10 * time.Millisecond
+	cfg.StreamClaimInterval = 100 * time.Millisecond
+	cfg.WorkerShutdownTimeout = 2 * time.Second
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var vkClosed atomic.Bool
+	var ackAfterClose atomic.Bool
+	cmdable := &drainOrderCmdable{
+		msgs:       []redis.XMessage{{ID: "42-0", Values: map[string]any{"payload": string(rawEv)}}},
+		vkClosed:   &vkClosed,
+		ackAfterCl: &ackAfterClose,
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	worker, err := relay.NewWorker(cfg, relay.Dependencies{
+		Slots:  drainSlotProvider{cmd: cmdable},
+		Outbox: emptyOutbox{},
+		Destinations: staticDestStore{dest: domain.WebhookDestination{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FE9", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://drain.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.completed"},
+		}},
+		Deliverer: blockingDeliverer{started: started, release: release},
+		Logger:    logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		err := serveRelay(ctx, ln, fakeValkeyConn{pin: drainSlotProvider{cmd: cmdable}}, time.Second, cfg, worker, logger)
+		// Mirrors run()'s defer vk.Close() running after serveRelay returns.
+		vkClosed.Store(true)
+		done <- err
+	}()
+
+	<-started
+	cancel()
+	time.Sleep(25 * time.Millisecond)
+	if vkClosed.Load() {
+		t.Fatal("serveRelay returned and closed Valkey before in-flight delivery finished")
+	}
+	close(release)
+
+	if err := <-done; err != nil {
+		t.Fatalf("serveRelay returned error: %v", err)
+	}
+	if ackAfterClose.Load() {
+		t.Fatal("XAck ran after Valkey was closed")
+	}
+	cmdable.mu.Lock()
+	acked := append([]string(nil), cmdable.acked...)
+	cmdable.mu.Unlock()
+	if len(acked) != 1 || acked[0] != "42-0" {
+		t.Fatalf("acked=%v, want [42-0]", acked)
 	}
 }

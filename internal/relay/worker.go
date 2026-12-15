@@ -162,15 +162,19 @@ func (w *Worker) BridgeShard(ctx context.Context, shard int) (int64, error) {
 // ConsumeShard reads one batch of new messages from shard's consumer group,
 // fans out webhooks to matching destinations, and acknowledges processed entries.
 func (w *Worker) ConsumeShard(ctx context.Context, shard int) (int, error) {
+	return w.consumeShard(ctx, ctx, shard)
+}
+
+func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int, error) {
 	streamKey, err := redisstore.OutboxStreamKey(shard)
 	if err != nil {
 		return 0, err
 	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
+	c, err := w.deps.Slots.Cmdable(pollCtx, streamKey)
 	if err != nil {
 		return 0, err
 	}
-	streams, err := c.XReadGroup(ctx, &redis.XReadGroupArgs{
+	streams, err := c.XReadGroup(pollCtx, &redis.XReadGroupArgs{
 		Group:    w.cfg.StreamGroup,
 		Consumer: w.cfg.ConsumerName,
 		Streams:  []string{streamKey, ">"},
@@ -186,7 +190,10 @@ func (w *Worker) ConsumeShard(ctx context.Context, shard int) (int, error) {
 	processed := 0
 	for _, stream := range streams {
 		for _, msg := range stream.Messages {
-			if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
+			if pollCtx.Err() != nil {
+				return processed, nil
+			}
+			if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
 				return processed, err
 			}
 			processed++
@@ -198,11 +205,15 @@ func (w *Worker) ConsumeShard(ctx context.Context, shard int) (int, error) {
 // ReclaimShard recovers pending entries on shard that have been idle for at
 // least StreamClaimMinIdle via XAUTOCLAIM and processes them.
 func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
+	return w.reclaimShard(ctx, ctx, shard)
+}
+
+func (w *Worker) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int, error) {
 	streamKey, err := redisstore.OutboxStreamKey(shard)
 	if err != nil {
 		return 0, err
 	}
-	c, err := w.deps.Slots.Cmdable(ctx, streamKey)
+	c, err := w.deps.Slots.Cmdable(pollCtx, streamKey)
 	if err != nil {
 		return 0, err
 	}
@@ -212,7 +223,7 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 		start = "0-0"
 	}
 	w.reclaimMu.Unlock()
-	msgs, next, err := c.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+	msgs, next, err := c.XAutoClaim(pollCtx, &redis.XAutoClaimArgs{
 		Stream:   streamKey,
 		Group:    w.cfg.StreamGroup,
 		Consumer: w.cfg.ConsumerName,
@@ -228,10 +239,12 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 	}
 	processed := 0
 	for _, msg := range msgs {
-		if err := w.processMessage(ctx, c, streamKey, msg); err != nil {
-			w.reclaimMu.Lock()
-			w.reclaimStarts[shard] = "0-0"
-			w.reclaimMu.Unlock()
+		if pollCtx.Err() != nil {
+			w.resetReclaimCursor(shard)
+			return processed, nil
+		}
+		if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
+			w.resetReclaimCursor(shard)
 			return processed, err
 		}
 		processed++
@@ -243,6 +256,12 @@ func (w *Worker) ReclaimShard(ctx context.Context, shard int) (int, error) {
 	w.reclaimStarts[shard] = next
 	w.reclaimMu.Unlock()
 	return processed, nil
+}
+
+func (w *Worker) resetReclaimCursor(shard int) {
+	w.reclaimMu.Lock()
+	w.reclaimStarts[shard] = "0-0"
+	w.reclaimMu.Unlock()
 }
 
 func (w *Worker) processMessage(ctx context.Context, c redis.Cmdable, streamKey string, msg redis.XMessage) error {
@@ -329,25 +348,47 @@ func (w *Worker) loadDestinations(ctx context.Context) ([]domain.WebhookDestinat
 	}
 }
 
+// newDrainContext returns a context that remains active after runCtx is
+// canceled for up to budget, bounding in-flight message processing during
+// graceful shutdown without starting a timer before cancellation.
+func newDrainContext(runCtx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	drainCtx, drainCancel := context.WithCancel(context.WithoutCancel(runCtx))
+	stop := context.AfterFunc(runCtx, func() {
+		timer := time.AfterFunc(budget, drainCancel)
+		context.AfterFunc(drainCtx, func() {
+			timer.Stop()
+		})
+	})
+	return drainCtx, func() {
+		stop()
+		drainCancel()
+	}
+}
+
 // Run ensures consumer groups exist and runs per-shard bridge, consume, and
-// idle-reclaim loops concurrently until ctx is canceled.
+// idle-reclaim loops concurrently until ctx is canceled. On cancellation, new
+// polling stops immediately while active processMessage calls finish within
+// WorkerShutdownTimeout.
 func (w *Worker) Run(ctx context.Context) error {
 	if err := w.EnsureGroups(ctx); err != nil {
 		return err
 	}
+	drainCtx, cancelDrain := newDrainContext(ctx, w.cfg.WorkerShutdownTimeout)
+	defer cancelDrain()
+
 	var wg sync.WaitGroup
 	for _, shard := range w.shards {
 		wg.Add(1)
 		go func(s int) {
 			defer wg.Done()
-			w.runShardLoop(ctx, s)
+			w.runShardLoop(ctx, drainCtx, s)
 		}(shard)
 	}
 	wg.Wait()
 	return nil
 }
 
-func (w *Worker) runShardLoop(ctx context.Context, shard int) {
+func (w *Worker) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 	reclaimTicker := time.NewTicker(w.cfg.StreamClaimInterval)
 	defer reclaimTicker.Stop()
 	pollTimer := time.NewTimer(0)
@@ -355,23 +396,29 @@ func (w *Worker) runShardLoop(ctx context.Context, shard int) {
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-pollCtx.Done():
 			return
 		case <-reclaimTicker.C:
-			if _, err := w.ReclaimShard(ctx, shard); err != nil && ctx.Err() == nil {
-				w.logger.LogAttrs(ctx, slog.LevelWarn, "relay shard reclaim error",
+			if _, err := w.reclaimShard(pollCtx, drainCtx, shard); err != nil && pollCtx.Err() == nil {
+				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard reclaim error",
 					slog.Int("shard", shard), slog.String("error", err.Error()))
 			}
 		case <-pollTimer.C:
-			bridged, err := w.BridgeShard(ctx, shard)
-			if err != nil && ctx.Err() == nil {
-				w.logger.LogAttrs(ctx, slog.LevelWarn, "relay shard bridge error",
+			bridged, err := w.BridgeShard(pollCtx, shard)
+			if err != nil && pollCtx.Err() == nil {
+				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard bridge error",
 					slog.Int("shard", shard), slog.String("error", err.Error()))
 			}
-			consumed, err := w.ConsumeShard(ctx, shard)
-			if err != nil && ctx.Err() == nil {
-				w.logger.LogAttrs(ctx, slog.LevelWarn, "relay shard consume error",
+			if pollCtx.Err() != nil {
+				return
+			}
+			consumed, err := w.consumeShard(pollCtx, drainCtx, shard)
+			if err != nil && pollCtx.Err() == nil {
+				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard consume error",
 					slog.Int("shard", shard), slog.String("error", err.Error()))
+			}
+			if pollCtx.Err() != nil {
+				return
 			}
 			if bridged > 0 || consumed > 0 {
 				pollTimer.Reset(time.Millisecond)

@@ -291,15 +291,16 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*FileConfig){
-		"shards":        func(c *FileConfig) { c.EventShardCount = 0 },
-		"group":         func(c *FileConfig) { c.StreamGroup = "" },
-		"outbox":        func(c *FileConfig) { c.OutboxPollIntervalMS = 0 },
-		"stream_read":   func(c *FileConfig) { c.StreamReadBlockMS = 0 },
-		"stream_claim":  func(c *FileConfig) { c.StreamClaimMinIdleMS = 0 },
-		"delivery":      func(c *FileConfig) { c.MaxDeliveryAttempts = 0 },
-		"http_timeouts": func(c *FileConfig) { c.HTTPReadHeaderTimeoutMS = 0 },
-		"secret":        func(c *FileConfig) { c.SecretMaxBytes = 0 },
-		"waitaof":       func(c *FileConfig) { c.WaitAOF.Local = 0 },
+		"shards":          func(c *FileConfig) { c.EventShardCount = 0 },
+		"group":           func(c *FileConfig) { c.StreamGroup = "" },
+		"outbox":          func(c *FileConfig) { c.OutboxPollIntervalMS = 0 },
+		"stream_read":     func(c *FileConfig) { c.StreamReadBlockMS = 0 },
+		"stream_claim":    func(c *FileConfig) { c.StreamClaimMinIdleMS = 0 },
+		"delivery":        func(c *FileConfig) { c.MaxDeliveryAttempts = 0 },
+		"http_timeouts":   func(c *FileConfig) { c.HTTPReadHeaderTimeoutMS = 0 },
+		"worker_shutdown": func(c *FileConfig) { c.WorkerShutdownTimeoutMS = 0 },
+		"secret":          func(c *FileConfig) { c.SecretMaxBytes = 0 },
+		"waitaof":         func(c *FileConfig) { c.WaitAOF.Local = 0 },
 	} {
 		fc := validFC
 		mutate(&fc)
@@ -320,6 +321,7 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		"delivery_timeout":  func(c *Config) { c.WebhookDeliveryTimeout = 0 },
 		"http_read_header":  func(c *Config) { c.HTTPReadHeaderTimeout = 0 },
 		"http_shutdown":     func(c *Config) { c.HTTPShutdownTimeout = 0 },
+		"worker_shutdown":   func(c *Config) { c.WorkerShutdownTimeout = 0 },
 		"secret_max_bytes":  func(c *Config) { c.SecretMaxBytes = 0 },
 		"secret_binding":    func(c *Config) { c.WebhookSecretBinding = "   " },
 		"write_pin_zero":    func(c *Config) { c.WritePin = redisstore.Pin{} },
@@ -723,5 +725,163 @@ func TestDLQDepthScrapeErrorIsExplicit(t *testing.T) {
 	}
 	if strings.Contains(out, `chef_relay_dlq_depth{subscription="sub_01ARZ3NDEKTSV4RRFFQ69G5FE2"} 0`) {
 		t.Fatalf("metrics emitted false zero DLQ depth:\n%s", out)
+	}
+}
+
+func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	slots := newMemStreamStore()
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
+	rawEv1, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawEv2, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.streams["{ev:0}:stream"] = []redis.XMessage{
+		{ID: "10-0", Values: map[string]any{"payload": string(rawEv1)}},
+		{ID: "11-0", Values: map[string]any{"payload": string(rawEv2)}},
+	}
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://drain.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.completed"},
+	}}}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var delivered []string
+	var deliveredMu sync.Mutex
+	deliverer := stubDeliverer{fn: func(ctx context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return webhook.Result{}, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return webhook.Result{}, err
+		}
+		deliveredMu.Lock()
+		delivered = append(delivered, del.ID)
+		deliveredMu.Unlock()
+		return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+	}}
+
+	cfg := testRelayConfig(t)
+	cfg.WorkerShutdownTimeout = 2 * time.Second
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       outbox,
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+
+	<-started
+	cancel()
+	// Give cancellation a moment to propagate; the drain context must stay alive.
+	time.Sleep(25 * time.Millisecond)
+	close(release)
+
+	if err := <-done; err != nil {
+		t.Fatalf("Worker.Run returned error: %v", err)
+	}
+	deliveredMu.Lock()
+	gotDelivered := append([]string(nil), delivered...)
+	deliveredMu.Unlock()
+	if len(gotDelivered) != 1 || gotDelivered[0] != "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1" {
+		t.Fatalf("delivered=%v, want only the in-flight event", gotDelivered)
+	}
+	slots.mu.Lock()
+	acked := append([]string(nil), slots.acked["{ev:0}:stream"]...)
+	slots.mu.Unlock()
+	if len(acked) != 1 || acked[0] != "10-0" {
+		t.Fatalf("acked=%v, want [10-0]", acked)
+	}
+}
+
+func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	slots := newMemStreamStore()
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.streams["{ev:0}:stream"] = []redis.XMessage{
+		{ID: "20-0", Values: map[string]any{"payload": string(rawEv)}},
+	}
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://hung.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.completed"},
+	}}}
+
+	started := make(chan struct{})
+	deliverer := stubDeliverer{fn: func(ctx context.Context, _ string, _ webhook.Delivery, _ int) (webhook.Result, error) {
+		close(started)
+		<-ctx.Done()
+		return webhook.Result{}, ctx.Err()
+	}}
+
+	cfg := testRelayConfig(t)
+	cfg.WorkerShutdownTimeout = 40 * time.Millisecond
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       outbox,
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Worker.Run returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Worker.Run did not respect WorkerShutdownTimeout")
+	}
+	slots.mu.Lock()
+	acked := len(slots.acked["{ev:0}:stream"])
+	slots.mu.Unlock()
+	if acked != 0 {
+		t.Fatalf("hung delivery must not be acked, got %d acks", acked)
 	}
 }

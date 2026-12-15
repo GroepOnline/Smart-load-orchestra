@@ -6,11 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,8 +28,32 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 )
 
-// version is stamped at release time via -ldflags "-X main.version=<v>".
-var version = "dev"
+// Release builds inject these via -ldflags "-X main.version=..."; commit and
+// buildDate fall back to Go VCS build info when available.
+var (
+	version   = "dev"
+	commit    = "unknown"
+	buildDate = "unknown"
+)
+
+func buildVersionLine() string {
+	v, c, d := version, commit, buildDate
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range bi.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				if c == "unknown" {
+					c = setting.Value
+				}
+			case "vcs.time":
+				if d == "unknown" {
+					d = setting.Value
+				}
+			}
+		}
+	}
+	return fmt.Sprintf("chef-relay %s commit=%s built=%s\n", v, c, d)
+}
 
 type systemClock struct{}
 
@@ -61,7 +87,12 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	return runWithOutput(ctx, args, os.Stdout)
+}
+
+func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("chef-relay", flag.ContinueOnError)
+	versionFlag := flags.Bool("version", false, "print version information and exit")
 	configFlag := flags.String("config", "", "relay Class-C config file (env CHEF_RELAY_CONFIG)")
 	listenFlag := flags.String("listen", "", "listen address for /healthz, /readyz and /metrics (env CHEF_LISTEN_ADDR); empty validates config and exits")
 	consumerFlag := flags.String("consumer", "", "Valkey Streams consumer name (env CHEF_RELAY_CONSUMER)")
@@ -71,6 +102,10 @@ func run(ctx context.Context, args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %v", flags.Args())
+	}
+	if *versionFlag {
+		_, err := io.WriteString(stdout, buildVersionLine())
+		return err
 	}
 
 	configPath := envOr(*configFlag, "CHEF_RELAY_CONFIG")
@@ -208,8 +243,10 @@ func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeou
 	logger.LogAttrs(ctx, slog.LevelInfo, "chef-relay listening", slog.String("addr", ln.Addr().String()))
 
 	var runErr error
+	workerDone := false
 	select {
 	case err := <-workerErr:
+		workerDone = true
 		runErr = err
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -219,6 +256,11 @@ func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeou
 	}
 
 	cancel()
+	if !workerDone {
+		if err := <-workerErr; err != nil && runErr == nil {
+			runErr = err
+		}
+	}
 	drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTPShutdownTimeout)
 	defer drainCancel()
 	if err := srv.Shutdown(drainCtx); err != nil {

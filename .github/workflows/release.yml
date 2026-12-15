@@ -19,6 +19,7 @@ permissions:
   actions: read
   checks: read
   contents: write
+  packages: write
 
 jobs:
   release:
@@ -125,6 +126,39 @@ jobs:
 
       - name: Render release notes
         run: tools/release-notes.sh "$version" dist-release release-notes.md
+
+      - name: Build and push multi-arch chef-relay OCI image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          build_date="$(git show -s --format=%cI "$commit")"
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${owner}/chef-relay"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          if ! docker buildx inspect chef-relay-builder >/dev/null 2>&1; then
+            docker buildx create --name chef-relay-builder --driver docker-container --use
+          else
+            docker buildx use chef-relay-builder
+          fi
+          tags=(-t "${image}:${version}" -t "${image}:${tag}")
+          case "$version" in
+            *-*) ;;
+            *) tags+=(-t "${image}:latest") ;;
+          esac
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file Dockerfile.chef-relay \
+            --build-arg "VERSION=${version}" \
+            --build-arg "COMMIT=${commit}" \
+            --build-arg "BUILD_DATE=${build_date}" \
+            "${tags[@]}" \
+            --push \
+            .
 
       - name: Create or complete GitHub release
         env:
