@@ -51,8 +51,11 @@ func TestExclusiveLeaseStoreLifecycle(t *testing.T) {
 	if err := env.leases.Renew(ctx, "deploy:prod:api", "holder-a", 99, exp2); !errors.Is(err, ErrFenceMismatch) {
 		t.Fatalf("wrong fence Renew err=%v", err)
 	}
-	if err := env.leases.Renew(ctx, "deploy:prod:api", "holder-a", 1, exp1); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("non-extending Renew err=%v", err)
+	if err := env.leases.Renew(ctx, "deploy:prod:api", "holder-a", 1, exp1); err != nil {
+		t.Fatalf("idempotent same-expiry Renew err=%v", err)
+	}
+	if err := env.leases.Renew(ctx, "deploy:prod:api", "holder-a", 1, exp1.Add(-time.Second)); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("shrinking Renew err=%v, want ErrBadInput", err)
 	}
 	if err := env.leases.Renew(ctx, "deploy:prod:api", "holder-a", 1, exp2); err != nil {
 		t.Fatal(err)

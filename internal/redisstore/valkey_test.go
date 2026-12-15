@@ -3,16 +3,13 @@ package redisstore
 import (
 	"context"
 	"errors"
-	"net"
-	"os"
-	"os/exec"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeytest"
 )
 
 func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
@@ -24,65 +21,14 @@ func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
 	return key
 }
 
-// TestRealValkey runs the embedded Lua against a real server when a binary is
-// available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
-// lives in the fake tests; this run proves the Lua text itself is correct.
+// TestRealValkey runs the embedded Lua lifecycle end-to-end against Valkey.
 func TestRealValkey(t *testing.T) {
-	bin := os.Getenv("CHEF_TEST_VALKEY_BIN")
-	if bin == "" {
-		for _, name := range []string{"valkey-server", "redis-server"} {
-			if path, err := exec.LookPath(name); err == nil {
-				bin = path
-				break
-			}
-		}
-	}
-	if bin == "" {
-		t.Skip("no valkey-server/redis-server binary available")
-	}
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-
-	dir := t.TempDir()
-	portStr := strconv.Itoa(port)
-	cmd := exec.CommandContext(t.Context(), bin,
-		"--port", portStr,
-		"--bind", "127.0.0.1",
-		"--save", "",
-		"--appendonly", "yes",
-		"--appendfsync", "always",
-		"--dir", dir,
-		"--daemonize", "no",
-		"--enable-debug-command", "no",
-		"--loglevel", "warning",
-	)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-
-	addr := "127.0.0.1:" + portStr
-	client := redis.NewClient(&redis.Options{Addr: addr})
+	srv := valkeytest.Start(t)
+	client := redis.NewClient(&redis.Options{Addr: srv.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	for {
-		if err := client.Ping(ctx).Err(); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal("valkey did not come up")
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
 
 	clock := newTestClock()
 	store, err := NewStore(NewStandalonePin(client), clock)
@@ -319,8 +265,8 @@ func TestRealValkey(t *testing.T) {
 		if err := store.CompleteAttemptWithLegacyBudget(ctx, pool, "s1", attempt, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "0", "", 1, "changed", Pin{}); err != nil {
 			t.Fatal(err)
 		}
-		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 0 {
-			t.Fatalf("replayed completion queued actions: %v, err = %v", pending, err)
+		if pending, err := store.PendingBudgetActions(ctx, pool, 10); err != nil || len(pending) != 1 || pending[0] != attempt {
+			t.Fatalf("replayed completion pending actions = %v, err = %v, want [%q]", pending, err, attempt)
 		}
 		if got, err := client.HGet(ctx, att, "budget_id").Result(); err != nil || got != budget {
 			t.Fatalf("replay changed budget snapshot to %q, err = %v", got, err)

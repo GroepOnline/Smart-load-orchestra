@@ -30,6 +30,19 @@ jobs:
           cache: false
           go-version-file: go.mod
       - uses: ./.github/actions/test-python
+      - name: Ensure valkey-server is available
+        run: |
+          if command -v valkey-server >/dev/null 2>&1 || command -v redis-server >/dev/null 2>&1; then
+            valkey-server --version 2>/dev/null || redis-server --version
+            exit 0
+          fi
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+            SUDO="sudo"
+          fi
+          $SUDO apt-get update -qq
+          $SUDO apt-get install -y -qq valkey-server || $SUDO apt-get install -y -qq redis-server
+          valkey-server --version 2>/dev/null || redis-server --version
       - name: Flaky detection sweep (5 runs, shuffled)
         id: sweep
         run: CGO_ENABLED=1 go test -race -count=5 -shuffle=on ./...

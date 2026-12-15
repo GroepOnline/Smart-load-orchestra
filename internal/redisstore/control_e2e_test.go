@@ -19,6 +19,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeytest"
 )
 
 type fixedClock struct{ t time.Time }
@@ -76,8 +77,9 @@ func (v *realSchemaValidator) Validate(_ context.Context, kind domain.EntityKind
 }
 
 func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
-	addr, writes := redisstore.TrackFakeServerWritesForTest(t)
-	client := redis.NewClient(&redis.Options{Addr: addr})
+	srv := valkeytest.Start(t)
+	writes := srv.TrackWrites()
+	client := redis.NewClient(&redis.Options{Addr: srv.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 
 	pin := redisstore.NewStandalonePin(client)

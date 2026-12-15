@@ -28,6 +28,14 @@ linters:
               desc: Use github.com/coder/websocket.
             - pkg: github.com/modelcontextprotocol/go-sdk
               desc: MCP is out of scope.
+        no-valkeytest-in-prod:
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/valkeytest/**"
+          deny:
+            - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/valkeytest
+              desc: internal/valkeytest is test-only and must not be imported by production code.
     dupl:
       threshold: 150
     forbidigo:

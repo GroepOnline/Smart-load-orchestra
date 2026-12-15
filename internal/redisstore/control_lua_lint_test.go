@@ -65,9 +65,6 @@ func TestControlScriptRegistry(t *testing.T) {
 		if s.Name == "" || s.Src == "" || len(s.SHA) != 40 {
 			t.Fatalf("control script %+v malformed", s)
 		}
-		if controlScriptImpls[s.Name] == nil {
-			t.Fatalf("no fake mirror registered for %s", s.Name)
-		}
 	}
 	if ControlScriptBySHA("0000000000000000000000000000000000000000") != nil {
 		t.Fatal("ControlScriptBySHA returned non-nil for unknown SHA")

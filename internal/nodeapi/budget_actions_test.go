@@ -141,7 +141,7 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 		t.Fatalf("fenced leases=%v, err=%v; want both interrupted claims", leases, err)
 	}
 	budgetKey := "{bud:" + budgetID + "}"
-	if reserved := env.fake.db[budgetKey]["reserved"]; reserved != "2" {
+	if reserved := env.hashField(t, budgetKey, "reserved"); reserved != "2" {
 		t.Fatalf("before recovery reserved=%q, want 2", reserved)
 	}
 	if _, err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
@@ -150,7 +150,11 @@ func TestDurableBudgetActionsSurviveCrashAndGenericExpiry(t *testing.T) {
 	if _, err := env.svc.ReconcileBudgetActions(ctx, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if budget := env.fake.db[budgetKey]; budget["reserved"] != "0" || budget["spent"] != "1" {
+	budget, err := env.direct.HGetAll(ctx, budgetKey).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if budget["reserved"] != "0" || budget["spent"] != "1" {
 		t.Fatalf("budget=%v, want one spent and none reserved", budget)
 	}
 	if pending, err := env.store.PendingBudgetActions(ctx, poolID, 10); err != nil || len(pending) != 0 {
@@ -175,13 +179,18 @@ func TestApplyBudgetActionRejectsMalformedQueueEntries(t *testing.T) {
 		t.Fatal("missing budget-action attempt accepted")
 	}
 	key := "{pool:p1}:att:a1"
-	env.fake.hash(key)["state"] = "failed"
-	env.fake.hash(key)["budget_id"] = "b1"
+	if err := env.direct.HSet(ctx, key, "state", "failed", "budget_id", "b1").Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
 		t.Fatal("budget action without action kind accepted")
 	}
-	delete(env.fake.hash(key), "budget_id")
-	env.fake.hash(key)["budget_action"] = "release"
+	if err := env.direct.HDel(ctx, key, "budget_id").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.direct.HSet(ctx, key, "budget_action", "release").Err(); err != nil {
+		t.Fatal(err)
+	}
 	if err := env.svc.applyBudgetAction(ctx, "p1", "a1"); err == nil {
 		t.Fatal("budget action without ownership accepted")
 	}

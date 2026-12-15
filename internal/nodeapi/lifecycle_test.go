@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
@@ -511,7 +513,7 @@ func TestLifecycleCancellationBeforeOfferSurvivesAndConverges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+	if _, ok := env.zscore(t, cancelActionsKey, attemptID); ok {
 		t.Fatal("fulfilled pre-offer cancellation obligation remained open")
 	}
 }
@@ -547,14 +549,14 @@ func TestLifecycleCancellationAfterClaimPropagatesWithoutFabricatingEvidence(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+	if _, ok := env.zscore(t, cancelActionsKey, attemptID); !ok {
 		t.Fatal("renewal dropped the active cancellation obligation")
 	}
 	processed, err = env.svc.ReconcileBudgetActions(context.Background(), 10*time.Millisecond)
 	if err != nil || processed != 2 {
 		t.Fatalf("second processed=%d err=%v, want cancellation plus running lifecycle passes", processed, err)
 	}
-	if score, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok || score <= env.clock.Now().UnixMilli() {
+	if score, ok := env.zscore(t, cancelActionsKey, attemptID); !ok || score <= env.clock.Now().UnixMilli() {
 		t.Fatalf("cancellation obligation score=%d ok=%v, want deferred open obligation", score, ok)
 	}
 }
@@ -576,14 +578,14 @@ func TestLifecycleCancellationAcknowledgesRecoveredTerminalEvidence(t *testing.T
 	}
 	// Model a crash/recovery window in which terminal cancelled evidence is
 	// already durable but the independent propagation obligation survived.
-	env.fake.mu.Lock()
-	env.fake.zset(cancelActionsKey)[attemptID] = env.clock.Now().UnixMilli()
-	env.fake.mu.Unlock()
+	if err := env.direct.ZAdd(ctx, cancelActionsKey, redis.Z{Score: float64(env.clock.Now().UnixMilli()), Member: attemptID}).Err(); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := env.svc.ReconcileBudgetActions(ctx, 10*time.Millisecond); err != nil {
 		t.Fatalf("recovered terminal cancellation reconciliation: %v", err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; ok {
+	if _, ok := env.zscore(t, cancelActionsKey, attemptID); ok {
 		t.Fatal("recovered terminal cancellation obligation was not acknowledged")
 	}
 }
@@ -610,7 +612,7 @@ func TestLifecycleCancellationDoesNotAcknowledgeNonCancelledTerminalEvidence(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+	if _, ok := env.zscore(t, cancelActionsKey, attemptID); !ok {
 		t.Fatal("non-cancelled terminal evidence removed the cancellation obligation")
 	}
 }
@@ -657,14 +659,14 @@ func TestLifecycleCancellationLostRunnerStaysOpenWithoutFabricatingEvidence(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(cancelActionsKey)[attemptID]; !ok {
+	if _, ok := env.zscore(t, cancelActionsKey, attemptID); !ok {
 		t.Fatal("lost-runner cancellation obligation was removed without terminal evidence")
 	}
 	budgetActionsKey, err := redisstore.PoolBudgetActionsKey(poolID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := env.fake.zset(budgetActionsKey)[attemptID]; ok {
+	if _, ok := env.zscore(t, budgetActionsKey, attemptID); ok {
 		t.Fatal("lost-runner budget release obligation was not reconciled independently")
 	}
 }

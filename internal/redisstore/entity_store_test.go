@@ -15,6 +15,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeytest"
 )
 
 func testProjectionSystem(poolID, sysID string, status domain.SystemStatus) domain.System {
@@ -118,8 +119,8 @@ func TestControlKeysAndPinProviders(t *testing.T) {
 }
 
 func TestEntityStoreConstructors(t *testing.T) {
-	f := newFakeServer(t)
-	pin := NewStandalonePin(newClient(t, f.addr))
+	srv := valkeytest.Start(t)
+	pin := NewStandalonePin(newClient(t, srv.Addr()))
 	clock := newTestClock()
 	if _, err := NewEntityStore(nil, clock, Pin{}); err == nil {
 		t.Fatal("expected nil pin error")
@@ -187,9 +188,9 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 
 	// Scan pagination + stale index skipping
 	idxKey, _ := EntityIndexKey(domain.KindPool)
-	env.fake.mu.Lock()
-	env.fake.zset(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"] = 0 // stale member with no hash
-	env.fake.mu.Unlock()
+	if err := env.direct.ZAdd(ctx, idxKey, redis.Z{Score: 0, Member: "polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"}).Err(); err != nil { // stale member with no hash
+		t.Fatal(err)
+	}
 
 	page1, next1, err := env.entities.Scan(ctx, domain.KindPool, "", 2)
 	if err != nil || len(page1) != 2 || next1 != "polp_01ARZ3NDEKTSV4RRFFQ69G5FA2" {
@@ -247,14 +248,14 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 }
 
 func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
-	f := newFakeServer(t)
+	srv := valkeytest.Start(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{srv.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
 			return []redis.ClusterSlot{{
 				Start: 0, End: 16383,
-				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}},
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: srv.Addr()}},
 			}}, nil
 		},
 	})
@@ -895,24 +896,31 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 		t.Fatalf("malformed promote identity err=%v, want ErrBadInput", err)
 	}
 	concurrencyKey := ""
-	for key, fields := range env.fake.db {
-		if strings.HasPrefix(key, "{tenant:ctl-job}:conc:") && fields["holder"] == replacementID {
+	iter := env.direct.Scan(ctx, 0, "{tenant:ctl-job}:conc:*", 100).Iterator()
+	for key := range iter.Vals(ctx) {
+		if holder, err := env.direct.HGet(ctx, key, "holder").Result(); err == nil && holder == replacementID {
 			concurrencyKey = key
 			break
 		}
 	}
+	if err := iter.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if concurrencyKey == "" {
 		t.Fatal("replacement concurrency holder key not found")
 	}
-	env.fake.db[concurrencyKey]["holder"] = ""
+	if err := env.direct.HSet(ctx, concurrencyKey, "holder", "").Err(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder load err=%v, want ErrConcurrencyConflict", err)
 	}
 	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("empty holder promote err=%v, want ErrConcurrencyConflict", err)
 	}
-	env.fake.db[concurrencyKey]["holder"] = replacementID
-	env.fake.db[concurrencyKey]["pending"] = fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)
+	if err := env.direct.HSet(ctx, concurrencyKey, "holder", replacementID, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)).Err(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
 		t.Fatalf("holder-pending overlap load err=%v, want ErrConcurrencyConflict", err)
 	}
@@ -1058,16 +1066,18 @@ func TestMigrateLegacyJobConcurrencyReportExcludesConcurrentlyDrainedGroup(t *te
 		t.Fatal(err)
 	}
 	drained := false
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
+	env.srv.OnCommand(func(args []string) {
 		if drained || len(args) < 2 || !strings.EqualFold(args[0], "EVALSHA") || !strings.EqualFold(args[1], ControlJobConcurrencyMigrateLegacy.SHA) {
 			return
 		}
 		drained = true
-		delete(env.fake.db, legacyKey)
-		env.fake.db[exactKey] = map[string]string{"holder": jobID}
-	}
-	env.fake.mu.Unlock()
+		if err := env.direct.Del(context.Background(), legacyKey).Err(); err != nil {
+			t.Errorf("del legacy: %v", err)
+		}
+		if err := env.direct.HSet(context.Background(), exactKey, "holder", jobID).Err(); err != nil {
+			t.Errorf("hset exact: %v", err)
+		}
+	})
 
 	report, err := env.entities.MigrateLegacyJobConcurrency(ctx, 100)
 	if err != nil {
@@ -1490,12 +1500,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("completion read error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.srv.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "GET") && args[1] == completeKey {
-				return errReply("ERR injected completion read")
+				return errors.New("ERR injected completion read")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected completion read") {
 			t.Fatalf("completion read err=%v, want injected error", err)
 		}
@@ -1503,12 +1513,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("entity scan error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.srv.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "ZRANGE") {
-				return errReply("ERR injected entity scan")
+				return errors.New("ERR injected entity scan")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected entity scan") {
 			t.Fatalf("entity scan err=%v, want injected error", err)
 		}
@@ -1516,12 +1526,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("initial occupancy scan error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.srv.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "SCAN") {
-				return errReply("ERR injected occupancy scan")
+				return errors.New("ERR injected occupancy scan")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected occupancy scan") {
 			t.Fatalf("occupancy scan err=%v, want injected error", err)
 		}
@@ -1533,12 +1543,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F2D"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.commandError = func(args []string) *replyError {
+		env.srv.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "HGETALL") {
-				return errReply("ERR injected occupancy read")
+				return errors.New("ERR injected occupancy read")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected occupancy read") {
 			t.Fatalf("occupancy read err=%v, want injected error", err)
 		}
@@ -1552,15 +1562,15 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID)
 		scans := 0
-		env.fake.commandError = func(args []string) *replyError {
+		env.srv.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "SCAN") {
 				scans++
 				if scans == 2 {
-					return errReply("ERR injected post migration scan")
+					return errors.New("ERR injected post migration scan")
 				}
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected post migration scan") {
 			t.Fatalf("post migration scan err=%v, want injected error", err)
 		}
@@ -1568,12 +1578,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("activation error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.srv.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && args[1] == ControlJobConcurrencyActivateMigration.SHA {
-				return errReply("ERR injected activation")
+				return errors.New("ERR injected activation")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected activation") {
 			t.Fatalf("activation err=%v, want injected error", err)
 		}
@@ -1585,9 +1595,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F2F"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
-			return int64(1), nil
-		}
+		env.srv.SetCommandReply(func(args []string) (any, bool) {
+			if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && strings.EqualFold(args[1], ControlJobConcurrencyMigrateLegacy.SHA) {
+				return int64(1), true
+			}
+			return nil, false
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "malformed workflow concurrency migration reply") {
 			t.Fatalf("reply type err=%v, want malformed reply", err)
 		}
@@ -1599,9 +1612,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F30"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
-			return "not-json", nil
-		}
+		env.srv.SetCommandReply(func(args []string) (any, bool) {
+			if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && strings.EqualFold(args[1], ControlJobConcurrencyMigrateLegacy.SHA) {
+				return "not-json", true
+			}
+			return nil, false
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "decode workflow concurrency migration reply") {
 			t.Fatalf("reply json err=%v, want decode failure", err)
 		}
@@ -1782,12 +1798,12 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 }
 
 func TestEntityStorePullRequestCancellationReportRecovery(t *testing.T) {
-	f := newFakeServer(t)
+	srv := valkeytest.Start(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{srv.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
-			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: srv.Addr()}}}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })
@@ -1821,12 +1837,12 @@ func TestEntityStorePullRequestCancellationReportRecovery(t *testing.T) {
 }
 
 func TestEntityStorePullRequestAdmissionBarrierValidation(t *testing.T) {
-	f := newFakeServer(t)
+	srv := valkeytest.Start(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{srv.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
-			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: srv.Addr()}}}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })

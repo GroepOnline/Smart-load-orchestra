@@ -119,7 +119,7 @@ func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if score := env.fake.zset(key)["a-missing"]; score >= retryAt {
+	if score, _ := env.zscore(t, key, "a-missing"); score >= retryAt {
 		t.Fatalf("first missing activation score=%d, want immediate reconciliation evidence before deferred retry %d", score, retryAt)
 	}
 	if err := env.store.DeferCancellationAction(ctx, "p1", "a-missing", retryAt, Pin{}); err != nil {
@@ -128,7 +128,7 @@ func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a-missing", "j1", Pin{}); err != nil || state != "missing" {
 		t.Fatalf("repeated missing activation state=%q err=%v", state, err)
 	}
-	if score := env.fake.zset(key)["a-missing"]; score != retryAt {
+	if score, _ := env.zscore(t, key, "a-missing"); score != retryAt {
 		t.Fatalf("repeated missing activation overwrote deferred score=%d, want %d", score, retryAt)
 	}
 
@@ -145,7 +145,7 @@ func TestCancellationActionRepeatDoesNotOverwriteDeferredRetry(t *testing.T) {
 	if state, err := env.store.ActivateAttemptCancellation(ctx, "p1", "a1", "j1", Pin{}); err != nil || state != string(domain.AttemptOffered) {
 		t.Fatalf("repeated offered activation state=%q err=%v", state, err)
 	}
-	if score := env.fake.zset(key)["a1"]; score != retryAt {
+	if score, _ := env.zscore(t, key, "a1"); score != retryAt {
 		t.Fatalf("repeated offered activation overwrote deferred score=%d, want %d", score, retryAt)
 	}
 }

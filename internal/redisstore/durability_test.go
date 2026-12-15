@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/valkeytest"
 )
 
 func TestStandalonePinNOSCRIPTReload(t *testing.T) {
@@ -19,12 +22,10 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	before := env.fake.loads[ClaimAttempt.SHA]
-	env.fake.mu.Unlock()
+	before := env.srv.ScriptLoads(ClaimAttempt.SHA)
 
 	// SCRIPT FLUSH wipes the script cache; the pin must reload and retry once.
-	client := newClient(t, env.fake.addr)
+	client := newClient(t, env.srv.Addr())
 	if err := client.ScriptFlush(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -32,9 +33,7 @@ func TestStandalonePinNOSCRIPTReload(t *testing.T) {
 	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second, Pin{}); err != nil {
 		t.Fatalf("claim after flush: %v", err)
 	}
-	env.fake.mu.Lock()
-	after := env.fake.loads[ClaimAttempt.SHA]
-	env.fake.mu.Unlock()
+	after := env.srv.ScriptLoads(ClaimAttempt.SHA)
 	if after != before+1 {
 		t.Fatalf("script loads=%d, want %d (one reload)", after, before+1)
 	}
@@ -46,12 +45,10 @@ func TestStandalonePinNOSCRIPTPropagates(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	env.fake.mu.Lock()
-	env.fake.dropLoads = true
-	for sha := range env.fake.scripts {
-		delete(env.fake.scripts, sha)
+	if err := env.direct.ScriptFlush(ctx).Err(); err != nil {
+		t.Fatal(err)
 	}
-	env.fake.mu.Unlock()
+	env.srv.SetDropLoads(true)
 
 	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
 	if err == nil || !strings.Contains(err.Error(), "NOSCRIPT") {
@@ -66,11 +63,9 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
 	t.Run("acked", func(t *testing.T) {
-		env.fake.mu.Lock()
-		env.fake.waitAOF = func(local, replicas int, timeout int64) []int64 {
-			return []int64{int64(local), int64(replicas)}
-		}
-		env.fake.mu.Unlock()
+		env.srv.SetWaitAOF(func(local, replicas int, _ int64) ([]int64, error) {
+			return []int64{int64(local), int64(replicas)}, nil
+		})
 		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second,
 			Pin{Local: 1, Replicas: 0, Timeout: time.Second})
 		if err != nil {
@@ -79,9 +74,9 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	})
 
 	t.Run("shortfall", func(t *testing.T) {
-		env.fake.mu.Lock()
-		env.fake.waitAOF = func(_, _ int, _ int64) []int64 { return []int64{0, 0} }
-		env.fake.mu.Unlock()
+		env.srv.SetWaitAOF(func(_, _ int, _ int64) ([]int64, error) {
+			return []int64{0, 0}, nil
+		})
 		env.seedAttempt(t, "p1", "a2", "offered", "cd")
 		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a2", time.Second,
 			Pin{Local: 1, Timeout: time.Second})
@@ -91,10 +86,9 @@ func TestStandalonePinWaitAOF(t *testing.T) {
 	})
 
 	t.Run("error", func(t *testing.T) {
-		env.fake.mu.Lock()
-		env.fake.failWaitAOF = true
-		env.fake.waitAOF = nil
-		env.fake.mu.Unlock()
+		env.srv.SetWaitAOF(func(_, _ int, _ int64) ([]int64, error) {
+			return nil, errors.New("ERR WAITAOF failed")
+		})
 		env.seedAttempt(t, "p1", "a3", "offered", "cd")
 		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a3", time.Second,
 			Pin{Local: 1, Timeout: time.Second})
@@ -130,23 +124,18 @@ func TestPinRejectsUnmeetableLocalBeforeWrite(t *testing.T) {
 		env := newEnv(t, nil)
 		env.seedSystem(t, "p1", "s1", "online")
 		env.seedAttempt(t, "p1", "a1", "offered", "cd")
-		writes := 0
-		env.fake.mu.Lock()
-		env.fake.onCommand = func(args []string) {
+		var writes atomic.Int64
+		env.srv.OnCommand(func(args []string) {
 			switch strings.ToUpper(args[0]) {
 			case "EVALSHA", "EVAL", "WAITAOF":
-				writes++
+				writes.Add(1)
 			}
-		}
-		env.fake.mu.Unlock()
+		})
 		_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, pin)
 		if !errors.Is(err, ErrPinConfig) {
 			t.Fatalf("err=%v, want ErrPinConfig", err)
 		}
-		env.fake.mu.Lock()
-		n := writes
-		env.fake.mu.Unlock()
-		if n != 0 {
+		if n := writes.Load(); n != 0 {
 			t.Fatalf("%d script/WAITAOF commands reached the server", n)
 		}
 		if state, _ := env.attemptField(t, "p1", "a1", "state"); state != "offered" {
@@ -167,14 +156,14 @@ func TestPinRejectsUnmeetableLocalBeforeWrite(t *testing.T) {
 }
 
 func TestClusterPin(t *testing.T) {
-	f := newFakeServer(t)
+	srv := valkeytest.Start(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{srv.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
 			return []redis.ClusterSlot{{
 				Start: 0, End: 16383,
-				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}},
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: srv.Addr()}},
 			}}, nil
 		},
 	})
@@ -185,7 +174,7 @@ func TestClusterPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &env{fake: f, store: store, clock: clock}
+	env := &env{srv: srv, direct: srv.DirectClient(), store: store, clock: clock}
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
@@ -216,22 +205,18 @@ func TestPinsRejectMixedSlots(t *testing.T) {
 
 	t.Run("standalone", func(t *testing.T) {
 		env := newEnv(t, nil)
-		evals := 0
-		env.fake.mu.Lock()
-		env.fake.onCommand = func(args []string) {
+		var evals atomic.Int64
+		env.srv.OnCommand(func(args []string) {
 			if strings.EqualFold(args[0], "EVALSHA") || strings.EqualFold(args[0], "EVAL") {
-				evals++
+				evals.Add(1)
 			}
-		}
-		env.fake.mu.Unlock()
+		})
 		_, err := env.store.pin.Run(ctx, ReapExpiredLeases, []string{a, b}, []any{int64(1)}, Pin{})
 		if !errors.Is(err, ErrKey) {
 			t.Fatalf("err=%v, want ErrKey", err)
 		}
-		env.fake.mu.Lock()
-		defer env.fake.mu.Unlock()
-		if evals != 0 {
-			t.Fatalf("script reached the server %d times", evals)
+		if n := evals.Load(); n != 0 {
+			t.Fatalf("script reached the server %d times", n)
 		}
 	})
 
@@ -259,11 +244,13 @@ func TestRangeByScoreContracts(t *testing.T) {
 	if _, err := pin.RangeByScore(ctx, leases, 1, 1); err == nil || !strings.Contains(err.Error(), "resolve master") {
 		t.Fatalf("cluster resolver err=%v", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.zset(leases)["a"] = 5
-	env.fake.zset(leases)["b"] = 7
-	env.fake.zset(leases)["c"] = 9
-	env.fake.mu.Unlock()
+	if err := env.direct.ZAdd(ctx, leases,
+		redis.Z{Score: 5, Member: "a"},
+		redis.Z{Score: 7, Member: "b"},
+		redis.Z{Score: 9, Member: "c"},
+	).Err(); err != nil {
+		t.Fatal(err)
+	}
 	got, err := env.store.pin.RangeByScore(ctx, leases, 8, 1)
 	if err != nil || len(got) != 1 || got[0] != "a" {
 		t.Fatalf("range=%v err=%v, want [a]", got, err)

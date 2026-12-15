@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -157,23 +158,24 @@ func TestOutboxBridgeRejectsInconsistentHalfStateBeforeWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	delete(env.fake.zsets[pendingKey], ev.ID)
-	storedPayload := env.fake.db[itemsKey][ev.ID]
-	env.fake.mu.Unlock()
+	storedPayload, err := env.direct.HGet(ctx, itemsKey, ev.ID).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.direct.ZRem(ctx, pendingKey, ev.ID).Err(); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := outbox.BridgeToStream(ctx, 3, []domain.Event{ev}); err == nil || !strings.Contains(err.Error(), "ERR_OUTBOX_INCONSISTENT") {
 		t.Fatalf("err=%v, want ERR_OUTBOX_INCONSISTENT", err)
 	}
-	env.fake.mu.Lock()
-	defer env.fake.mu.Unlock()
-	if got := env.fake.db[itemsKey][ev.ID]; got != storedPayload {
-		t.Fatalf("items payload mutated after rejected bridge: %q", got)
+	if got, err := env.direct.HGet(ctx, itemsKey, ev.ID).Result(); err != nil || got != storedPayload {
+		t.Fatalf("items payload mutated after rejected bridge: %q err=%v", got, err)
 	}
-	if len(env.fake.streams[streamKey]) != 0 {
-		t.Fatalf("stream mutated after rejected bridge: %v", env.fake.streams[streamKey])
+	if got, err := env.direct.XLen(ctx, streamKey).Result(); err != nil || got != 0 {
+		t.Fatalf("stream mutated after rejected bridge: len=%d err=%v", got, err)
 	}
-	if got := env.fake.db[metaKey]["last_id"]; got != "" {
+	if got, err := env.direct.HGet(ctx, metaKey, "last_id").Result(); err == nil && got != "" {
 		t.Fatalf("stream metadata mutated after rejected bridge: %q", got)
 	}
 }
@@ -217,10 +219,15 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 		t.Fatalf("empty bridge err=%v", err)
 	}
 
-	var commands [][]string
-	env.fake.onCommand = func(args []string) {
+	var (
+		cmdMu    sync.Mutex
+		commands [][]string
+	)
+	env.srv.OnCommand(func(args []string) {
+		cmdMu.Lock()
 		commands = append(commands, append([]string(nil), args...))
-	}
+		cmdMu.Unlock()
+	})
 	bridged, err := outbox.BridgeToStream(ctx, 3, []domain.Event{ev1, ev2})
 	if err != nil || bridged != 2 {
 		t.Fatalf("bridged=%d err=%v", bridged, err)
@@ -238,29 +245,34 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	entries := append([]map[string]string(nil), env.fake.streams[streamKey]...)
-	env.fake.mu.Unlock()
-	if len(entries) != 2 {
-		t.Fatalf("stream entries=%v, want 2", entries)
+	rawEntries, err := env.direct.XRange(ctx, streamKey, "-", "+").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rawEntries) != 2 {
+		t.Fatalf("stream entries=%v, want 2", rawEntries)
 	}
 	for i, ev := range []domain.Event{ev1, ev2} {
-		entry := entries[i]
-		if entry["event_id"] != ev.ID || entry["event_type"] != ev.Type || entry["payload"] == "" {
+		entry := rawEntries[i]
+		if entry.Values["event_id"] != ev.ID || entry.Values["event_type"] != ev.Type || entry.Values["payload"] == "" {
 			t.Fatalf("stream entry %d=%v, want event %s", i, entry, ev.ID)
 		}
 		wantID := "1700000000000-" + strconv.Itoa(i)
-		if entry["id"] != wantID {
-			t.Fatalf("stream entry %d id=%q, want monotonic injected-clock id %q", i, entry["id"], wantID)
+		if entry.ID != wantID {
+			t.Fatalf("stream entry %d id=%q, want monotonic injected-clock id %q", i, entry.ID, wantID)
 		}
 	}
-	if !strings.Contains(entries[0]["payload"], "9007199254740993") {
-		t.Fatalf("bridge did not copy the stored payload byte-for-byte: %q", entries[0]["payload"])
+	payload0, _ := rawEntries[0].Values["payload"].(string)
+	if !strings.Contains(payload0, "9007199254740993") {
+		t.Fatalf("bridge did not copy the stored payload byte-for-byte: %q", payload0)
 	}
 
+	cmdMu.Lock()
+	snapshot := append([][]string(nil), commands...)
+	cmdMu.Unlock()
 	sawBridgeEval := false
 	sawWaitAOFAfterEval := false
-	for i, args := range commands {
+	for i, args := range snapshot {
 		if len(args) == 0 {
 			continue
 		}
@@ -269,16 +281,16 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 		}
 		if len(args) > 1 && strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlOutboxBridge.SHA) {
 			sawBridgeEval = true
-			if i+1 < len(commands) && strings.EqualFold(commands[i+1][0], "WAITAOF") {
+			if i+1 < len(snapshot) && strings.EqualFold(snapshot[i+1][0], "WAITAOF") {
 				sawWaitAOFAfterEval = true
 			}
 		}
 	}
 	if !sawBridgeEval {
-		t.Fatalf("bridge script evalsha %s missing in commands %v", ControlOutboxBridge.SHA, commands)
+		t.Fatalf("bridge script evalsha %s missing in commands %v", ControlOutboxBridge.SHA, snapshot)
 	}
 	if !sawWaitAOFAfterEval {
-		t.Fatalf("WAITAOF after bridge evalsha missing in commands %v", commands)
+		t.Fatalf("WAITAOF after bridge evalsha missing in commands %v", snapshot)
 	}
 }
 

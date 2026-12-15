@@ -180,17 +180,15 @@ func TestStoreBadReplies(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	env.fake.mu.Lock()
-	orig := env.fake.scripts[ClaimAttempt.SHA]
-	env.fake.scripts[ClaimAttempt.SHA] = func(*fakeServer, []string, []string) (any, *replyError) {
-		return "bogus", nil
-	}
-	env.fake.mu.Unlock()
+	env.srv.SetCommandReply(func(args []string) (any, bool) {
+		if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && strings.EqualFold(args[1], ClaimAttempt.SHA) {
+			return "bogus", true
+		}
+		return nil, false
+	})
 	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
 	if err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("err=%v, want malformed", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.scripts[ClaimAttempt.SHA] = orig
-	env.fake.mu.Unlock()
+	env.srv.SetCommandReply(nil)
 }
