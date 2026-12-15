@@ -84,19 +84,30 @@ jobs:
           test "$(go env GOHOSTARCH)" = "$EXPECTED_ARCH"
           cc --version
       - &ensure-valkey
-        name: Ensure valkey-server is available
+        name: Ensure valkey-server or Docker fallback is available
         run: |
-          if command -v valkey-server >/dev/null 2>&1 || command -v redis-server >/dev/null 2>&1; then
+          if command -v valkey-server >/dev/null || command -v redis-server >/dev/null; then
             valkey-server --version 2>/dev/null || redis-server --version
             exit 0
           fi
-          SUDO=""
-          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-            SUDO="sudo"
+          if [ "$(id -u)" -eq 0 ]; then
+            apt-get update -qq
+            apt-get install -y -qq valkey-server || apt-get install -y -qq redis-server
+            valkey-server --version 2>/dev/null || redis-server --version
+            exit 0
           fi
-          $SUDO apt-get update -qq
-          $SUDO apt-get install -y -qq valkey-server || $SUDO apt-get install -y -qq redis-server
-          valkey-server --version 2>/dev/null || redis-server --version
+          if command -v sudo >/dev/null && sudo -n true 2>/dev/null; then
+            sudo -n apt-get update -qq
+            sudo -n apt-get install -y -qq valkey-server || sudo -n apt-get install -y -qq redis-server
+            valkey-server --version 2>/dev/null || redis-server --version
+            exit 0
+          fi
+          if command -v docker >/dev/null && docker_ver="$(docker info --format '{{.ServerVersion}}' 2>/dev/null)"; then
+            echo "valkey-server not installed and passwordless sudo unavailable; internal/valkeytest will use Docker testcontainers fallback (Docker ${docker_ver})"
+            exit 0
+          fi
+          echo "::error::valkey-server/redis-server not installed, passwordless sudo unavailable, and Docker daemon unreachable"
+          exit 1
       # Keep Go's multi-GiB build staging in the per-job temp dir, which the
       # runner clears after each job, instead of the shared host /tmp.
       - &build
