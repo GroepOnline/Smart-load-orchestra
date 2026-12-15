@@ -59,9 +59,10 @@ linters:
       - path-except: '(^|/)internal/(domain|ilb|redisstore)/'
         linters:
           - forbidigo
-      # Complexity budget applies to shipped code paths; test files are
-      # governed by the coverage and AST-scanner gates instead.
-      - path: '_test\.go$'
+      # Complexity budget applies to shipped code paths; test files and the
+      # test-only redistest harness are governed by the coverage and AST-scanner
+      # gates instead.
+      - path: '(_test\.go$|(^|/)internal/redisstore/redistest/)'
         linters:
           - cyclop
 

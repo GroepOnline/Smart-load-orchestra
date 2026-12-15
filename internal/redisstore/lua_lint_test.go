@@ -1,9 +1,12 @@
-package redisstore
+package redisstore_test
 
 import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/redistest"
 )
 
 // Static guards on the embedded Lua: deterministic time, single-slot keys,
@@ -14,7 +17,7 @@ func TestLuaSourceInvariants(t *testing.T) {
 		"reap_expired_leases": true, "budget_reserve": true,
 		"reap_expired_reservations": true,
 	}
-	for _, s := range Scripts {
+	for _, s := range redisstore.Scripts {
 		if strings.Contains(s.Src, "redis.call('TIME'") ||
 			strings.Contains(s.Src, `redis.call("TIME"`) ||
 			strings.Contains(s.Src, "redis.time") {
@@ -75,7 +78,7 @@ func luaKeyArgViolations(code string) []string {
 }
 
 func TestLuaKeyArgumentsAreDeclared(t *testing.T) {
-	for _, s := range Scripts {
+	for _, s := range redisstore.Scripts {
 		if bad := luaKeyArgViolations(luaCode(s.Src)); len(bad) > 0 {
 			t.Errorf("%s: undeclared key arguments %q", s.Name, bad)
 		}
@@ -116,7 +119,7 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 		"reap_expired_reservations":    {},
 	}
 	for name, tokens := range want {
-		s := MustScript(name)
+		s := redisstore.MustScript(name)
 		for _, tok := range tokens {
 			if !strings.Contains(s.Src, tok) {
 				t.Errorf("%s: missing required token %q", name, tok)
@@ -126,17 +129,17 @@ func TestLuaRequiredErrorReplies(t *testing.T) {
 }
 
 func TestScriptRegistry(t *testing.T) {
-	if len(Scripts) != 21 {
-		t.Fatalf("len(Scripts)=%d, want 21", len(Scripts))
+	if len(redisstore.Scripts) != 21 {
+		t.Fatalf("len(Scripts)=%d, want 21", len(redisstore.Scripts))
 	}
-	for _, s := range Scripts {
-		if ScriptBySHA(s.SHA) != s {
+	for _, s := range redisstore.Scripts {
+		if redisstore.ScriptBySHA(s.SHA) != s {
 			t.Fatalf("ScriptBySHA(%s) mismatch", s.SHA)
 		}
 		if s.Name == "" || s.Src == "" || len(s.SHA) != 40 {
 			t.Fatalf("script %+v malformed", s)
 		}
-		if scriptImpls[s.Name] == nil {
+		if !redistest.HasScriptMirror(s.Name) {
 			t.Fatalf("no fake mirror registered for %s", s.Name)
 		}
 	}
@@ -145,5 +148,5 @@ func TestScriptRegistry(t *testing.T) {
 			t.Fatal("MustScript(unknown) did not panic")
 		}
 	}()
-	MustScript("no_such_script")
+	redisstore.MustScript("no_such_script")
 }

@@ -29,6 +29,7 @@ func TestValidate(t *testing.T) {
 	}{
 		{"at thresholds", []*cover.Profile{profile("internal/domain", 85, 100), profile("internal/auth", 80, 100)}, false, ""},
 		{"below core", []*cover.Profile{profile("internal/domain/sub", 84, 100)}, false, "internal/domain"},
+		{"exclude redistest harness", []*cover.Profile{profile("internal/redisstore", 85, 100), profile("internal/redisstore/redistest", 10, 100)}, false, ""},
 		{"below other", []*cover.Profile{profile("internal/auth", 79, 100)}, false, "internal/auth"},
 		{"skip empty", []*cover.Profile{profile("cmd/empty", 0, 0)}, true, ""},
 		{"reject empty if strict", []*cover.Profile{profile("cmd/empty", 0, 0)}, false, "no statements"},

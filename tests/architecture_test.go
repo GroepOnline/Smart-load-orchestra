@@ -247,3 +247,24 @@ func outboundClients(path string, file *ast.File) []string {
 	})
 	return findings
 }
+
+func TestNoRedistestInProduction(t *testing.T) {
+	auditGo(t, []string{"cmd", "internal"}, noRedistestImports)
+	assertFixture(t, "redistest-valid", "../internal/nodeapi/service.go", noRedistestImports)
+	assertFixture(t, "redistest-invalid", "../internal/nodeapi/service.go", noRedistestImports,
+		"production code must not import test harness: github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/redistest")
+}
+
+func noRedistestImports(_ string, file *ast.File) []string {
+	var findings []string
+	for _, item := range file.Imports {
+		name, err := strconv.Unquote(item.Path.Value)
+		if err != nil {
+			continue
+		}
+		if strings.HasSuffix(name, "/internal/redisstore/redistest") || strings.Contains(name, "/internal/redisstore/redistest/") {
+			findings = append(findings, "production code must not import test harness: "+name)
+		}
+	}
+	return findings
+}

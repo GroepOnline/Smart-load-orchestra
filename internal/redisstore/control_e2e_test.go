@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/redistest"
 )
 
 type fixedClock struct{ t time.Time }
@@ -76,7 +78,15 @@ func (v *realSchemaValidator) Validate(_ context.Context, kind domain.EntityKind
 }
 
 func TestControlServiceBackedByRedisStoreEndToEnd(t *testing.T) {
-	addr, writes := redisstore.TrackFakeServerWritesForTest(t)
+	srv := redistest.NewServer(t)
+	var writeCount atomic.Int64
+	srv.SetOnCommand(func(_ *redistest.State, args []string) {
+		switch args[0] {
+		case "SET", "DEL", "HSET", "HDEL", "HINCRBY", "ZADD", "ZREM", "EVALSHA", "EVAL", "PEXPIRE":
+			writeCount.Add(1)
+		}
+	})
+	addr, writes := srv.Addr(), &writeCount
 	client := redis.NewClient(&redis.Options{Addr: addr})
 	t.Cleanup(func() { _ = client.Close() })
 

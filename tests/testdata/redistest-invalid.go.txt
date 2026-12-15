@@ -1,0 +1,5 @@
+package nodeapi
+
+import "github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/redistest"
+
+var _ = redistest.HasScriptMirror

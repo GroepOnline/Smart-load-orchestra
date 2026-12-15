@@ -14,6 +14,19 @@ import (
 
 type totals struct{ covered, statements int }
 
+func isExcluded(name string) bool {
+	return strings.HasSuffix(name, "/internal/redisstore/redistest") || strings.Contains(name, "/internal/redisstore/redistest/")
+}
+
+func minThreshold(name string, coreMin, pkgMin int) int {
+	for _, core := range []string{"/internal/domain", "/internal/ilb", "/internal/redisstore"} {
+		if strings.HasSuffix(name, core) || strings.Contains(name, core+"/") {
+			return coreMin
+		}
+	}
+	return pkgMin
+}
+
 func validate(out io.Writer, profiles []*cover.Profile, coreMin, pkgMin int, skipEmpty bool) error {
 	packages := map[string]totals{}
 	for _, profile := range profiles {
@@ -37,6 +50,9 @@ func validate(out io.Writer, profiles []*cover.Profile, coreMin, pkgMin int, ski
 	sort.Strings(names)
 	var failed []string
 	for _, name := range names {
+		if isExcluded(name) {
+			continue
+		}
 		total := packages[name]
 		if total.statements == 0 {
 			if !skipEmpty {
@@ -44,12 +60,7 @@ func validate(out io.Writer, profiles []*cover.Profile, coreMin, pkgMin int, ski
 			}
 			continue
 		}
-		minimum := pkgMin
-		for _, core := range []string{"/internal/domain", "/internal/ilb", "/internal/redisstore"} {
-			if strings.HasSuffix(name, core) || strings.Contains(name, core+"/") {
-				minimum = coreMin
-			}
-		}
+		minimum := minThreshold(name, coreMin, pkgMin)
 		percentage := float64(total.covered) * 100 / float64(total.statements)
 		if _, err := fmt.Fprintf(out, "%s: %.1f%% (%d/%d; minimum %d%%)\n", name, percentage, total.covered, total.statements, minimum); err != nil {
 			return err

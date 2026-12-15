@@ -1,4 +1,4 @@
-package redisstore
+package redisstore_test
 
 import (
 	"context"
@@ -8,13 +8,16 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/redistest"
 )
 
 func TestNewStoreValidation(t *testing.T) {
-	if _, err := NewStore(nil, newTestClock()); err == nil {
+	if _, err := redisstore.NewStore(nil, newTestClock()); err == nil {
 		t.Fatal("nil pin accepted")
 	}
-	if _, err := NewStore(NewStandalonePin(newClient(t, "127.0.0.1:0")), nil); err == nil {
+	if _, err := redisstore.NewStore(redisstore.NewStandalonePin(newClient(t, "127.0.0.1:0")), nil); err == nil {
 		t.Fatal("nil clock accepted")
 	}
 }
@@ -26,20 +29,20 @@ func (e fakeRedisErr) Error() string { return string(e) }
 func (e fakeRedisErr) RedisError()   {}
 
 func TestTranslate(t *testing.T) {
-	if translate(nil) != nil {
+	if redisstore.TranslateForTest(nil) != nil {
 		t.Fatal("nil input")
 	}
 	errRaw := errors.New("connection refused")
-	if got := translate(errRaw); got != errRaw {
+	if got := redisstore.TranslateForTest(errRaw); got != errRaw {
 		t.Fatalf("non-script error rewritten: %v", got)
 	}
 	scriptErr := error(fakeRedisErr("ERR_FENCE_MISMATCH token expired"))
-	if !errors.Is(translate(scriptErr), ErrFenceMismatch) {
+	if !errors.Is(redisstore.TranslateForTest(scriptErr), redisstore.ErrFenceMismatch) {
 		t.Fatal("fence mismatch not mapped")
 	}
 	unknown := error(fakeRedisErr("ERR_WHATEVER new code"))
-	if errors.Is(translate(unknown), ErrFenceMismatch) || !strings.Contains(translate(unknown).Error(), "ERR_WHATEVER") {
-		t.Fatalf("unknown error not passed through: %v", translate(unknown))
+	if errors.Is(redisstore.TranslateForTest(unknown), redisstore.ErrFenceMismatch) || !strings.Contains(redisstore.TranslateForTest(unknown).Error(), "ERR_WHATEVER") {
+		t.Fatalf("unknown error not passed through: %v", redisstore.TranslateForTest(unknown))
 	}
 }
 
@@ -96,7 +99,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 		ok := redis.NewCmd(ctx)
 		ok.SetVal(int64(7))
 		conn := &stubConn{evalSha: []*redis.Cmd{noscriptCmd(ctx), ok}}
-		v, err := evalShaReload(ctx, conn, ClaimAttempt, []string{"k"}, nil)
+		v, err := redisstore.EvalShaReloadForTest(ctx, conn, redisstore.ClaimAttempt, []string{"k"}, nil)
 		if err != nil || v != int64(7) {
 			t.Fatalf("v=%v err=%v", v, err)
 		}
@@ -106,7 +109,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 		bad := redis.NewStringCmd(ctx)
 		bad.SetErr(errors.New("oom"))
 		conn := &stubConn{evalSha: []*redis.Cmd{noscriptCmd(ctx)}, scriptLoad: bad}
-		if _, err := evalShaReload(ctx, conn, ClaimAttempt, []string{"k"}, nil); err == nil ||
+		if _, err := redisstore.EvalShaReloadForTest(ctx, conn, redisstore.ClaimAttempt, []string{"k"}, nil); err == nil ||
 			!strings.Contains(err.Error(), "reload") {
 			t.Fatalf("err=%v", err)
 		}
@@ -114,7 +117,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 
 	t.Run("still noscript", func(t *testing.T) {
 		conn := &stubConn{evalSha: []*redis.Cmd{noscriptCmd(ctx), noscriptCmd(ctx)}}
-		_, err := evalShaReload(ctx, conn, ClaimAttempt, []string{"k"}, nil)
+		_, err := redisstore.EvalShaReloadForTest(ctx, conn, redisstore.ClaimAttempt, []string{"k"}, nil)
 		if err == nil || !strings.Contains(err.Error(), "NOSCRIPT") {
 			t.Fatalf("err=%v", err)
 		}
@@ -124,7 +127,7 @@ func TestEvalShaReloadBranches(t *testing.T) {
 		bad := redis.NewCmd(ctx)
 		bad.SetErr(fakeRedisErr("ERR_BUDGET_EXCEEDED"))
 		conn := &stubConn{evalSha: []*redis.Cmd{bad}}
-		_, err := evalShaReload(ctx, conn, BudgetReserve, []string{"k"}, nil)
+		_, err := redisstore.EvalShaReloadForTest(ctx, conn, redisstore.BudgetReserve, []string{"k"}, nil)
 		if !redis.HasErrorPrefix(err, "ERR_BUDGET_EXCEEDED") {
 			t.Fatalf("err=%v", err)
 		}
@@ -141,35 +144,35 @@ func TestRunPinnedWaitAOFShape(t *testing.T) {
 	short := redis.NewIntSliceCmd(ctx)
 	short.SetVal([]int64{1})
 	conn := &stubConn{evalSha: []*redis.Cmd{ok}, waitAOF: short}
-	_, err := runPinned(ctx, conn, ClaimAttempt, []string{"k"}, nil, Pin{Local: 1, Timeout: time.Second})
-	if !errors.Is(err, ErrDurabilityNotMet) {
+	_, err := redisstore.RunPinnedForTest(ctx, conn, redisstore.ClaimAttempt, []string{"k"}, nil, redisstore.Pin{Local: 1, Timeout: time.Second})
+	if !errors.Is(err, redisstore.ErrDurabilityNotMet) {
 		t.Fatalf("err=%v, want ErrDurabilityNotMet", err)
 	}
 }
 
 func TestDecodeHelpers(t *testing.T) {
-	if _, err := int64At("not-a-slice", 0); err == nil {
+	if _, err := redisstore.Int64AtForTest("not-a-slice", 0); err == nil {
 		t.Fatal("non-slice accepted")
 	}
-	if _, err := int64At([]interface{}{}, 0); err == nil {
+	if _, err := redisstore.Int64AtForTest([]interface{}{}, 0); err == nil {
 		t.Fatal("empty slice accepted")
 	}
-	if _, err := int64At([]interface{}{1.5}, 0); err == nil {
+	if _, err := redisstore.Int64AtForTest([]interface{}{1.5}, 0); err == nil {
 		t.Fatal("float accepted")
 	}
-	if n, err := int64At([]interface{}{"42"}, 0); err != nil || n != 42 {
+	if n, err := redisstore.Int64AtForTest([]interface{}{"42"}, 0); err != nil || n != 42 {
 		t.Fatalf("string decode n=%d err=%v", n, err)
 	}
-	if _, err := int64At([]interface{}{"x"}, 0); err == nil {
+	if _, err := redisstore.Int64AtForTest([]interface{}{"x"}, 0); err == nil {
 		t.Fatal("bad string accepted")
 	}
-	if _, err := int64Reply(nil); err == nil {
+	if _, err := redisstore.Int64ReplyForTest(nil); err == nil {
 		t.Fatal("nil accepted")
 	}
-	if n, err := int64Reply(int64(9)); err != nil || n != 9 {
+	if n, err := redisstore.Int64ReplyForTest(int64(9)); err != nil || n != 9 {
 		t.Fatalf("int reply n=%d err=%v", n, err)
 	}
-	if _, err := int64Reply("nan"); err == nil {
+	if _, err := redisstore.Int64ReplyForTest("nan"); err == nil {
 		t.Fatal("bad string accepted")
 	}
 }
@@ -180,17 +183,12 @@ func TestStoreBadReplies(t *testing.T) {
 	env.seedSystem(t, "p1", "s1", "online")
 	env.seedAttempt(t, "p1", "a1", "offered", "cd")
 
-	env.fake.mu.Lock()
-	orig := env.fake.scripts[ClaimAttempt.SHA]
-	env.fake.scripts[ClaimAttempt.SHA] = func(*fakeServer, []string, []string) (any, *replyError) {
+	restore := env.fake.OverrideScript(redisstore.ClaimAttempt.SHA, func(*redistest.Server, []string, []string) (any, *redistest.ReplyError) {
 		return "bogus", nil
-	}
-	env.fake.mu.Unlock()
-	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, Pin{})
+	})
+	defer restore()
+	_, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", "a1", time.Second, redisstore.Pin{})
 	if err == nil || !strings.Contains(err.Error(), "malformed") {
 		t.Fatalf("err=%v, want malformed", err)
 	}
-	env.fake.mu.Lock()
-	env.fake.scripts[ClaimAttempt.SHA] = orig
-	env.fake.mu.Unlock()
 }

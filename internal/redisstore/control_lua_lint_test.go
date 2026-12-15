@@ -1,8 +1,11 @@
-package redisstore
+package redisstore_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore/redistest"
 )
 
 func TestControlLuaSourceInvariants(t *testing.T) {
@@ -24,7 +27,7 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 		"control_pool_job_meta":           true,
 		"control_outbox_bridge":           true,
 	}
-	for _, s := range ControlScripts {
+	for _, s := range redisstore.ControlScripts {
 		if strings.Contains(s.Src, "redis.call('TIME'") ||
 			strings.Contains(s.Src, `redis.call("TIME"`) ||
 			strings.Contains(s.Src, "redis.time") {
@@ -52,24 +55,24 @@ func TestControlLuaSourceInvariants(t *testing.T) {
 }
 
 func TestControlScriptRegistry(t *testing.T) {
-	if len(ControlScripts) != 37 {
-		t.Fatalf("len(ControlScripts)=%d, want 37", len(ControlScripts))
+	if len(redisstore.ControlScripts) != 37 {
+		t.Fatalf("len(ControlScripts)=%d, want 37", len(redisstore.ControlScripts))
 	}
-	for _, s := range ControlScripts {
-		if ControlScriptBySHA(s.SHA) != s {
+	for _, s := range redisstore.ControlScripts {
+		if redisstore.ControlScriptBySHA(s.SHA) != s {
 			t.Fatalf("ControlScriptBySHA(%s) mismatch", s.SHA)
 		}
-		if MustControlScript(s.Name) != s {
+		if redisstore.MustControlScript(s.Name) != s {
 			t.Fatalf("MustControlScript(%s) mismatch", s.Name)
 		}
 		if s.Name == "" || s.Src == "" || len(s.SHA) != 40 {
 			t.Fatalf("control script %+v malformed", s)
 		}
-		if controlScriptImpls[s.Name] == nil {
+		if !redistest.HasScriptMirror(s.Name) {
 			t.Fatalf("no fake mirror registered for %s", s.Name)
 		}
 	}
-	if ControlScriptBySHA("0000000000000000000000000000000000000000") != nil {
+	if redisstore.ControlScriptBySHA("0000000000000000000000000000000000000000") != nil {
 		t.Fatal("ControlScriptBySHA returned non-nil for unknown SHA")
 	}
 	defer func() {
@@ -77,5 +80,5 @@ func TestControlScriptRegistry(t *testing.T) {
 			t.Fatal("MustControlScript(unknown) did not panic")
 		}
 	}()
-	MustControlScript("no_such_control_script")
+	redisstore.MustControlScript("no_such_control_script")
 }

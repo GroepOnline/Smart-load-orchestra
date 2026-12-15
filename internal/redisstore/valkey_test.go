@@ -24,6 +24,11 @@ func mustPoolBudgetActionsKey(t *testing.T, poolID string) string {
 	return key
 }
 
+type valkeyTestClock struct{ now time.Time }
+
+func (c *valkeyTestClock) Now() time.Time          { return c.now }
+func (c *valkeyTestClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
 // TestRealValkey runs the embedded Lua against a real server when a binary is
 // available (CHEF_TEST_VALKEY_BIN, then PATH). All mandated branch coverage
 // lives in the fake tests; this run proves the Lua text itself is correct.
@@ -84,7 +89,7 @@ func TestRealValkey(t *testing.T) {
 		}
 	}
 
-	clock := newTestClock()
+	clock := &valkeyTestClock{now: time.UnixMilli(1_700_000_000_000)}
 	store, err := NewStore(NewStandalonePin(client), clock)
 	if err != nil {
 		t.Fatal(err)
