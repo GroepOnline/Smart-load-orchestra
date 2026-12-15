@@ -97,11 +97,12 @@ func RunValkeyInstance(ctx context.Context) (ValkeyInstance, error) {
 	return ValkeyInstance{Endpoint: endpoint, Container: c}, nil
 }
 
-func (v *ValkeyInstance) Restart(t *testing.T) {
+func (v ValkeyInstance) Restart(t *testing.T) {
 	t.Helper()
-	if v.proxy != nil {
-		v.proxy.Pause()
+	if v.proxy == nil {
+		t.Fatalf("ValkeyInstance.Restart requires a proxied instance")
 	}
+	v.proxy.Pause()
 	timeout := 5 * time.Second
 	if err := v.Container.Stop(t.Context(), &timeout); err != nil {
 		t.Fatalf("stop valkey: %v", err)
@@ -128,12 +129,8 @@ func (v *ValkeyInstance) Restart(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if v.proxy != nil {
-		v.proxy.SetTarget(endpoint)
-		v.proxy.Resume()
-		return
-	}
-	v.Endpoint = endpoint
+	v.proxy.SetTarget(endpoint)
+	v.proxy.Resume()
 }
 
 // StartJWKS serves a one-key Ed25519 JWKS document over httptest and records

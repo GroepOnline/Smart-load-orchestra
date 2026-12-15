@@ -62,8 +62,11 @@ func resolveValkeyEndpointOrTerminate(ctx context.Context, c valkeyContainerHand
 	if err != nil {
 		if c != nil {
 			termCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			_ = c.Terminate(termCtx, testcontainers.StopTimeout(0))
+			errTerminate := c.Terminate(termCtx, testcontainers.StopTimeout(0))
 			cancel()
+			if errTerminate != nil {
+				return "", errors.Join(err, fmt.Errorf("terminate valkey container after discovery failure: %w", errTerminate))
+			}
 		}
 		return "", err
 	}

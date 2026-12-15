@@ -148,7 +148,7 @@ func TestResolveValkeyEndpointOrTerminate(t *testing.T) {
 		}
 	})
 
-	t.Run("failure preserves discovery error when terminate also fails", func(t *testing.T) {
+	t.Run("failure joins discovery and terminate errors when terminate also fails", func(t *testing.T) {
 		t.Parallel()
 		errMappedPort := errors.New("port not mapped")
 		errTerminate := errors.New("docker rm failed")
@@ -159,6 +159,9 @@ func TestResolveValkeyEndpointOrTerminate(t *testing.T) {
 		_, err := resolveValkeyEndpointOrTerminate(t.Context(), fake, valkeyContainerPort)
 		if !errors.Is(err, errMappedPort) {
 			t.Fatalf("expected wrapped mapped port error, got %v", err)
+		}
+		if !errors.Is(err, errTerminate) {
+			t.Fatalf("expected wrapped terminate error, got %v", err)
 		}
 		if !fake.terminated {
 			t.Fatal("container must be terminated when port discovery fails")

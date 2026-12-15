@@ -4,6 +4,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -12,6 +13,8 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 )
+
+var _ interface{ Restart(*testing.T) } = ValkeyInstance{}
 
 func startEchoListener(t *testing.T, reply string) string {
 	t.Helper()
@@ -115,8 +118,12 @@ func TestTCPProxyPauseClosesConnectionAcceptedDuringDial(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := io.ReadAll(client)
-	if err == nil && len(data) > 0 {
-		t.Fatalf("expected paused proxy to close in-flight connection, got %q", string(data))
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		t.Fatalf("expected paused proxy to close in-flight connection promptly, read timed out: %v", err)
+	}
+	if len(data) > 0 {
+		t.Fatalf("expected paused proxy to close in-flight connection without forwarding data, got %q (err=%v)", string(data), err)
 	}
 }
 
@@ -143,34 +150,6 @@ func (f *fakeRestartContainer) MappedPort(_ context.Context, _ string) (network.
 	return f.currentPort, nil
 }
 
-func TestValkeyInstanceRestartUpdatesEndpointWithoutProxy(t *testing.T) {
-	t.Parallel()
-
-	beforeAddr := startEchoListener(t, "before-restart")
-	afterAddr := startEchoListener(t, "after-restart")
-	_, beforePort, err := net.SplitHostPort(beforeAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	instance := ValkeyInstance{
-		Endpoint: beforeAddr,
-		Container: &fakeRestartContainer{
-			afterAddr:   afterAddr,
-			currentPort: network.MustParsePort(beforePort + "/tcp"),
-		},
-	}
-
-	instance.Restart(t)
-
-	if instance.Endpoint != afterAddr {
-		t.Fatalf("expected non-proxied Endpoint %q after restart, got %q", afterAddr, instance.Endpoint)
-	}
-	if got := readReply(t, instance.Endpoint); got != "after-restart" {
-		t.Fatalf("expected after-restart reply, got %q", got)
-	}
-}
-
 func TestValkeyInstanceRestartKeepsStableProxyEndpoint(t *testing.T) {
 	t.Parallel()
 
@@ -192,7 +171,8 @@ func TestValkeyInstanceRestartKeepsStableProxyEndpoint(t *testing.T) {
 		proxy: proxy,
 	}
 
-	instance.Restart(t)
+	var restarter interface{ Restart(*testing.T) } = instance
+	restarter.Restart(t)
 
 	if instance.Endpoint != stableAddr {
 		t.Fatalf("expected proxied Endpoint to remain %q after restart, got %q", stableAddr, instance.Endpoint)
