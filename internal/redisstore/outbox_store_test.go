@@ -1,4 +1,4 @@
-package redisstore
+package redisstore_test
 
 import (
 	"context"
@@ -11,19 +11,20 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func TestOutboxStoreLifecycle(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
 
-	if _, err := NewOutboxStore(nil, env.clock, 16, Pin{}); err == nil {
+	if _, err := redisstore.NewOutboxStore(nil, env.clock, 16, redisstore.Pin{}); err == nil {
 		t.Fatal("nil pin accepted")
 	}
-	if _, err := NewOutboxStore(env.pin, nil, 16, Pin{}); err == nil {
+	if _, err := redisstore.NewOutboxStore(env.pin, nil, 16, redisstore.Pin{}); err == nil {
 		t.Fatal("nil clock accepted")
 	}
-	if _, err := NewOutboxStore(env.pin, env.clock, 0, Pin{}); !errors.Is(err, ErrBadInput) {
+	if _, err := redisstore.NewOutboxStore(env.pin, env.clock, 0, redisstore.Pin{}); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("shardCount=0 err=%v", err)
 	}
 
@@ -56,17 +57,17 @@ func TestOutboxStoreLifecycle(t *testing.T) {
 	// Bounds checks
 	badShard := ev1
 	badShard.Shard = 15
-	smallOutbox, err := NewOutboxStore(env.pin, env.clock, 4, Pin{})
+	smallOutbox, err := redisstore.NewOutboxStore(env.pin, env.clock, 4, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := smallOutbox.Append(ctx, badShard); !errors.Is(err, ErrBadInput) {
+	if err := smallOutbox.Append(ctx, badShard); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("out of range shard err=%v", err)
 	}
-	if _, err := env.outbox.Pending(ctx, 16, "", 10); !errors.Is(err, ErrBadInput) {
+	if _, err := env.outbox.Pending(ctx, 16, "", 10); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("Pending shard 16 err=%v", err)
 	}
-	if _, err := env.outbox.Pending(ctx, 3, "bad{id", 10); !errors.Is(err, ErrBadInput) {
+	if _, err := env.outbox.Pending(ctx, 3, "bad{id", 10); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("Pending bad afterID err=%v", err)
 	}
 
@@ -94,7 +95,7 @@ func TestOutboxStoreLifecycle(t *testing.T) {
 	}
 
 	// Ack via a fresh OutboxStore instance (empty cache -> single-slot shard probe)
-	freshOutbox, err := NewOutboxStore(env.pin, env.clock, 16, Pin{})
+	freshOutbox, err := redisstore.NewOutboxStore(env.pin, env.clock, 16, redisstore.Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,14 +109,14 @@ func TestOutboxStoreLifecycle(t *testing.T) {
 	if err := freshOutbox.Ack(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := freshOutbox.Ack(ctx, []string{"bad{id"}); !errors.Is(err, ErrBadInput) {
+	if err := freshOutbox.Ack(ctx, []string{"bad{id"}); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("bad id Ack err=%v", err)
 	}
 	var badEv domain.Event
 	if err := env.outbox.Append(ctx, badEv); err == nil {
 		t.Fatal("invalid event accepted")
 	}
-	if _, err := env.outbox.Pending(ctx, 3, "", 0); !errors.Is(err, ErrBadInput) {
+	if _, err := env.outbox.Pending(ctx, 3, "", 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("Pending limit 0 err=%v", err)
 	}
 	empty, err := env.outbox.Pending(ctx, 9, "", 5)
@@ -127,7 +128,7 @@ func TestOutboxStoreLifecycle(t *testing.T) {
 func TestOutboxBridgeRejectsInconsistentHalfStateBeforeWrites(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
-	outbox, err := NewOutboxStore(env.pin, env.clock, 16, Pin{Local: 1, Timeout: time.Second})
+	outbox, err := redisstore.NewOutboxStore(env.pin, env.clock, 16, redisstore.Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,39 +142,35 @@ func TestOutboxBridgeRejectsInconsistentHalfStateBeforeWrites(t *testing.T) {
 	if err := outbox.Append(ctx, ev); err != nil {
 		t.Fatal(err)
 	}
-	itemsKey, err := OutboxItemsKey(3)
+	itemsKey, err := redisstore.OutboxItemsKey(3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pendingKey, err := OutboxPendingKey(3)
+	pendingKey, err := redisstore.OutboxPendingKey(3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	streamKey, err := OutboxStreamKey(3)
+	streamKey, err := redisstore.OutboxStreamKey(3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	metaKey, err := OutboxStreamMetaKey(3)
+	metaKey, err := redisstore.OutboxStreamMetaKey(3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	delete(env.fake.zsets[pendingKey], ev.ID)
-	storedPayload := env.fake.db[itemsKey][ev.ID]
-	env.fake.mu.Unlock()
+	env.fake.DeleteZSetMember(pendingKey, ev.ID)
+	storedPayload, _ := env.fake.HashField(itemsKey, ev.ID)
 
 	if _, err := outbox.BridgeToStream(ctx, 3, []domain.Event{ev}); err == nil || !strings.Contains(err.Error(), "ERR_OUTBOX_INCONSISTENT") {
 		t.Fatalf("err=%v, want ERR_OUTBOX_INCONSISTENT", err)
 	}
-	env.fake.mu.Lock()
-	defer env.fake.mu.Unlock()
-	if got := env.fake.db[itemsKey][ev.ID]; got != storedPayload {
+	if got, _ := env.fake.HashField(itemsKey, ev.ID); got != storedPayload {
 		t.Fatalf("items payload mutated after rejected bridge: %q", got)
 	}
-	if len(env.fake.streams[streamKey]) != 0 {
-		t.Fatalf("stream mutated after rejected bridge: %v", env.fake.streams[streamKey])
+	if entries := env.fake.StreamEntries(streamKey); len(entries) != 0 {
+		t.Fatalf("stream mutated after rejected bridge: %v", entries)
 	}
-	if got := env.fake.db[metaKey]["last_id"]; got != "" {
+	if got, _ := env.fake.HashField(metaKey, "last_id"); got != "" {
 		t.Fatalf("stream metadata mutated after rejected bridge: %q", got)
 	}
 }
@@ -181,8 +178,8 @@ func TestOutboxBridgeRejectsInconsistentHalfStateBeforeWrites(t *testing.T) {
 func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
-	writePin := Pin{Local: 1, Timeout: time.Second}
-	outbox, err := NewOutboxStore(env.pin, env.clock, 16, writePin)
+	writePin := redisstore.Pin{Local: 1, Timeout: time.Second}
+	outbox, err := redisstore.NewOutboxStore(env.pin, env.clock, 16, writePin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,20 +204,20 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 	}
 	mismatch := ev2
 	mismatch.Shard = 4
-	if _, err := outbox.BridgeToStream(ctx, 3, []domain.Event{mismatch}); !errors.Is(err, ErrBadInput) {
+	if _, err := outbox.BridgeToStream(ctx, 3, []domain.Event{mismatch}); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("mismatched shard err=%v", err)
 	}
-	if _, err := outbox.BridgeToStream(ctx, 16, []domain.Event{ev1}); !errors.Is(err, ErrBadInput) {
+	if _, err := outbox.BridgeToStream(ctx, 16, []domain.Event{ev1}); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("out of range shard err=%v", err)
 	}
-	if _, err := outbox.BridgeToStream(ctx, 3, nil); !errors.Is(err, ErrBadInput) {
+	if _, err := outbox.BridgeToStream(ctx, 3, nil); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("empty bridge err=%v", err)
 	}
 
 	var commands [][]string
-	env.fake.onCommand = func(args []string) {
+	env.fake.SetOnCommand(func(args []string) {
 		commands = append(commands, append([]string(nil), args...))
-	}
+	})
 	bridged, err := outbox.BridgeToStream(ctx, 3, []domain.Event{ev1, ev2})
 	if err != nil || bridged != 2 {
 		t.Fatalf("bridged=%d err=%v", bridged, err)
@@ -234,13 +231,11 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 		t.Fatalf("pending after bridge=%v err=%v", pending, err)
 	}
 
-	streamKey, err := OutboxStreamKey(3)
+	streamKey, err := redisstore.OutboxStreamKey(3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.fake.mu.Lock()
-	entries := append([]map[string]string(nil), env.fake.streams[streamKey]...)
-	env.fake.mu.Unlock()
+	entries := env.fake.StreamEntries(streamKey)
 	if len(entries) != 2 {
 		t.Fatalf("stream entries=%v, want 2", entries)
 	}
@@ -267,7 +262,7 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 		if strings.EqualFold(args[0], "XADD") || strings.EqualFold(args[0], "HDEL") || strings.EqualFold(args[0], "ZREM") {
 			t.Fatalf("bridge used direct top-level write command %v", args)
 		}
-		if len(args) > 1 && strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], ControlOutboxBridge.SHA) {
+		if len(args) > 1 && strings.EqualFold(args[0], "EVALSHA") && strings.EqualFold(args[1], redisstore.ControlOutboxBridge.SHA) {
 			sawBridgeEval = true
 			if i+1 < len(commands) && strings.EqualFold(commands[i+1][0], "WAITAOF") {
 				sawWaitAOFAfterEval = true
@@ -275,7 +270,7 @@ func TestOutboxBridgeToStreamAtomicAndPinned(t *testing.T) {
 		}
 	}
 	if !sawBridgeEval {
-		t.Fatalf("bridge script evalsha %s missing in commands %v", ControlOutboxBridge.SHA, commands)
+		t.Fatalf("bridge script evalsha %s missing in commands %v", redisstore.ControlOutboxBridge.SHA, commands)
 	}
 	if !sawWaitAOFAfterEval {
 		t.Fatalf("WAITAOF after bridge evalsha missing in commands %v", commands)
@@ -286,7 +281,7 @@ type fixedReplySlotProvider struct {
 	reply any
 }
 
-func (p fixedReplySlotProvider) Run(context.Context, *Script, []string, []any, Pin) (any, error) {
+func (p fixedReplySlotProvider) Run(context.Context, *redisstore.Script, []string, []any, redisstore.Pin) (any, error) {
 	return p.reply, nil
 }
 
@@ -314,7 +309,7 @@ func TestOutboxBridgeRejectsOutOfRangeScriptCount(t *testing.T) {
 		{name: "above_batch", reply: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			outbox, err := NewOutboxStore(fixedReplySlotProvider{reply: tc.reply}, newTestClock(), 16, Pin{Local: 1, Timeout: time.Second})
+			outbox, err := redisstore.NewOutboxStore(fixedReplySlotProvider{reply: tc.reply}, newTestClock(), 16, redisstore.Pin{Local: 1, Timeout: time.Second})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -28,6 +28,13 @@ linters:
               desc: Use github.com/coder/websocket.
             - pkg: github.com/modelcontextprotocol/go-sdk
               desc: MCP is out of scope.
+        redisfake-test-only:
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: github.com/GroepOnline/Smart-load-orchestra/internal/redisfake
+              desc: internal/redisfake is test-only infrastructure and must only be imported by *_test.go files.
     dupl:
       threshold: 150
     forbidigo:
@@ -59,9 +66,9 @@ linters:
       - path-except: '(^|/)internal/(domain|ilb|redisstore)/'
         linters:
           - forbidigo
-      # Complexity budget applies to shipped code paths; test files are
-      # governed by the coverage and AST-scanner gates instead.
-      - path: '_test\.go$'
+      # Complexity budget applies to shipped code paths; test files and the
+      # test-only RESP2 fake package are governed by coverage and AST gates.
+      - path: '(_test\.go$|(^|/)internal/redisfake/)'
         linters:
           - cyclop
 

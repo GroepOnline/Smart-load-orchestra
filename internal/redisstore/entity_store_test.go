@@ -1,4 +1,4 @@
-package redisstore
+package redisstore_test
 
 import (
 	"context"
@@ -15,6 +15,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisfake"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func testProjectionSystem(poolID, sysID string, status domain.SystemStatus) domain.System {
@@ -27,107 +29,100 @@ func testProjectionSystem(poolID, sysID string, status domain.SystemStatus) doma
 }
 
 func TestControlKeysAndPinProviders(t *testing.T) {
-	if _, err := EntitySlotKey("unknown", "id1"); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.EntitySlotKey("unknown", "id1"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad kind err=%v", err)
 	}
-	if _, err := EntitySlotKey(domain.KindPool, ""); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.EntitySlotKey(domain.KindPool, ""); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("empty id err=%v", err)
 	}
-	if _, err := EntitySlotKey(domain.KindPool, "bad{id"); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.EntitySlotKey(domain.KindPool, "bad{id"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("brace id err=%v", err)
 	}
-	if _, err := EntityIndexKey("unknown"); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.EntityIndexKey("unknown"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad index kind err=%v", err)
 	}
-	k1, err := EntitySlotKey(domain.KindPool, "polp_1")
+	k1, err := redisstore.EntitySlotKey(domain.KindPool, "polp_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, err := EntityIndexKey(domain.KindPool)
+	k2, err := redisstore.EntityIndexKey(domain.KindPool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !SameSlot(k1, k2) {
+	if !redisstore.SameSlot(k1, k2) {
 		t.Fatalf("entity slot %q and index %q differ", k1, k2)
 	}
-	lifeKey, err := EntityLifecycleKey(domain.KindPool, "polp_1")
+	lifeKey, err := redisstore.EntityLifecycleKey(domain.KindPool, "polp_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !SameSlot(k1, lifeKey) {
+	if !redisstore.SameSlot(k1, lifeKey) {
 		t.Fatalf("entity slot %q and lifecycle %q differ", k1, lifeKey)
 	}
-	if !SameSlot(RuleOrderSlotKey(), RuleOrderIndexKey()) {
+	if !redisstore.SameSlot(redisstore.RuleOrderSlotKey(), redisstore.RuleOrderIndexKey()) {
 		t.Fatal("RuleOrder keys differ in slot")
 	}
-	if !SameSlot(ConfigRevisionKey(), ConfigRevisionIndexKey()) {
+	if !redisstore.SameSlot(redisstore.ConfigRevisionKey(), redisstore.ConfigRevisionIndexKey()) {
 		t.Fatal("ConfigRevision keys differ in slot")
 	}
-	if _, err := RuleVersionKey("rul_1", 0); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.RuleVersionKey("rul_1", 0); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("rev 0 err=%v", err)
 	}
-	rv1, err := RuleVersionKey("rul_1", 1)
+	rv1, err := redisstore.RuleVersionKey("rul_1", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rvIdx, err := RuleVersionIndexKey("rul_1")
+	rvIdx, err := redisstore.RuleVersionIndexKey("rul_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !SameSlot(rv1, rvIdx) {
+	if !redisstore.SameSlot(rv1, rvIdx) {
 		t.Fatal("RuleVersion keys differ in slot")
 	}
-	if _, err := SchemaDocKey("bad"); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.SchemaDocKey("bad"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad schema kind err=%v", err)
 	}
-	if _, err := SyncProposalDocKey(""); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.SyncProposalDocKey(""); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("empty proposal id err=%v", err)
 	}
-	if _, err := ExclusiveLeaseKey("a{b"); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.ExclusiveLeaseKey("a{b"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad lease key err=%v", err)
 	}
-	if _, err := IdempotencySlotKey("t1", ""); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.IdempotencySlotKey("t1", ""); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("empty idem key err=%v", err)
 	}
-	if _, err := PoolJobMetaKey("p1", "j{1"); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.PoolJobMetaKey("p1", "j{1"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad job meta err=%v", err)
 	}
-	if _, err := OutboxItemsKey(-1); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.OutboxItemsKey(-1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad outbox shard err=%v", err)
 	}
-	if _, err := OutboxPendingKey(-1); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.OutboxPendingKey(-1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("bad outbox pending shard err=%v", err)
 	}
 
 	ctx := context.Background()
-	var nilSP *StandalonePin
-	if _, err := nilSP.Cmdable(ctx, k1); !errors.Is(err, ErrPinConfig) {
+	var nilSP *redisstore.StandalonePin
+	if _, err := nilSP.Cmdable(ctx, k1); !errors.Is(err, redisstore.ErrPinConfig) {
 		t.Fatalf("nil standalone Cmdable err=%v", err)
 	}
-	var nilCP *ClusterPin
-	if _, err := nilCP.Cmdable(ctx, k1); !errors.Is(err, ErrPinConfig) {
+	var nilCP *redisstore.ClusterPin
+	if _, err := nilCP.Cmdable(ctx, k1); !errors.Is(err, redisstore.ErrPinConfig) {
 		t.Fatalf("nil cluster Cmdable err=%v", err)
-	}
-	cpErr := &ClusterPin{resolver: stubResolver{err: errors.New("down")}}
-	if _, err := cpErr.Cmdable(ctx, ""); !errors.Is(err, ErrKey) {
-		t.Fatalf("empty key cluster Cmdable err=%v", err)
-	}
-	if _, err := cpErr.Cmdable(ctx, k1); err == nil {
-		t.Fatal("expected resolver error")
 	}
 }
 
 func TestEntityStoreConstructors(t *testing.T) {
-	f := newFakeServer(t)
-	pin := NewStandalonePin(newClient(t, f.addr))
+	f := redisfake.NewServer(t)
+	pin := redisstore.NewStandalonePin(newClient(t, f.Addr()))
 	clock := newTestClock()
-	if _, err := NewEntityStore(nil, clock, Pin{}); err == nil {
+	if _, err := redisstore.NewEntityStore(nil, clock, redisstore.Pin{}); err == nil {
 		t.Fatal("expected nil pin error")
 	}
-	if _, err := NewEntityStore(pin, nil, Pin{}); err == nil {
+	if _, err := redisstore.NewEntityStore(pin, nil, redisstore.Pin{}); err == nil {
 		t.Fatal("expected nil clock error")
 	}
-	if _, err := NewEntityStore(pin, clock, Pin{Local: 2, Timeout: time.Second}); !errors.Is(err, ErrPinConfig) {
+	if _, err := redisstore.NewEntityStore(pin, clock, redisstore.Pin{Local: 2, Timeout: time.Second}); !errors.Is(err, redisstore.ErrPinConfig) {
 		t.Fatalf("expected ErrPinConfig, got %v", err)
 	}
 }
@@ -143,7 +138,7 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindPool, p1); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.Create(ctx, domain.KindPool, p1); !errors.Is(err, ErrAlreadyExists) {
+	if err := env.entities.Create(ctx, domain.KindPool, p1); !errors.Is(err, redisstore.ErrAlreadyExists) {
 		t.Fatalf("duplicate Create err=%v, want ErrAlreadyExists", err)
 	}
 	if err := env.entities.Create(ctx, domain.KindPool, p2); err != nil {
@@ -157,18 +152,18 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	if err != nil || rev != 1 || string(raw) != string(p1) {
 		t.Fatalf("Load rev=%d raw=%s err=%v", rev, raw, err)
 	}
-	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_missing"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_missing"); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("missing Load err=%v", err)
 	}
 
 	// Save preconditions & CAS
-	if _, err := env.entities.Save(ctx, domain.KindPool, p1, 0); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.Save(ctx, domain.KindPool, p1, 0); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("ifMatch=0 err=%v", err)
 	}
-	if _, err := env.entities.Save(ctx, domain.KindPool, json.RawMessage(`{"id":"polp_missing"}`), 1); !errors.Is(err, ErrNotFound) {
+	if _, err := env.entities.Save(ctx, domain.KindPool, json.RawMessage(`{"id":"polp_missing"}`), 1); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("missing Save err=%v", err)
 	}
-	if _, err := env.entities.Save(ctx, domain.KindPool, p1, 9); !errors.Is(err, ErrRevisionMismatch) {
+	if _, err := env.entities.Save(ctx, domain.KindPool, p1, 9); !errors.Is(err, redisstore.ErrRevisionMismatch) {
 		t.Fatalf("stale Save err=%v", err)
 	}
 	p1v2 := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":1,"name":"a2"}`)
@@ -186,10 +181,8 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	}
 
 	// Scan pagination + stale index skipping
-	idxKey, _ := EntityIndexKey(domain.KindPool)
-	env.fake.mu.Lock()
-	env.fake.zset(idxKey)["polp_01ARZ3NDEKTSV4RRFFQ69G5FA0"] = 0 // stale member with no hash
-	env.fake.mu.Unlock()
+	idxKey, _ := redisstore.EntityIndexKey(domain.KindPool)
+	env.fake.SetZSetScore(idxKey, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA0", 0) // stale member with no hash
 
 	page1, next1, err := env.entities.Scan(ctx, domain.KindPool, "", 2)
 	if err != nil || len(page1) != 2 || next1 != "polp_01ARZ3NDEKTSV4RRFFQ69G5FA2" {
@@ -199,24 +192,24 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	if err != nil || len(page2) != 1 || next2 != "" {
 		t.Fatalf("page2 len=%d next=%q err=%v", len(page2), next2, err)
 	}
-	if _, _, err := env.entities.Scan(ctx, domain.KindPool, "", 0); !errors.Is(err, ErrBadInput) {
+	if _, _, err := env.entities.Scan(ctx, domain.KindPool, "", 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("limit=0 err=%v", err)
 	}
-	if _, _, err := env.entities.Scan(ctx, domain.KindPool, "bad{cur", 2); !errors.Is(err, ErrBadInput) {
+	if _, _, err := env.entities.Scan(ctx, domain.KindPool, "bad{cur", 2); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("bad cursor err=%v", err)
 	}
 
 	// Remove preconditions & CAS
-	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("remove ifMatch=0 err=%v", err)
 	}
-	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1); !errors.Is(err, ErrRevisionMismatch) {
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1); !errors.Is(err, redisstore.ErrRevisionMismatch) {
 		t.Fatalf("remove stale err=%v", err)
 	}
 	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); !errors.Is(err, ErrNotFound) {
+	if err := env.entities.Remove(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("remove missing err=%v", err)
 	}
 	lifecycle, err := env.entities.LoadLifecycle(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
@@ -232,13 +225,13 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 	}
 	updated := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2,"name":"a3"}`)
 	journal := json.RawMessage(`{"mutation_id":"mut_lifecycle"}`)
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "1"); !errors.Is(err, ErrRevisionMismatch) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "1"); !errors.Is(err, redisstore.ErrRevisionMismatch) {
 		t.Fatalf("prior-incarnation save err=%v, want ErrRevisionMismatch", err)
 	}
 	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, updated, 1, "mut_lifecycle", journal, time.Minute, "2"); err != nil {
 		t.Fatalf("current-incarnation save err=%v", err)
 	}
-	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "1"); !errors.Is(err, ErrRevisionMismatch) {
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "1"); !errors.Is(err, redisstore.ErrRevisionMismatch) {
 		t.Fatalf("prior-incarnation remove err=%v, want ErrRevisionMismatch", err)
 	}
 	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_lifecycle_delete", journal, time.Minute, "2"); err != nil {
@@ -247,21 +240,21 @@ func TestEntityStoreCRUDAndScan(t *testing.T) {
 }
 
 func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
-	f := newFakeServer(t)
+	f := redisfake.NewServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
 			return []redis.ClusterSlot{{
 				Start: 0, End: 16383,
-				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}},
+				Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr()}},
 			}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })
 
 	clock := newTestClock()
-	entities, err := NewEntityStore(NewClusterPin(cluster), clock, Pin{Local: 1, Timeout: time.Second})
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(cluster), clock, redisstore.Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +268,7 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	if err != nil || rev != 1 || string(gotOrder) != string(order1) {
 		t.Fatalf("LoadRuleOrder rev=%d err=%v", rev, err)
 	}
-	if _, err := entities.SaveRuleOrder(ctx, order1, 0); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := entities.SaveRuleOrder(ctx, order1, 0); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("SaveRuleOrder 0 err=%v", err)
 	}
 	order2 := json.RawMessage(`{"rule_ids":["rul_2","rul_1"]}`)
@@ -293,7 +286,7 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	if err != nil || len(v2) == 0 {
 		t.Fatalf("GetRuleVersion err=%v", err)
 	}
-	if _, err := entities.GetRuleVersion(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", 99); !errors.Is(err, ErrNotFound) {
+	if _, err := entities.GetRuleVersion(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", 99); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("GetRuleVersion missing err=%v", err)
 	}
 	vs1, next, err := entities.ListRuleVersions(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", "", 2)
@@ -304,7 +297,7 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	if err != nil || len(vs2) != 1 || next2 != "" {
 		t.Fatalf("ListRuleVersions p2 len=%d next=%q err=%v", len(vs2), next2, err)
 	}
-	if _, _, err := entities.ListRuleVersions(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", "bad", 2); !errors.Is(err, ErrBadInput) {
+	if _, _, err := entities.ListRuleVersions(ctx, "rul_01ARZ3NDEKTSV4RRFFQ69G5FA1", "bad", 2); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("bad version cursor err=%v", err)
 	}
 
@@ -345,7 +338,7 @@ func TestEntityStoreAuxiliaryAndCluster(t *testing.T) {
 	}
 
 	// ConfigRevision
-	if _, _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, ErrNotFound) {
+	if _, _, err := entities.LoadConfigRevision(ctx); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("initial LoadConfigRevision err=%v", err)
 	}
 	if err := entities.InitConfigRevision(ctx); err != nil {
@@ -385,7 +378,7 @@ func TestEntityStoreProjectionSyncIgnoresOlderRevisions(t *testing.T) {
 	if err := env.entities.SyncPoolSystem(ctx, testProjectionSystem("p1", "s1", domain.SystemPaused), 1); err != nil {
 		t.Fatal(err)
 	}
-	sysKey, err := PoolSystemKey("p1", "s1")
+	sysKey, err := redisstore.PoolSystemKey("p1", "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +404,7 @@ func TestEntityStoreProjectionSyncIgnoresOlderRevisions(t *testing.T) {
 	if err := env.entities.SyncBudgetLimit(ctx, "b1", 100, 1); err != nil {
 		t.Fatal(err)
 	}
-	budKey, err := BudgetKey("b1")
+	budKey, err := redisstore.BudgetKey("b1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,110 +422,97 @@ func TestEntityStoreEdgeErrors(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
 
-	if _, _, err := env.entities.Load(ctx, "bad", "id"); !errors.Is(err, ErrKey) {
+	if _, _, err := env.entities.Load(ctx, "bad", "id"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("Load bad kind err=%v", err)
 	}
-	if err := env.entities.Create(ctx, domain.KindPool, json.RawMessage(`not-json`)); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.Create(ctx, domain.KindPool, json.RawMessage(`not-json`)); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("Create bad json err=%v", err)
 	}
-	if err := env.entities.Create(ctx, "bad", json.RawMessage(`{"id":"x"}`)); !errors.Is(err, ErrKey) {
+	if err := env.entities.Create(ctx, "bad", json.RawMessage(`{"id":"x"}`)); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("Create bad kind err=%v", err)
 	}
-	if _, err := env.entities.Save(ctx, domain.KindPool, json.RawMessage(`not-json`), 1); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.Save(ctx, domain.KindPool, json.RawMessage(`not-json`), 1); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("Save bad json err=%v", err)
 	}
-	if _, err := env.entities.Save(ctx, "bad", json.RawMessage(`{"id":"x"}`), 1); !errors.Is(err, ErrKey) {
+	if _, err := env.entities.Save(ctx, "bad", json.RawMessage(`{"id":"x"}`), 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("Save bad kind err=%v", err)
 	}
-	if err := env.entities.Remove(ctx, "bad", "x", 1); !errors.Is(err, ErrKey) {
+	if err := env.entities.Remove(ctx, "bad", "x", 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("Remove bad kind err=%v", err)
 	}
-	if _, _, err := env.entities.Scan(ctx, "bad", "", 1); !errors.Is(err, ErrKey) {
+	if _, _, err := env.entities.Scan(ctx, "bad", "", 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("Scan bad kind err=%v", err)
 	}
-	if err := env.entities.RecordRuleVersion(ctx, "bad{id", 1, json.RawMessage(`{}`)); !errors.Is(err, ErrKey) {
+	if err := env.entities.RecordRuleVersion(ctx, "bad{id", 1, json.RawMessage(`{}`)); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("RecordRuleVersion bad id err=%v", err)
 	}
-	if err := env.entities.RecordRuleVersion(ctx, "rul_1", 0, json.RawMessage(`{}`)); !errors.Is(err, ErrKey) {
+	if err := env.entities.RecordRuleVersion(ctx, "rul_1", 0, json.RawMessage(`{}`)); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("RecordRuleVersion rev 0 err=%v", err)
 	}
-	if _, err := env.entities.GetRuleVersion(ctx, "bad{id", 1); !errors.Is(err, ErrKey) {
+	if _, err := env.entities.GetRuleVersion(ctx, "bad{id", 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("GetRuleVersion bad id err=%v", err)
 	}
-	if _, err := env.entities.GetRuleVersion(ctx, "rul_1", 0); !errors.Is(err, ErrKey) {
+	if _, err := env.entities.GetRuleVersion(ctx, "rul_1", 0); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("GetRuleVersion rev 0 err=%v", err)
 	}
-	if _, _, err := env.entities.ListRuleVersions(ctx, "rul_1", "", 0); !errors.Is(err, ErrBadInput) {
+	if _, _, err := env.entities.ListRuleVersions(ctx, "rul_1", "", 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("ListRuleVersions limit 0 err=%v", err)
 	}
-	if _, _, err := env.entities.ListRuleVersions(ctx, "bad{id", "", 1); !errors.Is(err, ErrKey) {
+	if _, _, err := env.entities.ListRuleVersions(ctx, "bad{id", "", 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("ListRuleVersions bad id err=%v", err)
 	}
-	if _, _, err := env.entities.LoadSchema(ctx, "bad"); !errors.Is(err, ErrKey) {
+	if _, _, err := env.entities.LoadSchema(ctx, "bad"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("LoadSchema bad kind err=%v", err)
 	}
-	if err := env.entities.CreateSchema(ctx, "bad", json.RawMessage(`{}`)); !errors.Is(err, ErrKey) {
+	if err := env.entities.CreateSchema(ctx, "bad", json.RawMessage(`{}`)); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("CreateSchema bad kind err=%v", err)
 	}
-	if _, err := env.entities.SaveSchema(ctx, domain.KindPool, json.RawMessage(`{}`), 0); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveSchema(ctx, domain.KindPool, json.RawMessage(`{}`), 0); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("SaveSchema rev 0 err=%v", err)
 	}
-	if _, err := env.entities.SaveSchema(ctx, "bad", json.RawMessage(`{}`), 1); !errors.Is(err, ErrKey) {
+	if _, err := env.entities.SaveSchema(ctx, "bad", json.RawMessage(`{}`), 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("SaveSchema bad kind err=%v", err)
 	}
-	if err := env.entities.RemoveSchema(ctx, domain.KindPool, 0); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.RemoveSchema(ctx, domain.KindPool, 0); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("RemoveSchema rev 0 err=%v", err)
 	}
-	if err := env.entities.RemoveSchema(ctx, "bad", 1); !errors.Is(err, ErrKey) {
+	if err := env.entities.RemoveSchema(ctx, "bad", 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("RemoveSchema bad kind err=%v", err)
 	}
-	if err := env.entities.CreateSyncProposal(ctx, domain.SyncProposal{}); !errors.Is(err, ErrKey) {
+	if err := env.entities.CreateSyncProposal(ctx, domain.SyncProposal{}); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("CreateSyncProposal empty id err=%v", err)
 	}
-	if _, _, err := env.entities.LoadSyncProposal(ctx, ""); !errors.Is(err, ErrKey) {
+	if _, _, err := env.entities.LoadSyncProposal(ctx, ""); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("LoadSyncProposal empty id err=%v", err)
 	}
-	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 0); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 0); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("SaveSyncProposal rev 0 err=%v", err)
 	}
-	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 1); !errors.Is(err, ErrKey) {
+	if _, err := env.entities.SaveSyncProposal(ctx, domain.SyncProposal{}, 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("SaveSyncProposal empty id err=%v", err)
 	}
-	if _, err := env.entities.BumpConfigRevision(ctx, 0, ""); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.BumpConfigRevision(ctx, 0, ""); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("BumpConfigRevision rev 0 err=%v", err)
 	}
 	badKeySys := testProjectionSystem("", "s1", domain.SystemOnline)
-	if err := env.entities.SyncPoolSystem(ctx, badKeySys, 1); !errors.Is(err, ErrKey) {
+	if err := env.entities.SyncPoolSystem(ctx, badKeySys, 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("SyncPoolSystem empty pool err=%v", err)
 	}
 	badInputSys := testProjectionSystem("p1", "s1", "")
-	if err := env.entities.SyncPoolSystem(ctx, badInputSys, 1); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.SyncPoolSystem(ctx, badInputSys, 1); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SyncPoolSystem empty status err=%v", err)
 	}
-	if err := env.entities.SyncBudgetLimit(ctx, "", 10, 1); !errors.Is(err, ErrKey) {
+	if err := env.entities.SyncBudgetLimit(ctx, "", 10, 1); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("SyncBudgetLimit empty id err=%v", err)
 	}
-	if err := env.entities.SyncBudgetLimit(ctx, "b1", 0, 1); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.SyncBudgetLimit(ctx, "b1", 0, 1); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SyncBudgetLimit 0 err=%v", err)
 	}
-	if err := env.entities.MarkPoolJobMeta(ctx, "", "j1"); !errors.Is(err, ErrKey) {
+	if err := env.entities.MarkPoolJobMeta(ctx, "", "j1"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("MarkPoolJobMeta empty pool err=%v", err)
 	}
-	if _, err := env.entities.HasPoolJobMeta(ctx, "", "j1"); !errors.Is(err, ErrKey) {
+	if _, err := env.entities.HasPoolJobMeta(ctx, "", "j1"); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("HasPoolJobMeta empty pool err=%v", err)
-	}
-}
-
-func TestEntityStoreRejectsRevisionAndLimitOverflow(t *testing.T) {
-	if _, err := scanBatchCount(math.MaxInt); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("scanBatchCount(MaxInt) err=%v, want ErrBadInput", err)
-	}
-	if got, err := scanBatchCount(1); err != nil || got != 2 {
-		t.Fatalf("scanBatchCount(1)=%d,%v", got, err)
-	}
-	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FZZ"}`)
-	if _, err := (&EntityStore{}).Save(context.Background(), domain.KindPool, payload, math.MaxInt64); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("Save MaxInt64 err=%v, want ErrBadInput", err)
 	}
 }
 
@@ -572,13 +552,13 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 	if err != nil || isPending {
 		t.Fatalf("EntityJournalPending after complete=%v err=%v", isPending, err)
 	}
-	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey, EntityOutboxQuarantineKey} {
+	for _, keyFn := range []func(domain.EntityKind) (string, error){redisstore.EntityOutboxItemsKey, redisstore.EntityOutboxPendingKey, redisstore.EntityOutboxExpiresKey, redisstore.EntityOutboxMetaKey, redisstore.EntityOutboxQuarantineKey} {
 		key, err := keyFn(domain.KindPool)
 		if err != nil {
 			t.Fatal(err)
 		}
-		entKey, _ := EntitySlotKey(domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
-		if !SameSlot(entKey, key) {
+		entKey, _ := redisstore.EntitySlotKey(domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1")
+		if !redisstore.SameSlot(entKey, key) {
 			t.Fatalf("%q not same slot as %q", key, entKey)
 		}
 	}
@@ -586,7 +566,7 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 2, "mut_2", removeJournal, time.Minute, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := env.entities.Load(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1"); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("load after remove err=%v", err)
 	}
 	got, err = env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2")
@@ -598,7 +578,7 @@ func TestEntityStoreMutationJournalLifecycle(t *testing.T) {
 	if err != nil || reaped != 1 {
 		t.Fatalf("reaped=%d err=%v", reaped, err)
 	}
-	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_1"); !errors.Is(err, ErrNotFound) {
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_1"); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("completed journal after reap err=%v", err)
 	}
 	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, "mut_2"); err != nil {
@@ -633,7 +613,7 @@ func TestEntityStoreQuarantineEntityJournal(t *testing.T) {
 	if err != nil || string(got) != string(journal) {
 		t.Fatalf("quarantined journal payload=%s err=%v", got, err)
 	}
-	if err := env.entities.QuarantineEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.QuarantineEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("empty quarantine id err=%v", err)
 	}
 }
@@ -643,50 +623,50 @@ func TestEntityStoreMutationJournalValidation(t *testing.T) {
 	ctx := context.Background()
 	payload := json.RawMessage(`{"id":"polp_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2}`)
 	journal := json.RawMessage(`{"mutation_id":"mut_bad"}`)
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("SaveWithJournal zero revision err=%v", err)
 	}
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, math.MaxInt64, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, math.MaxInt64, "mut_bad", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SaveWithJournal MaxInt64 err=%v, want ErrBadInput", err)
 	}
-	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload, math.MaxInt64, "tenant", "queued", "active", "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, payload, math.MaxInt64, "tenant", "queued", "active", "mut_bad", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SaveJobAdmissionWithJournal MaxInt64 err=%v, want ErrBadInput", err)
 	}
-	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveWithJournal(ctx, domain.KindPool, payload, 1, "", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SaveWithJournal empty mutation err=%v", err)
 	}
-	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "mut_bad", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("RemoveWithJournal zero revision err=%v", err)
 	}
-	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.RemoveWithJournal(ctx, domain.KindPool, "polp_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("RemoveWithJournal empty mutation err=%v", err)
 	}
-	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.LoadEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("LoadEntityJournal empty mutation err=%v", err)
 	}
-	if _, err := env.entities.PendingEntityJournals(ctx, domain.KindPool, 0); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.PendingEntityJournals(ctx, domain.KindPool, 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("PendingEntityJournals zero limit err=%v", err)
 	}
-	if err := env.entities.CompleteEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.CompleteEntityJournal(ctx, domain.KindPool, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("CompleteEntityJournal empty mutation err=%v", err)
 	}
-	if _, err := env.entities.ReapEntityJournals(ctx, domain.KindPool, 0); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.ReapEntityJournals(ctx, domain.KindPool, 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("ReapEntityJournals zero limit err=%v", err)
 	}
 	jobPayload := json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FA1","revision":2}`)
-	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 0, "t1", "queued", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 0, "t1", "queued", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("SaveJobAdmissionWithJournal zero revision err=%v", err)
 	}
-	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 1, "t1", "queued", "active", "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveJobAdmissionWithJournal(ctx, jobPayload, 1, "t1", "queued", "active", "", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SaveJobAdmissionWithJournal empty mutation err=%v", err)
 	}
-	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "t1", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 0, "t1", "active", "mut_job_bad", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("RemoveJobAdmissionWithJournal zero revision err=%v", err)
 	}
-	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "t1", "active", "", journal, time.Minute, ""); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.RemoveJobAdmissionWithJournal(ctx, "job_01ARZ3NDEKTSV4RRFFQ69G5FA1", 1, "t1", "active", "", journal, time.Minute, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("RemoveJobAdmissionWithJournal empty mutation err=%v", err)
 	}
-	for _, keyFn := range []func(domain.EntityKind) (string, error){EntityOutboxItemsKey, EntityOutboxPendingKey, EntityOutboxExpiresKey, EntityOutboxMetaKey} {
+	for _, keyFn := range []func(domain.EntityKind) (string, error){redisstore.EntityOutboxItemsKey, redisstore.EntityOutboxPendingKey, redisstore.EntityOutboxExpiresKey, redisstore.EntityOutboxMetaKey} {
 		if _, err := keyFn(domain.EntityKind("bad")); err == nil {
 			t.Fatal("invalid journal key kind accepted")
 		}
@@ -706,73 +686,20 @@ func TestEntityStoreJobAdmissionDirectLifecycle(t *testing.T) {
 	if err != nil || rev != 2 {
 		t.Fatalf("SaveJobAdmission rev=%d err=%v", rev, err)
 	}
-	if _, err := env.entities.SaveJobAdmission(ctx, updated, 0, "t1", "queued", "active"); !errors.Is(err, ErrPreconditionRequired) {
+	if _, err := env.entities.SaveJobAdmission(ctx, updated, 0, "t1", "queued", "active"); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("SaveJobAdmission zero revision err=%v", err)
 	}
-	if _, err := env.entities.SaveJobAdmission(ctx, updated, 1, "", "queued", "active"); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.SaveJobAdmission(ctx, updated, 1, "", "queued", "active"); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("SaveJobAdmission empty tenant err=%v", err)
 	}
 	if err := env.entities.RemoveJobAdmission(ctx, id, 2, "t1", "active"); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.RemoveJobAdmission(ctx, id, 0, "t1", "active"); !errors.Is(err, ErrPreconditionRequired) {
+	if err := env.entities.RemoveJobAdmission(ctx, id, 0, "t1", "active"); !errors.Is(err, redisstore.ErrPreconditionRequired) {
 		t.Fatalf("RemoveJobAdmission zero revision err=%v", err)
 	}
-	if err := env.entities.RemoveJobAdmission(ctx, id, 2, "", "active"); !errors.Is(err, ErrBadInput) {
+	if err := env.entities.RemoveJobAdmission(ctx, id, 2, "", "active"); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("RemoveJobAdmission empty tenant err=%v", err)
-	}
-}
-
-func TestJobConcurrencyScriptKeyValidation(t *testing.T) {
-	if _, _, err := jobConcurrencyScriptKey(json.RawMessage(`{`)); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("invalid JSON err=%v, want ErrBadInput", err)
-	}
-	key, enabled, err := jobConcurrencyScriptKey(json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FB0"}`))
-	if err != nil || enabled || key == "" {
-		t.Fatalf("missing concurrency key=%q enabled=%v err=%v", key, enabled, err)
-	}
-	payload := func(repo string, repositoryID int64, group string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"impact":{"repo":%q,"repository_id":%d,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, repo, repositoryID, group))
-	}
-	missingID := json.RawMessage(`{"impact":{"repo":"GroepOnline/cloudflare","source_event":{"concurrency":{"group":"group","cancel_in_progress":true}}}}`)
-	for name, raw := range map[string]json.RawMessage{
-		"negative repository id": payload("GroepOnline/cloudflare", -1, "group"),
-		"unsafe repository id":   payload("GroepOnline/cloudflare", 9007199254740992, "group"),
-		"empty group":            payload("GroepOnline/cloudflare", 1001, ""),
-		"group whitespace":       payload("GroepOnline/cloudflare", 1001, "group "),
-		"group non ascii":        payload("GroepOnline/cloudflare", 1001, "groep€"),
-	} {
-		if _, _, err := jobConcurrencyScriptKey(raw); !errors.Is(err, ErrBadInput) {
-			t.Fatalf("%s err=%v, want ErrBadInput", name, err)
-		}
-	}
-	legacyMissing, legacyMissingEnabled, err := jobConcurrencyScriptKey(missingID)
-	if err != nil || !legacyMissingEnabled {
-		t.Fatalf("legacy missing repository id key enabled=%v err=%v", legacyMissingEnabled, err)
-	}
-	legacyZero, legacyZeroEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 0, "group"))
-	if err != nil || !legacyZeroEnabled || legacyZero != legacyMissing {
-		t.Fatalf("zero repository id does not preserve legacy occupancy key missing=%q zero=%q err=%v", legacyMissing, legacyZero, err)
-	}
-	for name, raw := range map[string]json.RawMessage{
-		"missing repository id": missingID,
-		"zero repository id":    payload("GroepOnline/cloudflare", 0, "group"),
-	} {
-		if _, _, err := jobConcurrencyScriptKeyForAdmission(raw); !errors.Is(err, ErrBadInput) {
-			t.Fatalf("admission %s err=%v, want ErrBadInput", name, err)
-		}
-	}
-	first, firstEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 1001, "Deployment verifier CI-19"))
-	if err != nil || !firstEnabled {
-		t.Fatalf("valid key enabled=%v err=%v", firstEnabled, err)
-	}
-	renamed, renamedEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/renamed-cloudflare", 1001, "deployment verifier ci-19"))
-	if err != nil || !renamedEnabled || first != renamed {
-		t.Fatalf("same exact repository id keys first=%q renamed=%q enabled=%v/%v err=%v", first, renamed, firstEnabled, renamedEnabled, err)
-	}
-	contradictory, contradictoryEnabled, err := jobConcurrencyScriptKey(payload("GroepOnline/cloudflare", 2002, "deployment verifier ci-19"))
-	if err != nil || !contradictoryEnabled || first == contradictory {
-		t.Fatalf("different exact repository ids collide first=%q contradictory=%q enabled=%v/%v err=%v", first, contradictory, firstEnabled, contradictoryEnabled, err)
 	}
 }
 
@@ -793,7 +720,7 @@ func TestEntityStoreJobAdmissionConcurrencyGuard(t *testing.T) {
 	if err := env.entities.CreateJobAdmission(ctx, payload(firstID, "GroepOnline/cloudflare", "Deployment verifier CI-19", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(conflictID, "groepOnline/cloudflare", "deployment verifier ci-19", 1, "queued"), "t1", "queued", 10, 10, nil); !errors.Is(err, ErrConcurrencyConflict) {
+	if err := env.entities.CreateJobAdmission(ctx, payload(conflictID, "groepOnline/cloudflare", "deployment verifier ci-19", 1, "queued"), "t1", "queued", 10, 10, nil); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 		t.Fatalf("same normalized group err=%v, want ErrConcurrencyConflict", err)
 	}
 
@@ -827,35 +754,14 @@ func TestEntityStoreJobAdmissionConcurrencyGuard(t *testing.T) {
 	}
 }
 
-func TestDecodeJobConcurrencyPendingBoundaries(t *testing.T) {
-	if pending, err := decodeJobConcurrencyPending(""); err != nil || len(pending) != 0 {
-		t.Fatalf("empty pending=%+v err=%v", pending, err)
-	}
-	pending, err := decodeJobConcurrencyPending(`[{"id":"job_a","since_ms":1},{"id":"job_b","since_ms":2}]`)
-	if err != nil || len(pending) != 2 || pending[0].ID != "job_a" || pending[1].ID != "job_b" {
-		t.Fatalf("valid pending=%+v err=%v", pending, err)
-	}
-	for name, raw := range map[string]string{
-		"malformed json":  `[{`,
-		"empty id":        `[{"id":"","since_ms":1}]`,
-		"negative millis": `[{"id":"job_a","since_ms":-1}]`,
-		"unsafe millis":   `[{"id":"job_a","since_ms":9007199254740992}]`,
-		"duplicate id":    `[{"id":"job_a","since_ms":1},{"id":"job_a","since_ms":2}]`,
-	} {
-		if _, err := decodeJobConcurrencyPending(raw); !errors.Is(err, ErrConcurrencyConflict) {
-			t.Fatalf("%s err=%v, want ErrConcurrencyConflict", name, err)
-		}
-	}
-}
-
 func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
 	payload := func(id, repo, group string, revision int, state string, cancel bool) json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":%t}}}}`, id, revision, state, repo, group, cancel))
 	}
-	mutation := func(id, repo, group string, cancel bool) JobSupersedeMutation {
-		return JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled", cancel))}
+	mutation := func(id, repo, group string, cancel bool) redisstore.JobSupersedeMutation {
+		return redisstore.JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled", cancel))}
 	}
 	firstID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE0"
 	replacementID := "job_01ARZ3NDEKTSV4RRFFQ69G5FE1"
@@ -864,7 +770,7 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	if err := env.entities.CreateJobAdmission(ctx, payload(firstID, repo, group, 1, "queued", true), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(replacementID, repo, group, 1, "queued", true), "t1", "queued", 10, 10, []JobSupersedeMutation{mutation(firstID, repo, group, true)}); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(replacementID, repo, group, 1, "queued", true), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{mutation(firstID, repo, group, true)}); err != nil {
 		t.Fatalf("replacement admission: %v", err)
 	}
 	state, err := env.entities.LoadJobConcurrencyState(ctx, 1001, "deployment verifier ci-19")
@@ -888,35 +794,29 @@ func TestEntityStoreJobConcurrencyLoadAndPromote(t *testing.T) {
 	if promoted, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); err != nil || promoted != "" {
 		t.Fatalf("repeat promote=%q err=%v, want empty", promoted, err)
 	}
-	if _, err := env.entities.LoadJobConcurrencyState(ctx, 0, group); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, 0, group); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("malformed load identity err=%v, want ErrBadInput", err)
 	}
-	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, ""); !errors.Is(err, ErrBadInput) {
+	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, ""); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("malformed promote identity err=%v, want ErrBadInput", err)
 	}
-	concurrencyKey := ""
-	for key, fields := range env.fake.db {
-		if strings.HasPrefix(key, "{tenant:ctl-job}:conc:") && fields["holder"] == replacementID {
-			concurrencyKey = key
-			break
-		}
-	}
-	if concurrencyKey == "" {
+	concurrencyKey, found := env.fake.FindHashKey("{tenant:ctl-job}:conc:", "holder", replacementID)
+	if !found {
 		t.Fatal("replacement concurrency holder key not found")
 	}
-	env.fake.db[concurrencyKey]["holder"] = ""
-	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
+	env.fake.SetHashField(concurrencyKey, "holder", "")
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 		t.Fatalf("empty holder load err=%v, want ErrConcurrencyConflict", err)
 	}
-	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
+	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 		t.Fatalf("empty holder promote err=%v, want ErrConcurrencyConflict", err)
 	}
-	env.fake.db[concurrencyKey]["holder"] = replacementID
-	env.fake.db[concurrencyKey]["pending"] = fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID)
-	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
+	env.fake.SetHashField(concurrencyKey, "holder", replacementID)
+	env.fake.SetHashField(concurrencyKey, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":1}]`, replacementID))
+	if _, err := env.entities.LoadJobConcurrencyState(ctx, 1001, group); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 		t.Fatalf("holder-pending overlap load err=%v, want ErrConcurrencyConflict", err)
 	}
-	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, ErrConcurrencyConflict) {
+	if _, err := env.entities.PromoteJobConcurrency(ctx, 1001, group); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 		t.Fatalf("holder-pending overlap promote err=%v, want ErrConcurrencyConflict", err)
 	}
 }
@@ -955,15 +855,15 @@ func TestEntityStoreJobAdmissionAtomicSupersede(t *testing.T) {
 	payload := func(id, repo, group string, revision int, state string) json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":%d,"tenant_id":"t1","state":%q,"impact":{"repository_id":1001,"repo":%q,"source_event":{"concurrency":{"group":%q,"cancel_in_progress":true}}}}`, id, revision, state, repo, group))
 	}
-	mutation := func(id, repo, group string) JobSupersedeMutation {
-		return JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled"))}
+	mutation := func(id, repo, group string) redisstore.JobSupersedeMutation {
+		return redisstore.JobSupersedeMutation{ID: id, IfMatch: 1, TenantID: "t1", Payload: string(payload(id, repo, group, 2, "cancelled"))}
 	}
 	firstID := "job_01ARZ3NDEKTSV4RRFFQ69G5FC0"
 	replacementID := "job_01ARZ3NDEKTSV4RRFFQ69G5FC1"
 	if err := env.entities.CreateJobAdmission(ctx, payload(firstID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.entities.CreateJobAdmission(ctx, payload(replacementID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, []JobSupersedeMutation{mutation(firstID, "GroepOnline/cloudflare", "atomic")}); err != nil {
+	if err := env.entities.CreateJobAdmission(ctx, payload(replacementID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{mutation(firstID, "GroepOnline/cloudflare", "atomic")}); err != nil {
 		t.Fatalf("atomic supersede: %v", err)
 	}
 	oldRaw, rev, err := env.entities.Load(ctx, domain.KindJob, firstID)
@@ -976,39 +876,11 @@ func TestEntityStoreJobAdmissionAtomicSupersede(t *testing.T) {
 	staleMutation := mutation(replacementID, "GroepOnline/cloudflare", "atomic")
 	staleMutation.IfMatch = 99
 	rejectedID := "job_01ARZ3NDEKTSV4RRFFQ69G5FC2"
-	if err := env.entities.CreateJobAdmission(ctx, payload(rejectedID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, []JobSupersedeMutation{staleMutation}); !errors.Is(err, ErrRevisionMismatch) {
+	if err := env.entities.CreateJobAdmission(ctx, payload(rejectedID, "GroepOnline/cloudflare", "atomic", 1, "queued"), "t1", "queued", 10, 10, []redisstore.JobSupersedeMutation{staleMutation}); !errors.Is(err, redisstore.ErrRevisionMismatch) {
 		t.Fatalf("stale supersede err=%v, want ErrRevisionMismatch", err)
 	}
-	if _, _, err := env.entities.Load(ctx, domain.KindJob, rejectedID); !errors.Is(err, ErrNotFound) {
+	if _, _, err := env.entities.Load(ctx, domain.KindJob, rejectedID); !errors.Is(err, redisstore.ErrNotFound) {
 		t.Fatalf("partial replacement exists after stale supersede err=%v", err)
-	}
-}
-
-func TestValidateJobSupersedeMutationsBoundaries(t *testing.T) {
-	id := "job_01ARZ3NDEKTSV4RRFFQ69G5FD0"
-	supersededID := "job_01ARZ3NDEKTSV4RRFFQ69G5FD1"
-	validPayload := fmt.Sprintf(`{"id":%q,"revision":2,"tenant_id":"t1","state":"cancelled"}`, supersededID)
-	valid := JobSupersedeMutation{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: validPayload}
-	if err := validateJobSupersedeMutations("t1", id, []JobSupersedeMutation{valid}); err != nil {
-		t.Fatalf("valid mutation: %v", err)
-	}
-	for name, mutations := range map[string][]JobSupersedeMutation{
-		"empty id":            {{ID: "", IfMatch: 1, TenantID: "t1", Payload: validPayload}},
-		"admitted id":         {{ID: id, IfMatch: 1, TenantID: "t1", Payload: validPayload}},
-		"tenant mismatch":     {{ID: supersededID, IfMatch: 1, TenantID: "other", Payload: validPayload}},
-		"zero revision":       {{ID: supersededID, IfMatch: 0, TenantID: "t1", Payload: validPayload}},
-		"overflow revision":   {{ID: supersededID, IfMatch: math.MaxInt64, TenantID: "t1", Payload: validPayload}},
-		"empty payload":       {{ID: supersededID, IfMatch: 1, TenantID: "t1"}},
-		"invalid payload":     {{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: `{`}},
-		"payload id mismatch": {{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: fmt.Sprintf(`{"id":%q}`, id)}},
-		"duplicate":           {valid, valid},
-	} {
-		if err := validateJobSupersedeMutations("t1", id, mutations); !errors.Is(err, ErrBadInput) {
-			t.Fatalf("%s err=%v, want ErrBadInput", name, err)
-		}
-	}
-	if err := validateJobSupersedeMutations("", id, []JobSupersedeMutation{valid}); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("empty tenant err=%v, want ErrBadInput", err)
 	}
 }
 
@@ -1021,7 +893,7 @@ func TestMigrateLegacyJobConcurrencyWithFakeStore(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindJob, payload); err != nil {
 		t.Fatal(err)
 	}
-	legacyKey, err := legacyJobConcurrencyKeyForIdentity(repo, group)
+	legacyKey, err := redisstore.LegacyJobConcurrencyKeyForIdentityForTest(repo, group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1053,21 +925,19 @@ func TestMigrateLegacyJobConcurrencyReportExcludesConcurrentlyDrainedGroup(t *te
 	seedFakeMigrationJob(t, env.entities, jobID, 1001, repo, group, "queued")
 	legacyKey := fakeMigrationLegacyKey(repo, group)
 	seedFakeMigrationOccupancy(t, env.entities, legacyKey, "holder", jobID)
-	exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+	exactKey, err := redisstore.JobConcurrencyKeyForIdentityForTest(1001, group)
 	if err != nil {
 		t.Fatal(err)
 	}
 	drained := false
-	env.fake.mu.Lock()
-	env.fake.onCommand = func(args []string) {
-		if drained || len(args) < 2 || !strings.EqualFold(args[0], "EVALSHA") || !strings.EqualFold(args[1], ControlJobConcurrencyMigrateLegacy.SHA) {
+	env.fake.SetOnCommandMutate(func(args []string, state *redisfake.State) {
+		if drained || len(args) < 2 || !strings.EqualFold(args[0], "EVALSHA") || !strings.EqualFold(args[1], redisstore.ControlJobConcurrencyMigrateLegacy.SHA) {
 			return
 		}
 		drained = true
-		delete(env.fake.db, legacyKey)
-		env.fake.db[exactKey] = map[string]string{"holder": jobID}
-	}
-	env.fake.mu.Unlock()
+		state.DeleteKey(legacyKey)
+		state.SetHash(exactKey, map[string]string{"holder": jobID})
+	})
 
 	report, err := env.entities.MigrateLegacyJobConcurrency(ctx, 100)
 	if err != nil {
@@ -1085,7 +955,7 @@ func TestMigrateLegacyJobConcurrencyReportExcludesConcurrentlyDrainedGroup(t *te
 	}
 }
 
-func seedFakeMigrationJob(t *testing.T, entities *EntityStore, id string, repositoryID int64, repo, group, state string) {
+func seedFakeMigrationJob(t *testing.T, entities *redisstore.EntityStore, id string, repositoryID int64, repo, group, state string) {
 	t.Helper()
 	idJSON, _ := json.Marshal(id)
 	stateJSON, _ := json.Marshal(state)
@@ -1097,12 +967,12 @@ func seedFakeMigrationJob(t *testing.T, entities *EntityStore, id string, reposi
 	}
 }
 
-func seedFakeMigrationOccupancy(t *testing.T, entities *EntityStore, key string, fields ...string) {
+func seedFakeMigrationOccupancy(t *testing.T, entities *redisstore.EntityStore, key string, fields ...string) {
 	t.Helper()
 	if len(fields) == 0 || len(fields)%2 != 0 {
 		t.Fatalf("odd occupancy fields %v", fields)
 	}
-	client, err := entities.pin.Cmdable(context.Background(), key)
+	client, err := redisstore.EntityStoreCmdableForTest(context.Background(), entities, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1122,11 +992,11 @@ func fakeMigrationLegacyKey(repo, group string) string {
 
 func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 	ctx := context.Background()
-	newEnv := func(t *testing.T) (*controlTestEnv, *EntityStore) {
+	newEnv := func(t *testing.T) (*controlTestEnv, *redisstore.EntityStore) {
 		env := newControlTestEnv(t, 16)
 		return env, env.entities
 	}
-	base, err := TenantKey("ctl-job")
+	base, err := redisstore.TenantKey("ctl-job")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1135,7 +1005,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 
 	t.Run("invalid scan limit", func(t *testing.T) {
 		_, entities := newEnv(t)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 0); !errors.Is(err, ErrBadInput) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 0); !errors.Is(err, redisstore.ErrBadInput) {
 			t.Fatalf("scan limit err=%v, want ErrBadInput", err)
 		}
 	})
@@ -1145,7 +1015,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err != nil {
 			t.Fatal(err)
 		}
-		client, err := entities.pin.Cmdable(ctx, activationKey)
+		client, err := redisstore.EntityStoreCmdableForTest(ctx, entities, activationKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1165,14 +1035,14 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 
 	t.Run("malformed completion marker", func(t *testing.T) {
 		_, entities := newEnv(t)
-		client, err := entities.pin.Cmdable(ctx, completeKey)
+		client, err := redisstore.EntityStoreCmdableForTest(ctx, entities, completeKey)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := client.Set(ctx, completeKey, "corrupt", 0).Err(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("malformed completion err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1187,7 +1057,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, "GroepOnline/cloudflare", group, "queued")
 		legacyKey := fakeMigrationLegacyKey("GroepOnline/cloudflare", group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("post-completion legacy key err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1199,7 +1069,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 0, "GroepOnline/cloudflare", group, "queued")
 		legacyKey := fakeMigrationLegacyKey("GroepOnline/cloudflare", group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("pre-identity err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1208,7 +1078,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		_, entities := newEnv(t)
 		unknownKey := fakeMigrationLegacyKey("GroepOnline/unowned", "fake unknown")
 		seedFakeMigrationOccupancy(t, entities, unknownKey, "holder", "job_01ARZ3NDEKTSV4RRFFQ69G5F12")
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("unknown key err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1222,7 +1092,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, secondID, 2002, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", firstID)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("contradictory ids err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1234,12 +1104,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		wrongID := "job_01ARZ3NDEKTSV4RRFFQ69G5F32"
 		seedFakeMigrationJob(t, entities, ownerID, 1001, repo, group, "queued")
 		seedFakeMigrationJob(t, entities, wrongID, 2002, "GroepOnline/other-repository", group, "queued")
-		exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+		exactKey, err := redisstore.JobConcurrencyKeyForIdentityForTest(1001, group)
 		if err != nil {
 			t.Fatal(err)
 		}
 		seedFakeMigrationOccupancy(t, entities, exactKey, "holder", ownerID, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":100}]`, wrongID))
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("exact-only wrong identity err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1251,14 +1121,14 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		pendingID := "job_01ARZ3NDEKTSV4RRFFQ69G5F16"
 		seedFakeMigrationJob(t, entities, holderID, 1001, repo, group, "queued")
 		seedFakeMigrationJob(t, entities, pendingID, 1001, repo, group, "queued")
-		exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+		exactKey, err := redisstore.JobConcurrencyKeyForIdentityForTest(1001, group)
 		if err != nil {
 			t.Fatal(err)
 		}
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, exactKey, "holder", holderID)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":100}]`, pendingID))
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("split occupancy err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1272,7 +1142,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, secondID, 1001, "GroepOnline/new-name", group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey("GroepOnline/old-name", group), "holder", firstID)
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey("GroepOnline/new-name", group), "holder", secondID)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("duplicate holders err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1286,7 +1156,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, wrongID, 1001, "GroepOnline/other-repository", group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", ownerID, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":100}]`, wrongID))
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("wrong identity err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1300,7 +1170,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, terminalID, 1001, repo, group, "succeeded")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", ownerID, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":100}]`, terminalID))
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("terminal occupant err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1313,7 +1183,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, ownerID, 1001, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", missingID)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("missing occupant err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1322,18 +1192,18 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		_, entities := newEnv(t)
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F24"
 		seedFakeMigrationJob(t, entities, jobID, 1001, "GroepOnline/cloudflare", "fake malformed job", "queued")
-		entityKey, err := EntitySlotKey(domain.KindJob, jobID)
+		entityKey, err := redisstore.EntitySlotKey(domain.KindJob, jobID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		client, err := entities.pin.Cmdable(ctx, entityKey)
+		client, err := redisstore.EntityStoreCmdableForTest(ctx, entities, entityKey)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := client.HSet(ctx, entityKey, "payload", "not-json").Err(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrBadInput) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrBadInput) {
 			t.Fatalf("malformed job err=%v, want ErrBadInput", err)
 		}
 	})
@@ -1345,7 +1215,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, "GroepOnline/cloudflare", group, "bogus")
 		legacyKey := fakeMigrationLegacyKey("GroepOnline/cloudflare", group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID)
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("invalid state err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1370,7 +1240,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		_, entities := newEnv(t)
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F27"
 		seedFakeMigrationJob(t, entities, jobID, 1001, "GroepOnline/cloudflare", "bad\x00group", "queued")
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrBadInput) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrBadInput) {
 			t.Fatalf("malformed exact group err=%v, want ErrBadInput", err)
 		}
 	})
@@ -1379,7 +1249,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		_, entities := newEnv(t)
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F28"
 		seedFakeMigrationJob(t, entities, jobID, 1001, "", "valid group", "queued")
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrBadInput) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrBadInput) {
 			t.Fatalf("malformed legacy repository err=%v, want ErrBadInput", err)
 		}
 	})
@@ -1391,7 +1261,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", "")
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("empty occupant err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1403,7 +1273,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", "bad{id")
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("malformed occupant err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1415,7 +1285,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "pending", "not-json")
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("malformed pending err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1427,7 +1297,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":100}]`, jobID))
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("holder/pending overlap err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1439,7 +1309,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreFailureBoundaries(t *testing.T) {
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "pending", fmt.Sprintf(`[{"id":%q,"since_ms":100,"unexpected":"evidence"}]`, jobID))
-		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, ErrConcurrencyConflict) {
+		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); !errors.Is(err, redisstore.ErrConcurrencyConflict) {
 			t.Fatalf("unknown pending field err=%v, want ErrConcurrencyConflict", err)
 		}
 	})
@@ -1454,7 +1324,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreValidatesExactOnlyOccupancy(t *test
 	pendingID := "job_01ARZ3NDEKTSV4RRFFQ69G5F34"
 	seedFakeMigrationJob(t, entities, holderID, 1001, repo, group, "queued")
 	seedFakeMigrationJob(t, entities, pendingID, 1001, repo, group, "queued")
-	exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+	exactKey, err := redisstore.JobConcurrencyKeyForIdentityForTest(1001, group)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1478,11 +1348,11 @@ func TestMigrateLegacyJobConcurrencyFakeStoreValidatesExactOnlyOccupancy(t *test
 func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 	ctx := context.Background()
 
-	newEnv := func(t *testing.T) (*controlTestEnv, *EntityStore) {
+	newEnv := func(t *testing.T) (*controlTestEnv, *redisstore.EntityStore) {
 		env := newControlTestEnv(t, 16)
 		return env, env.entities
 	}
-	base, err := TenantKey("ctl-job")
+	base, err := redisstore.TenantKey("ctl-job")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1490,12 +1360,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("completion read error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "GET") && args[1] == completeKey {
-				return errReply("ERR injected completion read")
+				return errors.New("ERR injected completion read")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected completion read") {
 			t.Fatalf("completion read err=%v, want injected error", err)
 		}
@@ -1503,12 +1373,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("entity scan error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "ZRANGE") {
-				return errReply("ERR injected entity scan")
+				return errors.New("ERR injected entity scan")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected entity scan") {
 			t.Fatalf("entity scan err=%v, want injected error", err)
 		}
@@ -1516,12 +1386,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("initial occupancy scan error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "SCAN") {
-				return errReply("ERR injected occupancy scan")
+				return errors.New("ERR injected occupancy scan")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected occupancy scan") {
 			t.Fatalf("occupancy scan err=%v, want injected error", err)
 		}
@@ -1533,12 +1403,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F2D"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "HGETALL") {
-				return errReply("ERR injected occupancy read")
+				return errors.New("ERR injected occupancy read")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected occupancy read") {
 			t.Fatalf("occupancy read err=%v, want injected error", err)
 		}
@@ -1552,15 +1422,15 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		legacyKey := fakeMigrationLegacyKey(repo, group)
 		seedFakeMigrationOccupancy(t, entities, legacyKey, "holder", jobID)
 		scans := 0
-		env.fake.commandError = func(args []string) *replyError {
+		env.fake.SetCommandError(func(args []string) error {
 			if strings.EqualFold(args[0], "SCAN") {
 				scans++
 				if scans == 2 {
-					return errReply("ERR injected post migration scan")
+					return errors.New("ERR injected post migration scan")
 				}
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected post migration scan") {
 			t.Fatalf("post migration scan err=%v, want injected error", err)
 		}
@@ -1568,12 +1438,12 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 
 	t.Run("activation error", func(t *testing.T) {
 		env, entities := newEnv(t)
-		env.fake.commandError = func(args []string) *replyError {
-			if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && args[1] == ControlJobConcurrencyActivateMigration.SHA {
-				return errReply("ERR injected activation")
+		env.fake.SetCommandError(func(args []string) error {
+			if strings.EqualFold(args[0], "EVALSHA") && len(args) > 1 && args[1] == redisstore.ControlJobConcurrencyActivateMigration.SHA {
+				return errors.New("ERR injected activation")
 			}
 			return nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "injected activation") {
 			t.Fatalf("activation err=%v, want injected error", err)
 		}
@@ -1585,9 +1455,9 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F2F"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
+		env.fake.OverrideScript(redisstore.ControlJobConcurrencyMigrateLegacy.SHA, func(_, _ []string) (any, error) {
 			return int64(1), nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "malformed workflow concurrency migration reply") {
 			t.Fatalf("reply type err=%v, want malformed reply", err)
 		}
@@ -1599,9 +1469,9 @@ func TestMigrateLegacyJobConcurrencyFakeStoreErrorPropagation(t *testing.T) {
 		jobID := "job_01ARZ3NDEKTSV4RRFFQ69G5F30"
 		seedFakeMigrationJob(t, entities, jobID, 1001, repo, group, "queued")
 		seedFakeMigrationOccupancy(t, entities, fakeMigrationLegacyKey(repo, group), "holder", jobID)
-		env.fake.scripts[ControlJobConcurrencyMigrateLegacy.SHA] = func(_ *fakeServer, _, _ []string) (any, *replyError) {
+		env.fake.OverrideScript(redisstore.ControlJobConcurrencyMigrateLegacy.SHA, func(_, _ []string) (any, error) {
 			return "not-json", nil
-		}
+		})
 		if _, err := entities.MigrateLegacyJobConcurrency(ctx, 100); err == nil || !strings.Contains(err.Error(), "decode workflow concurrency migration reply") {
 			t.Fatalf("reply json err=%v, want decode failure", err)
 		}
@@ -1652,7 +1522,7 @@ func TestMigrateLegacyJobConcurrencyFakeStoreMergesSortedPendingAcrossPages(t *t
 func TestJobConcurrencyIdentityActivated(t *testing.T) {
 	env := newControlTestEnv(t, 16)
 	ctx := context.Background()
-	base, err := TenantKey("ctl-job")
+	base, err := redisstore.TenantKey("ctl-job")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1694,7 +1564,7 @@ func TestJobConcurrencyKeyForExistingSelectsStoredOccupancyNamespace(t *testing.
 		{name: "unoccupied chooses exact"},
 		{name: "exact occupant chooses exact", exact: true},
 		{name: "legacy occupant chooses legacy", legacy: true, wantLegacy: true},
-		{name: "split occupant conflicts", exact: true, legacy: true, wantErr: ErrConcurrencyConflict},
+		{name: "split occupant conflicts", exact: true, legacy: true, wantErr: redisstore.ErrConcurrencyConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := fmt.Sprintf("job_01ARZ3NDEKTSV4RRFFQ69G5FE%d", tcIndex)
@@ -1703,11 +1573,11 @@ func TestJobConcurrencyKeyForExistingSelectsStoredOccupancyNamespace(t *testing.
 			if err := env.entities.Create(ctx, domain.KindJob, payload); err != nil {
 				t.Fatal(err)
 			}
-			exactKey, err := jobConcurrencyKeyForIdentity(1001, group)
+			exactKey, err := redisstore.JobConcurrencyKeyForIdentityForTest(1001, group)
 			if err != nil {
 				t.Fatal(err)
 			}
-			legacyKey, err := legacyJobConcurrencyKeyForIdentity("GroepOnline/cloudflare", group)
+			legacyKey, err := redisstore.LegacyJobConcurrencyKeyForIdentityForTest("GroepOnline/cloudflare", group)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1725,11 +1595,11 @@ func TestJobConcurrencyKeyForExistingSelectsStoredOccupancyNamespace(t *testing.
 					t.Fatal(err)
 				}
 			}
-			entKey, err := EntitySlotKey(domain.KindJob, id)
+			entKey, err := redisstore.EntitySlotKey(domain.KindJob, id)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, enabled, err := env.entities.jobConcurrencyKeyForExisting(ctx, entKey)
+			got, enabled, err := redisstore.JobConcurrencyKeyForExistingForTest(ctx, env.entities, entKey)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err=%v, want %v", err, tc.wantErr)
@@ -1760,38 +1630,38 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if err := env.entities.Create(ctx, domain.KindJob, json.RawMessage(mutationPayload)); err != nil {
 		t.Fatal(err)
 	}
-	keys, enabled, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
+	keys, enabled, err := redisstore.JobAdmissionScriptKeysForTest(ctx, env.entities, id, payload, []redisstore.JobSupersedeMutation{{ID: supersededID, IfMatch: 1, TenantID: "t1", Payload: mutationPayload}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !enabled || len(keys) != 9 {
 		t.Fatalf("keys len=%d enabled=%v", len(keys), enabled)
 	}
-	if err := AssertSameSlot(keys); err != nil {
+	if err := redisstore.AssertSameSlot(keys); err != nil {
 		t.Fatalf("admission keys cross slots: %v", err)
 	}
 	if keys[0] == keys[6] {
 		t.Fatalf("distinct job entity keys unexpectedly equal: %q", keys[0])
 	}
-	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, "", payload, nil); err == nil {
+	if _, _, err := redisstore.JobAdmissionScriptKeysForTest(ctx, env.entities, "", payload, nil); err == nil {
 		t.Fatal("invalid admitted entity id accepted")
 	}
-	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, id, payload, []JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
+	if _, _, err := redisstore.JobAdmissionScriptKeysForTest(ctx, env.entities, id, payload, []redisstore.JobSupersedeMutation{{ID: "", Payload: mutationPayload}}); err == nil {
 		t.Fatal("invalid superseded entity id accepted")
 	}
 }
 
 func TestEntityStorePullRequestCancellationReportRecovery(t *testing.T) {
-	f := newFakeServer(t)
+	f := redisfake.NewServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
-			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr()}}}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })
-	entities, err := NewEntityStore(NewClusterPin(cluster), newTestClock(), Pin{Local: 1, Timeout: time.Second})
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(cluster), newTestClock(), redisstore.Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1821,92 +1691,67 @@ func TestEntityStorePullRequestCancellationReportRecovery(t *testing.T) {
 }
 
 func TestEntityStorePullRequestAdmissionBarrierValidation(t *testing.T) {
-	f := newFakeServer(t)
+	f := redisfake.NewServer(t)
 	ctx := context.Background()
 	cluster := redis.NewClusterClient(&redis.ClusterOptions{
-		Addrs: []string{f.addr},
+		Addrs: []string{f.Addr()},
 		ClusterSlots: func(context.Context) ([]redis.ClusterSlot, error) {
-			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.addr}}}}, nil
+			return []redis.ClusterSlot{{Start: 0, End: 16383, Nodes: []redis.ClusterNode{{ID: "n1", Addr: f.Addr()}}}}, nil
 		},
 	})
 	t.Cleanup(func() { _ = cluster.Close() })
-	entities, err := NewEntityStore(NewClusterPin(cluster), newTestClock(), Pin{Local: 1, Timeout: time.Second})
+	entities, err := redisstore.NewEntityStore(redisstore.NewClusterPin(cluster), newTestClock(), redisstore.Pin{Local: 1, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 0, 7, "holder", time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 0, 7, "holder", time.Minute); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("acquire invalid repository err=%v", err)
 	}
-	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 1001, 7, "", time.Minute); !errors.Is(err, ErrBadInput) {
+	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 1001, 7, "", time.Minute); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("acquire empty holder err=%v", err)
 	}
-	if _, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, "", nil, 0); !errors.Is(err, ErrBadInput) {
+	if _, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, "", nil, 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("release empty holder err=%v", err)
 	}
-	if _, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, "holder", json.RawMessage(`{}`), 0); !errors.Is(err, ErrBadInput) {
+	if _, err := entities.ReleasePullRequestAdmissionBarrierWithReport(ctx, 1001, 7, "holder", json.RawMessage(`{}`), 0); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("release report without ttl err=%v", err)
 	}
-	if _, ok, err := entities.LoadPullRequestCancellationReport(ctx, 1001, 0, "holder"); !errors.Is(err, ErrBadInput) || ok {
+	if _, ok, err := entities.LoadPullRequestCancellationReport(ctx, 1001, 0, "holder"); !errors.Is(err, redisstore.ErrBadInput) || ok {
 		t.Fatalf("load invalid pull ok=%v err=%v", ok, err)
 	}
-	if _, err := entities.PullRequestAdmissionBarrierActive(ctx, 0, 7); !errors.Is(err, ErrBadInput) {
+	if _, err := entities.PullRequestAdmissionBarrierActive(ctx, 0, 7); !errors.Is(err, redisstore.ErrBadInput) {
 		t.Fatalf("active invalid repository err=%v", err)
 	}
 	if _, err := entities.AcquirePullRequestAdmissionBarrier(ctx, 1001, 7, "holder", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	barrierKey, err := PullRequestAdmissionBarrierKey(1001, 7)
+	barrierKey, err := redisstore.PullRequestAdmissionBarrierKey(1001, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := cluster.HSet(ctx, barrierKey, "expires_at_ms", "malformed").Err(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := entities.PullRequestAdmissionBarrierActive(ctx, 1001, 7); !errors.Is(err, ErrAdmissionBarrierHeld) {
+	if _, err := entities.PullRequestAdmissionBarrierActive(ctx, 1001, 7); !errors.Is(err, redisstore.ErrAdmissionBarrierHeld) {
 		t.Fatalf("malformed barrier expiry err=%v, want fail-closed holder error", err)
 	}
 }
 
-func TestPullRequestAdmissionBarrierScriptKeyBoundaries(t *testing.T) {
-	noop := "{tenant:ctl-job}:pr-cancel:none"
-	key, enabled, err := pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{"id":"job_01ARZ3NDEKTSV4RRFFQ69G5FE1"}`))
-	if err != nil || enabled || key != noop {
-		t.Fatalf("non-pull key=%q enabled=%v err=%v, want noop", key, enabled, err)
-	}
-	if _, _, err := pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{`)); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("malformed payload err=%v", err)
-	}
-	if _, _, err := pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{"impact":{"repository_id":0,"source_event":{"event_type":"pull_request","pull_number":7}}}`)); !errors.Is(err, ErrBadInput) {
-		t.Fatalf("missing repository identity err=%v", err)
-	}
-	key, enabled, err = pullRequestAdmissionBarrierScriptKey(json.RawMessage(`{"impact":{"repository_id":1001,"source_event":{"event_type":"pull_request","pull_number":7}}}`))
-	if err != nil || !enabled || key == noop {
-		t.Fatalf("pull key=%q enabled=%v err=%v, want exact barrier", key, enabled, err)
-	}
-	want, err := PullRequestAdmissionBarrierKey(1001, 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != want {
-		t.Fatalf("pull key=%q, want %q", key, want)
-	}
-}
-
 func TestPullRequestCancellationKeyValidation(t *testing.T) {
-	if _, err := PullRequestAdmissionBarrierKey(0, 7); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.PullRequestAdmissionBarrierKey(0, 7); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("barrier zero repository err=%v", err)
 	}
-	if _, err := PullRequestAdmissionBarrierKey(1001, 9007199254740992); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.PullRequestAdmissionBarrierKey(1001, 9007199254740992); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("barrier unsafe pull err=%v", err)
 	}
-	if _, err := PullRequestCancellationReportKey(1001, 7, ""); !errors.Is(err, ErrKey) {
+	if _, err := redisstore.PullRequestCancellationReportKey(1001, 7, ""); !errors.Is(err, redisstore.ErrKey) {
 		t.Fatalf("report empty holder err=%v", err)
 	}
-	first, err := PullRequestCancellationReportKey(1001, 7, "holder-a")
+	first, err := redisstore.PullRequestCancellationReportKey(1001, 7, "holder-a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := PullRequestCancellationReportKey(1001, 7, "holder-b")
+	second, err := redisstore.PullRequestCancellationReportKey(1001, 7, "holder-b")
 	if err != nil {
 		t.Fatal(err)
 	}
