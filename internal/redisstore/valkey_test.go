@@ -157,6 +157,10 @@ func TestRealValkey(t *testing.T) {
 	if err := client.ZAdd(ctx, leasesKey, redis.Z{Score: float64(cancelLease), Member: "a-cancel"}).Err(); err != nil {
 		t.Fatal(err)
 	}
+	offersKey, _ := PoolSystemOffersKey("rv", "s1")
+	if err := client.ZAdd(ctx, offersKey, redis.Z{Score: float64(cancelLease), Member: "a-cancel"}).Err(); err != nil {
+		t.Fatal(err)
+	}
 	state, err := store.RequestAttemptCancellation(ctx, "rv", "a-cancel", "j-cancel", Pin{})
 	if err != nil || state != "offered" {
 		t.Fatalf("real cancellation request state=%q err=%v, want offered", state, err)
@@ -178,7 +182,7 @@ func TestRealValkey(t *testing.T) {
 	if err := client.ZScore(ctx, cancelActionsKey, "a-cancel").Err(); err != nil {
 		t.Fatalf("real cancellation propagation obligation missing: %v", err)
 	}
-	state, err = store.CancelOfferedAttempt(ctx, "rv", "a-cancel", "j-cancel", Pin{})
+	state, err = store.CancelOfferedAttempt(ctx, "rv", "s1", "a-cancel", "j-cancel", Pin{})
 	if err != nil || state != "cancelled" {
 		t.Fatalf("real cancellation state=%q err=%v, want cancelled", state, err)
 	}
@@ -193,6 +197,9 @@ func TestRealValkey(t *testing.T) {
 	}
 	if err := client.ZScore(ctx, cancelActionsKey, "a-cancel").Err(); !errors.Is(err, redis.Nil) {
 		t.Fatalf("real fulfilled cancellation obligation err=%v, want redis.Nil", err)
+	}
+	if err := client.ZScore(ctx, offersKey, "a-cancel").Err(); !errors.Is(err, redis.Nil) {
+		t.Fatalf("real cancelled offer remained in offer index err=%v, want redis.Nil", err)
 	}
 
 	if _, _, err := store.BudgetReserve(ctx, "rb", "r1", 30, time.Minute, Pin{}); err != nil {

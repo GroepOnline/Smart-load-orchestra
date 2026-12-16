@@ -52,6 +52,16 @@ func PoolSystemKey(poolID, sysID string) (string, error) {
 	return base + ":sys:" + sysID, nil
 }
 
+// PoolSystemOffersKey is the {pool:<pid>}:sys:<sid>:offers zset indexing
+// pending offered attempts for a single runner (attempt_id -> accept lease expiry).
+func PoolSystemOffersKey(poolID, sysID string) (string, error) {
+	sysKey, err := PoolSystemKey(poolID, sysID)
+	if err != nil {
+		return "", err
+	}
+	return sysKey + ":offers", nil
+}
+
 // PoolAttemptKey is the {pool:<pid>}:att:<aid> hash for an attempt.
 func PoolAttemptKey(poolID, attemptID string) (string, error) {
 	base, err := PoolBase(poolID)

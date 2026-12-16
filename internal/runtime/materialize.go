@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -246,13 +247,53 @@ func (m *ExactRepoMaterializer) gitEnv(workspace, token string) ([]string, error
 	return env, nil
 }
 
-func (m *ExactRepoMaterializer) runGit(ctx context.Context, env []string, args ...string) error {
+var errMaterializeDeadline = errors.New("repository materialization deadline exceeded")
+
+// Record whether exec asked the OS to kill Git. Looking only at ctx.Err
+// can mislabel an unrelated SIGKILL when a deadline expires later.
+func observedGitCommand(ctx context.Context, args ...string) (*exec.Cmd, *atomic.Bool) {
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cancel := cmd.Cancel
+	var cancelAccepted atomic.Bool
+	cmd.Cancel = func() error {
+		err := cancel()
+		if err == nil {
+			cancelAccepted.Store(true)
+		}
+		return err
+	}
+	return cmd, &cancelAccepted
+}
+
+// Preserve both the Git failure and the cancellation category without exposing
+// arbitrary parent causes, command arguments, or collected process output.
+func gitInterruption(ctx context.Context, err error, elapsed time.Duration, cancelAccepted bool) error {
+	if ctx.Err() == nil || (!cancelAccepted && !errors.Is(err, ctx.Err())) {
+		return nil
+	}
+	// A kill request can succeed for an exited child that has not been
+	// reaped. An ordinary process exit still carries the Git failure.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.Exited() {
+		return nil
+	}
+	if errors.Is(context.Cause(ctx), errMaterializeDeadline) {
+		return fmt.Errorf("%w (git elapsed %s): %w: %w", errMaterializeDeadline, elapsed, ctx.Err(), err)
+	}
+	return fmt.Errorf("parent context (git elapsed %s): %w: %w", elapsed, ctx.Err(), err)
+}
+
+func (m *ExactRepoMaterializer) runGit(ctx context.Context, env []string, args ...string) error {
+	cmd, observed := observedGitCommand(ctx, args...)
 	cmd.Env = env
 	var output bytes.Buffer
 	cmd.Stdout = &output
 	cmd.Stderr = &output
+	started := time.Now()
 	if err := cmd.Run(); err != nil {
+		if interrupted := gitInterruption(ctx, err, time.Since(started), observed.Load()); interrupted != nil {
+			return interrupted
+		}
 		text := strings.TrimSpace(output.String())
 		if len(text) > 512 {
 			text = text[:512]
@@ -266,10 +307,14 @@ func (m *ExactRepoMaterializer) runGit(ctx context.Context, env []string, args .
 }
 
 func (m *ExactRepoMaterializer) gitOutput(ctx context.Context, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd, observed := observedGitCommand(ctx, args...)
 	cmd.Env = env
+	started := time.Now()
 	out, err := cmd.Output()
 	if err != nil {
+		if interrupted := gitInterruption(ctx, err, time.Since(started), observed.Load()); interrupted != nil {
+			return "", interrupted
+		}
 		return "", fmt.Errorf("git %s: %w", args[0], err)
 	}
 	return strings.TrimSpace(string(out)), nil
@@ -395,7 +440,7 @@ func (m *ExactRepoMaterializer) MaterializeWithToken(ctx context.Context, attemp
 		_ = checkout.Cleanup()
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, m.timeout, errMaterializeDeadline)
 	defer cancel()
 	env, err := m.gitEnv(workspace, gitToken)
 	if err != nil {
