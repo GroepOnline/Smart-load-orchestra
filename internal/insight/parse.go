@@ -221,18 +221,75 @@ type workflowEnvelope struct {
 }
 
 type workflowRun struct {
-	ID           int64         `json:"id"`
-	Name         string        `json:"name"`
-	DisplayTitle string        `json:"display_title"`
-	HeadBranch   string        `json:"head_branch"`
-	HeadSHA      string        `json:"head_sha"`
-	HTMLURL      string        `json:"html_url"`
-	Conclusion   string        `json:"conclusion"`
-	RunAttempt   int           `json:"run_attempt"`
-	Event        string        `json:"event"`
-	CreatedAt    string        `json:"created_at"`
-	UpdatedAt    string        `json:"updated_at"`
-	Jobs         []workflowJob `json:"jobs"`
+	ID              int64         `json:"id"`
+	Name            string        `json:"name"`
+	DisplayTitle    string        `json:"display_title"`
+	HeadBranch      string        `json:"head_branch"`
+	HeadSHA         string        `json:"head_sha"`
+	HTMLURL         string        `json:"html_url"`
+	Conclusion      string        `json:"conclusion"`
+	RunAttempt      int           `json:"run_attempt"`
+	Event           string        `json:"event"`
+	CreatedAt       string        `json:"created_at"`
+	UpdatedAt       string        `json:"updated_at"`
+	Jobs            []workflowJob `json:"jobs"`
+	JobsComplete    *bool         `json:"jobs_complete"`
+	SentinelTrusted bool          `json:"sentinel_trusted"`
+}
+
+func optionalEvidenceBool(raw json.RawMessage) *bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil
+	}
+	return &value
+}
+
+func evidenceBool(raw json.RawMessage) bool {
+	value := optionalEvidenceBool(raw)
+	return value != nil && *value
+}
+
+func (run *workflowRun) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		ID              int64           `json:"id"`
+		Name            string          `json:"name"`
+		DisplayTitle    string          `json:"display_title"`
+		HeadBranch      string          `json:"head_branch"`
+		HeadSHA         string          `json:"head_sha"`
+		HTMLURL         string          `json:"html_url"`
+		Conclusion      string          `json:"conclusion"`
+		RunAttempt      int             `json:"run_attempt"`
+		Event           string          `json:"event"`
+		CreatedAt       string          `json:"created_at"`
+		UpdatedAt       string          `json:"updated_at"`
+		Jobs            []workflowJob   `json:"jobs"`
+		JobsComplete    json.RawMessage `json:"jobs_complete"`
+		SentinelTrusted json.RawMessage `json:"sentinel_trusted"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*run = workflowRun{
+		ID:              wire.ID,
+		Name:            wire.Name,
+		DisplayTitle:    wire.DisplayTitle,
+		HeadBranch:      wire.HeadBranch,
+		HeadSHA:         wire.HeadSHA,
+		HTMLURL:         wire.HTMLURL,
+		Conclusion:      wire.Conclusion,
+		RunAttempt:      wire.RunAttempt,
+		Event:           wire.Event,
+		CreatedAt:       wire.CreatedAt,
+		UpdatedAt:       wire.UpdatedAt,
+		Jobs:            wire.Jobs,
+		JobsComplete:    optionalEvidenceBool(wire.JobsComplete),
+		SentinelTrusted: evidenceBool(wire.SentinelTrusted),
+	}
+	return nil
 }
 
 type workflowJob struct {
@@ -296,6 +353,14 @@ func workflowFailed(conclusion string) bool {
 	}
 }
 
+func isDraftVerificationSentinelJob(run workflowRun, job workflowJob) bool {
+	sentinelShape := (run.Name == "Milestone verification" && job.Name == "verify") ||
+		(run.Name == "Hygiene Gates" && job.Name == "Structural hygiene")
+	return sentinelShape &&
+		run.Event == "pull_request" &&
+		hasExactFailedStep(job.Steps, "Reject draft pull request")
+}
+
 func runEvents(run workflowRun, repository string) []Event {
 	severity := SeverityError
 	if run.Event == "schedule" {
@@ -318,9 +383,22 @@ func runEvents(run workflowRun, repository string) []Event {
 		fields["repository"] = repository
 	}
 	failedJobs := 0
+	draftSentinel := false
+	jobsComplete := run.JobsComplete != nil && *run.JobsComplete
 	var events []Event
 	for _, job := range run.Jobs {
 		if !workflowFailed(job.Conclusion) {
+			continue
+		}
+		if isDraftVerificationSentinelJob(run, job) {
+			// Sentinel failures are never product evidence themselves. Trusted complete
+			// evidence suppresses the deliberate admission rejection. Without that proof,
+			// the run-level fallback remains visible when the sentinel is the only failure;
+			// a genuine job failure already keeps the run visible, so the non-actionable
+			// sentinel must not add a second event.
+			if jobsComplete && run.SentinelTrusted {
+				draftSentinel = true
+			}
 			continue
 		}
 		failedJobs++
@@ -345,7 +423,7 @@ func runEvents(run workflowRun, repository string) []Event {
 			Fields:     jobFields,
 		})
 	}
-	if failedJobs == 0 {
+	if failedJobs == 0 && !draftSentinel {
 		events = append(events, Event{
 			Source:     SourceWorkflow,
 			ID:         fmt.Sprintf("workflow-run:%s:attempt:%d", runKey, run.RunAttempt),
@@ -358,6 +436,16 @@ func runEvents(run workflowRun, repository string) []Event {
 		})
 	}
 	return events
+}
+
+func hasExactFailedStep(steps []workflowStep, want string) bool {
+	names := make([]string, 0, len(steps))
+	for _, step := range steps {
+		if workflowFailed(step.Conclusion) {
+			names = append(names, step.Name)
+		}
+	}
+	return len(names) == 1 && names[0] == want
 }
 
 func failedStepNames(steps []workflowStep) string {

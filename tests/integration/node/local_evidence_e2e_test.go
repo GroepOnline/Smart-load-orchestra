@@ -1640,7 +1640,12 @@ func TestLocalDirectSourceEvidenceEndToEnd(t *testing.T) {
 
 func TestLocalDirectSourceIncompleteLogEvidenceEndToEnd(t *testing.T) {
 	scenario := localEvidencePushScenario()
-	scenario.command = `python3 -c "print(chr(97)*16384); print(chr(98)*16384); print(chr(99)*16384); print(chr(100)*16384); print(chr(101)*16384)"`
+	// Emit one logical line larger than two offline-log buffers. The line writer
+	// splits it into full-buffer chunks; whether or not a heartbeat flush drains
+	// the first chunk, the later remainder must evict a full chunk and therefore
+	// attests incomplete logs deterministically.
+	overflowBytes := 2*integrationOfflineLogBufferBytes + 1
+	scenario.command = fmt.Sprintf(`python3 -c "print(chr(97)*%d)"`, overflowBytes)
 	scenario.expectIncompleteLogs = true
 	runLocalEvidenceScenario(t, scenario)
 }
