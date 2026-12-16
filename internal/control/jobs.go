@@ -141,6 +141,15 @@ func retryableJobCancellationError(err error) bool {
 	}
 }
 
+func preWriteControlError(err error) bool {
+	switch controlErrorCode(err) {
+	case ErrCodeBadRequest, ErrCodeUnprocessable, ErrCodePreconditionRequired, ErrCodePreconditionFailed, ErrCodeNotFound, ErrCodeStateConflict:
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryRun bool) (domain.Job, int64, bool, error) {
 	const maxJobCancellationAttempts = 3
 	var zero domain.Job
@@ -161,16 +170,19 @@ func (s *Service) cancelJobWithCAS(ctx context.Context, initial domain.Job, dryR
 			return updated, newRev, true, nil
 		}
 		if !retryableJobCancellationError(err) {
+			if preWriteControlError(err) {
+				return zero, 0, false, beforeSideEffects(err)
+			}
 			return zero, 0, false, err
 		}
 		lastErr = err
 		reread, _, err := s.GetJob(ctx, current.ID)
 		if err != nil {
-			return zero, 0, false, err
+			return zero, 0, false, beforeSideEffects(err)
 		}
 		current = reread
 	}
-	return zero, 0, false, conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr)
+	return zero, 0, false, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("control job %q cancellation exhausted revision retry budget", current.ID), lastErr))
 }
 
 // CancelJob idempotently transitions an active Job to cancelled via
@@ -220,20 +232,44 @@ func (s *Service) RetryJob(ctx context.Context, opts MutateOptions, id string) (
 	if err := domain.ValidateEntityID(domain.KindJob, id); err != nil {
 		return zero, 0, badRequest(err.Error(), err)
 	}
-	if err := validateIdempotencyKey(opts.IdempotencyKey); err != nil {
-		return zero, 0, err
-	}
-	source, _, err := s.GetJob(ctx, id)
+	candidateID, err := s.deps.IDs.NewEntityID(domain.KindJob)
 	if err != nil {
 		return zero, 0, err
 	}
-	if !jobRetryableTerminal(source.State) {
-		return zero, 0, conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil)
+	reqPayload := struct {
+		ExpectedDispatchMode *domain.DispatchMode `json:"expected_dispatch_mode,omitempty"`
+	}{
+		ExpectedDispatchMode: opts.ExpectedDispatchMode,
 	}
-	cloned := cloneJobForRetry(source, opts.IdempotencyKey)
-	createOpts := opts
-	createOpts.TenantID = source.TenantID
-	return s.CreateJob(ctx, createOpts, cloned)
+	res, err := runIdempotent(ctx, s, opts, "retry:job", id, reqPayload, candidateID, "",
+		func(ctx context.Context, assignedID string, recovering bool) (idemOutcome[domain.Job], error) {
+			var out idemOutcome[domain.Job]
+			if recovering {
+				if existing, rev, getErr := s.GetJob(ctx, assignedID); getErr == nil {
+					return idemOutcome[domain.Job]{Value: existing, Revision: rev, Status: 201}, nil
+				}
+			}
+			source, _, err := s.GetJob(ctx, id)
+			if err != nil {
+				return out, beforeSideEffects(err)
+			}
+			if !jobRetryableTerminal(source.State) {
+				return out, beforeSideEffects(conflict(ErrCodeStateConflict, fmt.Sprintf("job %q is in active state %q and cannot be retried", id, source.State), nil))
+			}
+			cloned := cloneJobForRetry(source, opts.IdempotencyKey)
+			cloned.ID = assignedID
+			createOpts := opts
+			createOpts.TenantID = source.TenantID
+			created, rev, err := s.CreateJob(ctx, createOpts, cloned)
+			if err != nil {
+				return out, err
+			}
+			return idemOutcome[domain.Job]{Value: created, Revision: rev, Status: 201}, nil
+		})
+	if err != nil {
+		return zero, 0, err
+	}
+	return res.Value, res.Revision, nil
 }
 
 func cloneJobForRetry(source domain.Job, idempotencyKey string) domain.Job {

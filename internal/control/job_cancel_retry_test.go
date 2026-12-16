@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 )
 
 func newJobFixtureDeps(t *testing.T, h *testControlHarness) (poolID, sourceID, profileID string) {
@@ -279,5 +281,72 @@ func TestRetryJobRejectsActiveStatesAndEnforcesQuotasAndCDFreshness(t *testing.T
 	}
 	if _, _, err := h.svc.GetJob(ctx, preview.ID); err == nil {
 		t.Fatalf("dry_run retry persisted job %q", preview.ID)
+	}
+}
+
+func TestRetryJobReplaySucceedsAfterSourceDeleted(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-del", "t-retry-del", domain.JobFailed)
+	retried, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-del-k1"}, source.ID)
+	if err != nil {
+		t.Fatalf("RetryJob: %v", err)
+	}
+	if rev != 1 || retried.RetryOfJobID == nil || *retried.RetryOfJobID != source.ID {
+		t.Fatalf("RetryJob=%+v rev=%d", retried, rev)
+	}
+
+	ifMatch := domain.ETag(1)
+	if err := h.svc.DeleteJob(ctx, source.ID, MutateOptions{Precondition: Precondition{IfMatch: &ifMatch}}); err != nil {
+		t.Fatalf("DeleteJob(source): %v", err)
+	}
+
+	replayed, replayRev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-del-k1"}, source.ID)
+	if err != nil {
+		t.Fatalf("RetryJob replay after source delete: %v", err)
+	}
+	if replayRev != 1 || replayed.ID != retried.ID {
+		t.Fatalf("replay id=%q rev=%d; want id=%q rev=1", replayed.ID, replayRev, retried.ID)
+	}
+}
+
+type failJobSaveStore struct {
+	*memStore
+	failRemaining int
+}
+
+func (s *failJobSaveStore) SaveJobAdmissionWithJournal(ctx context.Context, raw json.RawMessage, ifMatch int64, tenantID, prevClass, nextClass, mutationID string, journal json.RawMessage, journalTTL time.Duration, lifecycle string) (int64, error) {
+	if s.failRemaining > 0 {
+		s.failRemaining--
+		return 0, redisstore.ErrRevisionMismatch
+	}
+	return s.memStore.SaveJobAdmissionWithJournal(ctx, raw, ifMatch, tenantID, prevClass, nextClass, mutationID, journal, journalTTL, lifecycle)
+}
+
+func TestCancelJobReleasesIdempotencyKeyOnCASExhaustion(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "cas-exhaust", "t-cas", domain.JobRunning)
+	failingStore := &failJobSaveStore{memStore: h.store, failRemaining: 3}
+	h.svc.deps.Aux = failingStore
+
+	_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-cas-k1"}, job.ID)
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("CancelJob under persistent CAS conflict err=%v; want 409 Conflict", err)
+	}
+
+	// Because CAS exhaustion occurred before any side effect, retrying with the
+	// same Idempotency-Key must succeed instead of being stuck inflight.
+	cancelled, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-cas-k1"}, job.ID)
+	if err != nil {
+		t.Fatalf("CancelJob retry with same key after CAS exhaustion: %v", err)
+	}
+	if rev != 2 || cancelled.State != domain.JobCancelled {
+		t.Fatalf("CancelJob retry rev=%d state=%s; want rev=2 cancelled", rev, cancelled.State)
 	}
 }

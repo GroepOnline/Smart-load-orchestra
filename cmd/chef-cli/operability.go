@@ -96,14 +96,41 @@ func idGetCmd(name, template string) commandFunc {
 	}
 }
 
-func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	if len(args) > 0 {
-		switch args[0] {
-		case "cancel":
-			return jobActionCmd(ctx, "cancel", args[1:], stdout, stderr)
-		case "retry":
-			return jobActionCmd(ctx, "retry", args[1:], stdout, stderr)
+func extractJobAction(args []string) (string, []string, bool) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return "", nil, false
 		}
+		if strings.HasPrefix(arg, "-") {
+			if !strings.Contains(arg, "=") && jobFlagTakesValue(arg) && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		if arg == "cancel" || arg == "retry" {
+			remaining := make([]string, 0, len(args)-1)
+			remaining = append(remaining, args[:i]...)
+			remaining = append(remaining, args[i+1:]...)
+			return arg, remaining, true
+		}
+		return "", nil, false
+	}
+	return "", nil, false
+}
+
+func jobFlagTakesValue(flag string) bool {
+	switch flag {
+	case "--endpoint", "--idempotency-key", "--expected-dispatch-mode":
+		return true
+	default:
+		return false
+	}
+}
+
+func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if action, remaining, ok := extractJobAction(args); ok {
+		return jobActionCmd(ctx, action, remaining, stdout, stderr)
 	}
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }
@@ -113,6 +140,7 @@ type jobActionRequest struct {
 	path           string
 	rawurl         string
 	idempotencyKey string
+	generatedKey   bool
 	dryRun         bool
 }
 
@@ -140,7 +168,8 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 	if err != nil {
 		return zero, err
 	}
-	key, err := resolveIdempotencyKey(action, *idempotencyKey, fs.Changed("idempotency-key"))
+	explicitKey := fs.Changed("idempotency-key")
+	key, err := resolveIdempotencyKey(action, *idempotencyKey, explicitKey)
 	if err != nil {
 		return zero, err
 	}
@@ -158,6 +187,7 @@ func parseJobActionRequest(action string, args []string, stderr io.Writer) (jobA
 		path:           path,
 		rawurl:         rawurl,
 		idempotencyKey: key,
+		generatedKey:   !explicitKey,
 		dryRun:         *dryRun,
 	}, nil
 }
@@ -192,10 +222,16 @@ func jobActionCmd(ctx context.Context, action string, args []string, stdout, std
 	hdr := http.Header{"Idempotency-Key": {req.idempotencyKey}}
 	res, err := apiDo(ctx, http.MethodPost, req.rawurl, nil, hdr, req.dryRun)
 	if err != nil {
+		if req.generatedKey {
+			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)
+		}
 		return err
 	}
 	body, err := readBody(res)
 	if err != nil {
+		if req.generatedKey {
+			return fmt.Errorf("%w (retry safely with --idempotency-key %s)", err, req.idempotencyKey)
+		}
 		return err
 	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {

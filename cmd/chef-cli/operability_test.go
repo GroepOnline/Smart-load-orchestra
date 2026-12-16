@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -73,8 +74,17 @@ func TestJobCancelAndRetryCommands(t *testing.T) {
 		key    string
 		ua     string
 	}
-	var got captured
+	var (
+		mu  sync.Mutex
+		got captured
+	)
+	lastReq := func() captured {
+		mu.Lock()
+		defer mu.Unlock()
+		return got
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		got = captured{
 			method: r.Method,
 			path:   r.URL.Path,
@@ -82,6 +92,7 @@ func TestJobCancelAndRetryCommands(t *testing.T) {
 			key:    r.Header.Get("Idempotency-Key"),
 			ua:     r.Header.Get("User-Agent"),
 		}
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/retry") {
 			w.WriteHeader(http.StatusCreated)
@@ -102,11 +113,12 @@ func TestJobCancelAndRetryCommands(t *testing.T) {
 	if !strings.Contains(out, `"state":"cancelled"`) {
 		t.Fatalf("job cancel output = %q", out)
 	}
-	if got.method != http.MethodPost || got.path != "/v1/control/jobs/job_01/cancel" || got.query != "dry_run=true" || got.key != "cancel-k1" {
-		t.Fatalf("unexpected cancel request: %+v", got)
+	req := lastReq()
+	if req.method != http.MethodPost || req.path != "/v1/control/jobs/job_01/cancel" || req.query != "dry_run=true" || req.key != "cancel-k1" {
+		t.Fatalf("unexpected cancel request: %+v", req)
 	}
-	if !strings.HasPrefix(got.ua, "chefgroep-exec-cli/") {
-		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/*", got.ua)
+	if !strings.HasPrefix(req.ua, "chefgroep-exec-cli/") {
+		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/*", req.ua)
 	}
 
 	out, _, err = runCLI(t, []string{
@@ -118,19 +130,29 @@ func TestJobCancelAndRetryCommands(t *testing.T) {
 	if !strings.Contains(out, `"retry_of_job_id":"job_01"`) {
 		t.Fatalf("job retry output = %q", out)
 	}
-	if got.method != http.MethodPost || got.path != "/v1/control/jobs/job_01/retry" || got.key != "retry-k1" {
-		t.Fatalf("unexpected retry request: %+v", got)
+	req = lastReq()
+	if req.method != http.MethodPost || req.path != "/v1/control/jobs/job_01/retry" || req.key != "retry-k1" {
+		t.Fatalf("unexpected retry request: %+v", req)
 	}
-	if got.query != "dry_run=true&expected_dispatch_mode=live" {
-		t.Fatalf("retry query = %q; want dry_run=true&expected_dispatch_mode=live", got.query)
+	if req.query != "dry_run=true&expected_dispatch_mode=live" {
+		t.Fatalf("retry query = %q; want dry_run=true&expected_dispatch_mode=live", req.query)
 	}
 
-	// Omitting --idempotency-key auto-generates a non-empty key.
-	if _, _, err := runCLI(t, []string{"job", "cancel", "job_01", "--endpoint", server.URL}, ""); err != nil {
-		t.Fatalf("job cancel without explicit key: %v", err)
+	// Leading flags before cancel/retry still dispatch to the action subcommand.
+	if _, _, err := runCLI(t, []string{"job", "--endpoint", server.URL, "cancel", "job_01"}, ""); err != nil {
+		t.Fatalf("job cancel with leading --endpoint: %v", err)
 	}
-	if !strings.HasPrefix(got.key, "cli-cancel-") {
-		t.Fatalf("auto-generated cancel key = %q; want cli-cancel-*", got.key)
+	req = lastReq()
+	if req.method != http.MethodPost || req.path != "/v1/control/jobs/job_01/cancel" || !strings.HasPrefix(req.key, "cli-cancel-") {
+		t.Fatalf("leading-flag cancel request = %+v", req)
+	}
+
+	if _, _, err := runCLI(t, []string{"job", "--endpoint=" + server.URL, "--dry-run", "retry", "job_01"}, ""); err != nil {
+		t.Fatalf("job retry with leading flags: %v", err)
+	}
+	req = lastReq()
+	if req.method != http.MethodPost || req.path != "/v1/control/jobs/job_01/retry" || req.query != "dry_run=true" || !strings.HasPrefix(req.key, "cli-retry-") {
+		t.Fatalf("leading-flag retry request = %+v", req)
 	}
 }
 
@@ -138,6 +160,7 @@ func TestJobActionValidationAndErrors(t *testing.T) {
 	isolateEnv(t)
 	for _, args := range [][]string{
 		{"job", "cancel", "--endpoint", "http://127.0.0.1:1"},
+		{"job", "--endpoint", "http://127.0.0.1:1", "retry"},
 		{"job", "retry", "job_01", "extra", "--endpoint", "http://127.0.0.1:1"},
 		{"job", "cancel", "job_01", "--idempotency-key", "", "--endpoint", "http://127.0.0.1:1"},
 		{"job", "retry", "job_01", "--expected-dispatch-mode", "bogus", "--endpoint", "http://127.0.0.1:1"},
@@ -145,6 +168,14 @@ func TestJobActionValidationAndErrors(t *testing.T) {
 		if _, _, err := runCLI(t, args, ""); err == nil {
 			t.Errorf("%v succeeded; want validation error", args)
 		}
+	}
+
+	// Transport failures with auto-generated keys report the generated key for safe replay.
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	if _, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", closedURL}, ""); err == nil || !strings.Contains(err.Error(), "--idempotency-key cli-retry-") {
+		t.Fatalf("transport error = %v; want generated --idempotency-key hint", err)
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
