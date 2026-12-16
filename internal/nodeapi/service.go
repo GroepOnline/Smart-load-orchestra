@@ -324,30 +324,7 @@ func (s *Service) readAttempt(ctx context.Context, poolID, attemptID string) (At
 	if err != nil {
 		return Attempt{}, fmt.Errorf("nodeapi: read attempt: %w", err)
 	}
-	if len(fields) == 0 || fields["state"] == "" {
-		return Attempt{}, fmt.Errorf("%w: attempt %q", ErrNotFound, attemptID)
-	}
-	out := Attempt{
-		SchemaVersion:    string(domain.SchemaV1),
-		ID:               attemptID,
-		budgetAction:     fields["budget_action"],
-		claimedAtMs:      parseInt(fields["claimed_ms"]),
-		renewedAtMs:      parseInt(fields["renewed_ms"]),
-		reconciledAtMs:   parseInt(fields["reconciled_ms"]),
-		PoolID:           poolID,
-		JobID:            fields["job"],
-		SystemID:         fields["sys"],
-		FenceToken:       parseInt(fields["fence"]),
-		LeaseExpiresAtMs: parseInt(fields["lease_exp"]),
-		HandoffMode:      domain.HandoffMode(fields["kind"]),
-		IsolationClass:   fields["isolation"],
-		EstimatedUnits:   parseInt(fields["estimated_units"]),
-		State:            domain.AttemptState(fields["state"]),
-		Revision:         parseInt(fields["revision"]),
-		CreatedAt:        msTime(parseInt(fields["created_ms"])),
-		UpdatedAt:        msTime(parseInt(fields["updated_ms"])),
-	}
-	return out, applyAttemptOptionalEvidence(fields, attemptID, &out)
+	return decodeAttemptFields(poolID, attemptID, fields)
 }
 
 func applyAttemptCancellationMarker(fields map[string]string, attemptID string, out *Attempt) error {
@@ -579,64 +556,6 @@ func (s *Service) ConsumeTicket(ctx context.Context, sysID, token string) error 
 	return nil
 }
 
-// OfferedAttempts reads the active unexpired pool lease projection for work
-// assigned to this system. The canonical entity record is dispatch evidence,
-// not the live lease state; using it here would re-offer terminal attempts forever.
-func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt, error) {
-	sys, err := s.systemAndPool(ctx, sysID)
-	if err != nil {
-		return nil, err
-	}
-	leasesKey, err := redisstore.PoolLeasesKey(sys.PoolID)
-	if err != nil {
-		return nil, err
-	}
-	c, err := s.cmd(ctx, leasesKey)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Attempt, 0)
-	offset := int64(0)
-	nowMs := s.deps.Store.NowMs()
-	for len(out) < s.cfg.ChannelPageLimit {
-		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
-			Key:     leasesKey,
-			Start:   "(" + strconv.FormatInt(nowMs, 10),
-			Stop:    "+inf",
-			ByScore: true,
-			Offset:  offset,
-			Count:   int64(s.cfg.ChannelPageLimit),
-		}).Result()
-		if err != nil {
-			return nil, fmt.Errorf("nodeapi: scan active leases: %w", err)
-		}
-		if len(ids) == 0 {
-			break
-		}
-		offset += int64(len(ids))
-		for _, attemptID := range ids {
-			projection, err := s.readAttempt(ctx, sys.PoolID, attemptID)
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if projection.SystemID != sysID || projection.State != domain.AttemptOffered {
-				continue
-			}
-			out = append(out, projection)
-			if len(out) >= s.cfg.ChannelPageLimit {
-				break
-			}
-		}
-		if len(ids) < s.cfg.ChannelPageLimit {
-			break
-		}
-	}
-	return out, nil
-}
-
 func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }
 
 func (s *Service) MaxBodyBytes() int64 { return s.cfg.MaxBodyBytes }
@@ -796,6 +715,7 @@ func (s *Service) releaseReapedAttemptBudgets(ctx context.Context, poolID string
 		if err != nil {
 			return fmt.Errorf("nodeapi: read reaped attempt %q: %w", attemptID, err)
 		}
+		s.pruneReapedOffer(ctx, poolID, att)
 		s.revokeAttemptCredentials(ctx, att, "lease_expired")
 		if err := s.releaseAttemptBudget(ctx, att); err != nil {
 			return fmt.Errorf("nodeapi: release reaped attempt %q budget: %w", attemptID, err)

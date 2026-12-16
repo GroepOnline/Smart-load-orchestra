@@ -24,7 +24,7 @@ import (
 // embedded Lua branch-for-branch; the tripwire test in lua_lint_test.go pins
 // every script SHA to a mirror so drift fails loudly.
 type fakeServer struct {
-	t    *testing.T
+	t    testing.TB
 	ln   net.Listener
 	addr string
 
@@ -49,7 +49,7 @@ func (e *replyError) Error() string { return e.msg }
 
 func errReply(msg string) *replyError { return &replyError{msg: msg} }
 
-func newFakeServer(t *testing.T) *fakeServer {
+func newFakeServer(t testing.TB) *fakeServer {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -171,7 +171,7 @@ func encode(b *strings.Builder, v any) {
 	}
 }
 
-func newClient(t *testing.T, addr string) *redis.Client {
+func newClient(t testing.TB, addr string) *redis.Client {
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: addr, Protocol: 2})
 	t.Cleanup(func() { _ = client.Close() })
@@ -601,7 +601,7 @@ func poolShapeBase(key, suffix string) (string, bool) {
 }
 
 func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 4 || len(args) < 13 {
+	if len(keys) != 5 || len(args) < 13 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	now, leaseExp := atoi(args[0]), atoi(args[1])
@@ -609,7 +609,7 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	estimated, cpuNeed, memNeed, diskNeed := atoi(args[7]), atoi(args[8]), atoi(args[9]), atoi(args[10])
 	capCount := int(atoi(args[11]))
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" {
+	if !ok || sysID == "" || aid == "" || jobID == "" || kind == "" || isolation == "" || estimated < 1 || cpuNeed < 1 || memNeed < 1 || diskNeed < 0 || capCount < 0 || len(args) != 13+capCount || keys[1] != base+":sys:"+sysID || keys[2] != base+":att:"+aid || keys[3] != base+":leases" || keys[4] != base+":sys:"+sysID+":offers" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
@@ -678,16 +678,21 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["accept_lease_exp"] = strconv.FormatInt(leaseExp, 10)
 	att["capacity_reserved"] = "1"
 	f.zset(keys[3])[aid] = leaseExp
+	f.zset(keys[4])[aid] = leaseExp
 	ctr[reservedField] = strconv.FormatInt(reservedSlots+1, 10)
 	return []any{sysID, fence, leaseExp}, nil
 }
 
 func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 6 || len(args) < 4 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
 	now, exp := atoi(args[0]), atoi(args[1])
 	sysID, aid := args[2], args[3]
 	base, ok := poolShapeBase(keys[0], ":ctr")
 	if !ok || exp <= now || sysID == "" || aid == "" || keys[1] != base+":sys:"+sysID ||
-		keys[2] != base+":att:"+aid || keys[3] != base+":leases" || keys[4] != base+":budget_actions" {
+		keys[2] != base+":att:"+aid || keys[3] != base+":leases" || keys[4] != base+":budget_actions" ||
+		keys[5] != base+":sys:"+sysID+":offers" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	if !fakeOnline(f, keys[1]) {
@@ -730,6 +735,7 @@ func mirrorClaim(f *fakeServer, keys, args []string) (any, *replyError) {
 	att["revision"] = strconv.FormatInt(atoi(att["revision"])+1, 10)
 	f.zset(keys[3])[aid] = exp
 	f.zset(keys[4])[aid] = now
+	delete(f.zsets[keys[5]], aid)
 	ctr["inflight"] = strconv.FormatInt(atoi(ctr["inflight"])+1, 10)
 	return []any{fence, exp}, nil
 }
@@ -1252,12 +1258,12 @@ func mirrorRequestAttemptCancellation(f *fakeServer, keys, args []string) (any, 
 }
 
 func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 5 || len(args) != 3 {
+	if len(keys) != 6 || len(args) != 4 {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
-	now, aid, jobID := atoi(args[0]), args[1], args[2]
+	now, aid, jobID, sysID := atoi(args[0]), args[1], args[2], args[3]
 	base, ok := poolShapeBase(keys[0], ":ctr")
-	if !ok || aid == "" || jobID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" || keys[4] != base+":cancel_actions" {
+	if !ok || aid == "" || jobID == "" || sysID == "" || keys[1] != base+":att:"+aid || keys[2] != base+":leases" || keys[3] != base+":budget_actions" || keys[4] != base+":cancel_actions" || keys[5] != base+":sys:"+sysID+":offers" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[1])
@@ -1273,6 +1279,9 @@ func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *reply
 	}
 	if state != "offered" {
 		return state, nil
+	}
+	if holder := att["sys"]; holder != "" && holder != sysID {
+		return nil, errReply("ERR_ATTEMPT_CONFLICT")
 	}
 	att["state"] = "cancelled"
 	att["completed_ms"] = strconv.FormatInt(now, 10)
@@ -1295,6 +1304,7 @@ func mirrorCancelOfferedAttempt(f *fakeServer, keys, args []string) (any, *reply
 	delete(f.zset(keys[2]), aid)
 	f.zset(keys[3])[aid] = now
 	delete(f.zset(keys[4]), aid)
+	delete(f.zsets[keys[5]], aid)
 	return "cancelled", nil
 }
 

@@ -263,10 +263,20 @@ func TestCancelOfferedAttemptAtomicCapacityAndEvidence(t *testing.T) {
 	if _, err := env.store.OfferAttempt(ctx, in, Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.CancelOfferedAttempt(ctx, "p1", in.AttemptID, "other-job", Pin{}); !errors.Is(err, ErrAttemptConflict) {
+	offers, err := PoolSystemOffersKey("p1", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := env.fake.zsets[offers][in.AttemptID]; !ok {
+		t.Fatal("offered attempt missing from per-runner offer index")
+	}
+	if _, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, "other-job", Pin{}); !errors.Is(err, ErrAttemptConflict) {
 		t.Fatalf("wrong job cancellation err=%v, want ErrAttemptConflict", err)
 	}
-	state, err := env.store.CancelOfferedAttempt(ctx, "p1", in.AttemptID, in.JobID, Pin{})
+	if _, err := env.store.CancelOfferedAttempt(ctx, "p1", "s-other", in.AttemptID, in.JobID, Pin{}); !errors.Is(err, ErrAttemptConflict) {
+		t.Fatalf("wrong system cancellation err=%v, want ErrAttemptConflict", err)
+	}
+	state, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
 	if err != nil || state != "cancelled" {
 		t.Fatalf("cancel state=%q err=%v, want cancelled", state, err)
 	}
@@ -292,6 +302,9 @@ func TestCancelOfferedAttemptAtomicCapacityAndEvidence(t *testing.T) {
 	if _, ok := env.fake.zsets[leases][in.AttemptID]; ok {
 		t.Fatal("cancelled offer kept its lease zset member")
 	}
+	if _, ok := env.fake.zsets[offers][in.AttemptID]; ok {
+		t.Fatal("cancelled offer kept its per-runner offer index member")
+	}
 	actions, err := PoolBudgetActionsKey("p1")
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +312,7 @@ func TestCancelOfferedAttemptAtomicCapacityAndEvidence(t *testing.T) {
 	if _, ok := env.fake.zsets[actions][in.AttemptID]; !ok {
 		t.Fatal("cancelled offer did not queue terminal budget reconciliation")
 	}
-	replayed, err := env.store.CancelOfferedAttempt(ctx, "p1", in.AttemptID, in.JobID, Pin{})
+	replayed, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
 	if err != nil || replayed != "cancelled" {
 		t.Fatalf("terminal cancellation replay state=%q err=%v", replayed, err)
 	}
@@ -319,11 +332,18 @@ func TestCancelOfferedAttemptActiveAndTerminalStatesDoNotFabricate(t *testing.T)
 	if _, err := env.store.OfferAttempt(ctx, in, Pin{}); err != nil {
 		t.Fatal(err)
 	}
+	offers, err := PoolSystemOffersKey("p1", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fence, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", in.AttemptID, time.Minute, Pin{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := env.store.CancelOfferedAttempt(ctx, "p1", in.AttemptID, in.JobID, Pin{})
+	if _, ok := env.fake.zsets[offers][in.AttemptID]; ok {
+		t.Fatal("claimed offer remained in per-runner offer index")
+	}
+	state, err := env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
 	if err != nil || state != "claimed" {
 		t.Fatalf("claimed cancellation state=%q err=%v, want claimed nil", state, err)
 	}
@@ -336,7 +356,7 @@ func TestCancelOfferedAttemptActiveAndTerminalStatesDoNotFabricate(t *testing.T)
 	if err := env.store.CompleteAttempt(ctx, "p1", "s1", in.AttemptID, fence, OutcomeSucceeded, domain.OutcomeClassPassed, "done", "", 1, Pin{}); err != nil {
 		t.Fatal(err)
 	}
-	state, err = env.store.CancelOfferedAttempt(ctx, "p1", in.AttemptID, in.JobID, Pin{})
+	state, err = env.store.CancelOfferedAttempt(ctx, "p1", "s1", in.AttemptID, in.JobID, Pin{})
 	if err != nil || state != "succeeded" {
 		t.Fatalf("terminal cancellation state=%q err=%v, want succeeded nil", state, err)
 	}
@@ -347,13 +367,16 @@ func TestCancelOfferedAttemptActiveAndTerminalStatesDoNotFabricate(t *testing.T)
 
 func TestCancelOfferedAttemptMissingAndMalformedInput(t *testing.T) {
 	env := newEnv(t, nil)
-	if _, err := env.store.CancelOfferedAttempt(context.Background(), "p1", "missing", "j1", Pin{}); !errors.Is(err, ErrNoAttempt) {
+	if _, err := env.store.CancelOfferedAttempt(context.Background(), "p1", "s1", "missing", "j1", Pin{}); !errors.Is(err, ErrNoAttempt) {
 		t.Fatalf("missing cancellation err=%v, want ErrNoAttempt", err)
 	}
-	if _, err := env.store.CancelOfferedAttempt(context.Background(), "bad{pool", "a1", "j1", Pin{}); !errors.Is(err, ErrKey) {
+	if _, err := env.store.CancelOfferedAttempt(context.Background(), "bad{pool", "s1", "a1", "j1", Pin{}); !errors.Is(err, ErrKey) {
 		t.Fatalf("bad pool err=%v, want ErrKey", err)
 	}
-	if _, err := env.store.CancelOfferedAttempt(context.Background(), "p1", "a1", "bad{job", Pin{}); !errors.Is(err, ErrKey) {
+	if _, err := env.store.CancelOfferedAttempt(context.Background(), "p1", "bad{sys", "a1", "j1", Pin{}); !errors.Is(err, ErrKey) {
+		t.Fatalf("bad sys err=%v, want ErrKey", err)
+	}
+	if _, err := env.store.CancelOfferedAttempt(context.Background(), "p1", "s1", "a1", "bad{job", Pin{}); !errors.Is(err, ErrKey) {
 		t.Fatalf("bad job err=%v, want ErrKey", err)
 	}
 }

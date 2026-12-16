@@ -70,7 +70,7 @@ func (s *Service) propagateCanonicalJobCancellation(ctx context.Context, att Att
 		}
 		return nil
 	}
-	state, err := s.deps.Store.CancelOfferedAttempt(ctx, att.PoolID, att.ID, att.JobID, s.cfg.WritePin)
+	state, err := s.deps.Store.CancelOfferedAttempt(ctx, att.PoolID, att.SystemID, att.ID, att.JobID, s.cfg.WritePin)
 	if err != nil {
 		return fmt.Errorf("nodeapi: cancel offered pool attempt %q: %w", att.ID, err)
 	}
