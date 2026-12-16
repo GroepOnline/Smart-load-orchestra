@@ -1,10 +1,14 @@
 """Verify the release reader against the actual verification workflow."""
+import ast
+import http.client
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+import urllib.error
 
 import yaml
 
@@ -43,7 +47,10 @@ class TriggerScopeContract(unittest.TestCase):
             first_step["if"],
             "github.event_name == 'pull_request' && github.event.pull_request.draft == true",
         )
-        self.assertIn("exit 1", first_step["run"])
+        self.assertEqual(
+            first_step["run"].strip(),
+            'echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"\nexit 1',
+        )
         self.assertEqual(job["steps"][1]["name"], "Checkout")
 
     def test_error_to_insight_jobs_fetch_failure_degrades_to_incomplete_evidence(self):
@@ -51,9 +58,29 @@ class TriggerScopeContract(unittest.TestCase):
         collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
         script = collect["run"]
         compile(script, "error-to-insight-collect.py", "exec")
-        self.assertIn('raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ["GH_TOKEN"])', script)
-        self.assertIn("except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):", script)
-        self.assertIn("return [], False", script)
+        tree = ast.parse(script, filename="error-to-insight-collect.py")
+        wanted = {"slim_step", "slim_job", "jobs_for"}
+        definitions = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name in wanted
+        ]
+        self.assertEqual({node.name for node in definitions}, wanted)
+        module = ast.fix_missing_locations(ast.Module(body=definitions, type_ignores=[]))
+
+        def fail_fetch(*_args):
+            raise urllib.error.URLError("boom")
+
+        namespace = {
+            "repo": "o/r",
+            "sentinel_contract": types.SimpleNamespace(fetch_jobs=fail_fetch),
+            "os": types.SimpleNamespace(environ={"GH_TOKEN": "token"}),
+            "http": http,
+            "urllib": urllib,
+            "subprocess": subprocess,
+        }
+        exec(compile(module, "error-to-insight-collect.py", "exec"), namespace)
+        self.assertEqual(namespace["jobs_for"](123), ([], False))
 
     def test_verify_jobs_skip_draft_pull_requests_without_skipping_required_gates(self):
         for key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):

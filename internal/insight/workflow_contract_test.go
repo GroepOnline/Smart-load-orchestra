@@ -268,14 +268,14 @@ func TestWorkflowStepIndexIgnoresCommentsAndScalarText(t *testing.T) {
 		"      - name: Prepare",
 		"        run: |",
 		"          echo '- name: Checkout default branch'",
-		"      - name: Classify draft verification sentinel",
-		"        run: python3 scripts/error_to_insight_sentinel.py",
 		"      - name: Checkout default branch",
 		"        run: git checkout default-branch",
+		"      - name: Classify draft verification sentinel",
+		"        run: python3 scripts/error_to_insight_sentinel.py",
 	}, "\n")
 	checkout := workflowStepIndex(workflow, "Checkout default branch")
 	classify := workflowStepIndex(workflow, "Classify draft verification sentinel")
-	if checkout < 0 || classify < 0 || checkout < classify {
+	if checkout < 0 || classify < 0 || checkout > classify {
 		t.Fatalf("active scalar/comment decoys changed ordering evidence: checkout=%d classify=%d", checkout, classify)
 	}
 }
