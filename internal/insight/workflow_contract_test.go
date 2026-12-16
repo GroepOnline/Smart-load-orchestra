@@ -45,6 +45,45 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 	}
 }
 
+// workflowStepIndex finds an active YAML-like step item by name. This narrow
+// scanner deliberately ignores comments and deeper scalar text; the workflow
+// runtime has no YAML parser dependency, but a substring search is not enough
+// for an ordering guarantee.
+func workflowStepIndex(workflow, stepName string) int {
+	lines := strings.Split(workflow, "\n")
+	offset := 0
+	inSteps := false
+	stepsIndent := -1
+	for _, line := range lines {
+		lineOffset := offset
+		offset += len(line) + 1
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if !inSteps {
+			if trimmed == "steps:" {
+				inSteps = true
+				stepsIndent = indent
+			}
+			continue
+		}
+		if indent <= stepsIndent {
+			inSteps = false
+			stepsIndent = -1
+			continue
+		}
+		if indent != stepsIndent+2 || !strings.HasPrefix(trimmed, "- name: ") {
+			continue
+		}
+		if strings.TrimPrefix(trimmed, "- name: ") == stepName {
+			return lineOffset
+		}
+	}
+	return -1
+}
+
 // TestErrorToInsightWorkflowContract guards the extracted sentinel classifier
 // and the embedded collector contract that the Go unit tests cannot execute
 // directly as a GitHub workflow.
@@ -83,8 +122,8 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 			t.Errorf("error-to-insight workflow missing contract fragment %q", want)
 		}
 	}
-	checkout := strings.Index(workflow, "name: Checkout default branch")
-	classify := strings.Index(workflow, "name: Classify draft verification sentinel")
+	checkout := workflowStepIndex(workflow, "Checkout default branch")
+	classify := workflowStepIndex(workflow, "Classify draft verification sentinel")
 	if checkout < 0 || classify < 0 || checkout > classify {
 		t.Error("trusted default-branch checkout must precede sentinel classification")
 	}
@@ -114,6 +153,28 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		if !strings.Contains(classifier, want) {
 			t.Errorf("sentinel classifier missing contract fragment %q", want)
 		}
+	}
+}
+
+func TestWorkflowStepIndexIgnoresCommentsAndScalarText(t *testing.T) {
+	t.Parallel()
+	workflow := strings.Join([]string{
+		"jobs:",
+		"  triage:",
+		"    steps:",
+		"      # - name: Checkout default branch",
+		"      - name: Prepare",
+		"        run: |",
+		"          echo '- name: Checkout default branch'",
+		"      - name: Classify draft verification sentinel",
+		"        run: python3 scripts/error_to_insight_sentinel.py",
+		"      - name: Checkout default branch",
+		"        run: git checkout default-branch",
+	}, "\n")
+	checkout := workflowStepIndex(workflow, "Checkout default branch")
+	classify := workflowStepIndex(workflow, "Classify draft verification sentinel")
+	if checkout < 0 || classify < 0 || checkout < classify {
+		t.Fatalf("active scalar/comment decoys changed ordering evidence: checkout=%d classify=%d", checkout, classify)
 	}
 }
 
