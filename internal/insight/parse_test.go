@@ -149,6 +149,21 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 		t.Fatal("aggregate failure without the explicit draft sentinel was suppressed")
 	}
 
+	mixedFailure := run
+	mixedFailure.Jobs = append([]workflowJob(nil), run.Jobs...)
+	mixedFailure.Jobs[len(mixedFailure.Jobs)-1] = workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps: []workflowStep{
+			{Name: "Reject draft pull request", Number: 1, Conclusion: "failure"},
+			{Name: "Upload diagnostics", Number: 2, Conclusion: "failure"},
+		},
+	}
+	if got := runEvents(mixedFailure, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("draft sentinel with an additional failed step was suppressed")
+	}
+
 	hygiene := workflowRun{
 		ID:         101,
 		Name:       "Hygiene Gates",
