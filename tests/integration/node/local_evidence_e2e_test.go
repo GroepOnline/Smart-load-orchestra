@@ -2738,7 +2738,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "4000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "8000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
