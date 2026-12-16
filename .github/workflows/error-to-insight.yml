@@ -154,6 +154,8 @@ jobs:
                   slimmed["sentinel_workflow_path"] = run["sentinel_workflow_path"]
               if "sentinel_workflow_sha256" in run:
                   slimmed["sentinel_workflow_sha256"] = run["sentinel_workflow_sha256"]
+              if "sentinel_workflow_evidence_error" in run:
+                  slimmed["sentinel_workflow_evidence_error"] = run["sentinel_workflow_evidence_error"]
               return slimmed
 
           failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}

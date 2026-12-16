@@ -62,6 +62,7 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`if "jobs_complete" in run:`,
 		`slimmed["jobs_complete"] = run["jobs_complete"]`,
 		`slimmed["sentinel_trusted"] = run["sentinel_trusted"]`,
+		`slimmed["sentinel_workflow_evidence_error"] = run["sentinel_workflow_evidence_error"]`,
 		`run["jobs_complete"] = jobs_complete`,
 		`slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]`,
 		`"status": "completed"`,
