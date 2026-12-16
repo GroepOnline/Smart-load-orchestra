@@ -145,8 +145,11 @@ jobs:
           else
             docker buildx use chef-relay-builder
           fi
-          tags=(-t "${image}:${version}" -t "${image}:${tag}")
-          case "$version" in
+          # OCI tags disallow SemVer's + separator. An underscore is
+          # unambiguous because it cannot occur in a valid SemVer.
+          image_version="${version/+/_}"
+          tags=(-t "${image}:${image_version}" -t "${image}:v${image_version}")
+          case "${version%%+*}" in
             *-*) ;;
             *) tags+=(-t "${image}:latest") ;;
           esac
@@ -184,7 +187,7 @@ jobs:
             exit 1
           fi
           prerelease=0
-          case "$version" in
+          case "${version%%+*}" in
             *-*) prerelease=1 ;;
           esac
           if ! gh release view "$tag" >/dev/null 2>&1; then

@@ -32,9 +32,9 @@ LABEL org.opencontainers.image.title="chef-relay" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.created="${BUILD_DATE}"
 
-RUN apk add --no-cache ca-certificates && \
-    adduser -D -H -u 10001 chef-relay
-
+# Keep the target stage free of RUN instructions. A native BuildKit
+# worker can package both architectures without installing QEMU.
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /out/chef-relay /usr/local/bin/chef-relay
 COPY configs/relay.json /etc/chef-relay/relay.json
 

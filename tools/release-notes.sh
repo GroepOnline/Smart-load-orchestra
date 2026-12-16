@@ -21,7 +21,7 @@ if [[ ! -s "$sums_file" ]]; then
 fi
 
 status_line="This is a release artifact, not production cutover evidence."
-if [[ "$version" == *-* ]]; then
+if [[ "${version%%+*}" == *-* ]]; then
   status_line="This is a prerelease engineering milestone, not a production cutover release."
 fi
 milestone_profile="${milestone_profile:-}"
@@ -49,7 +49,7 @@ $milestone_line
 - Binary version stamp: \`$version\`
 - Build: Linux static binaries, \`CGO_ENABLED=0\`
 - Packages: \`chef-server\`, \`chef-runner\`, \`chef-bridge\`, \`chef-cli\`, \`chef-relay\`
-- OCI image: \`ghcr.io/groeponline/chef-relay:$version\` (\`linux/amd64\`, \`linux/arm64\`)
+- OCI image: \`ghcr.io/groeponline/chef-relay:${version/+/_}\` (\`linux/amd64\`, \`linux/arm64\`)
 - Architectures: \`linux/amd64\`, \`linux/arm64\`
 
 ### Verification
