@@ -38,7 +38,7 @@ jobs:
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,42 +67,107 @@ jobs:
           git rev-parse --verify --quiet "${target}^{commit}" >/dev/null
           git merge-base --is-ancestor "$target" origin/main
 
-          existing_tags="$(git tag --points-at "$target" --list 'v*')"
-          if [ -n "$existing_tags" ]; then
-            echo "Commit $target already tagged: $existing_tags"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          evidence_root="$(mktemp -d)"
+          trap 'rm -rf "$evidence_root"' EXIT
+          run_ids="$evidence_root/verify-run-ids"
 
           latest_tag="$(git tag --merged "$target" --list 'v*' --sort=-v:refname | head -n 1)"
-          if [ -z "$latest_tag" ]; then
-            echo "no reachable v* baseline tag found for $target" >&2
-            exit 1
+          existing_tags="$(git tag --points-at "$target" --list 'v*')"
+          tag_exists="false"
+          if [ -n "$existing_tags" ]; then
+            tag_count="$(printf '%s\n' "$existing_tags" | wc -l | tr -d ' ')"
+            if [ "$tag_count" != 1 ]; then
+              echo "Commit $target has multiple release tags; refusing ambiguous recovery: $existing_tags" >&2
+              exit 1
+            fi
+            existing_tag="$existing_tags"
+            if [[ "$existing_tag" != *-m4 ]]; then
+              echo "existing tag $existing_tag does not preserve the active -m4 prerelease suffix" >&2
+              exit 1
+            fi
+            if gh release view "$existing_tag" >/dev/null 2>&1; then
+              echo "Commit $target already tagged and released: $existing_tag"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Commit $target already tagged as $existing_tag without a published release; validating release-dispatch recovery"
+            next_tag="$existing_tag"
+            tag_exists="true"
+          else
+            if [ -z "$latest_tag" ]; then
+              echo "no reachable v* baseline tag found for $target" >&2
+              exit 1
+            fi
+
+            next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
+              python3 tools/next-semver.py --latest-tag "$latest_tag" --full-messages)"
+            if [ -z "$next_tag" ]; then
+              echo "no new commits between $latest_tag and $target"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [[ "$next_tag" != *-m4 ]]; then
+              echo "refusing autonomous tag $next_tag: keep the active -m4 prerelease suffix until M7/CI-03 cutover" >&2
+              exit 1
+            fi
+            if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
+              echo "computed tag $next_tag already exists; refusing to overwrite immutable tag" >&2
+              exit 1
+            fi
           fi
 
-          next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
-            python3 tools/next-semver.py --latest-tag "$latest_tag" --full-messages)"
-          if [ -z "$next_tag" ]; then
-            echo "no new commits between $latest_tag and $target"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$next_tag" != *-m4 ]]; then
-            echo "refusing autonomous tag $next_tag: keep the active -m4 prerelease suffix until M7/CI-03 cutover" >&2
-            exit 1
-          fi
-          if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
-            echo "computed tag $next_tag already exists; refusing to overwrite immutable tag" >&2
-            exit 1
-          fi
+          checks_file="$evidence_root/check-runs.jsonl"
+          deadline=$((SECONDS + 600))
+          while true; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' > "$checks_file"
+            if python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs < "$checks_file" 2>"$evidence_root/check-runs.err"; then
+              break
+            fi
+            if CHECKS_FILE="$checks_file" python3 - "$target" <<'PYEOF'
+          import importlib.util
+          import json
+          import os
+          import sys
 
-          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
-            python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs
+          spec = importlib.util.spec_from_file_location(
+              "release_evidence", "tools/validate-release-evidence.py"
+          )
+          module = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          required = module.VERIFY_CHECKS | {"Structural hygiene"}
+          target = sys.argv[1]
+          latest = {}
+          with open(os.environ["CHECKS_FILE"], encoding="utf-8") as handle:
+              for line in handle:
+                  run = json.loads(line)
+                  if run.get("head_sha") != target or (run.get("app") or {}).get("slug") != "github-actions":
+                      continue
+                  name = run["name"]
+                  if name not in latest or run["id"] > latest[name]["id"]:
+                      latest[name] = run
+          terminal_failure = any(
+              run.get("status") == "completed" and run.get("conclusion") != "success"
+              for run in latest.values()
+              if run.get("name") in required
+          )
+          sys.exit(1 if terminal_failure else 0)
+          PYEOF
+            then
+              echo "Required exact-head checks for $target are still pending; waiting within the bounded 600s window" >&2
+            else
+              echo "A required check for $target failed; refusing to wait or tag" >&2
+              sed 's/^/  /' "$evidence_root/check-runs.err" >&2
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "timed out waiting for required exact-head checks on $target" >&2
+              sed 's/^/  /' "$evidence_root/check-runs.err" >&2
+              exit 1
+            fi
+            sleep 15
+          done
 
           runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-          run_ids="$(mktemp)"
-          evidence_root="$(mktemp -d)"
-          trap 'rm -rf "$run_ids" "$evidence_root"' EXIT
           RUNS_JSONL="$runs_jsonl" python3 - <<'PYEOF' > "$run_ids"
           import json
           import os
@@ -121,7 +186,7 @@ jobs:
           milestone_profile=""
           milestone_run_id=""
           while IFS= read -r run_id; do
-            evidence_dir="$evidence_root/$run_id"
+            evidence_dir="$evidence_root/evidence-$run_id"
             mkdir -p "$evidence_dir"
             if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
               continue
@@ -156,9 +221,10 @@ jobs:
           echo "target=$target" >> "$GITHUB_OUTPUT"
           echo "latest_tag=$latest_tag" >> "$GITHUB_OUTPUT"
           echo "next_tag=$next_tag" >> "$GITHUB_OUTPUT"
+          echo "tag_exists=$tag_exists" >> "$GITHUB_OUTPUT"
           echo "milestone_profile=$milestone_profile" >> "$GITHUB_OUTPUT"
           echo "milestone_run_id=$milestone_run_id" >> "$GITHUB_OUTPUT"
-          echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile, verification run $milestone_run_id)"
+          echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile, verification run $milestone_run_id, existing_tag=$tag_exists)"
 
       - name: Create immutable annotated tag and dispatch release workflow
         if: steps.compute.outputs.skip != 'true' && inputs.dry_run != true
@@ -167,26 +233,54 @@ jobs:
           TARGET_SHA: ${{ steps.compute.outputs.target }}
           NEXT_TAG: ${{ steps.compute.outputs.next_tag }}
           LATEST_TAG: ${{ steps.compute.outputs.latest_tag }}
+          TAG_EXISTS: ${{ steps.compute.outputs.tag_exists }}
           MILESTONE_PROFILE: ${{ steps.compute.outputs.milestone_profile }}
           MILESTONE_RUN_ID: ${{ steps.compute.outputs.milestone_run_id }}
         run: |
           set -euo pipefail
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG" >/dev/null 2>&1; then
-            echo "tag ref $NEXT_TAG already exists; refusing to overwrite immutable tag" >&2
-            exit 1
+          verify_tag_target() {
+            read -r tag_object_type tag_object_sha <<<"$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG" --jq '.object.type + " " + .object.sha')"
+            if [ "$tag_object_type" = "tag" ]; then
+              tag_object_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object_sha" --jq '.object.sha')"
+            fi
+            if [ "$tag_object_sha" != "$TARGET_SHA" ]; then
+              echo "immutable tag check failed: $NEXT_TAG points at $tag_object_sha, not target $TARGET_SHA" >&2
+              exit 1
+            fi
+          }
+          if [ "$TAG_EXISTS" = "true" ]; then
+            echo "Tag $NEXT_TAG already exists; preserving its identity and retrying release dispatch only"
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG" >/dev/null 2>&1; then
+              echo "tag ref $NEXT_TAG already exists; refusing to overwrite immutable tag" >&2
+              exit 1
+            fi
+            tag_sha="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
+              -f tag="$NEXT_TAG" \
+              -f message="Autonomous verified release $NEXT_TAG (from $LATEST_TAG, profile $MILESTONE_PROFILE, verification run $MILESTONE_RUN_ID)" \
+              -f object="$TARGET_SHA" \
+              -f type="commit" \
+              --jq '.sha')"
+            if [ -z "$tag_sha" ]; then
+              echo "GitHub did not return a tag object SHA for $NEXT_TAG" >&2
+              exit 1
+            fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$NEXT_TAG" \
+              -f sha="$tag_sha" >/dev/null
           fi
-          tag_sha="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
-            -f tag="$NEXT_TAG" \
-            -f message="Autonomous verified release $NEXT_TAG (from $LATEST_TAG, profile $MILESTONE_PROFILE, verification run $MILESTONE_RUN_ID)" \
-            -f object="$TARGET_SHA" \
-            -f type="commit" \
-            --jq '.sha')"
-          if [ -z "$tag_sha" ]; then
-            echo "GitHub did not return a tag object SHA for $NEXT_TAG" >&2
-            exit 1
+          verify_tag_target
+          attempt=1
+          until gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"; do
+            if (( attempt >= 3 )); then
+              echo "failed to dispatch release.yml for $NEXT_TAG after $attempt attempts; rerun this workflow to retry dispatch without moving the tag" >&2
+              exit 1
+            fi
+            attempt=$((attempt + 1))
+            sleep 3
+          done
+          if [ "$TAG_EXISTS" = "true" ]; then
+            echo "Retried release.yml dispatch for existing immutable tag $NEXT_TAG"
+          else
+            echo "Created immutable tag $NEXT_TAG and dispatched release.yml"
           fi
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
-            -f ref="refs/tags/$NEXT_TAG" \
-            -f sha="$tag_sha" >/dev/null
-          gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"
-          echo "Created immutable tag $NEXT_TAG ($tag_sha) and dispatched release.yml"

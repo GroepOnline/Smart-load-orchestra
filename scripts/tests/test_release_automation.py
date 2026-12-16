@@ -199,6 +199,33 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
             'if git rev-parse --verify --quiet "refs/tags/$next_tag"', self.compute
         )
 
+    def test_waits_bounded_for_pending_checks_and_rejects_failures(self):
+        self.assertIn("deadline=$((SECONDS + 600))", self.compute)
+        self.assertIn("sleep 15", self.compute)
+        self.assertIn('module.VERIFY_CHECKS | {"Structural hygiene"}', self.compute)
+        self.assertIn("terminal_failure", self.compute)
+        self.assertIn("timed out waiting for required exact-head checks", self.compute)
+        self.assertIn("A required check for $target failed", self.compute)
+
+    def test_existing_tag_recovery_preserves_tag_and_retries_dispatch(self):
+        self.assertIn('if gh release view "$existing_tag"', self.compute)
+        self.assertIn('tag_exists="true"', self.compute)
+        self.assertIn("tag_exists=$tag_exists", self.compute)
+        self.assertEqual(
+            self.steps["Create immutable annotated tag and dispatch release workflow"][
+                "env"
+            ].get("TAG_EXISTS"),
+            "${{ steps.compute.outputs.tag_exists }}",
+        )
+        self.assertIn('if [ "$TAG_EXISTS" = "true" ]; then', self.publish)
+        self.assertIn("verify_tag_target", self.publish)
+        self.assertIn(
+            "preserving its identity and retrying release dispatch only", self.publish
+        )
+        self.assertIn(
+            'gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"', self.publish
+        )
+
     def test_tagging_step_is_immutable_and_dispatches_release_workflow(self):
         self.assertIn(
             "steps.compute.outputs.skip != 'true'",
@@ -223,13 +250,21 @@ class AutoTaggerWorkflowTests(unittest.TestCase):
         self.assertLess(create_object, create_ref)
         self.assertLess(create_ref, dispatch)
 
-    def test_release_workflow_accepts_dispatched_tag_input(self):
+    def test_release_workflow_accepts_dispatched_tag_input_and_peels_annotated_tags(
+        self,
+    ):
         release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
         dispatch = trigger_configuration(release)["workflow_dispatch"]["inputs"]["tag"]
         self.assertTrue(dispatch["required"])
-        checkout = release["jobs"]["release"]["steps"][0]
-        self.assertEqual(checkout["with"]["fetch-depth"], 0)
-        self.assertIs(checkout["with"]["persist-credentials"], False)
+        steps = release["jobs"]["release"]["steps"]
+        self.assertEqual(steps[0]["with"]["fetch-depth"], 0)
+        self.assertIs(steps[0]["with"]["persist-credentials"], False)
+        verify = next(
+            step
+            for step in steps
+            if step.get("name") == "Verify immutable tag before publishing"
+        )
+        self.assertIn('if [ "$tag_object_type" = "tag" ]; then', verify["run"])
 
 
 class ReleaseEvidenceProfileTests(unittest.TestCase):

@@ -63,15 +63,19 @@ publication as a substitute for that workflow.
 
 `.github/workflows/auto-tag.yml` runs after a successful `Milestone verification`
 workflow run for a `main` push, or manually through `workflow_dispatch` with an
-optional `target_sha` and `dry_run`. It requires the exact-head required checks
-and a valid `milestone-evidence` artifact at profile `m4` on the target commit,
-then computes the next tag from the highest reachable `v*` baseline tag and
-Conventional Commits in `tools/next-semver.py`. While M4 is active it preserves
-the `-m4` prerelease suffix, including breaking-change bumps, and fails closed
-when that suffix or evidence is missing. After tagging, it creates an immutable
-annotated tag through the GitHub API and explicitly dispatches
-`.github/workflows/release.yml` with `workflow_dispatch`, because tag refs
-created with `GITHUB_TOKEN` do not trigger `push` workflows.
+optional `target_sha` and `dry_run`. It waits up to a bounded ten minutes for
+still-pending required checks (including `Structural hygiene`) while rejecting
+failed checks immediately, then requires a valid `milestone-evidence` artifact at
+profile `m4` on the target commit. It computes the next tag from the highest
+reachable `v*` baseline tag and Conventional Commits in `tools/next-semver.py`.
+While M4 is active it preserves the `-m4` prerelease suffix, including
+breaking-change bumps, and fails closed when that suffix or evidence is missing.
+After tagging, it creates an immutable annotated tag through the GitHub API and
+explicitly dispatches `.github/workflows/release.yml` with `workflow_dispatch`,
+because tag refs created with `GITHUB_TOKEN` do not trigger `push` workflows.
+If a tag exists but its GitHub Release is missing, a rerun preserves the tag and
+retries only the `release.yml` dispatch. `release.yml` peels annotated tag
+objects before verifying that the tag still targets the validated commit.
 
 `.github/workflows/release.yml` runs on protected `v*` tag pushes or
 `workflow_dispatch` from the autonomous tagger. It validates

@@ -46,7 +46,9 @@ De workflow gebruikt standaard profiel `m4`; `workflow_dispatch` kan expliciet e
 
 De autonome tagger (`auto-tag.yml`) gebruikt dezelfde fail-closed validatie met
 `--expected-profile m4` voordat hij een `-m4`-tag maakt en `release.yml` via
-`workflow_dispatch` start.
+`workflow_dispatch` start. Hij wacht begrensd op nog lopende exact-head checks
+en hervat bij een bestaande tag zonder GitHub Release alleen de ontbrekende
+release-dispatch, zonder de tag te verplaatsen.
 
 Het releaseproces legt het gevalideerde profiel ook in de release notes vast. Linear en Notion moeten per release alleen verwijzen naar de exacte tag, target-SHA, verification-run en release-run; schrijf geen afleidbare of handmatig verzonnen status als bewijs.
 
