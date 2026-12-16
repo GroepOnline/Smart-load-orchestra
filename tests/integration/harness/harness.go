@@ -340,20 +340,58 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
+type cachedGoBinary struct {
+	once sync.Once
+	data []byte
+	err  error
+}
+
+var goBinaryBuilds sync.Map
+
+func buildGoBinary(t *testing.T, name, pkg string) string {
+	t.Helper()
+	root := repoRoot(t)
+	cached, _ := goBinaryBuilds.LoadOrStore(root+" "+pkg, &cachedGoBinary{})
+	build := cached.(*cachedGoBinary)
+	build.once.Do(func() {
+		tmp, err := os.MkdirTemp("", "slo-go-build-*")
+		if err != nil {
+			build.err = err
+			return
+		}
+		defer func() { _ = os.RemoveAll(tmp) }()
+		out := filepath.Join(tmp, name)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "go", "build", "-o", out, pkg)
+		cmd.Dir = root
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			build.err = fmt.Errorf("build %s: %w\n%s", pkg, err, output)
+			return
+		}
+		build.data, err = os.ReadFile(out)
+		if err != nil {
+			build.err = fmt.Errorf("read built %s: %w", pkg, err)
+		}
+	})
+	if build.err != nil {
+		t.Fatal(build.err)
+	}
+	bin := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(bin, build.data, 0o755); err != nil {
+		t.Fatalf("write cached %s: %v", pkg, err)
+	}
+	return bin
+}
+
 // StartControlPlanesWithEnv is StartControlPlanes with explicit test-local
 // CHEF_BOOTSTRAP/offline-contract overrides. The harness still scrubs inherited
 // operator configuration; only these deliberate test values are added back.
 func StartControlPlanesWithEnv(t *testing.T, valkeyAddr, issuer, jwksURL, introspectionURL, planes string, extraEnv map[string]string) string {
 	t.Helper()
 	root := repoRoot(t)
-	bin := filepath.Join(t.TempDir(), "chef-server")
-	buildCtx, buildCancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer buildCancel()
-	build := exec.CommandContext(buildCtx, "go", "build", "-o", bin, "./cmd/chef-server")
-	build.Dir = root
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build chef-server: %v\n%s", err, out)
-	}
+	bin := buildGoBinary(t, "chef-server", "./cmd/chef-server")
 
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "chef-server.log"))
 	if err != nil {
@@ -514,44 +552,17 @@ func ListeningAddr(log []byte) string {
 
 func BuildRunner(t *testing.T) string {
 	t.Helper()
-	root := repoRoot(t)
-	bin := filepath.Join(t.TempDir(), "chef-runner")
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/chef-runner")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build chef-runner: %v\n%s", err, out)
-	}
-	return bin
+	return buildGoBinary(t, "chef-runner", "./cmd/chef-runner")
 }
 
 func BuildCLI(t *testing.T) string {
 	t.Helper()
-	root := repoRoot(t)
-	bin := filepath.Join(t.TempDir(), "chef-cli")
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/chef-cli")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build chef-cli: %v\n%s", err, out)
-	}
-	return bin
+	return buildGoBinary(t, "chef-cli", "./cmd/chef-cli")
 }
 
 func BuildBridge(t *testing.T) string {
 	t.Helper()
-	root := repoRoot(t)
-	bin := filepath.Join(t.TempDir(), "chef-bridge")
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/chef-bridge")
-	cmd.Dir = root
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build chef-bridge: %v\n%s", err, out)
-	}
-	return bin
+	return buildGoBinary(t, "chef-bridge", "./cmd/chef-bridge")
 }
 
 // TCPProxy is a deliberately small controllable loopback proxy for failover

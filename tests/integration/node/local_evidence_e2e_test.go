@@ -1640,7 +1640,12 @@ func TestLocalDirectSourceEvidenceEndToEnd(t *testing.T) {
 
 func TestLocalDirectSourceIncompleteLogEvidenceEndToEnd(t *testing.T) {
 	scenario := localEvidencePushScenario()
-	scenario.command = `python3 -c "print(chr(97)*16384); print(chr(98)*16384); print(chr(99)*16384); print(chr(100)*16384); print(chr(101)*16384)"`
+	// Emit one logical line larger than two offline-log buffers. The line writer
+	// splits it into full-buffer chunks; whether or not a heartbeat flush drains
+	// the first chunk, the later remainder must evict a full chunk and therefore
+	// attests incomplete logs deterministically.
+	overflowBytes := 2*integrationOfflineLogBufferBytes + 1
+	scenario.command = fmt.Sprintf(`python3 -c "print(chr(97)*%d)"`, overflowBytes)
 	scenario.expectIncompleteLogs = true
 	runLocalEvidenceScenario(t, scenario)
 }
@@ -2738,7 +2743,7 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 	brokerURL, brokerSecret := startFakeGitHubAppBroker(t, gitToken)
 	base := harness.StartControlPlanesWithEnv(t, valkeyAddr, jwks.URL, jwks.URL+"/jwks.json", "", "control,node,telemetry", map[string]string{
 		"CHEF_ACCEPT_TTL_MS":         "5000",
-		"CHEF_RUNNING_LEASE_TTL_MS":  "4000",
+		"CHEF_RUNNING_LEASE_TTL_MS":  "8000",
 		"CHEF_REAPER_INTERVAL_MS":    "100",
 		"CHEF_HEARTBEAT_INTERVAL_MS": "100",
 		"CHEF_FAILOVER_BUDGET_MS":    "100",
@@ -2957,8 +2962,8 @@ func runLocalEvidenceScenarioWithIngress(t *testing.T, scenario localEvidenceSce
 		gitCAFile:        gitCAFile,
 		gitToken:         gitToken,
 		caRequired:       true,
-		runningLeaseMS:   4000,
-		materializeMS:    1000,
+		runningLeaseMS:   8000,
+		materializeMS:    7000,
 		logMarker:        scenario.expectedLogMarker(),
 		expectedExitCode: scenario.expectedExitCode,
 		probeFile:        "checked.txt",
