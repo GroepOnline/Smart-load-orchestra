@@ -2,6 +2,7 @@ package insight
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -142,16 +143,25 @@ func workflowDraftSentinelShape(workflow string) bool {
 	return false
 }
 
-// TestErrorToInsightWorkflowContract guards the extracted sentinel classifier
-// and the embedded collector contract that the Go unit tests cannot execute
-// directly as a GitHub workflow.
-func TestErrorToInsightWorkflowContract(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile("../../.github/workflows/error-to-insight.yml")
-	if err != nil {
-		t.Fatal(err)
+func activeWorkflowText(workflow string) string {
+	lines := strings.Split(workflow, "\n")
+	active := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		active = append(active, line)
 	}
-	workflow := string(raw)
+	return strings.Join(active, "\n")
+}
+
+func activeWorkflowContains(workflow, want string) bool {
+	return strings.Contains(activeWorkflowText(workflow), want)
+}
+
+func errorToInsightWorkflowMissingFragments(workflow string) []string {
+	missing := []string{}
 	for _, want := range []string{
 		"--token-env GH_TOKEN",
 		"- Milestone verification",
@@ -177,9 +187,25 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
 		"if len(runs) >= 20:",
 	} {
-		if !strings.Contains(workflow, want) {
-			t.Errorf("error-to-insight workflow missing contract fragment %q", want)
+		if !activeWorkflowContains(workflow, want) {
+			missing = append(missing, want)
 		}
+	}
+	return missing
+}
+
+// TestErrorToInsightWorkflowContract guards the extracted sentinel classifier
+// and the embedded collector contract that the Go unit tests cannot execute
+// directly as a GitHub workflow.
+func TestErrorToInsightWorkflowContract(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../.github/workflows/error-to-insight.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(raw)
+	for _, want := range errorToInsightWorkflowMissingFragments(workflow) {
+		t.Errorf("error-to-insight workflow missing active contract fragment %q", want)
 	}
 	checkout := workflowStepIndex(workflow, "Checkout default branch")
 	classify := workflowStepIndex(workflow, "Classify draft verification sentinel")
@@ -212,6 +238,30 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 	} {
 		if !strings.Contains(classifier, want) {
 			t.Errorf("sentinel classifier missing contract fragment %q", want)
+		}
+	}
+}
+
+func TestErrorToInsightWorkflowMissingFragmentsIgnoresCommentedDecoys(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../.github/workflows/error-to-insight.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commented := string(raw)
+	commented = strings.ReplaceAll(commented,
+		"      - name: Classify draft verification sentinel",
+		"      # - name: Classify draft verification sentinel")
+	commented = strings.ReplaceAll(commented,
+		"        if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
+		"        # if: steps.draft_sentinel.outputs.sentinel_only != 'true'")
+	missing := errorToInsightWorkflowMissingFragments(commented)
+	for _, want := range []string{
+		"name: Classify draft verification sentinel",
+		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
+	} {
+		if !slices.Contains(missing, want) {
+			t.Errorf("commented workflow fragment %q still satisfied the active contract", want)
 		}
 	}
 }
