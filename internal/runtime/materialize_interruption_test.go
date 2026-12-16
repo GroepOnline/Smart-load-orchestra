@@ -68,13 +68,17 @@ func TestGitExitIsNotRelabelledOnLateCancellation(t *testing.T) {
 	}
 	err := exec.Command("git", "-C", t.TempDir(), "rev-parse", "--verify", "HEAD").Run()
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) {
+	if !errors.As(err, &exit) || !exit.Exited() {
 		t.Fatalf("expected a Git exit error, got %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if got := gitInterruption(ctx, err, time.Second, false); got != nil {
-		t.Fatalf("ordinary failure relabelled: %v", got)
+	// A kill request can be accepted for an already-exited, unreaped
+	// process. Its recorded ordinary exit still takes precedence.
+	for _, cancelAccepted := range []bool{false, true} {
+		if got := gitInterruption(ctx, err, time.Second, cancelAccepted); got != nil {
+			t.Fatalf("ordinary failure relabelled (kill accepted %t): %v", cancelAccepted, got)
+		}
 	}
 }
 

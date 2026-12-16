@@ -254,21 +254,27 @@ var errMaterializeDeadline = errors.New("repository materialization deadline exc
 func observedGitCommand(ctx context.Context, args ...string) (*exec.Cmd, *atomic.Bool) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cancel := cmd.Cancel
-	var interrupted atomic.Bool
+	var cancelAccepted atomic.Bool
 	cmd.Cancel = func() error {
 		err := cancel()
 		if err == nil {
-			interrupted.Store(true)
+			cancelAccepted.Store(true)
 		}
 		return err
 	}
-	return cmd, &interrupted
+	return cmd, &cancelAccepted
 }
 
 // Preserve both the Git failure and the cancellation category without exposing
 // arbitrary parent causes, command arguments, or collected process output.
-func gitInterruption(ctx context.Context, err error, elapsed time.Duration, interrupted bool) error {
-	if ctx.Err() == nil || (!interrupted && !errors.Is(err, ctx.Err())) {
+func gitInterruption(ctx context.Context, err error, elapsed time.Duration, cancelAccepted bool) error {
+	if ctx.Err() == nil || (!cancelAccepted && !errors.Is(err, ctx.Err())) {
+		return nil
+	}
+	// A kill request can succeed for an exited child that has not been
+	// reaped. An ordinary process exit still carries the Git failure.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.Exited() {
 		return nil
 	}
 	if errors.Is(context.Cause(ctx), errMaterializeDeadline) {
