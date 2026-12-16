@@ -21,7 +21,23 @@ structured error logs┘   per source        aggregate          comment once)
 
 1. **Collect.** The workflow gathers a bounded payload per source:
    - `workflow_run` failure: the failed run plus its jobs (default branch
-     checkout only; no pull-request code is executed).
+     checkout only; no pull-request code is executed). One intentional
+     exception is the draft-admission sentinel: when every failing job in the
+     completed pull-request run is exactly the terminal `Reject draft pull
+     request` step from `Milestone verification`/`verify` or `Hygiene
+     Gates`/`Structural hygiene`, the workflow records no insight and skips the
+     expensive collection/build after the trusted default-branch checkout. That
+     suppression additionally requires immutable workflow provenance: the run's
+     authoritative workflow path must be the canonical path for that display
+     name, the workflow file at the run's exact head SHA must be byte-identical
+     to the trusted default-branch workflow, and that trusted workflow must still
+     contain the exact draft-guarded sentinel step. Any additional failing step,
+     missing jobs pagination evidence, missing or false trusted-workflow
+     provenance, or malformed sentinel shape disables suppression and leaves the
+     run visible as a genuine failure candidate. The collector writes explicit
+     `jobs_complete` and `sentinel_trusted` provenance into the bounded payload;
+     the parser may suppress only when both are `true` and otherwise emits at
+     least the run-level failure fallback.
    - Daily schedule / manual dispatch: failed workflow runs from the last 24
      hours, capped at 20 runs.
    - `repository_dispatch` (`alertmanager`, `sentry`, `error-batch`): the
@@ -154,6 +170,14 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   trim the collector output rather than raising the cap without a bound.
 - **Rate limiting** → the workflow fails visibly. Pagination is capped (50
   pages of 100 issues/comments) so the tool cannot loop forever.
+- **Draft sentinel skipped** → draft pull-request validation intentionally
+  fails fast, so trusted exact sentinel-only runs are operational admission
+  evidence rather than product defects. They do not create `insight:auto`
+  issues; a manual dry run can therefore contain zero workflow events even
+  though the Actions run itself is red. If any other step or job fails, if the
+  workflow path is not the canonical trusted path, if the head workflow blob
+  differs from the trusted default-branch workflow, or if jobs evidence is
+  incomplete/malformed, the suppression does not apply.
 
 ## Security boundaries
 

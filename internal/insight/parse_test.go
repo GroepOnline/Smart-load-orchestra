@@ -98,6 +98,217 @@ func TestParseWorkflow(t *testing.T) {
 	}
 }
 
+func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
+	t.Parallel()
+	complete := true
+	incomplete := false
+	draftJob := func(name, conclusion string) workflowJob {
+		return workflowJob{ID: 1, Name: name, Conclusion: conclusion}
+	}
+	aggregate := workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps: []workflowStep{
+			{Name: "Reject draft pull request", Number: 1, Conclusion: "failure"},
+		},
+	}
+	run := workflowRun{
+		ID:              100,
+		Name:            "Milestone verification",
+		Conclusion:      "failure",
+		RunAttempt:      1,
+		Event:           "pull_request",
+		JobsComplete:    &complete,
+		SentinelTrusted: true,
+		Jobs: []workflowJob{
+			draftJob("verify (amd64)", "skipped"),
+			draftJob("verify (arm64)", "skipped"),
+			draftJob("verify-cluster", "skipped"),
+			draftJob("verify-cluster (arm64)", "skipped"),
+			draftJob("upload-coverage (go)", "skipped"),
+			aggregate,
+		},
+	}
+	if got := runEvents(run, "GroepOnline/Smart-load-orchestra"); len(got) != 0 {
+		t.Fatalf("draft sentinel produced %d events: %+v", len(got), got)
+	}
+
+	genuine := run
+	genuine.Jobs = append([]workflowJob(nil), run.Jobs...)
+	genuine.Jobs[0] = draftJob("verify (amd64)", "failure")
+	if got := runEvents(genuine, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("genuine verification lane failure was suppressed")
+	}
+
+	wrongStep := run
+	wrongStep.Jobs = append([]workflowJob(nil), run.Jobs...)
+	wrongStep.Jobs[len(wrongStep.Jobs)-1] = workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps:      []workflowStep{{Name: "Require both architectures and both cluster lanes", Number: 2, Conclusion: "failure"}},
+	}
+	if got := runEvents(wrongStep, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("aggregate failure without the explicit draft sentinel was suppressed")
+	}
+
+	mixedFailure := run
+	mixedFailure.Jobs = append([]workflowJob(nil), run.Jobs...)
+	mixedFailure.Jobs[len(mixedFailure.Jobs)-1] = workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps: []workflowStep{
+			{Name: "Reject draft pull request", Number: 1, Conclusion: "failure"},
+			{Name: "Upload diagnostics", Number: 2, Conclusion: "failure"},
+		},
+	}
+	if got := runEvents(mixedFailure, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("draft sentinel with an additional failed step was suppressed")
+	}
+
+	hygiene := workflowRun{
+		ID:              101,
+		Name:            "Hygiene Gates",
+		Conclusion:      "failure",
+		RunAttempt:      1,
+		Event:           "pull_request",
+		JobsComplete:    &complete,
+		SentinelTrusted: true,
+		Jobs: []workflowJob{{
+			ID:         6,
+			Name:       "Structural hygiene",
+			Conclusion: "failure",
+			Steps: []workflowStep{
+				{Name: "Reject draft pull request", Number: 1, Conclusion: "failure"},
+			},
+		}},
+	}
+	if got := runEvents(hygiene, "GroepOnline/Smart-load-orchestra"); len(got) != 0 {
+		t.Fatalf("hygiene draft sentinel produced %d events: %+v", len(got), got)
+	}
+
+	incompleteRun := run
+	incompleteRun.JobsComplete = &incomplete
+	got := runEvents(incompleteRun, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
+		t.Fatalf("incomplete sentinel evidence produced %+v, want one run-level fallback", got)
+	}
+
+	unknownCompleteness := run
+	unknownCompleteness.JobsComplete = nil
+	got = runEvents(unknownCompleteness, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
+		t.Fatalf("unknown jobs completeness produced %+v, want one run-level fallback", got)
+	}
+
+	untrustedRun := run
+	untrustedRun.SentinelTrusted = false
+	got = runEvents(untrustedRun, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
+		t.Fatalf("untrusted sentinel provenance produced %+v, want one run-level fallback", got)
+	}
+
+	untrustedMixed := genuine
+	untrustedMixed.SentinelTrusted = false
+	got = runEvents(untrustedMixed, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification / verify (amd64)" {
+		t.Fatalf("untrusted sentinel beside a genuine failure produced %+v, want only the actionable job event", got)
+	}
+
+	whitespaceStep := run
+	whitespaceStep.Jobs = append([]workflowJob(nil), run.Jobs...)
+	whitespaceStep.Jobs[len(whitespaceStep.Jobs)-1] = workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps:      []workflowStep{{Name: " Reject draft pull request", Number: 1, Conclusion: "failure"}},
+	}
+	if got := runEvents(whitespaceStep, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("whitespace-mutated sentinel step was suppressed")
+	}
+}
+
+func TestDraftSentinelCompletenessSurvivesWorkflowPayloadShapes(t *testing.T) {
+	t.Parallel()
+	job := `{"id":5,"name":"verify","conclusion":"failure","steps":[{"name":"Reject draft pull request","number":1,"conclusion":"failure"}]}`
+	run := func(completeness string) string {
+		return `{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","sentinel_trusted":true,"updated_at":"2026-12-16T00:00:00Z",` + completeness + `"jobs":[` + job + `]}`
+	}
+	cases := []struct {
+		name         string
+		completeness string
+		wantEvents   int
+	}{
+		{name: "complete", completeness: `"jobs_complete":true,`, wantEvents: 0},
+		{name: "incomplete", completeness: `"jobs_complete":false,`, wantEvents: 1},
+		{name: "missing", completeness: ``, wantEvents: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" single", func(t *testing.T) {
+			payload := `{"workflow_run":` + run(tc.completeness) + `,"action":"completed"}`
+			got, err := Parse(SourceWorkflow, []byte(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.wantEvents {
+				t.Fatalf("single-run payload produced %d events: %+v", len(got), got)
+			}
+		})
+		t.Run(tc.name+" sweep", func(t *testing.T) {
+			payload := `{"workflow_runs":[` + run(tc.completeness) + `]}`
+			got, err := Parse(SourceWorkflow, []byte(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.wantEvents {
+				t.Fatalf("sweep payload produced %d events: %+v", len(got), got)
+			}
+		})
+	}
+}
+
+func TestDraftSentinelRequiresTrustedWorkflowProvenanceInPayloads(t *testing.T) {
+	t.Parallel()
+	job := `{"id":5,"name":"verify","conclusion":"failure","steps":[{"name":"Reject draft pull request","number":1,"conclusion":"failure"}]}`
+	run := func(trusted string) string {
+		return `{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","jobs_complete":true,` + trusted + `"jobs":[` + job + `]}`
+	}
+	for _, tc := range []struct {
+		name       string
+		trusted    string
+		wantEvents int
+	}{
+		{name: "trusted", trusted: `"sentinel_trusted":true,`, wantEvents: 0},
+		{name: "untrusted", trusted: `"sentinel_trusted":false,`, wantEvents: 1},
+		{name: "missing", trusted: ``, wantEvents: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Parse(SourceWorkflow, []byte(`{"workflow_runs":[`+run(tc.trusted)+`]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.wantEvents {
+				t.Fatalf("trusted=%s produced %d events: %+v", tc.trusted, len(got), got)
+			}
+		})
+	}
+}
+
+func TestMistypedSentinelEvidenceDoesNotRejectWorkflowPayload(t *testing.T) {
+	t.Parallel()
+	genuineJob := `{"id":6,"name":"verify (amd64)","conclusion":"failure","steps":[]}`
+	payload := `{"workflow_runs":[{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","jobs_complete":"true","sentinel_trusted":"true","jobs":[` + genuineJob + `]}]}`
+	got, err := Parse(SourceWorkflow, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Signal != "Milestone verification / verify (amd64)" {
+		t.Fatalf("mistyped sentinel evidence produced %+v, want the genuine job failure", got)
+	}
+}
+
 func TestWorkflowFingerprintStableAcrossBranchesAndCommits(t *testing.T) {
 	t.Parallel()
 	makeRun := func(branch, sha string) workflowRun {

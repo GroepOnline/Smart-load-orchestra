@@ -89,8 +89,10 @@ issue list cannot be read, it creates nothing rather than risking duplicates.
 Generated issues carry `insight:auto`, `type:bug`, one `priority:*` and one
 `area:*` label, plus a linked runbook. Alertmanager and Sentry payloads enter
 through `repository_dispatch` (`tools/dispatch-error-signal.sh`); the optional
-Sentry poll uses `SENTRY_ORG` / `SENTRY_PROJECT` repository variables. Full
-operation, configuration, failure modes and rollback:
+Sentry poll uses `SENTRY_ORG` / `SENTRY_PROJECT` repository variables. Exact
+draft-admission sentinel failures are intentionally filtered before collection
+because they are admission evidence, not product defects. Full operation,
+configuration, failure modes and rollback:
 `docs/runbooks/error-to-insight.md`.
 
 ## Releases
