@@ -45,6 +45,7 @@ type FileConfig struct {
 	WebhookSecretBinding     string        `json:"webhook_secret_binding"`
 	HTTPReadHeaderTimeoutMS  int64         `json:"http_read_header_timeout_ms"`
 	HTTPShutdownTimeoutMS    int64         `json:"http_shutdown_timeout_ms"`
+	WorkerShutdownTimeoutMS  int64         `json:"worker_shutdown_timeout_ms"`
 	WaitAOF                  WaitAOFConfig `json:"waitaof"`
 }
 
@@ -68,6 +69,7 @@ type Config struct {
 	WebhookSecretBinding     string
 	HTTPReadHeaderTimeout    time.Duration
 	HTTPShutdownTimeout      time.Duration
+	WorkerShutdownTimeout    time.Duration
 	WritePin                 redisstore.Pin
 }
 
@@ -118,7 +120,7 @@ func (c FileConfig) Validate() error {
 func (c FileConfig) validateTimersAndBatches() error {
 	if max(c.OutboxPollIntervalMS, c.StreamReadBlockMS, c.StreamClaimMinIdleMS,
 		c.StreamClaimIntervalMS, c.WebhookDeliveryTimeoutMS, c.HTTPReadHeaderTimeoutMS,
-		c.HTTPShutdownTimeoutMS, c.WaitAOF.TimeoutMS) > MaxDurationMillis {
+		c.HTTPShutdownTimeoutMS, c.WorkerShutdownTimeoutMS, c.WaitAOF.TimeoutMS) > MaxDurationMillis {
 		return fmt.Errorf("relay: millisecond durations must not exceed %d", MaxDurationMillis)
 	}
 	if c.OutboxPollIntervalMS < 1 || c.OutboxBatchSize < 1 {
@@ -133,8 +135,15 @@ func (c FileConfig) validateTimersAndBatches() error {
 	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeoutMS < 1 || c.DestinationScanPageLimit < 1 {
 		return fmt.Errorf("relay: delivery attempts, timeout, and destination scan page limit must be positive")
 	}
+	return c.validateShutdownTimeouts()
+}
+
+func (c FileConfig) validateShutdownTimeouts() error {
 	if c.HTTPReadHeaderTimeoutMS < 1 || c.HTTPShutdownTimeoutMS < 1 {
 		return fmt.Errorf("relay: http_read_header_timeout_ms and http_shutdown_timeout_ms must be positive")
+	}
+	if c.WorkerShutdownTimeoutMS < 1 {
+		return fmt.Errorf("relay: worker_shutdown_timeout_ms must be positive")
 	}
 	return nil
 }
@@ -170,6 +179,7 @@ func (c FileConfig) RuntimeConfig(consumerName string) (Config, error) {
 		WebhookSecretBinding:     c.WebhookSecretBinding,
 		HTTPReadHeaderTimeout:    time.Duration(c.HTTPReadHeaderTimeoutMS) * time.Millisecond,
 		HTTPShutdownTimeout:      time.Duration(c.HTTPShutdownTimeoutMS) * time.Millisecond,
+		WorkerShutdownTimeout:    time.Duration(c.WorkerShutdownTimeoutMS) * time.Millisecond,
 		WritePin: redisstore.Pin{
 			Local:    c.WaitAOF.Local,
 			Replicas: c.WaitAOF.Replicas,
@@ -186,14 +196,8 @@ func (c Config) Validate() error {
 	if err := c.validateStreamSettings(); err != nil {
 		return err
 	}
-	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 {
-		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, and destination scan page limit must be positive")
-	}
-	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond {
-		return fmt.Errorf("relay: http read header and shutdown timeouts must be positive")
-	}
-	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
-		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
+	if err := c.validateTimeoutsAndSecrets(); err != nil {
+		return err
 	}
 	if err := c.WritePin.Validate(); err != nil {
 		return fmt.Errorf("relay: invalid write durability pin: %w", err)
@@ -205,6 +209,19 @@ func (c Config) Validate() error {
 		if shard < 0 || shard >= c.EventShardCount {
 			return fmt.Errorf("relay: shard %d out of [0, %d)", shard, c.EventShardCount)
 		}
+	}
+	return nil
+}
+
+func (c Config) validateTimeoutsAndSecrets() error {
+	if c.MaxDeliveryAttempts < 1 || c.WebhookDeliveryTimeout < time.Millisecond || c.DestinationScanPageLimit < 1 {
+		return fmt.Errorf("relay: max delivery attempts, webhook delivery timeout, and destination scan page limit must be positive")
+	}
+	if c.HTTPReadHeaderTimeout < time.Millisecond || c.HTTPShutdownTimeout < time.Millisecond || c.WorkerShutdownTimeout < time.Millisecond {
+		return fmt.Errorf("relay: http read header, http shutdown, and worker shutdown timeouts must be positive")
+	}
+	if c.SecretMaxBytes < 1 || strings.TrimSpace(c.WebhookSecretBinding) == "" {
+		return fmt.Errorf("relay: secret max bytes must be positive and webhook secret binding is required")
 	}
 	return nil
 }

@@ -66,6 +66,8 @@ De catalog dupliceert bewust geen workflow-eventsemantiek. Of een concrete workf
 
 Voor elke concrete lane moet een aparte deterministische trust/capability/artifact gate bewijzen dat repository, workflow, job, trustklasse, artifactcontract en toegestane execution plane samen passen. De org-brede generic-private-ci admission/route SSOT en de ci-runners trustgate blijven daarvoor leidend. `go-candidate` in deze catalog betekent daarom uitsluitend dat de O1-O3-scan geen blokkerende workloadfit-gap ziet; het is geen bewijs dat de workload op een untrusted ephemeral runner mag landen.
 
+GitHub-native draft-admission is geen portable workload. Een goedkope terminal-red sentinel zoals `Reject draft pull request` gebruikt bewust GitHub-eventstate om niet-admissible drafts af te wijzen; die control hoort bij GitHub admission, niet bij de eigenlijke verification workload. Zolang deterministic step-level `if` en exacte activity-provenance niet door Smart's portable binder zijn bewezen, moet een dergelijke workflow in een actuele CI-03 audit als GitHub-only/binding-blocked worden uitgesloten in plaats van benaderd of alsnog als portable shadowinput te gelden. Deze uitsluiting zegt niets over de fit van het onderliggende verification command zelf. Polling discovery zonder exacte activity-provenance blijft voor expliciete `pull_request.types` fail-closed; de runtimeclassifier mag die activiteit nooit uit een workflowfilter alleen veronderstellen.
+
 ## Secretklassen
 
 De catalog bevat secret-namen als inventarismetadata, nooit secret-waarden. Voor shadow/parity moeten waarden alleen via `SecretRef` en provider bindingen lopen.

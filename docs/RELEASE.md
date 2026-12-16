@@ -1,8 +1,8 @@
 # Release and deployment policy
 
 This repository now uses immutable Git tags plus GitHub Releases as the canonical
-artifact-distribution mechanism for the four Smart Workload Orchestrator
-binaries. A release is evidence that a tagged source revision built and passed
+artifact-distribution mechanism for the five Smart Workload Orchestrator
+binaries (plus the multi-arch `chef-relay` OCI image). A release is evidence that a tagged source revision built and passed
 its artifact smoke checks; it is not deployment evidence and not workload-cutover
 readiness evidence.
 
@@ -35,14 +35,24 @@ Release artifacts are static Linux binaries built with `CGO_ENABLED=0` and
 - `chef-runner`
 - `chef-bridge`
 - `chef-cli`
+- `chef-relay`
 
-Each tarball contains the binaries plus this policy and the README. The release
-contains one `SHA256SUMS` file covering both tarballs. The native amd64 artifact
-is smoke-tested with:
+Each tarball contains the binaries, this policy, the README and the default
+`configs/relay.json` validated by the host smoke test. The release
+contains one `SHA256SUMS` file covering both tarballs. After the GitHub
+release is created or completed, the release workflow builds and publishes a
+multi-arch (`linux/amd64`, `linux/arm64`) OCI image
+(`ghcr.io/groeponline/chef-relay:<version>`) containing `chef-relay` and
+`configs/relay.json`. Existing immutable version tags are preserved on reruns,
+and `:latest` is updated only when the released tag is the highest stable SemVer
+release. OCI tags replace the SemVer build metadata separator
+`+` with `_`. Git tags and binary version stamps retain the original value.
+The native amd64 artifact is smoke-tested with:
 
 - `chef-cli version`
 - `chef-runner --version`
 - `chef-bridge version`
+- `chef-relay --version`
 - non-listening `chef-server --planes=control`
 
 The arm64 binaries are cross-compiled in the release lane. Native arm64 source
@@ -58,10 +68,12 @@ release notes and creates the GitHub prerelease/release. Tags containing a
 prerelease suffix produce a GitHub prerelease.
 
 The workflow is deliberately not a deploy pipeline. It needs `contents: write`
-so it can create the GitHub Release and upload assets, `checks: read` so it can
-validate the exact-head check runs, and `actions: read` so it can download the
-exact-head milestone-evidence artifact. See `docs/MILESTONE-VERIFICATION.md` for
-the cumulative profile contract.
+so it can create the GitHub Release and upload assets, `packages: write` so it
+can publish the multi-arch `chef-relay` OCI image to GHCR for validated tags
+reachable from `main`, `checks: read` so it can validate the exact-head check
+runs, and `actions: read` so it can download the exact-head milestone-evidence
+artifact. See `docs/MILESTONE-VERIFICATION.md` for the cumulative profile
+contract.
 
 ## Releasechecklist
 

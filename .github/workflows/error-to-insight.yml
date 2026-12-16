@@ -57,18 +57,30 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      - name: Classify draft verification sentinel
+        id: draft_sentinel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/error_to_insight_sentinel.py
+
       - name: Ensure GitHub CLI
+        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         run: bash tools/ensure-gh.sh
 
       - name: Set up Go
+        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
       - name: Build chef-cli
+        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/chef-cli" ./cmd/chef-cli
 
       - name: Ensure insight label exists
+        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         run: |
           gh label create insight:auto \
             --color 5319E7 \
@@ -76,6 +88,7 @@ jobs:
             --force
 
       - name: Collect error events
+        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         shell: python3 {0}
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -83,12 +96,21 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           import datetime
+          import http.client
           import json
           import os
+          import importlib.util
           import subprocess
           import urllib.error
           import urllib.parse
           import urllib.request
+
+          sentinel_path = os.path.join(os.getcwd(), "scripts", "error_to_insight_sentinel.py")
+          sentinel_spec = importlib.util.spec_from_file_location("error_to_insight_sentinel", sentinel_path)
+          if sentinel_spec is None or sentinel_spec.loader is None:
+              raise RuntimeError("draft sentinel contract is unavailable")
+          sentinel_contract = importlib.util.module_from_spec(sentinel_spec)
+          sentinel_spec.loader.exec_module(sentinel_contract)
 
           repo = os.environ["REPOSITORY"]
           out_dir = os.path.join(os.environ["RUNNER_TEMP"], "insight")
@@ -127,16 +149,78 @@ jobs:
               slimmed = {key: run.get(key) for key in keys}
               if "jobs" in run:
                   slimmed["jobs"] = run["jobs"]
+              if "jobs_complete" in run:
+                  slimmed["jobs_complete"] = run["jobs_complete"]
+              if "sentinel_trusted" in run:
+                  slimmed["sentinel_trusted"] = run["sentinel_trusted"]
+              if "pull_request_number" in run:
+                  slimmed["pull_request_number"] = run["pull_request_number"]
+              if "sentinel_workflow_path" in run:
+                  slimmed["sentinel_workflow_path"] = run["sentinel_workflow_path"]
+              if "sentinel_workflow_sha256" in run:
+                  slimmed["sentinel_workflow_sha256"] = run["sentinel_workflow_sha256"]
+              if "sentinel_workflow_evidence_error" in run:
+                  slimmed["sentinel_workflow_evidence_error"] = run["sentinel_workflow_evidence_error"]
               return slimmed
 
+          failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
+
           def jobs_for(run_id):
-              data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
-              return [slim_job(job) for job in data.get("jobs", [])]
+              try:
+                  raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ["GH_TOKEN"])
+                  jobs = [slim_job(job) for job in raw_jobs]
+              except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):
+                  return [], False
+              return jobs, True
+
+          def exact_sentinel_shape_present(run):
+              try:
+                  return any(
+                      sentinel_contract.sentinel_job(run, job)
+                      for job in run.get("jobs", [])
+                      if isinstance(job, dict) and job.get("conclusion") in failure_conclusions
+                  )
+              except (TypeError, ValueError):
+                  return False
+
+          def bind_sentinel_trust(run):
+              if exact_sentinel_shape_present(run):
+                  run.update(sentinel_contract.sentinel_trust_evidence(run, repo, os.environ["GH_TOKEN"]))
+
+          def draft_sentinel_only(run):
+              try:
+                  return sentinel_contract.classify_sentinel_only(
+                      run,
+                      run.get("jobs", []),
+                      bool(run.get("sentinel_trusted")),
+                  )
+              except (TypeError, ValueError):
+                  return False
+
+          def possible_sentinel_candidate(run):
+              return (
+                  isinstance(run, dict)
+                  and run.get("event") == "pull_request"
+                  and sentinel_contract.WORKFLOW_PATHS.get(run.get("name")) is not None
+              )
+
+          def prioritize_probe_candidates(candidates):
+              # Stable partitioning: definite non-sentinel failures keep their
+              # newest-first order and are probed before possible draft sentinels.
+              # Deliberate draft rejections therefore cannot starve real failures
+              # of the bounded jobs-API budget, while sentinel probes still share
+              # that hard budget instead of multiplying API cost.
+              return sorted(candidates, key=lambda run: 1 if possible_sentinel_candidate(run) else 0)
 
           if event_name == "workflow_run":
               run = gh_api(f"repos/{repo}/actions/runs/{os.environ['RUN_ID']}")
-              run["jobs"] = jobs_for(run["id"])
-              write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run)]})
+              run["jobs"], jobs_complete = jobs_for(run["id"])
+              run["jobs_complete"] = jobs_complete
+              bind_sentinel_trust(run)
+              if not jobs_complete or not draft_sentinel_only(run):
+                  write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run)]})
+              else:
+                  print("draft verification sentinel; no workflow insight payload collected")
           elif event_name == "repository_dispatch":
               with open(event_path, encoding="utf-8") as handle:
                   event = json.load(handle)
@@ -149,13 +233,28 @@ jobs:
                   "created": ">=" + since.strftime("%Y-%m-%dT%H:%M:%SZ"),
                   "per_page": 50,
               })
-              failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
-              runs = [
+              candidates = [
                   run for run in gh_api(f"repos/{repo}/actions/runs?{query}").get("workflow_runs", [])
                   if run.get("conclusion") in failure_conclusions
-              ][:20]
-              for run in runs:
-                  run["jobs"] = jobs_for(run["id"])
+              ]
+              runs = []
+              job_lookups = 0
+              for run in prioritize_probe_candidates(candidates):
+                  # Sentinel probes share the same bounded 20-lookup budget, but
+                  # possible draft sentinels are considered only after definite
+                  # non-sentinel failures.
+                  if job_lookups >= 20:
+                      break
+                  run["jobs"], jobs_complete = jobs_for(run["id"])
+                  job_lookups += 1
+                  run["jobs_complete"] = jobs_complete
+                  bind_sentinel_trust(run)
+                  if jobs_complete and draft_sentinel_only(run):
+                      continue
+                  runs.append(run)
+              # The lookup budget above is the hard bound; this slice keeps the
+              # emitted payload shape explicit even though it cannot exceed it.
+              runs = runs[:20]
               write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run) for run in runs]})
 
           token = os.environ.get("SENTRY_AUTH_TOKEN", "").strip()
@@ -189,6 +288,7 @@ jobs:
                   print(f"::warning title=Sentry collection skipped::{error}")
 
       - name: Triage and sync issues
+        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         run: |
           set -euo pipefail
           args=(--repo "${REPOSITORY}" --branch "${DEFAULT_BRANCH}" --apply --label insight:auto)
