@@ -52,6 +52,8 @@ func TestOperabilityRejectsUnsafeIDs(t *testing.T) {
 	isolateEnv(t)
 	for _, args := range [][]string{
 		{"job", "../policy"},
+		{"job", "cancel", "../policy"},
+		{"job", "retry", "job/01"},
 		{"system", "sys/01"},
 		{"enrollment", ""},
 		{"logs", "att?x"},
@@ -59,6 +61,99 @@ func TestOperabilityRejectsUnsafeIDs(t *testing.T) {
 		if _, _, err := runCLI(t, append(args, "--endpoint", "http://127.0.0.1:1"), ""); err == nil {
 			t.Errorf("%v succeeded; want unsafe id rejection", args)
 		}
+	}
+}
+
+func TestJobCancelAndRetryCommands(t *testing.T) {
+	isolateEnv(t)
+	type captured struct {
+		method string
+		path   string
+		query  string
+		key    string
+		ua     string
+	}
+	var got captured
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = captured{
+			method: r.Method,
+			path:   r.URL.Path,
+			query:  r.URL.RawQuery,
+			key:    r.Header.Get("Idempotency-Key"),
+			ua:     r.Header.Get("User-Agent"),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/retry") {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"job_02","state":"queued","retry_of_job_id":"job_01"}`)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"id":"job_01","state":"cancelled"}`)
+	}))
+	defer server.Close()
+
+	out, _, err := runCLI(t, []string{
+		"job", "cancel", "job_01", "--endpoint", server.URL, "--idempotency-key", "cancel-k1", "--dry-run",
+	}, "")
+	if err != nil {
+		t.Fatalf("job cancel: %v", err)
+	}
+	if !strings.Contains(out, `"state":"cancelled"`) {
+		t.Fatalf("job cancel output = %q", out)
+	}
+	if got.method != http.MethodPost || got.path != "/v1/control/jobs/job_01/cancel" || got.query != "dry_run=true" || got.key != "cancel-k1" {
+		t.Fatalf("unexpected cancel request: %+v", got)
+	}
+	if !strings.HasPrefix(got.ua, "chefgroep-exec-cli/") {
+		t.Fatalf("User-Agent = %q; want chefgroep-exec-cli/*", got.ua)
+	}
+
+	out, _, err = runCLI(t, []string{
+		"job", "retry", "job_01", "--endpoint", server.URL, "--idempotency-key", "retry-k1", "--dry-run", "--expected-dispatch-mode", "live",
+	}, "")
+	if err != nil {
+		t.Fatalf("job retry: %v", err)
+	}
+	if !strings.Contains(out, `"retry_of_job_id":"job_01"`) {
+		t.Fatalf("job retry output = %q", out)
+	}
+	if got.method != http.MethodPost || got.path != "/v1/control/jobs/job_01/retry" || got.key != "retry-k1" {
+		t.Fatalf("unexpected retry request: %+v", got)
+	}
+	if got.query != "dry_run=true&expected_dispatch_mode=live" {
+		t.Fatalf("retry query = %q; want dry_run=true&expected_dispatch_mode=live", got.query)
+	}
+
+	// Omitting --idempotency-key auto-generates a non-empty key.
+	if _, _, err := runCLI(t, []string{"job", "cancel", "job_01", "--endpoint", server.URL}, ""); err != nil {
+		t.Fatalf("job cancel without explicit key: %v", err)
+	}
+	if !strings.HasPrefix(got.key, "cli-cancel-") {
+		t.Fatalf("auto-generated cancel key = %q; want cli-cancel-*", got.key)
+	}
+}
+
+func TestJobActionValidationAndErrors(t *testing.T) {
+	isolateEnv(t)
+	for _, args := range [][]string{
+		{"job", "cancel", "--endpoint", "http://127.0.0.1:1"},
+		{"job", "retry", "job_01", "extra", "--endpoint", "http://127.0.0.1:1"},
+		{"job", "cancel", "job_01", "--idempotency-key", "", "--endpoint", "http://127.0.0.1:1"},
+		{"job", "retry", "job_01", "--expected-dispatch-mode", "bogus", "--endpoint", "http://127.0.0.1:1"},
+	} {
+		if _, _, err := runCLI(t, args, ""); err == nil {
+			t.Errorf("%v succeeded; want validation error", args)
+		}
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"title":"Conflict","detail":"job is active"}`)
+	}))
+	defer server.Close()
+	if _, _, err := runCLI(t, []string{"job", "retry", "job_01", "--endpoint", server.URL}, ""); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Fatalf("job retry conflict err = %v; want 409 error", err)
 	}
 }
 

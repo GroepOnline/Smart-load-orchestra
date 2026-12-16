@@ -1,0 +1,283 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+)
+
+func newJobFixtureDeps(t *testing.T, h *testControlHarness) (poolID, sourceID, profileID string) {
+	t.Helper()
+	pool, _, prf, src, _ := seedBasicInfra(t, h)
+	return pool.ID, src.ID, prf.ID
+}
+
+func TestCancelJobActiveFencesLeaseReleasesCountersAndReplays(t *testing.T) {
+	for _, state := range []domain.JobState{domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling} {
+		t.Run(string(state), func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+			job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "orig-"+string(state), "t-cancel", state)
+			attemptID := dispatchAttemptID(job.ID)
+			probe := &cancellationOrderStore{
+				AttemptOfferStore: h.store,
+				entities:          h.store,
+				jobID:             job.ID,
+				attemptID:         attemptID,
+			}
+			h.svc.deps.Attempts = probe
+
+			cancelled, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-k1"}, job.ID)
+			if err != nil {
+				t.Fatalf("CancelJob(%s): %v", state, err)
+			}
+			if rev != 2 || cancelled.State != domain.JobCancelled {
+				t.Fatalf("CancelJob rev=%d state=%s; want rev=2 state=cancelled", rev, cancelled.State)
+			}
+			if !probe.sawPendingWhileActive {
+				t.Fatal("pending cancellation obligation was not enqueued before committing cancelled state")
+			}
+			if !probe.sawCancelled || !h.store.poolCancelActive[probe.actionKey] {
+				t.Fatal("attempt cancellation was not activated after commit")
+			}
+			if queued, running, err := h.svc.countTenantJobs(ctx, "t-cancel"); err != nil || queued != 0 || running != 0 {
+				t.Fatalf("tenant jobs after cancel queued=%d running=%d err=%v; want 0, 0", queued, running, err)
+			}
+			// Job record must be preserved (not deleted).
+			stored, storedRev, err := h.svc.GetJob(ctx, job.ID)
+			if err != nil || storedRev != 2 || stored.State != domain.JobCancelled {
+				t.Fatalf("stored job=%+v rev=%d err=%v; want preserved cancelled job", stored, storedRev, err)
+			}
+
+			// Replay with the same Idempotency-Key returns the exact committed outcome.
+			replayed, replayRev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-k1"}, job.ID)
+			if err != nil {
+				t.Fatalf("replay CancelJob: %v", err)
+			}
+			if replayRev != 2 || replayed.ID != cancelled.ID || replayed.State != domain.JobCancelled {
+				t.Fatalf("replay=%+v rev=%d; want rev=2 cancelled", replayed, replayRev)
+			}
+
+			// Cancelling an already-cancelled job with a new key is idempotent (200 OK).
+			again, againRev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-k2"}, job.ID)
+			if err != nil {
+				t.Fatalf("second cancel with new key: %v", err)
+			}
+			if againRev != 2 || again.State != domain.JobCancelled {
+				t.Fatalf("second cancel rev=%d state=%s; want rev=2 cancelled", againRev, again.State)
+			}
+		})
+	}
+}
+
+func persistTerminalJobFixture(t *testing.T, h *testControlHarness, poolID, sourceID, profileID, key, tenantID string, state domain.JobState) domain.Job {
+	t.Helper()
+	id, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	job := domain.Job{
+		Envelope: domain.Envelope{ID: id, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID: tenantID, PoolID: poolID, SourceID: sourceID, ProfileID: profileID,
+		Priority: 1, TrustTier: "trusted", HandoffMode: domain.HandoffJITEphemeral,
+		EstimatedUnits: 1, IdempotencyKey: key, State: state,
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(context.Background(), domain.KindJob, raw); err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func TestCancelJobRejectsTerminalStatesAndUnknownID(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	for _, state := range []domain.JobState{domain.JobSucceeded, domain.JobFailed} {
+		job := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "term-"+string(state), "t-term", state)
+		_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-" + string(state)}, job.ID)
+		ce, ok := AsControlError(err)
+		if !ok || ce.StatusHint != 409 {
+			t.Fatalf("CancelJob(%s) err=%v; want 409 Conflict", state, err)
+		}
+	}
+
+	missingID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-missing"}, missingID)
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 404 {
+		t.Fatalf("CancelJob(missing) err=%v; want 404 Not Found", err)
+	}
+}
+
+func TestCancelJobDryRunDoesNotPersist(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "dry-cancel", "t-dry", domain.JobRunning)
+	preview, rev, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "dry-k1", DryRun: true}, job.ID)
+	if err != nil {
+		t.Fatalf("CancelJob dry_run: %v", err)
+	}
+	if rev != 2 || preview.State != domain.JobCancelled {
+		t.Fatalf("dry_run preview rev=%d state=%s; want rev=2 cancelled", rev, preview.State)
+	}
+	stored, storedRev, err := h.svc.GetJob(ctx, job.ID)
+	if err != nil || storedRev != 1 || stored.State != domain.JobRunning {
+		t.Fatalf("dry_run mutated stored job: rev=%d state=%s err=%v", storedRev, stored.State, err)
+	}
+}
+
+func TestRetryJobTerminalStatesAndIdempotentReplay(t *testing.T) {
+	for _, state := range []domain.JobState{domain.JobFailed, domain.JobCancelled, domain.JobSucceeded} {
+		t.Run(string(state), func(t *testing.T) {
+			h := newTestControlHarness(t)
+			ctx := context.Background()
+			seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+			poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+			source := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "src-"+string(state), "t-retry", state)
+			retried, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-k1"}, source.ID)
+			if err != nil {
+				t.Fatalf("RetryJob(%s): %v", state, err)
+			}
+			if rev != 1 || retried.State != domain.JobQueued {
+				t.Fatalf("RetryJob rev=%d state=%s; want rev=1 queued", rev, retried.State)
+			}
+			if retried.ID == source.ID {
+				t.Fatalf("RetryJob reused source id %q", source.ID)
+			}
+			if retried.RetryOfJobID == nil || *retried.RetryOfJobID != source.ID {
+				t.Fatalf("RetryOfJobID=%v; want %q", retried.RetryOfJobID, source.ID)
+			}
+			if retried.PoolID != source.PoolID || retried.SourceID != source.SourceID || retried.ProfileID != source.ProfileID || retried.TenantID != source.TenantID {
+				t.Fatalf("retried job did not clone immutable spec: got=%+v want source=%+v", retried, source)
+			}
+
+			// Replaying with the same Idempotency-Key returns the exact same created job.
+			replayed, replayRev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-k1"}, source.ID)
+			if err != nil {
+				t.Fatalf("replay RetryJob: %v", err)
+			}
+			if replayRev != 1 || replayed.ID != retried.ID {
+				t.Fatalf("replay id=%q rev=%d; want id=%q rev=1", replayed.ID, replayRev, retried.ID)
+			}
+		})
+	}
+}
+
+func TestRetryJobRejectsActiveStatesAndEnforcesQuotasAndCDFreshness(t *testing.T) {
+	h := newTestControlHarness(t)
+	ctx := context.Background()
+	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
+	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
+
+	// Active jobs cannot be retried.
+	for _, state := range []domain.JobState{domain.JobQueued, domain.JobDispatching, domain.JobRunning, domain.JobReconciling} {
+		active := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "act-"+string(state), "t-active", state)
+		_, _, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-act-" + string(state)}, active.ID)
+		if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+			t.Fatalf("RetryJob(%s) err=%v; want 409 Conflict", state, err)
+		}
+	}
+
+	// Enforce tenant quota on retry.
+	_, _, err := h.svc.CreateTenantQuota(ctx, MutateOptions{IdempotencyKey: "tq-retry"}, domain.TenantQuota{
+		TenantID:            "t-quota",
+		MaxQueuedJobs:       1,
+		MaxConcurrentJobs:   1,
+		MaxBurstSpendUSD24h: 100,
+		MaxAPIRPS:           100,
+		MaxActiveWSStreams:  10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "q-failed", "t-quota", domain.JobFailed)
+	if _, _, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-q1"}, failed.ID); err != nil {
+		t.Fatalf("first retry within quota failed: %v", err)
+	}
+	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-q2"}, failed.ID)
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 429 || ce.Code != ErrCodeQuotaExceeded {
+		t.Fatalf("second retry over quota err=%v; want 429 %s", err, ErrCodeQuotaExceeded)
+	}
+
+	// Enforce CD freshness fail-closed (422) when retrying a stale CD job.
+	staleCDID, err := h.ids.NewEntityID(domain.KindJob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h.clock.Now().UTC()
+	staleCD := domain.Job{
+		Envelope:       domain.Envelope{ID: staleCDID, SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		TenantID:       "t-cd",
+		PoolID:         poolID,
+		SourceID:       sourceID,
+		ProfileID:      profileID,
+		Priority:       1,
+		TrustTier:      "trusted",
+		HandoffMode:    domain.HandoffCD,
+		EstimatedUnits: 1,
+		IdempotencyKey: "cd-stale",
+		State:          domain.JobFailed,
+		Impact: &domain.JobImpact{
+			WorkloadID:        "deploy-api",
+			WorkloadVersion:   "1",
+			Repo:              "GroepOnline/Smart-load-orchestra",
+			HeadSHA:           strings.Repeat("a", 40),
+			CurrentHeadSHA:    strings.Repeat("b", 40),
+			TreeSHA:           strings.Repeat("c", 40),
+			Command:           "deploy",
+			LockfileDigest:    "sha256:" + strings.Repeat("1", 64),
+			Platform:          "linux/amd64",
+			PolicyDigest:      "sha256:" + strings.Repeat("2", 64),
+			ScanFreshnessSec:  10,
+			ScannedAt:         now,
+			DependencyClosure: []domain.ImpactDependency{},
+		},
+	}
+	staleRaw, err := json.Marshal(staleCD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Create(ctx, domain.KindJob, staleRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-cd-stale"}, staleCD.ID)
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 422 {
+		t.Fatalf("RetryJob(stale CD) err=%v; want 422 Unprocessable Entity", err)
+	}
+
+	// Enforce expected_dispatch_mode mismatch (409) and dry_run.
+	wrongMode := domain.DispatchLive
+	_, _, err = h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-mode", ExpectedDispatchMode: &wrongMode}, failed.ID)
+	if ce, ok := AsControlError(err); !ok || ce.StatusHint != 409 {
+		t.Fatalf("RetryJob(wrong dispatch mode) err=%v; want 409 Conflict", err)
+	}
+
+	drySource := persistTerminalJobFixture(t, h, poolID, sourceID, profileID, "dry-src", "t-dry-retry", domain.JobCancelled)
+	preview, rev, err := h.svc.RetryJob(ctx, MutateOptions{IdempotencyKey: "retry-dry", DryRun: true}, drySource.ID)
+	if err != nil {
+		t.Fatalf("RetryJob dry_run: %v", err)
+	}
+	if rev != 1 || preview.RetryOfJobID == nil || *preview.RetryOfJobID != drySource.ID {
+		t.Fatalf("dry_run retry preview=%+v rev=%d", preview, rev)
+	}
+	if _, _, err := h.svc.GetJob(ctx, preview.ID); err == nil {
+		t.Fatalf("dry_run retry persisted job %q", preview.ID)
+	}
+}
