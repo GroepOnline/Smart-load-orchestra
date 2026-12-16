@@ -22,8 +22,8 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 		"name: verify-cluster (arm64)",
 		"name: verify\n",
 	} {
-		if !strings.Contains(workflow, want) {
-			t.Errorf("verify workflow missing verification contract fragment %q", want)
+		if !activeWorkflowContains(workflow, want) {
+			t.Errorf("verify workflow missing active verification contract fragment %q", want)
 		}
 	}
 	if !workflowDraftSentinelShape(workflow) {
@@ -38,8 +38,8 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 	for _, want := range []string{
 		"name: Structural hygiene",
 	} {
-		if !strings.Contains(workflow, want) {
-			t.Errorf("hygiene workflow missing verification contract fragment %q", want)
+		if !activeWorkflowContains(workflow, want) {
+			t.Errorf("hygiene workflow missing active verification contract fragment %q", want)
 		}
 	}
 	if !workflowDraftSentinelShape(workflow) {
@@ -189,6 +189,33 @@ func errorToInsightWorkflowMissingFragments(workflow string) []string {
 	return missing
 }
 
+func sentinelClassifierMissingFragments(classifier string) []string {
+	missing := []string{}
+	for _, want := range []string{
+		`jobs?filter=latest&per_page=100&page={page}`,
+		"MAX_JOBS_PAGES = 10",
+		`"X-GitHub-Api-Version": "2026-03-10"`,
+		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
+		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
+		"MAX_JOBS_BYTES = 8 * 1024 * 1024",
+		"import http.client",
+		"except Exception as error:  # fail open: malformed sentinel evidence must not stop collection",
+		"jobs response is incomplete",
+		"def exact_failed_step_names(job):",
+		"def validate_jobs_payload(data):",
+		`def sentinel_trust_evidence(run, repo, token, root="."):`,
+		`accept="application/vnd.github.raw+json"`,
+		"return head_blob == default_blob",
+		"def active_draft_sentinel_shape(text):",
+		"if not active_draft_sentinel_shape(text):",
+	} {
+		if !activeWorkflowContains(classifier, want) {
+			missing = append(missing, want)
+		}
+	}
+	return missing
+}
+
 func workflowStepHasKey(workflow, stepName, want string) bool {
 	lines := strings.Split(workflow, "\n")
 	for _, item := range activeWorkflowStepItems(workflow) {
@@ -271,27 +298,8 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	classifier := string(raw)
-	for _, want := range []string{
-		`jobs?filter=latest&per_page=100&page={page}`,
-		"MAX_JOBS_PAGES = 10",
-		`"X-GitHub-Api-Version": "2026-03-10"`,
-		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
-		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
-		"MAX_JOBS_BYTES = 8 * 1024 * 1024",
-		"import http.client",
-		"except Exception as error:  # fail open: malformed sentinel evidence must not stop collection",
-		"jobs response is incomplete",
-		"def exact_failed_step_names(job):",
-		"def validate_jobs_payload(data):",
-		`def sentinel_trust_evidence(run, repo, token, root="."):`,
-		`accept="application/vnd.github.raw+json"`,
-		"return head_blob == default_blob",
-		"def active_draft_sentinel_shape(text):",
-		"if not active_draft_sentinel_shape(text):",
-	} {
-		if !strings.Contains(classifier, want) {
-			t.Errorf("sentinel classifier missing contract fragment %q", want)
-		}
+	for _, want := range sentinelClassifierMissingFragments(classifier) {
+		t.Errorf("sentinel classifier missing active contract fragment %q", want)
 	}
 }
 
@@ -323,6 +331,18 @@ func TestErrorToInsightWorkflowMissingFragmentsIgnoresCommentedDecoys(t *testing
 	problems = strings.Join(errorToInsightWorkflowStructuralProblems(scalarFake), "\n")
 	if !strings.Contains(problems, "missing active step name: Classify draft verification sentinel") {
 		t.Error("scalar-only classifier step text satisfied the active structural contract")
+	}
+
+	classifierRaw, err := os.ReadFile("../../scripts/error_to_insight_sentinel.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commentedClassifier := strings.Replace(string(classifierRaw),
+		"def exact_failed_step_names(job):",
+		"# def exact_failed_step_names(job):", 1)
+	missing := strings.Join(sentinelClassifierMissingFragments(commentedClassifier), "\n")
+	if !strings.Contains(missing, "def exact_failed_step_names(job):") {
+		t.Error("commented classifier fragment still satisfied the active contract")
 	}
 }
 
