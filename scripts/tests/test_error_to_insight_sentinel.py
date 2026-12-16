@@ -1,10 +1,16 @@
+import importlib.util
 import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-import scripts.error_to_insight_sentinel as sentinel
+REPO = Path(__file__).resolve().parents[2]
+SENTINEL_PATH = REPO / "scripts" / "error_to_insight_sentinel.py"
+spec = importlib.util.spec_from_file_location("error_to_insight_sentinel", SENTINEL_PATH)
+sentinel = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sentinel)
 
 
 RUN = {
@@ -156,10 +162,25 @@ class TrustedWorkflowTests(unittest.TestCase):
         commented = "".join("# " + line + "\n" for line in active.splitlines())
         detached = active.replace("        if: github.event_name", "        # if: github.event_name")
         scalar_only = active.replace("        " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1] + "\n", "          " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1] + "\n")
+        scalar_fake_step = "\n".join(
+            [
+                "jobs:",
+                "  verify:",
+                "    steps:",
+                "      - name: Prepare",
+                "        run: |",
+                "          " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[0],
+                "            " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1],
+                "            run: |",
+                "              " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[2],
+                "              " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[3],
+            ]
+        ) + "\n"
         self.assertTrue(sentinel.active_draft_sentinel_shape(active))
         self.assertFalse(sentinel.active_draft_sentinel_shape(commented))
         self.assertFalse(sentinel.active_draft_sentinel_shape(detached))
         self.assertFalse(sentinel.active_draft_sentinel_shape(scalar_only))
+        self.assertFalse(sentinel.active_draft_sentinel_shape(scalar_fake_step))
 
     def test_missing_default_workflow_records_evidence_error(self):
         with tempfile.TemporaryDirectory() as tmp:

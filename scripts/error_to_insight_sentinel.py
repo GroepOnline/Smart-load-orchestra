@@ -143,21 +143,47 @@ def fetch_head_workflow(repo, path, head_sha, token):
     return github_json_request(url, token, accept="application/vnd.github.raw+json", max_bytes=MAX_WORKFLOW_BYTES)
 
 
+def active_step_items(lines):
+    """Yield uncommented step-name items in the first active steps block.
+
+    This deliberately supports only the canonical indentation used by the
+    trusted workflows: list items exactly two spaces below ``steps:``. That
+    narrow shape keeps block-scalar text from masquerading as a workflow step.
+    """
+    in_steps = False
+    steps_indent = -1
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if not in_steps:
+            if stripped == "steps:":
+                in_steps = True
+                steps_indent = indent
+            continue
+        if indent <= steps_indent:
+            in_steps = False
+            steps_indent = -1
+            continue
+        if indent == steps_indent + 2 and stripped.startswith("- name: "):
+            yield index, indent, stripped
+
+
 def active_draft_sentinel_shape(text):
     """Match the draft rejection step as active YAML-like workflow structure.
 
     The workflow runtime does not install a YAML parser, so this deliberately
     validates only the narrow step shape this classifier trusts: the named list
-    item must be uncommented and the guarded command lines must live inside its
-    indented block. Text in comments or another scalar is not enough.
+    item must be an uncommented active step and the guarded command lines must
+    live inside its indented block. Text in comments or another scalar is not
+    enough.
     """
     fragments = DRAFT_SENTINEL_STEP_FRAGMENTS
     lines = text.splitlines()
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or stripped != fragments[0]:
+    for index, indent, stripped in active_step_items(lines):
+        if stripped != fragments[0]:
             continue
-        indent = len(line) - len(line.lstrip())
         block = []
         active_guard = False
         key_indent = indent + 2
