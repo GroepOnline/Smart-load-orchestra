@@ -114,12 +114,13 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 		},
 	}
 	run := workflowRun{
-		ID:           100,
-		Name:         "Milestone verification",
-		Conclusion:   "failure",
-		RunAttempt:   1,
-		Event:        "pull_request",
-		JobsComplete: &complete,
+		ID:              100,
+		Name:            "Milestone verification",
+		Conclusion:      "failure",
+		RunAttempt:      1,
+		Event:           "pull_request",
+		JobsComplete:    &complete,
+		SentinelTrusted: true,
 		Jobs: []workflowJob{
 			draftJob("verify (amd64)", "skipped"),
 			draftJob("verify (arm64)", "skipped"),
@@ -168,12 +169,13 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 	}
 
 	hygiene := workflowRun{
-		ID:           101,
-		Name:         "Hygiene Gates",
-		Conclusion:   "failure",
-		RunAttempt:   1,
-		Event:        "pull_request",
-		JobsComplete: &complete,
+		ID:              101,
+		Name:            "Hygiene Gates",
+		Conclusion:      "failure",
+		RunAttempt:      1,
+		Event:           "pull_request",
+		JobsComplete:    &complete,
+		SentinelTrusted: true,
 		Jobs: []workflowJob{{
 			ID:         6,
 			Name:       "Structural hygiene",
@@ -200,13 +202,32 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
 		t.Fatalf("unknown jobs completeness produced %+v, want one run-level fallback", got)
 	}
+
+	untrustedRun := run
+	untrustedRun.SentinelTrusted = false
+	got = runEvents(untrustedRun, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
+		t.Fatalf("untrusted sentinel provenance produced %+v, want one run-level fallback", got)
+	}
+
+	whitespaceStep := run
+	whitespaceStep.Jobs = append([]workflowJob(nil), run.Jobs...)
+	whitespaceStep.Jobs[len(whitespaceStep.Jobs)-1] = workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps:      []workflowStep{{Name: " Reject draft pull request", Number: 1, Conclusion: "failure"}},
+	}
+	if got := runEvents(whitespaceStep, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("whitespace-mutated sentinel step was suppressed")
+	}
 }
 
 func TestDraftSentinelCompletenessSurvivesWorkflowPayloadShapes(t *testing.T) {
 	t.Parallel()
 	job := `{"id":5,"name":"verify","conclusion":"failure","steps":[{"name":"Reject draft pull request","number":1,"conclusion":"failure"}]}`
 	run := func(completeness string) string {
-		return `{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","updated_at":"2026-12-16T00:00:00Z",` + completeness + `"jobs":[` + job + `]}`
+		return `{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","sentinel_trusted":true,"updated_at":"2026-12-16T00:00:00Z",` + completeness + `"jobs":[` + job + `]}`
 	}
 	cases := []struct {
 		name         string
@@ -236,6 +257,33 @@ func TestDraftSentinelCompletenessSurvivesWorkflowPayloadShapes(t *testing.T) {
 			}
 			if len(got) != tc.wantEvents {
 				t.Fatalf("sweep payload produced %d events: %+v", len(got), got)
+			}
+		})
+	}
+}
+
+func TestDraftSentinelRequiresTrustedWorkflowProvenanceInPayloads(t *testing.T) {
+	t.Parallel()
+	job := `{"id":5,"name":"verify","conclusion":"failure","steps":[{"name":"Reject draft pull request","number":1,"conclusion":"failure"}]}`
+	run := func(trusted string) string {
+		return `{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","jobs_complete":true,` + trusted + `"jobs":[` + job + `]}`
+	}
+	for _, tc := range []struct {
+		name       string
+		trusted    string
+		wantEvents int
+	}{
+		{name: "trusted", trusted: `"sentinel_trusted":true,`, wantEvents: 0},
+		{name: "untrusted", trusted: `"sentinel_trusted":false,`, wantEvents: 1},
+		{name: "missing", trusted: ``, wantEvents: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Parse(SourceWorkflow, []byte(`{"workflow_runs":[`+run(tc.trusted)+`]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.wantEvents {
+				t.Fatalf("trusted=%s produced %d events: %+v", tc.trusted, len(got), got)
 			}
 		})
 	}

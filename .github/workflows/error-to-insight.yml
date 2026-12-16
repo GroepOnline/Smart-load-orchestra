@@ -51,106 +51,19 @@ jobs:
         run: |
           command -v python3
 
-      - name: Classify draft verification sentinel
-        id: draft_sentinel
-        shell: python3 {0}
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          import http.client
-          import json
-          import os
-          import urllib.error
-          import urllib.request
-
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-
-          def write_output(value):
-              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-                  handle.write(f"sentinel_only={value}\n")
-
-          def failing(conclusion):
-              return str(conclusion or "").lower() in {"failure", "timed_out", "startup_failure", "action_required"}
-
-          def sentinel_job(run, job):
-              return (
-                  (run.get("name"), job.get("name"))
-                  in {("Milestone verification", "verify"), ("Hygiene Gates", "Structural hygiene")}
-                  and run.get("event") == "pull_request"
-                  and failing(job.get("conclusion"))
-                  and [
-                      step.get("name")
-                      for step in job.get("steps", [])
-                      if failing(step.get("conclusion"))
-                  ] == ["Reject draft pull request"]
-              )
-
-          if os.environ["EVENT_NAME"] != "workflow_run":
-              write_output("false")
-              raise SystemExit(0)
-
-          try:
-              with open(os.environ["EVENT_PATH"], encoding="utf-8") as handle:
-                  run = json.load(handle).get("workflow_run") or {}
-              url = (
-                  "https://api.github.com/repos/"
-                  + os.environ["REPOSITORY"]
-                  + "/actions/runs/"
-                  + os.environ["RUN_ID"]
-                  + "/jobs?filter=latest&per_page=100"
-              )
-              request = urllib.request.Request(
-                  url,
-                  headers={
-                      "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                      "Accept": "application/vnd.github+json",
-                      # Keep in sync with internal/github/constants.go.
-                      "X-GitHub-Api-Version": "2026-03-10",
-                      "User-Agent": "chefgroep-exec-insight/0.1.0",
-                  },
-              )
-              opener = urllib.request.build_opener(NoRedirect)
-              with opener.open(request, timeout=30) as response:
-                  payload = response.read(8 * 1024 * 1024 + 1)
-                  if len(payload) > 8 * 1024 * 1024:
-                      raise ValueError("jobs response exceeds 8 MiB")
-                  data = json.loads(payload.decode("utf-8"))
-                  jobs = data.get("jobs", [])
-                  total_count = data.get("total_count")
-                  if (
-                      not isinstance(total_count, int)
-                      or isinstance(total_count, bool)
-                      or total_count < 0
-                      or len(jobs) != total_count
-                  ):
-                      raise ValueError("jobs response is incomplete")
-              sentinel = False
-              other_failure = False
-              for job in jobs:
-                  if not failing(job.get("conclusion")):
-                      continue
-                  if sentinel_job(run, job):
-                      sentinel = True
-                  else:
-                      other_failure = True
-              sentinel_only = sentinel and not other_failure
-              write_output("true" if sentinel_only else "false")
-              if sentinel_only:
-                  print("draft verification sentinel; skipping expensive insight collection")
-          except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:
-              print(f"::warning title=Draft sentinel prefilter skipped::{error}")
-              write_output("false")
-
       - name: Checkout default branch
-        if: steps.draft_sentinel.outputs.sentinel_only != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+
+      - name: Classify draft verification sentinel
+        id: draft_sentinel
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/error_to_insight_sentinel.py
 
       - name: Ensure GitHub CLI
         if: steps.draft_sentinel.outputs.sentinel_only != 'true'
@@ -186,9 +99,13 @@ jobs:
           import json
           import os
           import subprocess
+          import sys
           import urllib.error
           import urllib.parse
           import urllib.request
+
+          sys.path.insert(0, os.getcwd())
+          import scripts.error_to_insight_sentinel as sentinel_contract
 
           repo = os.environ["REPOSITORY"]
           out_dir = os.path.join(os.environ["RUNNER_TEMP"], "insight")
@@ -229,50 +146,56 @@ jobs:
                   slimmed["jobs"] = run["jobs"]
               if "jobs_complete" in run:
                   slimmed["jobs_complete"] = run["jobs_complete"]
+              if "sentinel_trusted" in run:
+                  slimmed["sentinel_trusted"] = run["sentinel_trusted"]
+              if "pull_request_number" in run:
+                  slimmed["pull_request_number"] = run["pull_request_number"]
+              if "sentinel_workflow_path" in run:
+                  slimmed["sentinel_workflow_path"] = run["sentinel_workflow_path"]
+              if "sentinel_workflow_sha256" in run:
+                  slimmed["sentinel_workflow_sha256"] = run["sentinel_workflow_sha256"]
               return slimmed
 
           failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
 
           def jobs_for(run_id):
               data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
-              jobs = [slim_job(job) for job in data.get("jobs", [])]
-              total_count = data.get("total_count")
-              complete = (
-                  isinstance(total_count, int)
-                  and not isinstance(total_count, bool)
-                  and total_count >= 0
-                  and len(jobs) == total_count
-              )
-              return jobs, complete
+              try:
+                  raw_jobs = sentinel_contract.validate_jobs_payload(data)
+                  jobs = [slim_job(job) for job in raw_jobs]
+              except (TypeError, ValueError):
+                  return [], False
+              return jobs, True
 
-          def draft_sentinel_job(run, job):
-              return (
-                  (run.get("name"), job.get("name"))
-                  in {("Milestone verification", "verify"), ("Hygiene Gates", "Structural hygiene")}
-                  and run.get("event") == "pull_request"
-                  and job.get("conclusion") in failure_conclusions
-                  and [
-                      step.get("name")
-                      for step in job.get("steps", [])
-                      if step.get("conclusion") in failure_conclusions
-                  ] == ["Reject draft pull request"]
-              )
+          def exact_sentinel_shape_present(run):
+              try:
+                  return any(
+                      sentinel_contract.sentinel_job(run, job)
+                      for job in run.get("jobs", [])
+                      if isinstance(job, dict) and job.get("conclusion") in failure_conclusions
+                  )
+              except (TypeError, ValueError):
+                  return False
+
+          def bind_sentinel_trust(run):
+              if exact_sentinel_shape_present(run):
+                  run.update(sentinel_contract.sentinel_trust_evidence(run, repo, os.environ["GH_TOKEN"]))
 
           def draft_sentinel_only(run):
-              sentinel = False
-              for job in run.get("jobs", []):
-                  if job.get("conclusion") not in failure_conclusions:
-                      continue
-                  if draft_sentinel_job(run, job):
-                      sentinel = True
-                  else:
-                      return False
-              return sentinel
+              try:
+                  return sentinel_contract.classify_sentinel_only(
+                      run,
+                      run.get("jobs", []),
+                      bool(run.get("sentinel_trusted")),
+                  )
+              except (TypeError, ValueError):
+                  return False
 
           if event_name == "workflow_run":
               run = gh_api(f"repos/{repo}/actions/runs/{os.environ['RUN_ID']}")
               run["jobs"], jobs_complete = jobs_for(run["id"])
               run["jobs_complete"] = jobs_complete
+              bind_sentinel_trust(run)
               if not jobs_complete or not draft_sentinel_only(run):
                   write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run)]})
               else:
@@ -297,6 +220,7 @@ jobs:
               for run in candidates:
                   run["jobs"], jobs_complete = jobs_for(run["id"])
                   run["jobs_complete"] = jobs_complete
+                  bind_sentinel_trust(run)
                   if jobs_complete and draft_sentinel_only(run):
                       continue
                   runs.append(run)

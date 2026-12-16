@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Fail-open draft-sentinel classifier for the error-to-insight workflow."""
+
+import hashlib
+import http.client
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+FAILURE_CONCLUSIONS = {"failure", "timed_out", "startup_failure", "action_required"}
+WORKFLOW_PATHS = {
+    "Milestone verification": ".github/workflows/verify.yml",
+    "Hygiene Gates": ".github/workflows/hygiene.yml",
+}
+TRUSTED_STEP_FRAGMENTS = (
+    "- name: Reject draft pull request",
+    "if: github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+    'echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"',
+    "exit 1",
+)
+MAX_WORKFLOW_BYTES = 1024 * 1024
+MAX_JOBS_BYTES = 8 * 1024 * 1024
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def failing(conclusion):
+    return str(conclusion or "").lower() in FAILURE_CONCLUSIONS
+
+
+def exact_failed_step_names(job):
+    if not isinstance(job, dict):
+        raise ValueError("job entry is not an object")
+    steps = job.get("steps", [])
+    if not isinstance(steps, list):
+        raise ValueError("job steps are not a list")
+    names = []
+    for step in steps:
+        if not isinstance(step, dict):
+            raise ValueError("job step entry is not an object")
+        if failing(step.get("conclusion")):
+            name = step.get("name")
+            if not isinstance(name, str):
+                raise ValueError("failed job step name is not a string")
+            names.append(name)
+    return names
+
+
+def sentinel_job(run, job):
+    if not isinstance(run, dict):
+        raise ValueError("workflow run is not an object")
+    return (
+        (run.get("name"), job.get("name"))
+        in {("Milestone verification", "verify"), ("Hygiene Gates", "Structural hygiene")}
+        and run.get("event") == "pull_request"
+        and failing(job.get("conclusion"))
+        and exact_failed_step_names(job) == ["Reject draft pull request"]
+    )
+
+
+def validate_jobs_payload(data):
+    if not isinstance(data, dict):
+        raise ValueError("jobs response is not an object")
+    jobs = data.get("jobs", [])
+    total_count = data.get("total_count")
+    if not isinstance(jobs, list):
+        raise ValueError("jobs response jobs field is not a list")
+    if (
+        not isinstance(total_count, int)
+        or isinstance(total_count, bool)
+        or total_count < 0
+        or len(jobs) != total_count
+    ):
+        raise ValueError("jobs response is incomplete")
+    for job in jobs:
+        if not isinstance(job, dict):
+            raise ValueError("jobs response contains a non-object job")
+        steps = job.get("steps", [])
+        if not isinstance(steps, list):
+            raise ValueError("jobs response contains non-list job steps")
+        for step in steps:
+            if not isinstance(step, dict):
+                raise ValueError("jobs response contains a non-object job step")
+    return jobs
+
+
+def classify_sentinel_only(run, jobs, sentinel_trusted):
+    if not isinstance(jobs, list):
+        raise ValueError("jobs evidence is not a list")
+    sentinel = False
+    other_failure = False
+    for job in jobs:
+        if not isinstance(job, dict):
+            raise ValueError("job entry is not an object")
+        if not failing(job.get("conclusion")):
+            continue
+        if sentinel_trusted and sentinel_job(run, job):
+            sentinel = True
+        else:
+            other_failure = True
+    return sentinel and not other_failure
+
+
+def github_json_request(url, token, accept="application/vnd.github+json", max_bytes=MAX_JOBS_BYTES):
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": "Bearer " + token,
+            "Accept": accept,
+            # Keep in sync with internal/github/constants.go.
+            "X-GitHub-Api-Version": "2026-03-10",
+            "User-Agent": "chefgroep-exec-insight/0.1.0",
+        },
+    )
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(request, timeout=30) as response:
+        payload = response.read(max_bytes + 1)
+        if len(payload) > max_bytes:
+            raise ValueError("GitHub response exceeds bounded size")
+        return payload
+
+
+def fetch_jobs(repo, run_id, token):
+    url = (
+        "https://api.github.com/repos/"
+        + repo
+        + "/actions/runs/"
+        + urllib.parse.quote(str(run_id), safe="")
+        + "/jobs?filter=latest&per_page=100"
+    )
+    payload = github_json_request(url, token, max_bytes=MAX_JOBS_BYTES)
+    return validate_jobs_payload(json.loads(payload.decode("utf-8")))
+
+
+def fetch_head_workflow(repo, path, head_sha, token):
+    if not isinstance(head_sha, str) or len(head_sha) != 40 or any(c not in "0123456789abcdef" for c in head_sha.lower()):
+        raise ValueError("workflow run head SHA is not an exact commit SHA")
+    quoted_path = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
+    url = (
+        "https://api.github.com/repos/"
+        + repo
+        + "/contents/"
+        + quoted_path
+        + "?ref="
+        + urllib.parse.quote(head_sha, safe="")
+    )
+    return github_json_request(url, token, accept="application/vnd.github.raw+json", max_bytes=MAX_WORKFLOW_BYTES)
+
+
+def trusted_default_workflow(path, root):
+    raw = (Path(root) / path).read_bytes()
+    text = raw.decode("utf-8")
+    if not all(fragment in text for fragment in TRUSTED_STEP_FRAGMENTS):
+        raise ValueError("default-branch workflow no longer matches the trusted draft sentinel shape")
+    return raw
+
+
+def sentinel_trust_for(run, repo, token, root="."):
+    if not isinstance(run, dict):
+        return False
+    path = WORKFLOW_PATHS.get(run.get("name"))
+    if path is None:
+        return False
+    try:
+        default_blob = trusted_default_workflow(path, root)
+        head_blob = fetch_head_workflow(repo, path, run.get("head_sha"), token)
+        return head_blob == default_blob
+    except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError):
+        return False
+
+
+def sentinel_trust_evidence(run, repo, token, root="."):
+    trusted = sentinel_trust_for(run, repo, token, root)
+    evidence = {"sentinel_trusted": trusted}
+    pull_requests = run.get("pull_requests") if isinstance(run, dict) else None
+    if isinstance(pull_requests, list) and pull_requests and isinstance(pull_requests[0], dict):
+        number = pull_requests[0].get("number")
+        if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+            evidence["pull_request_number"] = number
+    path = WORKFLOW_PATHS.get(run.get("name")) if isinstance(run, dict) else None
+    if path:
+        try:
+            evidence["sentinel_workflow_sha256"] = hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()
+            evidence["sentinel_workflow_path"] = path
+        except OSError:
+            pass
+    return evidence
+
+
+def write_output(value):
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+        handle.write(f"sentinel_only={str(bool(value)).lower()}\n")
+
+
+def main():
+    result = False
+    try:
+        if os.environ.get("EVENT_NAME") != "workflow_run":
+            write_output(False)
+            return 0
+        with open(os.environ["EVENT_PATH"], encoding="utf-8") as handle:
+            event = json.load(handle)
+        if not isinstance(event, dict) or not isinstance(event.get("workflow_run"), dict):
+            raise ValueError("workflow_run event payload is malformed")
+        run = event["workflow_run"]
+        token = os.environ["GH_TOKEN"]
+        repo = os.environ["REPOSITORY"]
+        jobs = fetch_jobs(repo, os.environ.get("RUN_ID") or run.get("id"), token)
+        result = classify_sentinel_only(run, jobs, sentinel_trust_for(run, repo, token))
+    except Exception as error:  # fail open: malformed sentinel evidence must not stop collection
+        print(f"::warning title=Draft sentinel prefilter skipped::{error}")
+        result = False
+    write_output(result)
+    if result:
+        print("draft verification sentinel; skipping expensive insight collection")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -221,19 +221,20 @@ type workflowEnvelope struct {
 }
 
 type workflowRun struct {
-	ID           int64         `json:"id"`
-	Name         string        `json:"name"`
-	DisplayTitle string        `json:"display_title"`
-	HeadBranch   string        `json:"head_branch"`
-	HeadSHA      string        `json:"head_sha"`
-	HTMLURL      string        `json:"html_url"`
-	Conclusion   string        `json:"conclusion"`
-	RunAttempt   int           `json:"run_attempt"`
-	Event        string        `json:"event"`
-	CreatedAt    string        `json:"created_at"`
-	UpdatedAt    string        `json:"updated_at"`
-	Jobs         []workflowJob `json:"jobs"`
-	JobsComplete *bool         `json:"jobs_complete"`
+	ID              int64         `json:"id"`
+	Name            string        `json:"name"`
+	DisplayTitle    string        `json:"display_title"`
+	HeadBranch      string        `json:"head_branch"`
+	HeadSHA         string        `json:"head_sha"`
+	HTMLURL         string        `json:"html_url"`
+	Conclusion      string        `json:"conclusion"`
+	RunAttempt      int           `json:"run_attempt"`
+	Event           string        `json:"event"`
+	CreatedAt       string        `json:"created_at"`
+	UpdatedAt       string        `json:"updated_at"`
+	Jobs            []workflowJob `json:"jobs"`
+	JobsComplete    *bool         `json:"jobs_complete"`
+	SentinelTrusted bool          `json:"sentinel_trusted"`
 }
 
 type workflowJob struct {
@@ -302,7 +303,7 @@ func isDraftVerificationSentinelJob(run workflowRun, job workflowJob) bool {
 		(run.Name == "Hygiene Gates" && job.Name == "Structural hygiene")
 	return sentinelShape &&
 		run.Event == "pull_request" &&
-		failedStepNames(job.Steps) == "Reject draft pull request"
+		hasExactFailedStep(job.Steps, "Reject draft pull request")
 }
 
 func runEvents(run workflowRun, repository string) []Event {
@@ -335,9 +336,10 @@ func runEvents(run workflowRun, repository string) []Event {
 			continue
 		}
 		if isDraftVerificationSentinelJob(run, job) {
-			// Sentinel failures are never product evidence themselves, but only
-			// complete jobs evidence may suppress the run-level failure fallback.
-			if jobsComplete {
+			// Sentinel failures are never product evidence themselves. Suppression
+			// additionally requires immutable trusted-workflow provenance and complete
+			// jobs evidence; otherwise the run-level failure fallback stays visible.
+			if jobsComplete && run.SentinelTrusted {
 				draftSentinel = true
 			}
 			continue
@@ -377,6 +379,16 @@ func runEvents(run workflowRun, repository string) []Event {
 		})
 	}
 	return events
+}
+
+func hasExactFailedStep(steps []workflowStep, want string) bool {
+	names := make([]string, 0, len(steps))
+	for _, step := range steps {
+		if workflowFailed(step.Conclusion) {
+			names = append(names, step.Name)
+		}
+	}
+	return len(names) == 1 && names[0] == want
 }
 
 func failedStepNames(steps []workflowStep) string {

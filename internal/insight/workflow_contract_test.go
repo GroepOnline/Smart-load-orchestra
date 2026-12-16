@@ -45,8 +45,9 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 	}
 }
 
-// TestErrorToInsightWorkflowContract guards the embedded collector contract
-// that the Go unit tests cannot execute directly.
+// TestErrorToInsightWorkflowContract guards the extracted sentinel classifier
+// and the embedded collector contract that the Go unit tests cannot execute
+// directly as a GitHub workflow.
 func TestErrorToInsightWorkflowContract(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("../../.github/workflows/error-to-insight.yml")
@@ -60,29 +61,54 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`slimmed["jobs"] = run["jobs"]`,
 		`if "jobs_complete" in run:`,
 		`slimmed["jobs_complete"] = run["jobs_complete"]`,
+		`slimmed["sentinel_trusted"] = run["sentinel_trusted"]`,
 		`run["jobs_complete"] = jobs_complete`,
 		`slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]`,
 		`"status": "completed"`,
 		`"failure", "timed_out", "startup_failure", "action_required"`,
-		`("Hygiene Gates", "Structural hygiene")`,
-		`"/jobs?filter=latest&per_page=100"`,
-		`"X-GitHub-Api-Version": "2026-03-10"`,
-		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
-		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
-		"jobs response exceeds 8 MiB",
-		"import http.client",
-		"except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:",
-		"run[\"jobs\"], jobs_complete = jobs_for(run[\"id\"])",
+		"import scripts.error_to_insight_sentinel as sentinel_contract",
+		"bind_sentinel_trust(run)",
+		`run["jobs"], jobs_complete = jobs_for(run["id"])`,
 		"if not jobs_complete or not draft_sentinel_only(run):",
 		"if jobs_complete and draft_sentinel_only(run):",
-		"jobs response is incomplete",
+		"name: Checkout default branch",
 		"name: Classify draft verification sentinel",
-		"write_output(\"true\" if sentinel_only else \"false\")",
+		"run: python3 scripts/error_to_insight_sentinel.py",
 		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
 		"if len(runs) >= 20:",
 	} {
 		if !strings.Contains(workflow, want) {
 			t.Errorf("error-to-insight workflow missing contract fragment %q", want)
+		}
+	}
+	checkout := strings.Index(workflow, "name: Checkout default branch")
+	classify := strings.Index(workflow, "name: Classify draft verification sentinel")
+	if checkout < 0 || classify < 0 || checkout > classify {
+		t.Error("trusted default-branch checkout must precede sentinel classification")
+	}
+
+	raw, err = os.ReadFile("../../scripts/error_to_insight_sentinel.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	classifier := string(raw)
+	for _, want := range []string{
+		`"/jobs?filter=latest&per_page=100"`,
+		`"X-GitHub-Api-Version": "2026-03-10"`,
+		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
+		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
+		"MAX_JOBS_BYTES = 8 * 1024 * 1024",
+		"import http.client",
+		"except Exception as error:  # fail open: malformed sentinel evidence must not stop collection",
+		"jobs response is incomplete",
+		"def exact_failed_step_names(job):",
+		"def validate_jobs_payload(data):",
+		`def sentinel_trust_evidence(run, repo, token, root="."):`,
+		`accept="application/vnd.github.raw+json"`,
+		"return head_blob == default_blob",
+	} {
+		if !strings.Contains(classifier, want) {
+			t.Errorf("sentinel classifier missing contract fragment %q", want)
 		}
 	}
 }
