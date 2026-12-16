@@ -404,14 +404,15 @@ func parseScoreBound(s string) (val float64, exclusive bool) {
 	return atof(s), false
 }
 
-func (f *fakeServer) zrange(args []string) any {
+type zrangePair struct {
+	m string
+	s int64
+}
+
+func (f *fakeServer) zrangePairs(args []string) []zrangePair {
 	minVal, minExcl := parseScoreBound(args[2])
 	maxVal, maxExcl := parseScoreBound(args[3])
-	type pair struct {
-		m string
-		s int64
-	}
-	pairs := []pair{}
+	pairs := []zrangePair{}
 	for m, s := range f.zsets[args[1]] {
 		fs := float64(s)
 		if (minExcl && fs <= minVal) || (!minExcl && fs < minVal) {
@@ -420,7 +421,7 @@ func (f *fakeServer) zrange(args []string) any {
 		if (maxExcl && fs >= maxVal) || (!maxExcl && fs > maxVal) {
 			continue
 		}
-		pairs = append(pairs, pair{m, s})
+		pairs = append(pairs, zrangePair{m, s})
 	}
 	sort.Slice(pairs, func(i, j int) bool {
 		if pairs[i].s == pairs[j].s {
@@ -428,6 +429,11 @@ func (f *fakeServer) zrange(args []string) any {
 		}
 		return pairs[i].s < pairs[j].s
 	})
+	return pairs
+}
+
+func (f *fakeServer) zrange(args []string) any {
+	pairs := f.zrangePairs(args)
 	out := make([]any, 0, len(pairs))
 	for _, p := range pairs {
 		out = append(out, p.m)
@@ -435,26 +441,53 @@ func (f *fakeServer) zrange(args []string) any {
 	return out
 }
 
-// zrangeByScore serves ZRANGE key min max (BYSCORE|BYLEX) [LIMIT offset count].
+// zrangeByScore serves ZRANGE key min max (BYSCORE|BYLEX) [LIMIT offset count] [WITHSCORES].
 func (f *fakeServer) zrangeByScore(args []string) any {
 	if len(args) < 5 {
 		return errReply("ERR fake: ZRANGE requires BYSCORE or BYLEX")
 	}
-	var out []any
+	hasLimit := false
+	var off, count int
+	withScores := false
+	for i := 5; i < len(args); i++ {
+		switch {
+		case strings.EqualFold(args[i], "LIMIT") && i+2 < len(args):
+			hasLimit = true
+			off, count = int(atoi(args[i+1])), int(atoi(args[i+2]))
+			i += 2
+		case strings.EqualFold(args[i], "WITHSCORES"):
+			withScores = true
+		}
+	}
 	switch {
 	case strings.EqualFold(args[4], "BYSCORE"):
-		out = f.zrange(args[:4]).([]any)
+		pairs := f.zrangePairs(args[:4])
+		if hasLimit {
+			pairs = pairs[min(off, len(pairs)):]
+			pairs = pairs[:min(count, len(pairs))]
+		}
+		if withScores {
+			out := make([]any, 0, len(pairs)*2)
+			for _, p := range pairs {
+				out = append(out, p.m, strconv.FormatInt(p.s, 10))
+			}
+			return out
+		}
+		out := make([]any, 0, len(pairs))
+		for _, p := range pairs {
+			out = append(out, p.m)
+		}
+		return out
 	case strings.EqualFold(args[4], "BYLEX"):
-		out = f.zrangeLex(args[:4]).([]any)
+		out := f.zrangeLex(args[:4]).([]any)
+		if hasLimit {
+			out = out[min(off, len(out)):]
+			out = out[:min(count, len(out))]
+		}
+		return out
 	default:
 		return errReply("ERR fake: only ZRANGE ... BYSCORE/BYLEX is supported")
 	}
-	if len(args) == 8 && strings.EqualFold(args[5], "LIMIT") {
-		off, count := int(atoi(args[6])), int(atoi(args[7]))
-		out = out[min(off, len(out)):]
-		out = out[:min(count, len(out))]
-	}
-	return out
 }
 
 func (f *fakeServer) zrangeLex(args []string) any {
@@ -613,16 +646,24 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
-	if _, exists := att["state"]; exists {
+	if state, exists := att["state"]; exists {
 		if att["job"] != jobID {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
 		}
-		exp := atoi(att["lease_exp"])
+		existingLeaseExp := atoi(att["lease_exp"])
+		exp := existingLeaseExp
 		if raw, ok := att["accept_lease_exp"]; ok {
 			exp = atoi(raw)
 		}
 		if att["sys"] == "" || atoi(att["fence"]) < 1 || exp == 0 {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		}
+		if state == "offered" && att["sys"] == sysID {
+			repairExp := existingLeaseExp
+			if repairExp == 0 {
+				repairExp = exp
+			}
+			f.zset(keys[4])[aid] = repairExp
 		}
 		return []any{att["sys"], atoi(att["fence"]), exp}, nil
 	}

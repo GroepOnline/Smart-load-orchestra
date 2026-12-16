@@ -380,3 +380,52 @@ func TestCancelOfferedAttemptMissingAndMalformedInput(t *testing.T) {
 		t.Fatalf("bad job err=%v, want ErrKey", err)
 	}
 }
+
+func TestOfferAttemptReplayRepairsMissingOfferIndex(t *testing.T) {
+	env := newEnv(t, nil)
+	ctx := context.Background()
+	seedDispatchAdmissionSystem(t, env, "p1", "s1", 2)
+
+	in := dispatchOfferInput("p1", "s1", "a-predeploy", "j-predeploy")
+	offer, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	offersKey, err := PoolSystemOffersKey("p1", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a pre-deploy or missing-index offered attempt by removing it from :offers.
+	env.fake.mu.Lock()
+	delete(env.fake.zsets[offersKey], in.AttemptID)
+	env.fake.mu.Unlock()
+
+	replay, err := env.store.OfferAttempt(ctx, in, Pin{})
+	if err != nil {
+		t.Fatalf("replay OfferAttempt: %v", err)
+	}
+	if replay != offer {
+		t.Fatalf("replay=%#v want %#v", replay, offer)
+	}
+	env.fake.mu.Lock()
+	score, ok := env.fake.zsets[offersKey][in.AttemptID]
+	env.fake.mu.Unlock()
+	if !ok || score != offer.LeaseExpiresAtMs {
+		t.Fatalf("repaired offer index present=%v score=%d, want true and %d", ok, score, offer.LeaseExpiresAtMs)
+	}
+
+	// Once claimed, an idempotent replay must NOT re-add the attempt to :offers.
+	if _, _, err := env.store.ClaimAttempt(ctx, "p1", "s1", in.AttemptID, time.Minute, Pin{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.OfferAttempt(ctx, in, Pin{}); err != nil {
+		t.Fatalf("replay OfferAttempt after claim: %v", err)
+	}
+	env.fake.mu.Lock()
+	_, readded := env.fake.zsets[offersKey][in.AttemptID]
+	env.fake.mu.Unlock()
+	if readded {
+		t.Fatal("claimed attempt was unexpectedly re-added to offer index on replay")
+	}
+}

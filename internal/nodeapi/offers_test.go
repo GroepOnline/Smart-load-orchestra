@@ -267,6 +267,147 @@ func TestOpenNodeChannelCachesPoolIDAcrossPollTicks(t *testing.T) {
 	}
 }
 
+func TestOfferedAttemptsReplayRepairsMissingIndex(t *testing.T) {
+	ctx := context.Background()
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+
+	attID := env.id(t, domain.KindAttempt)
+	jobID := env.id(t, domain.KindJob)
+	in := redisstore.OfferAttemptInput{
+		PoolID: poolID, SystemID: sysID, AttemptID: attID, JobID: jobID,
+		HandoffMode: domain.HandoffJITEphemeral, Isolation: "moby-rootless", EstimatedUnits: 1,
+		Resources: domain.Resources{CPUMillis: 100, MemoryBytes: 100}, RequiredCapabilities: []string{"linux"},
+		AcceptTTL: 30 * time.Second,
+	}
+	offer, err := env.store.OfferAttempt(ctx, in, redisstore.Pin{})
+	if err != nil {
+		t.Fatalf("initial OfferAttempt: %v", err)
+	}
+	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a pre-deploy offer that exists in the attempt hash but not in :offers.
+	env.fake.mu.Lock()
+	delete(env.fake.zsets[offersKey], attID)
+	env.fake.mu.Unlock()
+
+	before, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
+	if err != nil {
+		t.Fatalf("OfferedAttemptsInPool before replay: %v", err)
+	}
+	if len(before) != 0 {
+		t.Fatalf("before replay got %d offers, want 0", len(before))
+	}
+
+	// Replay OfferAttempt: must repair :offers and make the offer visible again.
+	replay, err := env.store.OfferAttempt(ctx, in, redisstore.Pin{})
+	if err != nil {
+		t.Fatalf("replay OfferAttempt: %v", err)
+	}
+	if replay != offer {
+		t.Fatalf("replay=%+v, want %+v", replay, offer)
+	}
+
+	after, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
+	if err != nil {
+		t.Fatalf("OfferedAttemptsInPool after replay: %v", err)
+	}
+	if len(after) != 1 || after[0].ID != attID {
+		t.Fatalf("after replay got %+v, want [%s]", after, attID)
+	}
+}
+
+func TestOfferedAttemptsScoreCursorPaginationMutationTolerant(t *testing.T) {
+	ctx := context.Background()
+	env := newNodeTestEnv(t)
+	env.svc.cfg.ChannelPageLimit = 2
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+
+	// Raise system capacity so multiple concurrent offers fit.
+	sysKey, err := redisstore.PoolSystemKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.fake.mu.Lock()
+	env.fake.hash(sysKey)["max_concurrency"] = "10"
+	env.fake.hash(sysKey)["available_slots"] = "10"
+	env.fake.hash(sysKey)["capacity_cpu_millis"] = "10000"
+	env.fake.hash(sysKey)["cpu_millis"] = "10000"
+	env.fake.hash(sysKey)["capacity_memory_bytes"] = "10240"
+	env.fake.hash(sysKey)["memory_bytes"] = "10240"
+	env.fake.mu.Unlock()
+
+	// Seed 2 valid offers with distinct future scores on page 2.
+	page2First := env.id(t, domain.KindAttempt)
+	page2Second := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, page2First, env.id(t, domain.KindJob))
+	offerTestAttempt(t, env.store, poolID, sysID, page2Second, env.id(t, domain.KindJob))
+
+	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseMs := env.clock.Now().UnixMilli()
+	// Place two stale entries ahead of the valid offers so page 1 returns only stale
+	// entries and forces pagination to page 2.
+	env.fake.mu.Lock()
+	env.fake.zset(offersKey)["att_stale_1"] = baseMs + 1000
+	env.fake.zset(offersKey)["att_stale_2"] = baseMs + 2000
+	env.fake.zset(offersKey)[page2First] = baseMs + 3000
+	env.fake.zset(offersKey)[page2Second] = baseMs + 4000
+
+	// Between page 1 and page 2 (intercepted right before the 2nd ZRANGE executes),
+	// remove the earlier-scored entry "att_stale_1". Under absolute-offset pagination
+	// this shifted page 2 and skipped page2First.
+	var zrangeCalls atomic.Int64
+	env.fake.onCommand = func(args []string) {
+		if len(args) >= 2 && strings.EqualFold(args[0], "ZRANGE") && args[1] == offersKey {
+			if zrangeCalls.Add(1) == 2 {
+				delete(env.fake.zsets[offersKey], "att_stale_1")
+			}
+		}
+	}
+	env.fake.mu.Unlock()
+
+	got, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
+	if err != nil {
+		t.Fatalf("OfferedAttemptsInPool: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != page2First || got[1].ID != page2Second {
+		t.Fatalf("got offers=%+v, want [%s, %s]", got, page2First, page2Second)
+	}
+	if calls := zrangeCalls.Load(); calls < 2 {
+		t.Fatalf("expected >=2 ZRANGE calls for pagination, got %d", calls)
+	}
+
+	// Also verify tieOffset progression when >2 pages share the exact same millisecond score.
+	sameScore := baseMs + 5000
+	tieValid := env.id(t, domain.KindAttempt)
+	offerTestAttempt(t, env.store, poolID, sysID, tieValid, env.id(t, domain.KindJob))
+	env.fake.mu.Lock()
+	env.fake.onCommand = nil
+	env.fake.zsets[offersKey] = map[string]int64{
+		"att_000001": sameScore,
+		"att_000002": sameScore,
+		"att_000003": sameScore,
+		"att_000004": sameScore,
+		"att_000005": sameScore,
+		tieValid:     sameScore,
+	}
+	env.fake.mu.Unlock()
+
+	gotTie, err := env.svc.OfferedAttemptsInPool(ctx, poolID, sysID)
+	if err != nil {
+		t.Fatalf("OfferedAttemptsInPool same-ms tie cluster: %v", err)
+	}
+	if len(gotTie) != 1 || gotTie[0].ID != tieValid {
+		t.Fatalf("tie cluster got=%+v, want [%s]", gotTie, tieValid)
+	}
+}
+
 // legacyScanPoolLeases mirrors the pre-1GR-2000 full-pool lease scan for
 // apples-to-apples benchmark comparison against OfferedAttemptsInPool.
 func legacyScanPoolLeases(ctx context.Context, svc *Service, poolID, sysID string) ([]Attempt, error) {

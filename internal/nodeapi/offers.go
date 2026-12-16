@@ -59,10 +59,82 @@ func (s *Service) OfferedAttempts(ctx context.Context, sysID string) ([]Attempt,
 	return s.OfferedAttemptsInPool(ctx, poolID, sysID)
 }
 
+type offerPageCursor struct {
+	minScore  int64
+	exclusive bool
+	seenAtMin map[string]struct{}
+	tieOffset int64
+}
+
+func newOfferPageCursor(nowMs int64) *offerPageCursor {
+	return &offerPageCursor{
+		minScore:  nowMs,
+		exclusive: true,
+		seenAtMin: make(map[string]struct{}),
+	}
+}
+
+func (c *offerPageCursor) start() string {
+	s := strconv.FormatInt(c.minScore, 10)
+	if c.exclusive {
+		return "(" + s
+	}
+	return s
+}
+
+func (c *offerPageCursor) fetchCount(pageLimit int) int64 {
+	if c.tieOffset == 0 && len(c.seenAtMin) > 0 {
+		return int64(pageLimit + len(c.seenAtMin))
+	}
+	return int64(pageLimit)
+}
+
+func (c *offerPageCursor) filterUnseen(entries []redis.Z) []string {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		id, ok := entry.Member.(string)
+		if !ok {
+			continue
+		}
+		if !c.exclusive && int64(entry.Score) == c.minScore {
+			if _, seen := c.seenAtMin[id]; seen {
+				continue
+			}
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (c *offerPageCursor) advance(entries []redis.Z) {
+	maxScore := int64(entries[len(entries)-1].Score)
+	if c.exclusive || maxScore > c.minScore {
+		c.minScore = maxScore
+		c.exclusive = false
+		clear(c.seenAtMin)
+		c.tieOffset = 0
+		for _, entry := range entries {
+			if int64(entry.Score) == maxScore {
+				if id, ok := entry.Member.(string); ok {
+					c.seenAtMin[id] = struct{}{}
+				}
+			}
+		}
+		return
+	}
+	for _, entry := range entries {
+		if id, ok := entry.Member.(string); ok {
+			c.seenAtMin[id] = struct{}{}
+		}
+	}
+	c.tieOffset += int64(len(entries))
+}
+
 // OfferedAttemptsInPool queries the runner's per-system offer index
-// {pool:<pid>}:sys:<sysId>:offers for unexpired entries (score > nowMs), fetches
-// candidate attempt hashes in a single Valkey pipeline, verifies ownership and
-// offered state, and prunes any stale non-offered entries.
+// {pool:<pid>}:sys:<sysId>:offers for unexpired entries (score > nowMs) using
+// mutation-tolerant score-cursor pagination, fetches candidate attempt hashes
+// in a single Valkey pipeline, verifies ownership and offered state, and prunes
+// any stale non-offered entries.
 func (s *Service) OfferedAttemptsInPool(ctx context.Context, poolID, sysID string) ([]Attempt, error) {
 	offersKey, err := redisstore.PoolSystemOffersKey(poolID, sysID)
 	if err != nil {
@@ -74,33 +146,35 @@ func (s *Service) OfferedAttemptsInPool(ctx context.Context, poolID, sysID strin
 	}
 	out := make([]Attempt, 0)
 	var staleIDs []any
-	offset := int64(0)
-	nowMs := s.deps.Store.NowMs()
+	cursor := newOfferPageCursor(s.deps.Store.NowMs())
 	for len(out) < s.cfg.ChannelPageLimit {
-		ids, err := c.ZRangeArgs(ctx, redis.ZRangeArgs{
+		fetchCount := cursor.fetchCount(s.cfg.ChannelPageLimit)
+		entries, err := c.ZRangeArgsWithScores(ctx, redis.ZRangeArgs{
 			Key:     offersKey,
-			Start:   "(" + strconv.FormatInt(nowMs, 10),
+			Start:   cursor.start(),
 			Stop:    "+inf",
 			ByScore: true,
-			Offset:  offset,
-			Count:   int64(s.cfg.ChannelPageLimit),
+			Offset:  cursor.tieOffset,
+			Count:   fetchCount,
 		}).Result()
 		if err != nil {
 			return nil, fmt.Errorf("nodeapi: scan runner offers: %w", err)
 		}
-		if len(ids) == 0 {
+		if len(entries) == 0 {
 			break
 		}
-		offset += int64(len(ids))
-		page, stale, err := s.readOfferedAttemptsPage(ctx, c, poolID, sysID, ids, s.cfg.ChannelPageLimit-len(out))
-		if err != nil {
-			return nil, err
+		if ids := cursor.filterUnseen(entries); len(ids) > 0 {
+			page, stale, err := s.readOfferedAttemptsPage(ctx, c, poolID, sysID, ids, s.cfg.ChannelPageLimit-len(out))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, page...)
+			staleIDs = append(staleIDs, stale...)
 		}
-		out = append(out, page...)
-		staleIDs = append(staleIDs, stale...)
-		if len(ids) < s.cfg.ChannelPageLimit {
+		if len(out) >= s.cfg.ChannelPageLimit || int64(len(entries)) < fetchCount {
 			break
 		}
+		cursor.advance(entries)
 	}
 	if len(staleIDs) > 0 {
 		_ = c.ZRem(ctx, offersKey, staleIDs...).Err()

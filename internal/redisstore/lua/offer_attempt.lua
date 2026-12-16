@@ -73,14 +73,19 @@ if att_state ~= false then
   local assigned = redis.call('HGET', KEYS[3], 'sys')
   local existing_fence = tonumber(redis.call('HGET', KEYS[3], 'fence'))
   local accept_exp_raw = redis.call('HGET', KEYS[3], 'accept_lease_exp')
+  local lease_exp_raw = redis.call('HGET', KEYS[3], 'lease_exp')
+  local existing_lease_exp = tonumber(lease_exp_raw)
   local existing_exp
   if accept_exp_raw ~= false then
     existing_exp = tonumber(accept_exp_raw)
   else
-    existing_exp = tonumber(redis.call('HGET', KEYS[3], 'lease_exp'))
+    existing_exp = existing_lease_exp
   end
   if not assigned or assigned == '' or not existing_fence or existing_fence < 1 or not existing_exp then
     return redis.error_reply('ERR_ATTEMPT_CONFLICT')
+  end
+  if att_state == 'offered' and assigned == sys_id then
+    redis.call('ZADD', KEYS[5], existing_lease_exp or existing_exp, aid)
   end
   return { assigned, existing_fence, existing_exp }
 end

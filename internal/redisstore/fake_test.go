@@ -658,16 +658,24 @@ func mirrorOffer(f *fakeServer, keys, args []string) (any, *replyError) {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	att := f.hash(keys[2])
-	if _, exists := att["state"]; exists {
+	if state, exists := att["state"]; exists {
 		if att["job"] != jobID {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
 		}
-		exp := atoi(att["lease_exp"])
+		existingLeaseExp := atoi(att["lease_exp"])
+		exp := existingLeaseExp
 		if raw, ok := att["accept_lease_exp"]; ok {
 			exp = atoi(raw)
 		}
 		if att["sys"] == "" || atoi(att["fence"]) < 1 || exp == 0 {
 			return nil, errReply("ERR_ATTEMPT_CONFLICT")
+		}
+		if state == "offered" && att["sys"] == sysID {
+			repairExp := existingLeaseExp
+			if repairExp == 0 {
+				repairExp = exp
+			}
+			f.zset(keys[4])[aid] = repairExp
 		}
 		return []any{att["sys"], atoi(att["fence"]), exp}, nil
 	}
