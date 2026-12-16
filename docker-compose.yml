@@ -14,5 +14,32 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  chef-relay:
+    image: ghcr.io/groeponline/chef-relay:${CHEF_RELAY_IMAGE_TAG:-dev}
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile.chef-relay
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      CHEF_RELAY_CONFIG: /etc/chef-relay/relay.json
+      CHEF_LISTEN_ADDR: ":8081"
+      CHEF_REDIS_ADDR: "valkey:6379"
+      CHEF_REDIS_READINESS_TIMEOUT_MS: "2000"
+      CHEF_LOG_LEVEL: "${CHEF_LOG_LEVEL:-info}"
+    ports:
+      - "127.0.0.1:8081:8081"
+    # Exceeds worker_shutdown_timeout_ms (10s) + http_shutdown_timeout_ms (5s).
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
 volumes:
   valkey-data:

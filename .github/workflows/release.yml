@@ -15,14 +15,16 @@ concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
-permissions:
-  actions: read
-  checks: read
-  contents: write
+permissions: {}
 
 jobs:
   release:
     name: Build and publish release artifacts
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      packages: write
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
@@ -126,7 +128,7 @@ jobs:
       - name: Render release notes
         run: tools/release-notes.sh "$version" dist-release release-notes.md
 
-      - name: Create or complete GitHub release
+      - name: Verify immutable tag before publishing
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -149,8 +151,14 @@ jobs:
             echo "immutable tag check failed: $tag now points at $tag_object_sha, not validated target $target" >&2
             exit 1
           fi
+
+      - name: Create or complete GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
           prerelease=0
-          case "$version" in
+          case "${version%%+*}" in
             *-*) prerelease=1 ;;
           esac
           if ! gh release view "$tag" >/dev/null 2>&1; then
@@ -178,3 +186,81 @@ jobs:
               gh release upload "$tag" "$file"
             fi
           done
+
+      - name: Build and push multi-arch chef-relay OCI image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          build_date="$(git show -s --format=%cI "$commit")"
+          owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${owner}/chef-relay"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          if ! docker buildx inspect chef-relay-builder >/dev/null 2>&1; then
+            docker buildx create --name chef-relay-builder --driver docker-container --use
+          else
+            docker buildx use chef-relay-builder
+          fi
+          # OCI tags disallow SemVer's + separator. An underscore is
+          # unambiguous because it cannot occur in a valid SemVer.
+          image_version="${version/+/_}"
+          version_tags=()
+          for candidate in "${image}:${image_version}" "${image}:v${image_version}"; do
+            if docker buildx imagetools inspect "$candidate" >/dev/null 2>&1; then
+              echo "OCI tag already exists; preserving immutable tag: $candidate"
+            else
+              version_tags+=(-t "$candidate")
+            fi
+          done
+          is_highest_stable="$(VERSION="$version" git tag -l 'v*' | VERSION="$version" python3 - <<'PYEOF'
+          import os
+          import re
+          import sys
+
+          stable_re = re.compile(r'^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$')
+          current = os.environ["VERSION"]
+          m = stable_re.match(current)
+          if not m:
+              print("0")
+              sys.exit(0)
+          cur_tuple = tuple(int(g) for g in m.groups())
+          highest = cur_tuple
+          for line in sys.stdin:
+              tm = stable_re.match(line.strip())
+              if tm:
+                  t = tuple(int(g) for g in tm.groups())
+                  if t > highest:
+                      highest = t
+          print("1" if cur_tuple == highest else "0")
+          PYEOF
+          )"
+          if [ "${#version_tags[@]}" -eq 0 ]; then
+            if [ "$is_highest_stable" = 1 ]; then
+              src_digest="$(docker buildx imagetools inspect "${image}:v${image_version}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+              latest_digest="$(docker buildx imagetools inspect "${image}:latest" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true)"
+              if [ "$src_digest" != "$latest_digest" ]; then
+                docker buildx imagetools create -t "${image}:latest" "${image}:v${image_version}"
+              else
+                echo "OCI :latest already points at ${image}:v${image_version} (${src_digest})"
+              fi
+            fi
+            echo "all immutable OCI version tags already published; skipping buildx push"
+            exit 0
+          fi
+          tags=("${version_tags[@]}")
+          if [ "$is_highest_stable" = 1 ]; then
+            tags+=(-t "${image}:latest")
+          fi
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file Dockerfile.chef-relay \
+            --build-arg "VERSION=${version}" \
+            --build-arg "COMMIT=${commit}" \
+            --build-arg "BUILD_DATE=${build_date}" \
+            "${tags[@]}" \
+            --push \
+            .

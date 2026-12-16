@@ -20,6 +20,7 @@ func TestFileConfigMillisecondBounds(t *testing.T) {
 		"WebhookDeliveryTimeoutMS": &cfg.WebhookDeliveryTimeoutMS,
 		"HTTPReadHeaderTimeoutMS":  &cfg.HTTPReadHeaderTimeoutMS,
 		"HTTPShutdownTimeoutMS":    &cfg.HTTPShutdownTimeoutMS,
+		"WorkerShutdownTimeoutMS":  &cfg.WorkerShutdownTimeoutMS,
 		"WaitAOF.TimeoutMS":        &cfg.WaitAOF.TimeoutMS,
 	} {
 		t.Run(name, func(t *testing.T) {

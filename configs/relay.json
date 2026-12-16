@@ -16,6 +16,7 @@
   "webhook_secret_binding": "webhook",
   "http_read_header_timeout_ms": 5000,
   "http_shutdown_timeout_ms": 5000,
+  "worker_shutdown_timeout_ms": 10000,
   "waitaof": {
     "local": 1,
     "replicas": 0,
