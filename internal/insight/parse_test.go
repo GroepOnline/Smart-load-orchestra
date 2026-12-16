@@ -296,6 +296,19 @@ func TestDraftSentinelRequiresTrustedWorkflowProvenanceInPayloads(t *testing.T) 
 	}
 }
 
+func TestMistypedSentinelEvidenceDoesNotRejectWorkflowPayload(t *testing.T) {
+	t.Parallel()
+	genuineJob := `{"id":6,"name":"verify (amd64)","conclusion":"failure","steps":[]}`
+	payload := `{"workflow_runs":[{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","jobs_complete":"true","sentinel_trusted":"true","jobs":[` + genuineJob + `]}]}`
+	got, err := Parse(SourceWorkflow, []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Signal != "Milestone verification / verify (amd64)" {
+		t.Fatalf("mistyped sentinel evidence produced %+v, want the genuine job failure", got)
+	}
+}
+
 func TestWorkflowFingerprintStableAcrossBranchesAndCommits(t *testing.T) {
 	t.Parallel()
 	makeRun := func(branch, sha string) workflowRun {

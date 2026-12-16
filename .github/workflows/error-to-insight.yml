@@ -96,6 +96,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           import datetime
+          import http.client
           import json
           import os
           import importlib.util
@@ -166,10 +167,9 @@ jobs:
 
           def jobs_for(run_id):
               try:
-                  data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
-                  raw_jobs = sentinel_contract.validate_jobs_payload(data)
+                  raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ["GH_TOKEN"])
                   jobs = [slim_job(job) for job in raw_jobs]
-              except (OSError, TypeError, ValueError, subprocess.CalledProcessError):
+              except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):
                   return [], False
               return jobs, True
 

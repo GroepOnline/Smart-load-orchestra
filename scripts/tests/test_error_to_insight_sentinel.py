@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -111,6 +112,52 @@ class MalformedEvidenceTests(unittest.TestCase):
                 self.assertEqual(sentinel.main(), 0)
             with open(output_path, encoding="utf-8") as handle:
                 self.assertIn(f"sentinel_only={expected}\n", handle.read())
+
+
+class JobsPaginationTests(unittest.TestCase):
+    def test_fetch_jobs_reads_all_bounded_pages(self):
+        total = 101
+
+        def payload(page):
+            count = 100 if page == 1 else 1
+            start = (page - 1) * 100
+            return json.dumps(
+                {
+                    "total_count": total,
+                    "jobs": [
+                        {"id": index, "name": f"job-{index}", "steps": []}
+                        for index in range(start, start + count)
+                    ],
+                }
+            ).encode()
+
+        urls = []
+
+        def fake_request(url, token, accept="application/vnd.github+json", max_bytes=sentinel.MAX_JOBS_BYTES):
+            urls.append(url)
+            page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0])
+            return payload(page)
+
+        with mock.patch.object(sentinel, "github_json_request", side_effect=fake_request):
+            jobs = sentinel.fetch_jobs("o/r", 123, "token")
+        self.assertEqual(len(jobs), total)
+        self.assertEqual(len(urls), 2)
+        self.assertIn("page=1", urls[0])
+        self.assertIn("page=2", urls[1])
+
+    def test_fetch_jobs_rejects_total_count_mutation_between_pages(self):
+        responses = {
+            1: {"total_count": 101, "jobs": [{"id": index, "steps": []} for index in range(100)]},
+            2: {"total_count": 102, "jobs": [{"id": 100, "steps": []}]},
+        }
+
+        def fake_request(url, token, accept="application/vnd.github+json", max_bytes=sentinel.MAX_JOBS_BYTES):
+            page = int(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["page"][0])
+            return json.dumps(responses[page]).encode()
+
+        with mock.patch.object(sentinel, "github_json_request", side_effect=fake_request):
+            with self.assertRaisesRegex(ValueError, "total_count changed"):
+                sentinel.fetch_jobs("o/r", 123, "token")
 
 
 def sentinel_workflow():

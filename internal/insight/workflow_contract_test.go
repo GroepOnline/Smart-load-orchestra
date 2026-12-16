@@ -21,12 +21,13 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 		"name: verify-cluster",
 		"name: verify-cluster (arm64)",
 		"name: verify\n",
-		"name: Reject draft pull request",
-		"ready_for_review reruns exact validation",
 	} {
 		if !strings.Contains(workflow, want) {
-			t.Errorf("verify workflow missing draft-sentinel contract fragment %q", want)
+			t.Errorf("verify workflow missing verification contract fragment %q", want)
 		}
+	}
+	if !workflowDraftSentinelShape(workflow) {
+		t.Error("verify workflow missing the active draft-sentinel step shape")
 	}
 
 	raw, err = os.ReadFile("../../.github/workflows/hygiene.yml")
@@ -36,25 +37,34 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 	workflow = string(raw)
 	for _, want := range []string{
 		"name: Structural hygiene",
-		"name: Reject draft pull request",
-		"ready_for_review reruns exact validation",
 	} {
 		if !strings.Contains(workflow, want) {
-			t.Errorf("hygiene workflow missing draft-sentinel contract fragment %q", want)
+			t.Errorf("hygiene workflow missing verification contract fragment %q", want)
 		}
+	}
+	if !workflowDraftSentinelShape(workflow) {
+		t.Error("hygiene workflow missing the active draft-sentinel step shape")
 	}
 }
 
-// workflowStepIndex finds an active YAML-like step item by name. This narrow
-// scanner deliberately ignores comments and deeper scalar text; the workflow
-// runtime has no YAML parser dependency, but a substring search is not enough
-// for an ordering guarantee.
-func workflowStepIndex(workflow, stepName string) int {
+type activeWorkflowStep struct {
+	index  int
+	offset int
+	indent int
+	name   string
+}
+
+// activeWorkflowStepItems finds YAML-like step items while deliberately
+// ignoring comments and deeper scalar text; the workflow runtime has no YAML
+// parser dependency, but a substring search is not enough for an ordering or
+// active-shape guarantee.
+func activeWorkflowStepItems(workflow string) []activeWorkflowStep {
 	lines := strings.Split(workflow, "\n")
 	offset := 0
 	inSteps := false
 	stepsIndent := -1
-	for _, line := range lines {
+	items := []activeWorkflowStep{}
+	for index, line := range lines {
 		lineOffset := offset
 		offset += len(line) + 1
 		trimmed := strings.TrimSpace(line)
@@ -77,11 +87,59 @@ func workflowStepIndex(workflow, stepName string) int {
 		if indent != stepsIndent+2 || !strings.HasPrefix(trimmed, "- name: ") {
 			continue
 		}
-		if strings.TrimPrefix(trimmed, "- name: ") == stepName {
-			return lineOffset
+		items = append(items, activeWorkflowStep{
+			index:  index,
+			offset: lineOffset,
+			indent: indent,
+			name:   strings.TrimPrefix(trimmed, "- name: "),
+		})
+	}
+	return items
+}
+
+func workflowStepIndex(workflow, stepName string) int {
+	for _, item := range activeWorkflowStepItems(workflow) {
+		if item.name == stepName {
+			return item.offset
 		}
 	}
 	return -1
+}
+
+func workflowDraftSentinelShape(workflow string) bool {
+	lines := strings.Split(workflow, "\n")
+	for _, item := range activeWorkflowStepItems(workflow) {
+		if item.name != "Reject draft pull request" {
+			continue
+		}
+		keyIndent := item.indent + 2
+		activeGuard := false
+		sawError := false
+		sawExit := false
+		for _, candidate := range lines[item.index+1:] {
+			trimmed := strings.TrimSpace(candidate)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			indent := len(candidate) - len(strings.TrimLeft(candidate, " "))
+			if indent <= item.indent {
+				break
+			}
+			if indent == keyIndent && trimmed == "if: github.event_name == 'pull_request' && github.event.pull_request.draft == true" {
+				activeGuard = true
+			}
+			if trimmed == `echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"` {
+				sawError = true
+			}
+			if trimmed == "exit 1" {
+				sawExit = true
+			}
+		}
+		if activeGuard && sawError && sawExit {
+			return true
+		}
+	}
+	return false
 }
 
 // TestErrorToInsightWorkflowContract guards the extracted sentinel classifier
@@ -109,7 +167,8 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		"importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
 		"bind_sentinel_trust(run)",
 		`run["jobs"], jobs_complete = jobs_for(run["id"])`,
-		`except (OSError, TypeError, ValueError, subprocess.CalledProcessError):`,
+		`raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ["GH_TOKEN"])`,
+		`except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):`,
 		"if not jobs_complete or not draft_sentinel_only(run):",
 		"if jobs_complete and draft_sentinel_only(run):",
 		"name: Checkout default branch",
@@ -134,7 +193,8 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 	}
 	classifier := string(raw)
 	for _, want := range []string{
-		`f"https://api.github.com/repos/{repo}/actions/runs/{quoted_run}/jobs?filter=latest&per_page=100"`,
+		`jobs?filter=latest&per_page=100&page={page}`,
+		"MAX_JOBS_PAGES = 10",
 		`"X-GitHub-Api-Version": "2026-03-10"`,
 		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
 		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
@@ -153,6 +213,48 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		if !strings.Contains(classifier, want) {
 			t.Errorf("sentinel classifier missing contract fragment %q", want)
 		}
+	}
+}
+
+func TestWorkflowDraftSentinelShapeIgnoresCommentsAndScalarText(t *testing.T) {
+	t.Parallel()
+	valid := strings.Join([]string{
+		"jobs:",
+		"  verify:",
+		"    steps:",
+		"      - name: Reject draft pull request",
+		"        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+		"        run: |",
+		`          echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"`,
+		"          exit 1",
+	}, "\n")
+	if !workflowDraftSentinelShape(valid) {
+		t.Fatal("active draft sentinel shape was not recognized")
+	}
+	commentedLines := []string{}
+	for _, line := range strings.Split(valid, "\n") {
+		commentedLines = append(commentedLines, "# "+line)
+	}
+	if workflowDraftSentinelShape(strings.Join(commentedLines, "\n")) {
+		t.Fatal("commented draft sentinel text satisfied the active contract")
+	}
+	detached := strings.Replace(valid, "        if: github.event_name", "          if: github.event_name", 1)
+	if workflowDraftSentinelShape(detached) {
+		t.Fatal("scalar-only guard text satisfied the active contract")
+	}
+	scalarFake := strings.Join([]string{
+		"jobs:",
+		"  verify:",
+		"    steps:",
+		"      - name: Prepare",
+		"        run: |",
+		"          - name: Reject draft pull request",
+		"            if: github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+		`            echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"`,
+		"            exit 1",
+	}, "\n")
+	if workflowDraftSentinelShape(scalarFake) {
+		t.Fatal("nested scalar draft sentinel text satisfied the active contract")
 	}
 }
 

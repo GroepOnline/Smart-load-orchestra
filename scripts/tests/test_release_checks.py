@@ -51,18 +51,17 @@ class TriggerScopeContract(unittest.TestCase):
         collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
         script = collect["run"]
         compile(script, "error-to-insight-collect.py", "exec")
-        self.assertIn('data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")', script)
-        self.assertIn("except (OSError, TypeError, ValueError, subprocess.CalledProcessError):", script)
+        self.assertIn('raw_jobs = sentinel_contract.fetch_jobs(repo, run_id, os.environ["GH_TOKEN"])', script)
+        self.assertIn("except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):", script)
         self.assertIn("return [], False", script)
 
     def test_verify_jobs_skip_draft_pull_requests_without_skipping_required_gates(self):
         for key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
             with self.subTest(job=key):
                 self.assertEqual(JOBS[key].get("if"), DRAFT_GUARD)
-        upload = JOBS["upload-coverage-go"]["if"]
-        self.assertTrue(
-            upload.startswith("${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && "),
-            upload,
+        self.assertEqual(
+            JOBS["upload-coverage-go"]["if"],
+            "${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && !cancelled() && needs.native-amd64.result == 'success' && needs.native-amd64.outputs.coverage-artifact-id != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}",
         )
         self.assertEqual(JOBS["verify"]["if"], "${{ !cancelled() }}")
         steps = JOBS["verify"]["steps"]

@@ -237,6 +237,61 @@ type workflowRun struct {
 	SentinelTrusted bool          `json:"sentinel_trusted"`
 }
 
+func optionalEvidenceBool(raw json.RawMessage) *bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var value bool
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil
+	}
+	return &value
+}
+
+func evidenceBool(raw json.RawMessage) bool {
+	value := optionalEvidenceBool(raw)
+	return value != nil && *value
+}
+
+func (run *workflowRun) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		ID              int64           `json:"id"`
+		Name            string          `json:"name"`
+		DisplayTitle    string          `json:"display_title"`
+		HeadBranch      string          `json:"head_branch"`
+		HeadSHA         string          `json:"head_sha"`
+		HTMLURL         string          `json:"html_url"`
+		Conclusion      string          `json:"conclusion"`
+		RunAttempt      int             `json:"run_attempt"`
+		Event           string          `json:"event"`
+		CreatedAt       string          `json:"created_at"`
+		UpdatedAt       string          `json:"updated_at"`
+		Jobs            []workflowJob   `json:"jobs"`
+		JobsComplete    json.RawMessage `json:"jobs_complete"`
+		SentinelTrusted json.RawMessage `json:"sentinel_trusted"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*run = workflowRun{
+		ID:              wire.ID,
+		Name:            wire.Name,
+		DisplayTitle:    wire.DisplayTitle,
+		HeadBranch:      wire.HeadBranch,
+		HeadSHA:         wire.HeadSHA,
+		HTMLURL:         wire.HTMLURL,
+		Conclusion:      wire.Conclusion,
+		RunAttempt:      wire.RunAttempt,
+		Event:           wire.Event,
+		CreatedAt:       wire.CreatedAt,
+		UpdatedAt:       wire.UpdatedAt,
+		Jobs:            wire.Jobs,
+		JobsComplete:    optionalEvidenceBool(wire.JobsComplete),
+		SentinelTrusted: evidenceBool(wire.SentinelTrusted),
+	}
+	return nil
+}
+
 type workflowJob struct {
 	ID          int64          `json:"id"`
 	Name        string         `json:"name"`

@@ -24,6 +24,7 @@ DRAFT_SENTINEL_STEP_FRAGMENTS = (
 )
 MAX_WORKFLOW_BYTES = 1024 * 1024
 MAX_JOBS_BYTES = 8 * 1024 * 1024
+MAX_JOBS_PAGES = 10
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -65,20 +66,15 @@ def sentinel_job(run, job):
     )
 
 
-def validate_jobs_payload(data):
+def validate_jobs_page(data):
     if not isinstance(data, dict):
         raise ValueError("jobs response is not an object")
     jobs = data.get("jobs", [])
     total_count = data.get("total_count")
     if not isinstance(jobs, list):
         raise ValueError("jobs response jobs field is not a list")
-    if (
-        not isinstance(total_count, int)
-        or isinstance(total_count, bool)
-        or total_count < 0
-        or len(jobs) != total_count
-    ):
-        raise ValueError("jobs response is incomplete")
+    if not isinstance(total_count, int) or isinstance(total_count, bool) or total_count < 0:
+        raise ValueError("jobs response total_count is invalid")
     for job in jobs:
         if not isinstance(job, dict):
             raise ValueError("jobs response contains a non-object job")
@@ -88,6 +84,13 @@ def validate_jobs_payload(data):
         for step in steps:
             if not isinstance(step, dict):
                 raise ValueError("jobs response contains a non-object job step")
+    return jobs, total_count
+
+
+def validate_jobs_payload(data):
+    jobs, total_count = validate_jobs_page(data)
+    if len(jobs) != total_count:
+        raise ValueError("jobs response is incomplete")
     return jobs
 
 
@@ -129,9 +132,22 @@ def github_json_request(url, token, accept="application/vnd.github+json", max_by
 
 def fetch_jobs(repo, run_id, token):
     quoted_run = urllib.parse.quote(str(run_id), safe="")
-    url = f"https://api.github.com/repos/{repo}/actions/runs/{quoted_run}/jobs?filter=latest&per_page=100"
-    payload = github_json_request(url, token, max_bytes=MAX_JOBS_BYTES)
-    return validate_jobs_payload(json.loads(payload.decode("utf-8")))
+    collected = []
+    expected_total = None
+    for page in range(1, MAX_JOBS_PAGES + 1):
+        url = f"https://api.github.com/repos/{repo}/actions/runs/{quoted_run}/jobs?filter=latest&per_page=100&page={page}"
+        payload = github_json_request(url, token, max_bytes=MAX_JOBS_BYTES)
+        jobs, total_count = validate_jobs_page(json.loads(payload.decode("utf-8")))
+        if expected_total is None:
+            expected_total = total_count
+        elif total_count != expected_total:
+            raise ValueError("jobs total_count changed during pagination")
+        collected.extend(jobs)
+        if len(collected) == expected_total:
+            return collected
+        if len(collected) > expected_total or not jobs:
+            raise ValueError("jobs response is inconsistent during pagination")
+    raise ValueError("jobs response exceeds bounded pagination")
 
 
 def fetch_head_workflow(repo, path, head_sha, token):
