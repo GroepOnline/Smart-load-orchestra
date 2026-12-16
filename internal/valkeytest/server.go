@@ -231,7 +231,7 @@ func waitReady(addr string, timeout time.Duration) error {
 // Start leases an isolated Valkey database from the shared test backend,
 // flushes it, and starts a thin RESP2 proxy in front of it. The proxy and
 // database lease are automatically cleaned up when t completes.
-func Start(t *testing.T) *Server {
+func Start(t testing.TB) *Server {
 	t.Helper()
 	b, err := getBackend()
 	if err != nil {

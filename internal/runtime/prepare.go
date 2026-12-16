@@ -42,6 +42,13 @@ type AttemptJobPlane interface {
 	GetAttemptJob(ctx context.Context, attemptID string) (AttemptJob, error)
 }
 
+// AttemptCredentialPlane is the optional Plane 2 surface used to mint
+// per-attempt repository credentials before HTTPS checkout. *NodeClient
+// implements it in production.
+type AttemptCredentialPlane interface {
+	IssueAttemptCredentials(ctx context.Context, attemptID string, fenceToken int64) (Credentials, error)
+}
+
 type jobImpactPreparer struct {
 	plane        AttemptJobPlane
 	materializer *ExactRepoMaterializer
@@ -291,6 +298,24 @@ func (p *jobImpactPreparer) failIfCancellationRequested(ctx context.Context, att
 	return nil
 }
 
+func (p *jobImpactPreparer) resolveAttemptGitToken(ctx context.Context, attempt Attempt) (string, error) {
+	if !p.materializer.RequiresHTTPSAuth() {
+		return "", nil
+	}
+	credPlane, ok := p.plane.(AttemptCredentialPlane)
+	if !ok {
+		return "", nil
+	}
+	creds, err := credPlane.IssueAttemptCredentials(ctx, attempt.ID, attempt.FenceToken)
+	if err != nil {
+		if errors.Is(context.Cause(ctx), errImpactExecutionTimeout) {
+			return "", fmt.Errorf("%w during attempt credential minting", errImpactExecutionTimeout)
+		}
+		return "", fmt.Errorf("runtime: issue attempt credentials: %w", err)
+	}
+	return creds.Token, nil
+}
+
 func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepared PreparedCommand, err error) {
 	prepareStarted := time.Now()
 	defer func() {
@@ -304,7 +329,16 @@ func (p *jobImpactPreparer) prepare(ctx context.Context, attempt Attempt) (prepa
 	}
 	executionCtx, cancel, deadline := executionTimeoutContext(ctx, prepareStarted, timeout)
 	defer cancel()
-	checkout, err := p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
+	gitToken, err := p.resolveAttemptGitToken(executionCtx, attempt)
+	if err != nil {
+		return PreparedCommand{}, err
+	}
+	var checkout *ExactRepoCheckout
+	if gitToken != "" {
+		checkout, err = p.materializer.MaterializeWithToken(executionCtx, attempt.ID, job.Impact, gitToken)
+	} else {
+		checkout, err = p.materializer.Materialize(executionCtx, attempt.ID, job.Impact)
+	}
 	if err != nil {
 		if errors.Is(context.Cause(executionCtx), errImpactExecutionTimeout) {
 			return PreparedCommand{}, fmt.Errorf("%w during repository materialization", errImpactExecutionTimeout)

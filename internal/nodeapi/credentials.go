@@ -1,0 +1,277 @@
+package nodeapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/storage"
+)
+
+func (s *Service) validateLiveAttemptLease(att Attempt, sysID string, fence int64) error {
+	if err := validateAttemptHolderFence(att, sysID, &fence); err != nil {
+		return err
+	}
+	if att.State != domain.AttemptClaimed && att.State != domain.AttemptRunning {
+		return translateLeaseErr(redisstore.ErrAttemptState)
+	}
+	if att.LeaseExpiresAtMs <= s.deps.Store.NowMs() {
+		return translateLeaseErr(redisstore.ErrNoLease)
+	}
+	return nil
+}
+
+func (s *Service) loadEntityJSON(ctx context.Context, kind domain.EntityKind, id string, out any) error {
+	raw, _, err := s.deps.Entities.Load(ctx, kind, id)
+	if errors.Is(err, redisstore.ErrNotFound) {
+		return fmt.Errorf("%w: %s %q", ErrNotFound, kind, id)
+	}
+	if err != nil {
+		return fmt.Errorf("nodeapi: load %s %q: %w", kind, id, err)
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("nodeapi: decode %s %q: %w", kind, id, err)
+	}
+	return nil
+}
+
+func translateCredentialErr(err error) error {
+	switch {
+	case errors.Is(err, auth.ErrSecretBindingDenied):
+		return fmt.Errorf("%w: secret binding denied", ErrForbidden)
+	case errors.Is(err, auth.ErrSecretNotFound):
+		return fmt.Errorf("%w: secret not found", ErrNotFound)
+	case errors.Is(err, auth.ErrInvalidSecretRef), errors.Is(err, auth.ErrUnknownSecretProvider):
+		return fmt.Errorf("%w: %v", ErrUnprocessable, err)
+	default:
+		return err
+	}
+}
+
+func (s *Service) resolveCredentialPolicy(ctx context.Context, att Attempt) (domain.Job, domain.SecretRef, error) {
+	var job domain.Job
+	if err := s.loadEntityJSON(ctx, domain.KindJob, att.JobID, &job); err != nil {
+		return domain.Job{}, domain.SecretRef{}, err
+	}
+	if job.Impact == nil || strings.TrimSpace(job.Impact.Repo) == "" {
+		return domain.Job{}, domain.SecretRef{}, fmt.Errorf("%w: job %q has no repository impact", ErrUnprocessable, att.JobID)
+	}
+	var src domain.Source
+	if err := s.loadEntityJSON(ctx, domain.KindSource, job.SourceID, &src); err != nil {
+		return domain.Job{}, domain.SecretRef{}, err
+	}
+	if strings.TrimSpace(src.SecretRef) == "" {
+		return domain.Job{}, domain.SecretRef{}, fmt.Errorf("%w: source %q has no secret_ref", ErrUnprocessable, job.SourceID)
+	}
+	var profile domain.ExecutionProfile
+	if err := s.loadEntityJSON(ctx, domain.KindExecutionProfile, job.ProfileID, &profile); err != nil {
+		return domain.Job{}, domain.SecretRef{}, err
+	}
+	if !slices.Contains(profile.AllowedSecretRefs, src.SecretRef) {
+		return domain.Job{}, domain.SecretRef{}, fmt.Errorf("%w: secret_ref %q is not allowed by execution profile %q", ErrForbidden, src.SecretRef, job.ProfileID)
+	}
+	var secretRef domain.SecretRef
+	if err := s.loadEntityJSON(ctx, domain.KindSecretRef, src.SecretRef, &secretRef); err != nil {
+		return domain.Job{}, domain.SecretRef{}, err
+	}
+	return job, secretRef, nil
+}
+
+// IssueAttemptCredentials validates the live attempt lease, enforces
+// ExecutionProfile.AllowedSecretRefs and SecretRef.AllowedBindings, mints a
+// single-repository lease-bounded ephemeral token, and emits an audit event.
+func (s *Service) IssueAttemptCredentials(ctx context.Context, sysID, attemptID string, fence int64, idemKey string, rawBody []byte) (IssuedCredential, int, []byte, error) {
+	if s.deps.Credentials == nil {
+		return IssuedCredential{}, 0, nil, ErrNotImplemented
+	}
+	m := attemptMutation{scope: "creds/" + attemptID, key: idemKey, raw: rawBody}
+	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
+	if err != nil {
+		return IssuedCredential{}, rec.StatusCode, rec.Body, err
+	}
+	if err := s.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
+		if rec.Outcome != redisstore.IdemReplay {
+			s.abortIdem(ctx, m.scope, m.key, m.raw)
+		}
+		return IssuedCredential{}, 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		var replayed IssuedCredential
+		if err := json.Unmarshal(rec.Body, &replayed); err != nil {
+			return IssuedCredential{}, 0, nil, ErrConflict
+		}
+		return replayed, rec.StatusCode, rec.Body, nil
+	}
+	job, secretRef, err := s.resolveCredentialPolicy(ctx, m.before)
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return IssuedCredential{}, 0, nil, err
+	}
+	leaseTTL := time.Duration(m.before.LeaseExpiresAtMs-s.deps.Store.NowMs()) * time.Millisecond
+	if leaseTTL > s.cfg.RunningLeaseTTL {
+		leaseTTL = s.cfg.RunningLeaseTTL
+	}
+	issued, err := s.deps.Credentials.IssueAttemptToken(ctx, CredentialRequest{
+		AttemptID:  attemptID,
+		JobID:      job.ID,
+		TenantID:   job.TenantID,
+		SourceID:   job.SourceID,
+		ProfileID:  job.ProfileID,
+		Repository: job.Impact.Repo,
+		SecretRef:  secretRef,
+		LeaseTTL:   leaseTTL,
+	})
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return IssuedCredential{}, 0, nil, translateCredentialErr(err)
+	}
+	body, err := json.Marshal(issued)
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return IssuedCredential{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return IssuedCredential{}, 0, nil, err
+	}
+	s.emitCredentialAuditEvent(ctx, m.before, "attempt.credentials.issued", map[string]any{
+		"attempt_id": attemptID,
+		"job_id":     job.ID,
+		"source_id":  job.SourceID,
+		"secret_ref": issued.SecretRef,
+		"repository": job.Impact.Repo,
+		"expires_at": issued.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+	return issued, http.StatusOK, body, nil
+}
+
+// PresignArtifact validates the live attempt lease and generates an STS-scoped
+// presigned GET or PUT URL bound to the attempt job's tenant and trust tier.
+func (s *Service) PresignArtifact(ctx context.Context, sysID, attemptID string, fence int64, artifactPath, method, idemKey string, rawBody []byte) (PresignedArtifact, int, []byte, error) {
+	if s.deps.Presigner == nil {
+		return PresignedArtifact{}, 0, nil, ErrNotImplemented
+	}
+	if strings.TrimSpace(artifactPath) == "" || (method != http.MethodGet && method != http.MethodPut) {
+		return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: artifact_path and GET/PUT method are required", ErrUnprocessable)
+	}
+	m := attemptMutation{scope: "presign/" + attemptID, key: idemKey, raw: rawBody}
+	rec, err := s.beginAttemptMutation(ctx, &m, sysID, attemptID, false)
+	if err != nil {
+		return PresignedArtifact{}, rec.StatusCode, rec.Body, err
+	}
+	if err := s.validateLiveAttemptLease(m.before, sysID, fence); err != nil {
+		if rec.Outcome != redisstore.IdemReplay {
+			s.abortIdem(ctx, m.scope, m.key, m.raw)
+		}
+		return PresignedArtifact{}, 0, nil, err
+	}
+	if rec.Outcome == redisstore.IdemReplay {
+		var replayed PresignedArtifact
+		if err := json.Unmarshal(rec.Body, &replayed); err != nil {
+			return PresignedArtifact{}, 0, nil, ErrConflict
+		}
+		return replayed, rec.StatusCode, rec.Body, nil
+	}
+	var job domain.Job
+	if err := s.loadEntityJSON(ctx, domain.KindJob, m.before.JobID, &job); err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return PresignedArtifact{}, 0, nil, err
+	}
+	presigned, err := s.deps.Presigner.PresignArtifact(ctx, ArtifactPresignRequest{
+		AttemptID:    attemptID,
+		JobID:        job.ID,
+		TenantID:     job.TenantID,
+		TrustTier:    job.TrustTier,
+		ArtifactPath: artifactPath,
+		Method:       method,
+	})
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		if errors.Is(err, storage.ErrInvalidPresignInput) {
+			return PresignedArtifact{}, 0, nil, fmt.Errorf("%w: %v", ErrUnprocessable, err)
+		}
+		return PresignedArtifact{}, 0, nil, err
+	}
+	body, err := json.Marshal(presigned)
+	if err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return PresignedArtifact{}, 0, nil, err
+	}
+	if err := s.commitIdem(ctx, m.scope, m.key, m.raw, http.StatusOK, body); err != nil {
+		s.abortIdem(ctx, m.scope, m.key, m.raw)
+		return PresignedArtifact{}, 0, nil, err
+	}
+	return presigned, http.StatusOK, body, nil
+}
+
+// revokeAttemptCredentials performs best-effort token revocation on attempt
+// completion or lease expiry. Failures are logged with structured warnings,
+// counted in telemetry, and recorded as audit events without ever blocking
+// attempt completion or lease failover.
+func (s *Service) revokeAttemptCredentials(ctx context.Context, att Attempt, reason string) {
+	if s.deps.Credentials == nil {
+		return
+	}
+	err := s.deps.Credentials.RevokeAttemptToken(ctx, att.ID)
+	outcome := "revoked"
+	eventType := "attempt.credentials.revoked"
+	if err != nil {
+		s.credRevokeErrors.Add(1)
+		outcome = "failed"
+		eventType = "attempt.credentials.revocation_failed"
+		s.cfg.Logger.WarnContext(ctx, "attempt credential revocation failed",
+			"attempt_id", att.ID,
+			"job_id", att.JobID,
+			"system_id", att.SystemID,
+			"reason", reason,
+			"error", err,
+		)
+	} else {
+		s.credRevokeOK.Add(1)
+	}
+	s.emitCredentialAuditEvent(ctx, att, eventType, map[string]any{
+		"attempt_id": att.ID,
+		"job_id":     att.JobID,
+		"system_id":  att.SystemID,
+		"reason":     reason,
+		"outcome":    outcome,
+	})
+}
+
+func (s *Service) emitCredentialAuditEvent(ctx context.Context, att Attempt, eventType string, data map[string]any) {
+	id, err := s.deps.IDs.NewEntityID(domain.KindEvent)
+	if err != nil {
+		s.cfg.Logger.WarnContext(ctx, "credential audit event id failed", "attempt_id", att.ID, "event_type", eventType, "error", err)
+		return
+	}
+	now := s.deps.Clock.Now().UTC()
+	var fromSys *string
+	if att.SystemID != "" {
+		sys := att.SystemID
+		fromSys = &sys
+	}
+	ev := domain.Event{
+		Envelope: domain.Envelope{
+			ID:            id,
+			SchemaVersion: domain.SchemaV1,
+			Revision:      1,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		},
+		Type:         eventType,
+		Shard:        s.shardFor(att.ID),
+		FromSystemID: fromSys,
+		Data:         data,
+	}
+	if err := s.deps.Outbox.Append(ctx, ev); err != nil {
+		s.cfg.Logger.WarnContext(ctx, "credential audit event append failed", "attempt_id", att.ID, "event_type", eventType, "error", err)
+	}
+}

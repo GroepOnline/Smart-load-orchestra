@@ -358,13 +358,42 @@ func (t *transport) AppendAttemptLogs(w http.ResponseWriter, r *http.Request, at
 	writeJSON(w, http.StatusAccepted, nodehttp.Accepted{Id: attId, State: "accepted"})
 }
 
-func unavailable(w http.ResponseWriter) { writeProblem(w, ErrNotImplemented) }
-
 func (t *transport) PresignArtifact(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.PresignArtifactParams) {
-	unavailable(w)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	raw, err := readBody(r, t.svc.MaxBodyBytes())
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	var body nodehttp.PresignRequest
+	if err := decodeRaw(raw, &body); err != nil {
+		writeProblem(w, err)
+		return
+	}
+	_, status, out, err := t.svc.PresignArtifact(r.Context(), sub, attId, params.XFenceToken, body.ArtifactPath, string(body.Method), params.IdempotencyKey, raw)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, out)
 }
+
 func (t *transport) IssueAttemptCredentials(w http.ResponseWriter, r *http.Request, attId string, params nodehttp.IssueAttemptCredentialsParams) {
-	unavailable(w)
+	sub, err := principalSubject(r)
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	_, status, out, err := t.svc.IssueAttemptCredentials(r.Context(), sub, attId, params.XFenceToken, params.IdempotencyKey, []byte("creds:"+attId))
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	writeRaw(w, status, out)
 }
 func (t *transport) IssueNodeTicket(w http.ResponseWriter, r *http.Request, sysId string, params nodehttp.IssueNodeTicketParams) {
 	if err := requireSubject(r, sysId); err != nil {
@@ -385,10 +414,20 @@ type nodeFrame struct {
 	Payload  map[string]any `json:"payload"`
 }
 
-func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, sequence *int64, sent map[string]struct{}) error {
-	attempts, err := svc.OfferedAttempts(ctx, sysID)
+func writeOfferFrames(ctx context.Context, conn *websocket.Conn, svc *Service, sysID string, poolID *string, sequence *int64, sent map[string]struct{}) error {
+	attempts, err := svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
 	if err != nil {
-		return err
+		nextPoolID, poolErr := svc.ResolveSystemPool(ctx, sysID)
+		if poolErr != nil {
+			return err
+		}
+		if nextPoolID != *poolID {
+			*poolID = nextPoolID
+			attempts, err = svc.OfferedAttemptsInPool(ctx, *poolID, sysID)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	for _, attempt := range attempts {
 		if _, ok := sent[attempt.ID]; ok {
@@ -423,10 +462,15 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "node channel closed") }()
-	ctx := r.Context()
+	ctx := conn.CloseRead(r.Context())
+	poolID, err := t.svc.ResolveSystemPool(ctx, sysId)
+	if err != nil {
+		_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
+		return
+	}
 	var sequence int64
 	sent := make(map[string]struct{})
-	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &sequence, sent); err != nil {
+	if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "offer projection failed")
 		return
 	}
@@ -440,7 +484,7 @@ func (t *transport) OpenNodeChannel(w http.ResponseWriter, r *http.Request, sysI
 			if err := conn.Ping(ctx); err != nil {
 				return
 			}
-			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &sequence, sent); err != nil {
+			if err := writeOfferFrames(ctx, conn, t.svc, sysId, &poolID, &sequence, sent); err != nil {
 				return
 			}
 		}

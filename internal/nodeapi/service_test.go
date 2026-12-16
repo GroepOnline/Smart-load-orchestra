@@ -66,7 +66,7 @@ func TestBudgetSettlementRejectsMissingUsage(t *testing.T) {
 	}
 }
 
-func newNodeTestEnv(t *testing.T) *nodeTestEnv {
+func newNodeTestEnv(t testing.TB) *nodeTestEnv {
 	t.Helper()
 	base := newControlTestEnv(t, 16)
 	pin := redisstore.NewStandalonePin(newClient(t, base.srv.Addr()))
@@ -114,7 +114,7 @@ func newNodeTestEnv(t *testing.T) *nodeTestEnv {
 	return &nodeTestEnv{srv: base.srv, direct: base.direct, clock: base.clock, svc: svc, store: store, ids: ids, entities: base.entities}
 }
 
-func (e *nodeTestEnv) id(t *testing.T, kind domain.EntityKind) string {
+func (e *nodeTestEnv) id(t testing.TB, kind domain.EntityKind) string {
 	t.Helper()
 	id, err := e.ids.NewEntityID(kind)
 	if err != nil {
@@ -123,13 +123,13 @@ func (e *nodeTestEnv) id(t *testing.T, kind domain.EntityKind) string {
 	return id
 }
 
-func (e *nodeTestEnv) createSystem(t *testing.T, status domain.SystemStatus) (string, string) {
+func (e *nodeTestEnv) createSystem(t testing.TB, status domain.SystemStatus) (string, string) {
 	t.Helper()
 	poolID := e.id(t, domain.KindPool)
 	return poolID, e.createSystemInPool(t, status, poolID)
 }
 
-func (e *nodeTestEnv) createSystemInPool(t *testing.T, status domain.SystemStatus, poolID string) string {
+func (e *nodeTestEnv) createSystemInPool(t testing.TB, status domain.SystemStatus, poolID string) string {
 	t.Helper()
 	sysID := e.id(t, domain.KindSystem)
 	now := e.clock.Now().UTC()
@@ -156,12 +156,12 @@ func (e *nodeTestEnv) createSystemInPool(t *testing.T, status domain.SystemStatu
 	return sysID
 }
 
-func offerTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID string) {
+func offerTestAttempt(t testing.TB, store *redisstore.Store, poolID, sysID, attemptID, jobID string) {
 	t.Helper()
 	offerBudgetedTestAttempt(t, store, poolID, sysID, attemptID, jobID, "")
 }
 
-func offerBudgetedTestAttempt(t *testing.T, store *redisstore.Store, poolID, sysID, attemptID, jobID, budgetID string) {
+func offerBudgetedTestAttempt(t testing.TB, store *redisstore.Store, poolID, sysID, attemptID, jobID, budgetID string) {
 	t.Helper()
 	_, err := store.OfferAttempt(context.Background(), redisstore.OfferAttemptInput{
 		BudgetID: budgetID,

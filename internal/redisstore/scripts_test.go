@@ -585,6 +585,10 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	offers, err := PoolSystemOffersKey("p1", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := env.clock.Now().UnixMilli()
 	for _, tc := range []struct {
 		name   string
@@ -592,12 +596,13 @@ func TestPoolScriptsRejectMismatchedShape(t *testing.T) {
 		keys   []string
 		args   []any
 	}{
-		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases, actions}, []any{now, 1000, "s1", "a2"}},
-		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases, actions}, []any{now, 1000, "s2", "a1"}},
-		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr, actions}, []any{now, 1000, "s1", "a1"}},
+		{"claim aid", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers}, []any{now, 1000, "s1", "a2"}},
+		{"claim sys", ClaimAttempt, []string{ctr, sys, att, leases, actions, offers}, []any{now, 1000, "s2", "a1"}},
+		{"claim leases key", ClaimAttempt, []string{ctr, sys, att, ctr, actions, offers}, []any{now, 1000, "s1", "a1"}},
+		{"claim offers key", ClaimAttempt, []string{ctr, sys, att, leases, actions, ctr}, []any{now, 1000, "s1", "a1"}},
 		{"renew aid", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s1", "a2"}},
 		{"renew sys", RenewLease, []string{sys, att, leases, actions}, []any{now, 1000, 1, "s2", "a1"}},
-		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr}, []any{now, 1000, "s1", "a1"}},
+		{"claim actions key", ClaimAttempt, []string{ctr, sys, att, leases, ctr, offers}, []any{now, 1000, "s1", "a1"}},
 		{"renew actions key", RenewLease, []string{sys, att, leases, ctr}, []any{now, 1000, 1, "s1", "a1"}},
 		{"lifecycle ack aid", ackLifecycleAction, []string{actions, att}, []any{"a2", "claimed"}},
 		{"lifecycle ack state", ackLifecycleAction, []string{actions, att}, []any{"a1", "succeeded"}},

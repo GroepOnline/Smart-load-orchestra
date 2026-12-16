@@ -36,7 +36,13 @@
     "log_batch_max_messages": 1000,
     "log_message_max_bytes": 16384,
     "log_max_stored_lines": 100000,
-    "log_retention_ttl_ms": 604800000
+    "log_retention_ttl_ms": 604800000,
+    "credential_secret_binding": "attempt_git",
+    "credential_mint_timeout_ms": 2000,
+    "storage_presign_ttl_sec": 300,
+    "storage_sts_timeout_ms": 2000,
+    "storage_trusted_prefix": "trusted",
+    "storage_untrusted_prefix": "untrusted"
   },
   "waf": {
     "max_body_bytes": 104857600,

@@ -161,6 +161,10 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 	if err != nil {
 		return zero, err
 	}
+	offers, err := PoolSystemOffersKey(in.PoolID, in.SystemID)
+	if err != nil {
+		return zero, err
+	}
 	now := s.nowMs()
 	leaseExpiresAt := in.AcceptDeadlineMs
 	if leaseExpiresAt == 0 {
@@ -172,7 +176,7 @@ func (s *Store) OfferAttempt(ctx context.Context, in OfferAttemptInput, pin Pin)
 		args = append(args, capability)
 	}
 	args = append(args, in.BudgetID)
-	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases}, args, pin)
+	reply, err := s.pin.Run(ctx, OfferAttempt, []string{ctr, sys, att, leases, offers}, args, pin)
 	if err != nil {
 		return zero, translate(err)
 	}
@@ -231,8 +235,12 @@ func (s *Store) ClaimAttemptWithRecoveryAt(ctx context.Context, poolID, sysID, a
 	if err != nil {
 		return 0, 0, err
 	}
+	offers, err := PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		return 0, 0, err
+	}
 	reply, err := s.pin.Run(ctx, ClaimAttempt,
-		[]string{ctr, sys, att, leases, actions},
+		[]string{ctr, sys, att, leases, actions, offers},
 		[]any{s.nowMs(), leaseExpiresAt, sysID, attemptID, claimRequest},
 		pin)
 	if err != nil {
@@ -328,7 +336,7 @@ func (s *Store) AppendAttemptLogs(ctx context.Context, poolID, sysID, attemptID 
 // exact job. It returns the state after the atomic decision: terminal states
 // are convergent facts, while claimed/running/reconciling are returned
 // unchanged so the caller can fail closed instead of fabricating usage.
-func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, attemptID, jobID string, pin Pin) (string, error) {
+func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, sysID, attemptID, jobID string, pin Pin) (string, error) {
 	ctr, err := PoolCtrKey(poolID)
 	if err != nil {
 		return "", err
@@ -349,10 +357,14 @@ func (s *Store) CancelOfferedAttempt(ctx context.Context, poolID, attemptID, job
 	if err != nil {
 		return "", err
 	}
+	offers, err := PoolSystemOffersKey(poolID, sysID)
+	if err != nil {
+		return "", err
+	}
 	if err := checkID("job", jobID); err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions}, []any{s.nowMs(), attemptID, jobID}, pin)
+	reply, err := s.pin.Run(ctx, CancelOfferedAttempt, []string{ctr, att, leases, actions, cancelActions, offers}, []any{s.nowMs(), attemptID, jobID, sysID}, pin)
 	if err != nil {
 		return "", translate(err)
 	}

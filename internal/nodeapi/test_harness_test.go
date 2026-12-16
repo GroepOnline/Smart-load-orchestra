@@ -17,7 +17,7 @@ func TestMain(m *testing.M) {
 	valkeytest.Main(m)
 }
 
-func newClient(t *testing.T, addr string) *redis.Client {
+func newClient(t testing.TB, addr string) *redis.Client {
 	t.Helper()
 	client := redis.NewClient(&redis.Options{Addr: addr})
 	t.Cleanup(func() { _ = client.Close() })
@@ -56,7 +56,7 @@ type controlTestEnv struct {
 	idem     *redisstore.IdempotencyStore
 }
 
-func newControlTestEnv(t *testing.T, shardCount int) *controlTestEnv {
+func newControlTestEnv(t testing.TB, shardCount int) *controlTestEnv {
 	t.Helper()
 	srv := valkeytest.Start(t)
 	clock := newTestClock()
