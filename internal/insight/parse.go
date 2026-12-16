@@ -233,6 +233,7 @@ type workflowRun struct {
 	CreatedAt    string        `json:"created_at"`
 	UpdatedAt    string        `json:"updated_at"`
 	Jobs         []workflowJob `json:"jobs"`
+	JobsComplete *bool         `json:"jobs_complete"`
 }
 
 type workflowJob struct {
@@ -327,13 +328,18 @@ func runEvents(run workflowRun, repository string) []Event {
 	}
 	failedJobs := 0
 	draftSentinel := false
+	jobsComplete := run.JobsComplete != nil && *run.JobsComplete
 	var events []Event
 	for _, job := range run.Jobs {
 		if !workflowFailed(job.Conclusion) {
 			continue
 		}
 		if isDraftVerificationSentinelJob(run, job) {
-			draftSentinel = true
+			// Sentinel failures are never product evidence themselves, but only
+			// complete jobs evidence may suppress the run-level failure fallback.
+			if jobsComplete {
+				draftSentinel = true
+			}
 			continue
 		}
 		failedJobs++

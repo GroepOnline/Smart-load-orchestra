@@ -227,6 +227,8 @@ jobs:
               slimmed = {key: run.get(key) for key in keys}
               if "jobs" in run:
                   slimmed["jobs"] = run["jobs"]
+              if "jobs_complete" in run:
+                  slimmed["jobs_complete"] = run["jobs_complete"]
               return slimmed
 
           failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
@@ -270,6 +272,7 @@ jobs:
           if event_name == "workflow_run":
               run = gh_api(f"repos/{repo}/actions/runs/{os.environ['RUN_ID']}")
               run["jobs"], jobs_complete = jobs_for(run["id"])
+              run["jobs_complete"] = jobs_complete
               if not jobs_complete or not draft_sentinel_only(run):
                   write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run)]})
               else:
@@ -293,6 +296,7 @@ jobs:
               runs = []
               for run in candidates:
                   run["jobs"], jobs_complete = jobs_for(run["id"])
+                  run["jobs_complete"] = jobs_complete
                   if jobs_complete and draft_sentinel_only(run):
                       continue
                   runs.append(run)

@@ -100,6 +100,8 @@ func TestParseWorkflow(t *testing.T) {
 
 func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 	t.Parallel()
+	complete := true
+	incomplete := false
 	draftJob := func(name, conclusion string) workflowJob {
 		return workflowJob{ID: 1, Name: name, Conclusion: conclusion}
 	}
@@ -112,11 +114,12 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 		},
 	}
 	run := workflowRun{
-		ID:         100,
-		Name:       "Milestone verification",
-		Conclusion: "failure",
-		RunAttempt: 1,
-		Event:      "pull_request",
+		ID:           100,
+		Name:         "Milestone verification",
+		Conclusion:   "failure",
+		RunAttempt:   1,
+		Event:        "pull_request",
+		JobsComplete: &complete,
 		Jobs: []workflowJob{
 			draftJob("verify (amd64)", "skipped"),
 			draftJob("verify (arm64)", "skipped"),
@@ -165,11 +168,12 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 	}
 
 	hygiene := workflowRun{
-		ID:         101,
-		Name:       "Hygiene Gates",
-		Conclusion: "failure",
-		RunAttempt: 1,
-		Event:      "pull_request",
+		ID:           101,
+		Name:         "Hygiene Gates",
+		Conclusion:   "failure",
+		RunAttempt:   1,
+		Event:        "pull_request",
+		JobsComplete: &complete,
 		Jobs: []workflowJob{{
 			ID:         6,
 			Name:       "Structural hygiene",
@@ -181,6 +185,59 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 	}
 	if got := runEvents(hygiene, "GroepOnline/Smart-load-orchestra"); len(got) != 0 {
 		t.Fatalf("hygiene draft sentinel produced %d events: %+v", len(got), got)
+	}
+
+	incompleteRun := run
+	incompleteRun.JobsComplete = &incomplete
+	got := runEvents(incompleteRun, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
+		t.Fatalf("incomplete sentinel evidence produced %+v, want one run-level fallback", got)
+	}
+
+	unknownCompleteness := run
+	unknownCompleteness.JobsComplete = nil
+	got = runEvents(unknownCompleteness, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification" || got[0].Fields["failed_steps"] != "" {
+		t.Fatalf("unknown jobs completeness produced %+v, want one run-level fallback", got)
+	}
+}
+
+func TestDraftSentinelCompletenessSurvivesWorkflowPayloadShapes(t *testing.T) {
+	t.Parallel()
+	job := `{"id":5,"name":"verify","conclusion":"failure","steps":[{"name":"Reject draft pull request","number":1,"conclusion":"failure"}]}`
+	run := func(completeness string) string {
+		return `{"id":100,"name":"Milestone verification","head_branch":"feature/x","head_sha":"1234567890abcdef","html_url":"https://example.test/run/100","conclusion":"failure","run_attempt":1,"event":"pull_request","updated_at":"2026-12-16T00:00:00Z",` + completeness + `"jobs":[` + job + `]}`
+	}
+	cases := []struct {
+		name         string
+		completeness string
+		wantEvents   int
+	}{
+		{name: "complete", completeness: `"jobs_complete":true,`, wantEvents: 0},
+		{name: "incomplete", completeness: `"jobs_complete":false,`, wantEvents: 1},
+		{name: "missing", completeness: ``, wantEvents: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" single", func(t *testing.T) {
+			payload := `{"workflow_run":` + run(tc.completeness) + `,"action":"completed"}`
+			got, err := Parse(SourceWorkflow, []byte(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.wantEvents {
+				t.Fatalf("single-run payload produced %d events: %+v", len(got), got)
+			}
+		})
+		t.Run(tc.name+" sweep", func(t *testing.T) {
+			payload := `{"workflow_runs":[` + run(tc.completeness) + `]}`
+			got, err := Parse(SourceWorkflow, []byte(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.wantEvents {
+				t.Fatalf("sweep payload produced %d events: %+v", len(got), got)
+			}
+		})
 	}
 }
 

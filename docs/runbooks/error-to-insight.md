@@ -28,7 +28,10 @@ structured error logs┘   per source        aggregate          comment once)
      Gates`/`Structural hygiene`, the workflow records no insight and skips the
      expensive collection before checkout/build. Any additional failing step,
      missing jobs pagination evidence or malformed sentinel shape disables that
-     suppression and leaves the run visible as a genuine failure candidate.
+     suppression and leaves the run visible as a genuine failure candidate. The
+     collector writes explicit `jobs_complete` provenance into the bounded payload;
+     the parser may suppress only when that provenance is `true` and otherwise emits
+     at least the run-level failure fallback.
    - Daily schedule / manual dispatch: failed workflow runs from the last 24
      hours, capped at 20 runs.
    - `repository_dispatch` (`alertmanager`, `sentry`, `error-batch`): the
