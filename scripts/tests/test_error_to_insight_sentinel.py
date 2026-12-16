@@ -220,9 +220,10 @@ class TrustedWorkflowTests(unittest.TestCase):
 
     def test_commented_or_detached_sentinel_text_is_not_trusted(self):
         active = sentinel_workflow()
-        commented = "".join("# " + line + "\n" for line in active.splitlines())
+        commented = "".join(f"# {line}\n" for line in active.splitlines())
         detached = active.replace("        if: github.event_name", "        # if: github.event_name")
-        scalar_only = active.replace("        " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1] + "\n", "          " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1] + "\n")
+        fragment = sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1]
+        scalar_only = active.replace(f"        {fragment}\n", f"          {fragment}\n")
         scalar_fake_step = "\n".join(
             [
                 "jobs:",

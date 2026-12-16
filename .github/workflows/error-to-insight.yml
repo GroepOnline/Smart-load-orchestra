@@ -223,15 +223,23 @@ jobs:
                   if run.get("conclusion") in failure_conclusions
               ]
               runs = []
+              job_lookups = 0
               for run in candidates:
+                  # Sentinel filtering must not multiply the scheduled sweep's
+                  # jobs-API cost: keep the same bounded 20-lookup budget even
+                  # when deliberate draft sentinels are skipped before reporting.
+                  if job_lookups >= 20:
+                      break
                   run["jobs"], jobs_complete = jobs_for(run["id"])
+                  job_lookups += 1
                   run["jobs_complete"] = jobs_complete
                   bind_sentinel_trust(run)
                   if jobs_complete and draft_sentinel_only(run):
                       continue
                   runs.append(run)
-                  if len(runs) >= 20:
-                      break
+              # The lookup budget above is the hard bound; this slice keeps the
+              # emitted payload shape explicit even though it cannot exceed it.
+              runs = runs[:20]
               write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run) for run in runs]})
 
           token = os.environ.get("SENTRY_AUTH_TOKEN", "").strip()

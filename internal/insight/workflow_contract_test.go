@@ -180,7 +180,10 @@ func errorToInsightWorkflowMissingFragments(workflow string) []string {
 		`except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):`,
 		"if not jobs_complete or not draft_sentinel_only(run):",
 		"if jobs_complete and draft_sentinel_only(run):",
-		"if len(runs) >= 20:",
+		"job_lookups = 0",
+		"if job_lookups >= 20:",
+		"job_lookups += 1",
+		"runs = runs[:20]",
 	} {
 		if !activeWorkflowContains(workflow, want) {
 			missing = append(missing, want)
