@@ -16,7 +16,7 @@ WORKFLOW_PATHS = {
     "Milestone verification": ".github/workflows/verify.yml",
     "Hygiene Gates": ".github/workflows/hygiene.yml",
 }
-TRUSTED_STEP_FRAGMENTS = (
+DRAFT_SENTINEL_STEP_FRAGMENTS = (
     "- name: Reject draft pull request",
     "if: github.event_name == 'pull_request' && github.event.pull_request.draft == true",
     'echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"',
@@ -146,7 +146,7 @@ def fetch_head_workflow(repo, path, head_sha, token):
 def trusted_default_workflow(path, root):
     raw = (Path(root) / path).read_bytes()
     text = raw.decode("utf-8")
-    if not all(fragment in text for fragment in TRUSTED_STEP_FRAGMENTS):
+    if not all(fragment in text for fragment in DRAFT_SENTINEL_STEP_FRAGMENTS):
         raise ValueError("default-branch workflow no longer matches the trusted draft sentinel shape")
     return raw
 

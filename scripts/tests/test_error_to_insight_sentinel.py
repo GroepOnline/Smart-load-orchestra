@@ -109,7 +109,7 @@ class MalformedEvidenceTests(unittest.TestCase):
 
 class TrustedWorkflowTests(unittest.TestCase):
     def test_equal_head_blob_is_trusted_and_mutation_is_not(self):
-        workflow = "\n".join(sentinel.TRUSTED_STEP_FRAGMENTS) + "\n"
+        workflow = "\n".join(sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS) + "\n"
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, ".github", "workflows")
             os.makedirs(path)
@@ -122,7 +122,7 @@ class TrustedWorkflowTests(unittest.TestCase):
 
     def test_same_display_name_on_another_workflow_path_is_not_trusted(self):
         wrong_path = {**RUN, "path": ".github/workflows/copycat.yml"}
-        workflow = "\n".join(sentinel.TRUSTED_STEP_FRAGMENTS) + "\n"
+        workflow = "\n".join(sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS) + "\n"
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, ".github", "workflows")
             os.makedirs(path)
