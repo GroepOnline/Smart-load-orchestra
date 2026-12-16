@@ -6,11 +6,15 @@
 -- KEYS[3] = {tenant:ctl-job}:adm
 -- KEYS[4] = {tenant:ctl-job}:adm_members
 -- KEYS[5] = {tenant:ctl-job}:conc:<sha256> (or :conc:none when unused)
+-- KEYS[6] = {tenant:ctl-job}:idx:conc_queued
+-- KEYS[7] = {tenant:ctl-job}:idx:pr:<sha256> (or :idx:pr:none)
+-- KEYS[8] = {tenant:ctl-job}:idx:dedupe:<sha256> (or :idx:dedupe:none)
 -- ARGV[1] = id
 -- ARGV[2] = if_match
 -- ARGV[3] = tenant_id
 -- ARGV[4] = old admission class: queued|active|none
 -- ARGV[5] = concurrency guard enabled: 1 or empty
+-- ARGV[6] = concurrency group member (<repository_id>:<lower(group)>) or empty
 -- Returns 1 or redis.error_reply.
 
 local id = ARGV[1]
@@ -18,10 +22,13 @@ local if_match = tonumber(ARGV[2])
 local tenant = ARGV[3]
 local old_class = ARGV[4]
 local concurrency_enabled = ARGV[5]
-if not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
+local conc_group_member = ARGV[6]
+if #KEYS ~= 8 or not id or id == '' or not if_match or if_match < 1 or if_match % 1 ~= 0 or
   if_match > 9007199254740991 or not tenant or tenant == '' or
   (old_class ~= 'queued' and old_class ~= 'active' and old_class ~= 'none') or
-  (concurrency_enabled ~= '' and concurrency_enabled ~= '1') then
+  (concurrency_enabled ~= '' and concurrency_enabled ~= '1') or
+  type(conc_group_member) ~= 'string' or
+  (concurrency_enabled == '' and conc_group_member ~= '') then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -71,11 +78,30 @@ local function remove_pending(pending, job_id)
   return false
 end
 
+local function valid_sha256_or_none(key, prefix)
+  if type(key) ~= 'string' then
+    return false
+  end
+  if key == prefix .. 'none' then
+    return true
+  end
+  if string.sub(key, 1, #prefix) ~= prefix then
+    return false
+  end
+  local digest = string.sub(key, #prefix + 1)
+  return #digest == 64 and digest:match('^[0-9a-f]+$') ~= nil
+end
+
 local base = strip_suffix(KEYS[2], ':idx')
+local pr_idx_prefix = base and (base .. ':idx:pr:') or ''
+local dedupe_idx_prefix = base and (base .. ':idx:dedupe:') or ''
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[1] ~= base .. ':ent:' .. id or
   KEYS[3] ~= base .. ':adm' or KEYS[4] ~= base .. ':adm_members' or
   (concurrency_enabled == '' and KEYS[5] ~= base .. ':conc:none') or
-  (concurrency_enabled == '1' and (KEYS[5] == base .. ':conc:none' or string.sub(KEYS[5], 1, #(base .. ':conc:')) ~= base .. ':conc:')) then
+  (concurrency_enabled == '1' and (KEYS[5] == base .. ':conc:none' or string.sub(KEYS[5], 1, #(base .. ':conc:')) ~= base .. ':conc:')) or
+  KEYS[6] ~= base .. ':idx:conc_queued' or
+  not valid_sha256_or_none(KEYS[7], pr_idx_prefix) or
+  not valid_sha256_or_none(KEYS[8], dedupe_idx_prefix) then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local cur = redis.call('HGET', KEYS[1], 'rev')
@@ -128,6 +154,19 @@ if concurrency_enabled == '1' then
   else
     redis.call('HSET', KEYS[5], 'pending', cjson.encode(pending))
   end
+  if conc_group_member ~= '' then
+    if holder == false and #pending == 0 then
+      redis.call('ZREM', KEYS[6], conc_group_member)
+    else
+      redis.call('ZADD', KEYS[6], 0, conc_group_member)
+    end
+  end
+end
+if KEYS[7] ~= base .. ':idx:pr:none' then
+  redis.call('ZREM', KEYS[7], id)
+end
+if KEYS[8] ~= base .. ':idx:dedupe:none' then
+  redis.call('ZREM', KEYS[8], id)
 end
 if old_class ~= 'none' then
   local tenant_key = cjson.encode(tenant)

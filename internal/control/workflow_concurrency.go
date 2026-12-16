@@ -241,6 +241,9 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 		return false, err
 	}
 	if holderID == "" {
+		if err := s.deps.Aux.PruneQueuedJobConcurrencyGroup(ctx, repositoryID, group); err != nil {
+			return false, translateError(err)
+		}
 		return false, nil
 	}
 	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
@@ -255,8 +258,16 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 		return false, translateError(err)
 	}
 	ready, err := validateWorkflowConcurrencyHolderState(job, current)
-	if err != nil || !ready {
+	if err != nil {
 		return false, err
+	}
+	if !ready {
+		if len(current.Pending) == 0 && (current.Holder == "" || (current.Holder == job.ID && job.State != domain.JobQueued)) {
+			if err := s.deps.Aux.PruneQueuedJobConcurrencyGroup(ctx, repositoryID, group); err != nil {
+				return false, translateError(err)
+			}
+		}
+		return false, nil
 	}
 	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
 	if err != nil {
@@ -273,13 +284,13 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 	return dispatched, nil
 }
 
-// ReconcileWorkflowConcurrency scans queued impact jobs and dispatches the
-// current FIFO holder of each workflow-concurrency group. The bound limits new
-// dispatches, not group discovery or idempotent recovery: resetting a group scan
-// cursor every pass, or counting deterministic recovery as new work, would
-// permanently starve groups after the first page. Deterministic dispatch
-// evidence makes repeated passes convergent after crashes or competing terminal
-// mutations.
+// ReconcileWorkflowConcurrency scans indexed workflow-concurrency groups with
+// queued or unpromoted jobs and dispatches the current FIFO holder of each
+// group. The bound limits new dispatches, not group discovery or idempotent
+// recovery: resetting a group scan cursor every pass, or counting deterministic
+// recovery as new work, would permanently starve groups after the first page.
+// Deterministic dispatch evidence makes repeated passes convergent after
+// crashes or competing terminal mutations.
 func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, badRequest("workflow concurrency reconciliation limit must be positive", nil)
@@ -288,32 +299,20 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 	dispatched := 0
 	cursor := ""
 	for dispatched < limit {
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		refs, nextCursor, err := s.deps.Aux.ScanQueuedJobConcurrencyGroups(ctx, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return dispatched, err
+			return dispatched, translateError(err)
 		}
-		for _, job := range page.Items {
+		for _, ref := range refs {
 			if dispatched >= limit {
 				break
 			}
-			evidence := jobConcurrencyEvidence(job.Impact)
-			if job.State != domain.JobQueued || evidence == nil || job.Impact == nil {
-				continue
-			}
-			if job.Impact.RepositoryID <= 0 {
-				// A job admitted before exact repository ids carries name-keyed
-				// occupancy that the id-keyed key cannot address. Skipping it
-				// per job keeps one legacy entry from aborting the whole pass
-				// and starving every other group; the documented cutover drain
-				// is what moves it.
-				continue
-			}
-			key := workflowConcurrencyKey(job.Impact.RepositoryID, evidence.Group)
+			key := workflowConcurrencyKey(ref.RepositoryID, ref.Group)
 			if _, seen := seenGroups[key]; seen {
 				continue
 			}
 			seenGroups[key] = struct{}{}
-			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, job.Impact.RepositoryID, evidence.Group)
+			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, ref.RepositoryID, ref.Group)
 			if err != nil {
 				return dispatched, err
 			}
@@ -321,10 +320,10 @@ func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (
 				dispatched++
 			}
 		}
-		if page.NextCursor == "" {
+		if nextCursor == "" {
 			return dispatched, nil
 		}
-		cursor = page.NextCursor
+		cursor = nextCursor
 	}
 	return dispatched, nil
 }

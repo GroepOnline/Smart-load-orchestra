@@ -443,6 +443,29 @@ func jobDedupeCandidateMatches(job, existing domain.Job, impactDecision *impactD
 	return existing.Impact == nil && existing.IdempotencyKey == job.IdempotencyKey
 }
 
+func jobDedupeEntryStale(job, existing domain.Job, impactSHA string, isImpact bool) bool {
+	if existing.TenantID != job.TenantID || existing.State != domain.JobQueued {
+		return true
+	}
+	if isImpact {
+		if existing.Impact == nil {
+			return true
+		}
+		return existing.ImpactIdentitySHA256() != impactSHA
+	}
+	return existing.Impact != nil || existing.IdempotencyKey != job.IdempotencyKey
+}
+
+func (s *Service) pruneStaleJobDedupe(ctx context.Context, tenantID, impactSHA, idemKey string, isImpact bool, stale []string) error {
+	if len(stale) == 0 {
+		return nil
+	}
+	if err := s.deps.Aux.PruneJobDedupeIDs(ctx, tenantID, impactSHA, idemKey, isImpact, stale...); err != nil {
+		return translateError(err)
+	}
+	return nil
+}
+
 func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (domain.Job, bool, []domain.Job, error) {
 	if policy == domain.DedupeNone {
 		return domain.Job{}, false, nil, nil
@@ -450,28 +473,58 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 	if job.Impact != nil && (impactDecision == nil || !impactDecision.reusable()) {
 		return domain.Job{}, false, nil, nil
 	}
+	isImpact := job.Impact != nil
+	impactSHA := ""
+	idemKey := ""
+	if isImpact {
+		impactSHA = impactDecision.identitySHA256
+	} else {
+		idemKey = job.IdempotencyKey
+	}
 	var superseded []domain.Job
+	var stale []string
 	cursor := ""
 	for {
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, job.TenantID, impactSHA, idemKey, isImpact, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return domain.Job{}, false, nil, err
+			return domain.Job{}, false, nil, translateError(err)
 		}
-		for _, existing := range page.Items {
+		for _, jobID := range ids {
+			if jobID == job.ID {
+				continue
+			}
+			existing, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+			if err != nil {
+				if controlErrorCode(err) == ErrCodeNotFound {
+					stale = append(stale, jobID)
+					continue
+				}
+				return domain.Job{}, false, nil, err
+			}
+			if jobDedupeEntryStale(job, existing, impactSHA, isImpact) {
+				stale = append(stale, jobID)
+				continue
+			}
 			if !jobDedupeCandidateMatches(job, existing, impactDecision) {
 				continue
 			}
 			if policy == domain.DedupeDropIfQueued {
+				if err := s.pruneStaleJobDedupe(ctx, job.TenantID, impactSHA, idemKey, isImpact, stale); err != nil {
+					return domain.Job{}, false, nil, err
+				}
 				return existing, true, nil, nil
 			}
 			if policy == domain.DedupeSupersedeQueue {
 				superseded = append(superseded, existing)
 			}
 		}
-		if page.NextCursor == "" {
+		if nextCursor == "" {
+			if err := s.pruneStaleJobDedupe(ctx, job.TenantID, impactSHA, idemKey, isImpact, stale); err != nil {
+				return domain.Job{}, false, nil, err
+			}
 			return domain.Job{}, false, superseded, nil
 		}
-		cursor = page.NextCursor
+		cursor = nextCursor
 	}
 }
 
@@ -597,28 +650,11 @@ func (s *Service) findTenantQuota(ctx context.Context, tenantID string) (domain.
 }
 
 func (s *Service) countTenantJobs(ctx context.Context, tenantID string) (queued, running int64, err error) {
-	cursor := ""
-	for {
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
-		if err != nil {
-			return 0, 0, err
-		}
-		for _, j := range page.Items {
-			if j.TenantID != tenantID {
-				continue
-			}
-			switch j.State {
-			case domain.JobQueued:
-				queued++
-			case domain.JobDispatching, domain.JobRunning, domain.JobReconciling:
-				running++
-			}
-		}
-		if page.NextCursor == "" {
-			return queued, running, nil
-		}
-		cursor = page.NextCursor
+	queued, running, err = s.deps.Aux.LoadTenantJobCounts(ctx, tenantID)
+	if err != nil {
+		return 0, 0, translateError(err)
 	}
+	return queued, running, nil
 }
 
 // ReceiveWebhook validates sourceId, enforces Idempotency-Key, and emits an inbound event.

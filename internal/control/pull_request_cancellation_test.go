@@ -25,7 +25,7 @@ func controlPullRequestImpact(scannedAt time.Time, repositoryID int64, pullNumbe
 }
 
 type finalJobScanGate struct {
-	domain.EntityStore
+	AuxStore
 	once        sync.Once
 	finalScan   chan struct{}
 	releaseScan chan struct{}
@@ -59,9 +59,9 @@ func (s *failNextJobMutationSave) CompleteEntityJournal(ctx context.Context, kin
 	return s.journal.CompleteEntityJournal(ctx, kind, mutationID)
 }
 
-func (s *finalJobScanGate) Scan(ctx context.Context, kind domain.EntityKind, cursor string, limit int) ([]json.RawMessage, string, error) {
-	items, next, err := s.EntityStore.Scan(ctx, kind, cursor, limit)
-	if kind == domain.KindJob && err == nil && next == "" {
+func (s *finalJobScanGate) ListPullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, cursor string, limit int) ([]string, string, error) {
+	ids, next, err := s.AuxStore.ListPullRequestJobIDs(ctx, repositoryID, pullNumber, cursor, limit)
+	if err == nil && next == "" {
 		s.once.Do(func() { close(s.finalScan) })
 		select {
 		case <-s.releaseScan:
@@ -69,7 +69,7 @@ func (s *finalJobScanGate) Scan(ctx context.Context, kind domain.EntityKind, cur
 			return nil, "", ctx.Err()
 		}
 	}
-	return items, next, err
+	return ids, next, err
 }
 
 func TestCancelPullRequestJobsBlocksAdmissionCommittedAfterScanStarts(t *testing.T) {
@@ -78,8 +78,8 @@ func TestCancelPullRequestJobsBlocksAdmissionCommittedAfterScanStarts(t *testing
 		releaseScan: make(chan struct{}),
 	}
 	h := newTestControlHarness(t, func(_ *Config, d *Dependencies) {
-		gate.EntityStore = d.Entities
-		d.Entities = gate
+		gate.AuxStore = d.Aux
+		d.Aux = gate
 	})
 	ctx := context.Background()
 	seedPolicy(t, h, domain.DispatchShadow, domain.DedupeNone)
@@ -146,7 +146,7 @@ func TestCancelPullRequestJobsCancelsExactActiveMatchesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Scanned != 2 || report.Matched != 1 || report.Cancelled != 1 || len(report.JobIDs) != 1 || report.JobIDs[0] != created.ID {
+	if report.Scanned != 1 || report.Matched != 1 || report.Cancelled != 1 || len(report.JobIDs) != 1 || report.JobIDs[0] != created.ID {
 		t.Fatalf("report=%+v, want exact single-job cancellation evidence for %s", report, created.ID)
 	}
 	updated, _, err := h.svc.GetJob(ctx, created.ID)

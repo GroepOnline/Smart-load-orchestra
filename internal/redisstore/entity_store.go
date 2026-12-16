@@ -774,11 +774,15 @@ func (s *EntityStore) PromoteJobConcurrency(ctx context.Context, repositoryID in
 	if err != nil {
 		return "", err
 	}
+	concMember, err := JobConcurrencyQueuedMember(repositoryID, group)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrBadInput, err)
+	}
 	idxKey, err := EntityIndexKey(domain.KindJob)
 	if err != nil {
 		return "", err
 	}
-	reply, err := s.pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concurrencyKey}, nil, s.writePin)
+	reply, err := s.pin.Run(ctx, ControlJobConcurrencyPromote, []string{idxKey, concurrencyKey, JobConcurrencyQueuedIndexKey()}, []any{concMember}, s.writePin)
 	if err != nil {
 		return "", translateControl(err)
 	}
@@ -820,11 +824,7 @@ func (s *EntityStore) jobConcurrencyKeyContains(ctx context.Context, key, id str
 	return jobConcurrencyStateContains(JobConcurrencyState{Holder: fields["holder"], Pending: pending}, id), nil
 }
 
-func (s *EntityStore) jobConcurrencyKeyForExisting(ctx context.Context, entKey string) (string, bool, error) {
-	payload, _, err := s.loadDoc(ctx, entKey)
-	if err != nil {
-		return "", false, err
-	}
+func (s *EntityStore) jobConcurrencyKeyFromPayload(ctx context.Context, payload json.RawMessage) (string, bool, error) {
 	canonicalKey, enabled, err := jobConcurrencyScriptKey(payload)
 	if err != nil || !enabled {
 		return canonicalKey, enabled, err
@@ -925,41 +925,64 @@ func validateJobSupersedeMutations(tenantID, admittedID string, mutations []JobS
 	return nil
 }
 
-func (s *EntityStore) jobAdmissionScriptKeys(ctx context.Context, id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, error) {
+type jobSupersedeScriptMutation struct {
+	ID              string `json:"id"`
+	IfMatch         int64  `json:"if_match"`
+	TenantID        string `json:"tenant_id"`
+	Payload         string `json:"payload"`
+	ConcGroupMember string `json:"conc_group_member,omitempty"`
+}
+
+func (s *EntityStore) jobAdmissionScriptInputs(ctx context.Context, id string, payload json.RawMessage, superseded []JobSupersedeMutation) ([]string, bool, string, []jobSupersedeScriptMutation, error) {
 	entKey, err := EntitySlotKey(domain.KindJob, id)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", nil, err
 	}
 	idxKey, err := EntityIndexKey(domain.KindJob)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", nil, err
 	}
 	lifeKey, err := EntityLifecycleKey(domain.KindJob, id)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", nil, err
 	}
 	concurrencyKey, concurrencyEnabled, err := jobConcurrencyScriptKeyForAdmission(payload)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", nil, err
 	}
-	keys := []string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), lifeKey, concurrencyKey}
+	newIdxKeys, err := jobSecondaryIndexKeysFromPayload(payload)
+	if err != nil {
+		return nil, false, "", nil, err
+	}
+	keys := []string{
+		entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
+		lifeKey, concurrencyKey, JobConcurrencyQueuedIndexKey(), newIdxKeys.prKey, newIdxKeys.dedupeKey,
+	}
+	scriptSuperseded := make([]jobSupersedeScriptMutation, 0, len(superseded))
 	for _, mutation := range superseded {
 		mutationEntKey, err := EntitySlotKey(domain.KindJob, mutation.ID)
 		if err != nil {
-			return nil, false, err
+			return nil, false, "", nil, err
 		}
-		mutationConcurrencyKey, _, err := s.jobConcurrencyKeyForExisting(ctx, mutationEntKey)
+		mutationConcurrencyKey, _, supIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, mutationEntKey)
 		if err != nil {
-			return nil, false, err
+			return nil, false, "", nil, err
 		}
-		keys = append(keys, mutationEntKey, mutationConcurrencyKey)
+		keys = append(keys, mutationEntKey, mutationConcurrencyKey, supIdxKeys.prKey, supIdxKeys.dedupeKey)
+		scriptSuperseded = append(scriptSuperseded, jobSupersedeScriptMutation{
+			ID:              mutation.ID,
+			IfMatch:         mutation.IfMatch,
+			TenantID:        mutation.TenantID,
+			Payload:         mutation.Payload,
+			ConcGroupMember: supIdxKeys.concGroupMember,
+		})
 	}
 	barrierKey, _, err := pullRequestAdmissionBarrierScriptKey(payload)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", nil, err
 	}
 	keys = append(keys, barrierKey)
-	return keys, concurrencyEnabled, nil
+	return keys, concurrencyEnabled, newIdxKeys.concGroupMember, scriptSuperseded, nil
 }
 
 // CreateJobAdmission atomically admits a Job under tenant quota counters,
@@ -975,20 +998,17 @@ func (s *EntityStore) CreateJobAdmission(ctx context.Context, payload json.RawMe
 	if err := validateJobSupersedeMutations(tenantID, id, superseded); err != nil {
 		return err
 	}
-	keys, concurrencyEnabled, err := s.jobAdmissionScriptKeys(ctx, id, payload, superseded)
+	keys, concurrencyEnabled, concGroupMember, scriptSuperseded, err := s.jobAdmissionScriptInputs(ctx, id, payload, superseded)
 	if err != nil {
 		return err
 	}
-	if superseded == nil {
-		superseded = []JobSupersedeMutation{}
-	}
-	supersededJSON, err := json.Marshal(superseded)
+	supersededJSON, err := json.Marshal(scriptSuperseded)
 	if err != nil {
 		return fmt.Errorf("%w: encode supersede mutations: %v", ErrBadInput, err)
 	}
 	_, err = s.pin.Run(ctx, ControlJobAdmissionCreate,
 		keys,
-		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, string(supersededJSON), concurrencyScriptFlag(concurrencyEnabled)},
+		[]any{s.nowMs(), id, string(payload), tenantID, admissionClass, maxQueued, maxActive, string(supersededJSON), concurrencyScriptFlag(concurrencyEnabled), concGroupMember},
 		s.writePin)
 	return translateControl(err)
 }
@@ -1013,13 +1033,25 @@ func (s *EntityStore) SaveJobAdmission(ctx context.Context, payload json.RawMess
 	if err != nil {
 		return 0, err
 	}
-	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, entKey)
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, entKey)
 	if err != nil {
 		return 0, err
 	}
+	newIdxKeys, err := jobSecondaryIndexKeysFromPayload(payload)
+	if err != nil {
+		return 0, err
+	}
+	concMember := oldIdxKeys.concGroupMember
+	if concMember == "" {
+		concMember = newIdxKeys.concGroupMember
+	}
 	reply, err := s.pin.Run(ctx, ControlJobSave,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), concurrencyKey},
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled)},
+		[]string{
+			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
+			concurrencyKey, JobConcurrencyQueuedIndexKey(),
+			oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey,
+		},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, concurrencyScriptFlag(concurrencyEnabled), concMember},
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -1074,14 +1106,22 @@ func (s *EntityStore) SaveJobAdmissionWithJournal(ctx context.Context, payload j
 	if err != nil {
 		return 0, err
 	}
-	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, keys[0])
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, keys[0])
 	if err != nil {
 		return 0, err
 	}
-	keys = append(keys, concurrencyKey)
+	newIdxKeys, err := jobSecondaryIndexKeysFromPayload(payload)
+	if err != nil {
+		return 0, err
+	}
+	concMember := oldIdxKeys.concGroupMember
+	if concMember == "" {
+		concMember = newIdxKeys.concGroupMember
+	}
+	keys = append(keys, concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, newIdxKeys.prKey, oldIdxKeys.dedupeKey, newIdxKeys.dedupeKey)
 	reply, err := s.pin.Run(ctx, ControlJobSaveJournal,
 		keys,
-		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled)},
+		[]any{s.nowMs(), id, ifMatch, string(payload), tenantID, oldClass, newClass, mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), concMember},
 		s.writePin)
 	if err != nil {
 		return 0, translateControl(err)
@@ -1101,14 +1141,14 @@ func (s *EntityStore) RemoveJobAdmissionWithJournal(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
-	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, keys[0])
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, keys[0])
 	if err != nil {
 		return err
 	}
-	keys = append(keys, concurrencyKey)
+	keys = append(keys, concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey)
 	_, err = s.pin.Run(ctx, ControlJobRemoveJournal,
 		keys,
-		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled)},
+		[]any{id, ifMatch, tenantID, oldClass, s.nowMs(), mutationID, string(journal), journalTTL.Milliseconds(), lifecycle, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
 		s.writePin)
 	return translateControl(err)
 }
@@ -1129,13 +1169,16 @@ func (s *EntityStore) RemoveJobAdmission(ctx context.Context, id string, ifMatch
 	if err != nil {
 		return err
 	}
-	concurrencyKey, concurrencyEnabled, err := s.jobConcurrencyKeyForExisting(ctx, entKey)
+	concurrencyKey, concurrencyEnabled, oldIdxKeys, err := s.jobExistingConcurrencyAndIndexes(ctx, entKey)
 	if err != nil {
 		return err
 	}
 	_, err = s.pin.Run(ctx, ControlJobRemove,
-		[]string{entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(), concurrencyKey},
-		[]any{id, ifMatch, tenantID, oldClass, concurrencyScriptFlag(concurrencyEnabled)},
+		[]string{
+			entKey, idxKey, JobAdmissionCountersKey(), JobAdmissionMembersKey(),
+			concurrencyKey, JobConcurrencyQueuedIndexKey(), oldIdxKeys.prKey, oldIdxKeys.dedupeKey,
+		},
+		[]any{id, ifMatch, tenantID, oldClass, concurrencyScriptFlag(concurrencyEnabled), oldIdxKeys.concGroupMember},
 		s.writePin)
 	return translateControl(err)
 }

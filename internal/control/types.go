@@ -209,6 +209,13 @@ type AuxStore interface {
 	LoadJobConcurrencyState(ctx context.Context, repositoryID int64, group string) (redisstore.JobConcurrencyState, error)
 	PromoteJobConcurrency(ctx context.Context, repositoryID int64, group string) (string, error)
 	JobConcurrencyIdentityActivated(ctx context.Context) (bool, error)
+	ScanQueuedJobConcurrencyGroups(ctx context.Context, cursor string, limit int) ([]redisstore.JobConcurrencyGroupRef, string, error)
+	PruneQueuedJobConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error
+	ListPullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, cursor string, limit int) ([]string, string, error)
+	PrunePullRequestJobIDs(ctx context.Context, repositoryID, pullNumber int64, jobIDs ...string) error
+	ListJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error)
+	PruneJobDedupeIDs(ctx context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error
+	LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error)
 }
 
 // IdempotencyStore captures the 2-phase Idempotency-Key persistence operations;

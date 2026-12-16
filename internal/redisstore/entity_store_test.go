@@ -1764,13 +1764,13 @@ func TestJobAdmissionScriptKeysExactShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !enabled || len(keys) != 9 {
+	if !enabled || len(keys) != 14 {
 		t.Fatalf("keys len=%d enabled=%v", len(keys), enabled)
 	}
 	if err := AssertSameSlot(keys); err != nil {
 		t.Fatalf("admission keys cross slots: %v", err)
 	}
-	if keys[0] == keys[6] {
+	if keys[0] == keys[9] {
 		t.Fatalf("distinct job entity keys unexpectedly equal: %q", keys[0])
 	}
 	if _, _, err := env.entities.jobAdmissionScriptKeys(ctx, "", payload, nil); err == nil {
