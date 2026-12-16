@@ -403,6 +403,14 @@ func runnerAttemptArgsWithLease(tokenFile, endpoint, runningLeaseMS string) []st
 	}
 }
 
+// These E2E cases assert exact checkout and credential behavior, not checkout
+// latency. Keep a bounded, shared fixture budget with room for a cold CI worker;
+// the runtime's deadline and lease behavior have independent, short tests.
+const (
+	runnerGitE2EMaterializeMS = "10000"
+	runnerGitE2ELeaseMS       = "30000"
+)
+
 func TestRunAttemptDerivesAndExecutesJobImpactEndToEnd(t *testing.T) {
 	remoteBase, sha, tree := createRunnerCLIExactGitRemote(t)
 	attempt := map[string]any{
@@ -444,11 +452,11 @@ func TestRunAttemptDerivesAndExecutesJobImpactEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
-	args := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgsWithLease(tokenFile, srv.URL, "4000")...)
+	args := append([]string{"--run-attempt", "att_1", "--derive-job-command"}, runnerAttemptArgsWithLease(tokenFile, srv.URL, runnerGitE2ELeaseMS)...)
 	args = append(args,
 		"--workspace-root", workspaceRoot,
 		"--git-base-url", remoteBase,
-		"--repo-materialize-timeout-ms", "2000", "--toolchain-probe-timeout-ms", "500",
+		"--repo-materialize-timeout-ms", runnerGitE2EMaterializeMS, "--toolchain-probe-timeout-ms", "500",
 		"--exec-env-allow", "PATH",
 	)
 	code, out, errOut := runCLI(t, args...)
