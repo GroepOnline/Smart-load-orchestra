@@ -155,9 +155,11 @@ class TrustedWorkflowTests(unittest.TestCase):
         active = sentinel_workflow()
         commented = "".join("# " + line + "\n" for line in active.splitlines())
         detached = active.replace("        if: github.event_name", "        # if: github.event_name")
+        scalar_only = active.replace("        " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1] + "\n", "          " + sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS[1] + "\n")
         self.assertTrue(sentinel.active_draft_sentinel_shape(active))
         self.assertFalse(sentinel.active_draft_sentinel_shape(commented))
         self.assertFalse(sentinel.active_draft_sentinel_shape(detached))
+        self.assertFalse(sentinel.active_draft_sentinel_shape(scalar_only))
 
     def test_missing_default_workflow_records_evidence_error(self):
         with tempfile.TemporaryDirectory() as tmp:

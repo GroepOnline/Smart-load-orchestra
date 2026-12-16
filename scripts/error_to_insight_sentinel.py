@@ -159,6 +159,8 @@ def active_draft_sentinel_shape(text):
             continue
         indent = len(line) - len(line.lstrip())
         block = []
+        active_guard = False
+        key_indent = indent + 2
         for candidate in lines[index + 1:]:
             candidate_stripped = candidate.strip()
             if not candidate_stripped or candidate_stripped.startswith("#"):
@@ -166,8 +168,10 @@ def active_draft_sentinel_shape(text):
             candidate_indent = len(candidate) - len(candidate.lstrip())
             if candidate_indent <= indent:
                 break
+            if candidate_indent == key_indent and candidate_stripped == fragments[1]:
+                active_guard = True
             block.append(candidate_stripped)
-        if all(fragment in block for fragment in fragments[1:]):
+        if active_guard and all(fragment in block for fragment in fragments[2:]):
             return True
     return False
 
