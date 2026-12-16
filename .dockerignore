@@ -1,0 +1,6 @@
+.git
+.bin
+.stitch
+dist-release
+coverage.out
+release-notes.md

@@ -291,15 +291,16 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*FileConfig){
-		"shards":        func(c *FileConfig) { c.EventShardCount = 0 },
-		"group":         func(c *FileConfig) { c.StreamGroup = "" },
-		"outbox":        func(c *FileConfig) { c.OutboxPollIntervalMS = 0 },
-		"stream_read":   func(c *FileConfig) { c.StreamReadBlockMS = 0 },
-		"stream_claim":  func(c *FileConfig) { c.StreamClaimMinIdleMS = 0 },
-		"delivery":      func(c *FileConfig) { c.MaxDeliveryAttempts = 0 },
-		"http_timeouts": func(c *FileConfig) { c.HTTPReadHeaderTimeoutMS = 0 },
-		"secret":        func(c *FileConfig) { c.SecretMaxBytes = 0 },
-		"waitaof":       func(c *FileConfig) { c.WaitAOF.Local = 0 },
+		"shards":          func(c *FileConfig) { c.EventShardCount = 0 },
+		"group":           func(c *FileConfig) { c.StreamGroup = "" },
+		"outbox":          func(c *FileConfig) { c.OutboxPollIntervalMS = 0 },
+		"stream_read":     func(c *FileConfig) { c.StreamReadBlockMS = 0 },
+		"stream_claim":    func(c *FileConfig) { c.StreamClaimMinIdleMS = 0 },
+		"delivery":        func(c *FileConfig) { c.MaxDeliveryAttempts = 0 },
+		"http_timeouts":   func(c *FileConfig) { c.HTTPReadHeaderTimeoutMS = 0 },
+		"worker_shutdown": func(c *FileConfig) { c.WorkerShutdownTimeoutMS = 0 },
+		"secret":          func(c *FileConfig) { c.SecretMaxBytes = 0 },
+		"waitaof":         func(c *FileConfig) { c.WaitAOF.Local = 0 },
 	} {
 		fc := validFC
 		mutate(&fc)
@@ -320,6 +321,7 @@ func TestLoadFileConfigValidation(t *testing.T) {
 		"delivery_timeout":  func(c *Config) { c.WebhookDeliveryTimeout = 0 },
 		"http_read_header":  func(c *Config) { c.HTTPReadHeaderTimeout = 0 },
 		"http_shutdown":     func(c *Config) { c.HTTPShutdownTimeout = 0 },
+		"worker_shutdown":   func(c *Config) { c.WorkerShutdownTimeout = 0 },
 		"secret_max_bytes":  func(c *Config) { c.SecretMaxBytes = 0 },
 		"secret_binding":    func(c *Config) { c.WebhookSecretBinding = "   " },
 		"write_pin_zero":    func(c *Config) { c.WritePin = redisstore.Pin{} },
@@ -561,7 +563,7 @@ func TestReclaimShardAdvancesAutoClaimCursor(t *testing.T) {
 	}
 }
 
-func TestReclaimShardResetsCursorOnProcessingError(t *testing.T) {
+func TestReclaimShardAdvancesCursorOnProcessingError(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	rawEv, err := json.Marshal(domain.Event{
 		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
@@ -615,12 +617,13 @@ func TestReclaimShardResetsCursorOnProcessingError(t *testing.T) {
 	if _, err := w.ReclaimShard(ctx, 0); err == nil {
 		t.Fatal("expected ReclaimShard error when processing fails")
 	}
-	// Because processing failed, the next reclaim must restart from "0-0" rather
-	// than advancing behind the failed entry to "2-0".
+	// Because processing failed, the next reclaim must advance to the returned
+	// cursor ("2-0") so later pending entries on the shard are not head-of-line
+	// blocked by the failing entry.
 	if _, err := w.ReclaimShard(ctx, 0); err != nil {
 		t.Fatalf("second ReclaimShard: %v", err)
 	}
-	wantStarts := []string{"0-0", "0-0"}
+	wantStarts := []string{"0-0", "2-0"}
 	if len(cmdable.starts) != len(wantStarts) {
 		t.Fatalf("starts=%v, want %v", cmdable.starts, wantStarts)
 	}
@@ -723,5 +726,273 @@ func TestDLQDepthScrapeErrorIsExplicit(t *testing.T) {
 	}
 	if strings.Contains(out, `chef_relay_dlq_depth{subscription="sub_01ARZ3NDEKTSV4RRFFQ69G5FE2"} 0`) {
 		t.Fatalf("metrics emitted false zero DLQ depth:\n%s", out)
+	}
+}
+
+func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	slots := newMemStreamStore()
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
+	rawEv1, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawEv2, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD2", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.streams["{ev:0}:stream"] = []redis.XMessage{
+		{ID: "10-0", Values: map[string]any{"payload": string(rawEv1)}},
+		{ID: "11-0", Values: map[string]any{"payload": string(rawEv2)}},
+	}
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://drain.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.completed"},
+	}}}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var delivered []string
+	var deliveredMu sync.Mutex
+	deliverer := stubDeliverer{fn: func(ctx context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return webhook.Result{}, ctx.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return webhook.Result{}, err
+		}
+		deliveredMu.Lock()
+		delivered = append(delivered, del.ID)
+		deliveredMu.Unlock()
+		return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+	}}
+
+	cfg := testRelayConfig(t)
+	cfg.WorkerShutdownTimeout = 2 * time.Second
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       outbox,
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for delivery to start")
+	}
+	cancel()
+	// Give cancellation a moment to propagate; the drain context must stay alive.
+	select {
+	case err := <-done:
+		t.Fatalf("Worker.Run returned prematurely before in-flight delivery finished: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Worker.Run returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Worker.Run to stop")
+	}
+	deliveredMu.Lock()
+	gotDelivered := append([]string(nil), delivered...)
+	deliveredMu.Unlock()
+	if len(gotDelivered) != 1 || gotDelivered[0] != "evt_01ARZ3NDEKTSV4RRFFQ69G5FD1" {
+		t.Fatalf("delivered=%v, want only the in-flight event", gotDelivered)
+	}
+	slots.mu.Lock()
+	acked := append([]string(nil), slots.acked["{ev:0}:stream"]...)
+	slots.mu.Unlock()
+	if len(acked) != 1 || acked[0] != "10-0" {
+		t.Fatalf("acked=%v, want [10-0]", acked)
+	}
+}
+
+func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	slots := newMemStreamStore()
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.streams["{ev:0}:stream"] = []redis.XMessage{
+		{ID: "20-0", Values: map[string]any{"payload": string(rawEv)}},
+	}
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD3", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://hung.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.completed"},
+	}}}
+
+	started := make(chan struct{})
+	deliverer := stubDeliverer{fn: func(ctx context.Context, _ string, _ webhook.Delivery, _ int) (webhook.Result, error) {
+		close(started)
+		<-ctx.Done()
+		return webhook.Result{}, ctx.Err()
+	}}
+
+	cfg := testRelayConfig(t)
+	cfg.WorkerShutdownTimeout = 40 * time.Millisecond
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       outbox,
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for hung delivery to start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Worker.Run returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Worker.Run did not respect WorkerShutdownTimeout")
+	}
+	slots.mu.Lock()
+	acked := len(slots.acked["{ev:0}:stream"])
+	slots.mu.Unlock()
+	if acked != 0 {
+		t.Fatalf("hung delivery must not be acked, got %d acks", acked)
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestWorkerRunLogsDrainErrorWhenPollCanceled(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	slots := newMemStreamStore()
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.streams["{ev:0}:stream"] = []redis.XMessage{
+		{ID: "30-0", Values: map[string]any{"payload": string(rawEv)}},
+	}
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://drain-err.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.completed"},
+	}}}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	deliverer := stubDeliverer{fn: func(ctx context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+		close(started)
+		select {
+		case <-release:
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true}, errors.New("dlq persist failed during drain")
+		case <-ctx.Done():
+			return webhook.Result{}, ctx.Err()
+		}
+	}}
+
+	var logs syncBuffer
+	cfg := testRelayConfig(t)
+	cfg.WorkerShutdownTimeout = 2 * time.Second
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       outbox,
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for delivery to start")
+	}
+	cancel()
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Worker.Run returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Worker.Run to stop")
+	}
+
+	gotLogs := logs.String()
+	if !strings.Contains(gotLogs, "relay shard consume error") || !strings.Contains(gotLogs, "dlq persist failed during drain") {
+		t.Fatalf("expected drain error to be logged after poll cancel, got logs:\n%s", gotLogs)
 	}
 }

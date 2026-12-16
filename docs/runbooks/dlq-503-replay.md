@@ -1,6 +1,6 @@
 # Runbook: DLQ inspection and authorized replay (60 s downstream 503)
 
-**Severity:** SEV2 · **Owner:** platform on-call · **Trigger:** `WebhookDestination` endpoint returns `503` for ≥ 60 s → deliveries dead-letter.
+**Severity:** SEV2 · **Owner:** platform on-call · **Trigger:** `WebhookDestination` endpoint returns `503` for ≥ 60 s → deliveries dead-letter (`ChefRelayDLQDepthNonZero` or `ChefRelayDeliveryFailureRateHigh` in `configs/observability/alerts-relay.yaml`).
 
 ## Background
 
@@ -31,6 +31,12 @@ replay or import it through the new per-subscription endpoint.
 ## Inspection
 
 1. Identify the DLQ depth per destination:
+   - Alerts: `configs/observability/alerts-relay.yaml` fires
+     `ChefRelayDLQDepthNonZero` (labeled by `subscription`) when
+     `chef_relay_dlq_depth{subscription="<subId>"} > 0` for > 5 m, and
+     `ChefRelayDeliveryFailureRateHigh` (labeled by `subscription`) when
+     non-`ok` `chef_relay_deliveries_total` outcomes (`retryable_dlq`,
+     `permanent_error`) exceed 10 % over 5 m.
    - Store: DLQ entries live under the webhook destination's Redis keys
      (hash-tagged per destination id) — query depth and oldest-entry age.
    - Logs: `webhook delivery dead-lettered` events carry `destination_id`,

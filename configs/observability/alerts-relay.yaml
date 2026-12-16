@@ -1,0 +1,63 @@
+# Prometheus alerting rules for chef-relay (webhook relay worker).
+# Metric names and labels are emitted by internal/relay/metrics.go.
+groups:
+  - name: chef-relay-availability-and-delivery
+    interval: 30s
+    rules:
+      - alert: ChefRelayDown
+        expr: up{job="chef-relay"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: chef-relay
+        annotations:
+          summary: "chef-relay instance {{ $labels.instance }} is down"
+          description: "Prometheus can no longer scrape /metrics on chef-relay instance {{ $labels.instance }} for >2m."
+          runbook: docs/runbooks/observability.md
+
+      - alert: ChefRelayScrapeError
+        expr: chef_relay_scrape_error > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay {{ $labels.scope }} scrape error on {{ $labels.instance }}"
+          description: "chef-relay failed to collect {{ $labels.scope }} metrics from Valkey on {{ $labels.instance }} for >2m; lag or DLQ series may be incomplete."
+          runbook: docs/runbooks/observability.md
+
+      - alert: ChefRelayStreamLagHigh
+        expr: chef_relay_stream_lag > 100
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay stream lag high on shard {{ $labels.shard }}"
+          description: "Valkey Stream backlog (group lag + pending) on shard {{ $labels.shard }} has exceeded 100 entries for >5m."
+          runbook: docs/runbooks/dlq-503-replay.md
+
+      - alert: ChefRelayDLQDepthNonZero
+        expr: chef_relay_dlq_depth > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay DLQ has pending dead letters for subscription {{ $labels.subscription }}"
+          description: "Dead-letter queue {dlq:{{ $labels.subscription }}} has {{ $value }} entries for >5m. Inspect downstream health and follow the authorized replay runbook."
+          runbook: docs/runbooks/dlq-503-replay.md
+
+      - alert: ChefRelayDeliveryFailureRateHigh
+        expr: |
+          sum by (subscription) (rate(chef_relay_deliveries_total{outcome!="ok"}[5m]))
+            / sum by (subscription) (rate(chef_relay_deliveries_total[5m]))
+            > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          component: chef-relay
+        annotations:
+          summary: "chef-relay webhook failure ratio above 10% for subscription {{ $labels.subscription }}"
+          description: "More than 10% of outbound webhook deliveries for subscription {{ $labels.subscription }} returned retryable_dlq or permanent_error over the last 5m."
+          runbook: docs/runbooks/dlq-503-replay.md

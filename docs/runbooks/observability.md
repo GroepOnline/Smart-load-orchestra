@@ -35,10 +35,18 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["chef-server.internal:8080"]
+
+  - job_name: chef-relay
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["chef-relay.internal:8081"]
 ```
 
 Alert rules live in `configs/observability/alerts.yaml` (`ChefServerDown`,
-`ChefServerNotReady`, `ChefServerHighErrorRate`, `ChefServerSlowRequests`).
+`ChefServerNotReady`, `ChefServerHighErrorRate`, `ChefServerSlowRequests`) and
+`configs/observability/alerts-relay.yaml` (`ChefRelayDown`,
+`ChefRelayScrapeError`, `ChefRelayStreamLagHigh`, `ChefRelayDLQDepthNonZero`,
+`ChefRelayDeliveryFailureRateHigh`, which select `job="chef-relay"`).
 
 ## Profiling (opt-in)
 
@@ -131,6 +139,13 @@ exported with OTLP status `ERROR`.
 4. **Log flooded with secrets?** — the scrubber redacts on *key name*; if a
    new field shape leaks, extend `sensitiveFragments` in
    `internal/observability/logging.go` and add a regression test.
+5. **`ChefRelayDown` / `ChefRelayScrapeError`** — verify the `chef-relay`
+   scrape target (`job_name: chef-relay` on `:8081/metrics`) is reachable via
+   `curl -sf http://<host>:8081/healthz` and `curl -sf http://<host>:8081/readyz`.
+   For `ChefRelayScrapeError`, check Valkey connectivity and `acl_relay`
+   permissions for `XINFO GROUPS` / `HLEN`. For `ChefRelayStreamLagHigh`,
+   `ChefRelayDLQDepthNonZero`, or `ChefRelayDeliveryFailureRateHigh`, follow
+   [dlq-503-replay.md](dlq-503-replay.md).
 
 ## Rollback
 
