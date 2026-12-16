@@ -18,7 +18,7 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 	for _, want := range []string{
 		"name: verify (amd64)",
 		"name: verify (arm64)",
-		"name: verify-cluster",
+		"name: verify-cluster\n",
 		"name: verify-cluster (arm64)",
 		"name: verify\n",
 	} {
@@ -180,6 +180,9 @@ func errorToInsightWorkflowMissingFragments(workflow string) []string {
 		`except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):`,
 		"if not jobs_complete or not draft_sentinel_only(run):",
 		"if jobs_complete and draft_sentinel_only(run):",
+		"def possible_sentinel_candidate(run):",
+		"def prioritize_probe_candidates(candidates):",
+		"for run in prioritize_probe_candidates(candidates):",
 		"job_lookups = 0",
 		"if job_lookups >= 20:",
 		"job_lookups += 1",

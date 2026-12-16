@@ -197,6 +197,21 @@ jobs:
               except (TypeError, ValueError):
                   return False
 
+          def possible_sentinel_candidate(run):
+              return (
+                  isinstance(run, dict)
+                  and run.get("event") == "pull_request"
+                  and sentinel_contract.WORKFLOW_PATHS.get(run.get("name")) is not None
+              )
+
+          def prioritize_probe_candidates(candidates):
+              # Stable partitioning: definite non-sentinel failures keep their
+              # newest-first order and are probed before possible draft sentinels.
+              # Deliberate draft rejections therefore cannot starve real failures
+              # of the bounded jobs-API budget, while sentinel probes still share
+              # that hard budget instead of multiplying API cost.
+              return sorted(candidates, key=lambda run: 1 if possible_sentinel_candidate(run) else 0)
+
           if event_name == "workflow_run":
               run = gh_api(f"repos/{repo}/actions/runs/{os.environ['RUN_ID']}")
               run["jobs"], jobs_complete = jobs_for(run["id"])
@@ -224,10 +239,10 @@ jobs:
               ]
               runs = []
               job_lookups = 0
-              for run in candidates:
-                  # Sentinel filtering must not multiply the scheduled sweep's
-                  # jobs-API cost: keep the same bounded 20-lookup budget even
-                  # when deliberate draft sentinels are skipped before reporting.
+              for run in prioritize_probe_candidates(candidates):
+                  # Sentinel probes share the same bounded 20-lookup budget, but
+                  # possible draft sentinels are considered only after definite
+                  # non-sentinel failures.
                   if job_lookups >= 20:
                       break
                   run["jobs"], jobs_complete = jobs_for(run["id"])

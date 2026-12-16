@@ -53,6 +53,42 @@ class TriggerScopeContract(unittest.TestCase):
         )
         self.assertEqual(job["steps"][1]["name"], "Checkout")
 
+    def test_scheduled_candidates_probe_real_failures_before_possible_sentinels(self):
+        document = yaml.safe_load((ROOT / ".github/workflows/error-to-insight.yml").read_text())
+        collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
+        script = collect["run"]
+        compile(script, "error-to-insight-collect.py", "exec")
+        tree = ast.parse(script, filename="error-to-insight-collect.py")
+        wanted = {"possible_sentinel_candidate", "prioritize_probe_candidates"}
+        definitions = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name in wanted
+        ]
+        self.assertEqual({node.name for node in definitions}, wanted)
+        module = ast.fix_missing_locations(ast.Module(body=definitions, type_ignores=[]))
+        namespace = {
+            "sentinel_contract": types.SimpleNamespace(WORKFLOW_PATHS={
+                "Milestone verification": ".github/workflows/verify.yml",
+                "Hygiene Gates": ".github/workflows/hygiene.yml",
+            })
+        }
+        exec(compile(module, "error-to-insight-collect.py", "exec"), namespace)
+        candidates = [
+            {"id": 1, "name": "Milestone verification", "event": "pull_request"},
+            {"id": 2, "name": "Build", "event": "pull_request"},
+            {"id": 3, "name": "Hygiene Gates", "event": "pull_request"},
+            {"id": 4, "name": "Milestone verification", "event": "push"},
+        ]
+        self.assertEqual(
+            [run["id"] for run in namespace["prioritize_probe_candidates"](candidates)],
+            [2, 4, 1, 3],
+        )
+
+    def test_verify_cluster_job_names_are_exact(self):
+        self.assertEqual(JOBS["verify-cluster"]["name"], "verify-cluster")
+        self.assertEqual(JOBS["verify-cluster-arm64"]["name"], "verify-cluster (arm64)")
+
     def test_error_to_insight_jobs_fetch_failure_degrades_to_incomplete_evidence(self):
         document = yaml.safe_load((ROOT / ".github/workflows/error-to-insight.yml").read_text())
         collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
