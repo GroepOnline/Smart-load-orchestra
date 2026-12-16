@@ -59,6 +59,7 @@ jobs:
           EVENT_PATH: ${{ github.event_path }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
+          import http.client
           import json
           import os
           import urllib.error
@@ -119,7 +120,13 @@ jobs:
                       raise ValueError("jobs response exceeds 8 MiB")
                   data = json.loads(payload.decode("utf-8"))
                   jobs = data.get("jobs", [])
-                  if len(jobs) < int(data.get("total_count") or 0):
+                  total_count = data.get("total_count")
+                  if (
+                      not isinstance(total_count, int)
+                      or isinstance(total_count, bool)
+                      or total_count < 0
+                      or len(jobs) != total_count
+                  ):
                       raise ValueError("jobs response is incomplete")
               sentinel = False
               other_failure = False
@@ -134,7 +141,7 @@ jobs:
               write_output("true" if sentinel_only else "false")
               if sentinel_only:
                   print("draft verification sentinel; skipping expensive insight collection")
-          except (OSError, urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:
+          except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:
               print(f"::warning title=Draft sentinel prefilter skipped::{error}")
               write_output("false")
 
@@ -225,8 +232,16 @@ jobs:
           failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
 
           def jobs_for(run_id):
-              data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
-              return [slim_job(job) for job in data.get("jobs", [])]
+              data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+              jobs = [slim_job(job) for job in data.get("jobs", [])]
+              total_count = data.get("total_count")
+              complete = (
+                  isinstance(total_count, int)
+                  and not isinstance(total_count, bool)
+                  and total_count >= 0
+                  and len(jobs) == total_count
+              )
+              return jobs, complete
 
           def draft_sentinel_job(run, job):
               return (
@@ -254,8 +269,8 @@ jobs:
 
           if event_name == "workflow_run":
               run = gh_api(f"repos/{repo}/actions/runs/{os.environ['RUN_ID']}")
-              run["jobs"] = jobs_for(run["id"])
-              if not draft_sentinel_only(run):
+              run["jobs"], jobs_complete = jobs_for(run["id"])
+              if not jobs_complete or not draft_sentinel_only(run):
                   write("workflow.json", {"repository": {"full_name": repo}, "workflow_runs": [slim_run(run)]})
               else:
                   print("draft verification sentinel; no workflow insight payload collected")
@@ -277,8 +292,8 @@ jobs:
               ]
               runs = []
               for run in candidates:
-                  run["jobs"] = jobs_for(run["id"])
-                  if draft_sentinel_only(run):
+                  run["jobs"], jobs_complete = jobs_for(run["id"])
+                  if jobs_complete and draft_sentinel_only(run):
                       continue
                   runs.append(run)
                   if len(runs) >= 20:

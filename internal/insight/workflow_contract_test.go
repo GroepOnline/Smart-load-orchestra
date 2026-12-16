@@ -67,15 +67,39 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
 		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
 		"jobs response exceeds 8 MiB",
+		"import http.client",
+		"except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, ValueError, KeyError) as error:",
+		"run[\"jobs\"], jobs_complete = jobs_for(run[\"id\"])",
+		"if not jobs_complete or not draft_sentinel_only(run):",
+		"if jobs_complete and draft_sentinel_only(run):",
 		"jobs response is incomplete",
 		"name: Classify draft verification sentinel",
 		"write_output(\"true\" if sentinel_only else \"false\")",
 		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
-		"if not draft_sentinel_only(run):",
 		"if len(runs) >= 20:",
 	} {
 		if !strings.Contains(workflow, want) {
 			t.Errorf("error-to-insight workflow missing contract fragment %q", want)
+		}
+	}
+}
+
+// TestCI03DraftAdmissionExclusionContract pins the deliberate boundary that
+// GitHub-native draft admission is not portable CI-03 workload evidence.
+func TestCI03DraftAdmissionExclusionContract(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../docs/ci03/workload-contract.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract := string(raw)
+	for _, want := range []string{
+		"GitHub-native draft-admission is geen portable workload",
+		"GitHub-only/binding-blocked",
+		"Polling discovery zonder exacte activity-provenance",
+	} {
+		if !strings.Contains(contract, want) {
+			t.Errorf("ci03 workload contract missing draft-admission boundary fragment %q", want)
 		}
 	}
 }
