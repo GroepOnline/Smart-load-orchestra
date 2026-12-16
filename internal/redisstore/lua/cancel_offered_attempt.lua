@@ -12,12 +12,14 @@
 -- KEYS[3] = pool leases zset
 -- KEYS[4] = pool budget_actions zset
 -- KEYS[5] = pool cancel_actions zset
+-- KEYS[6] = pool sys:<sid>:offers zset
 -- ARGV[1] = now_ms caller-injected deterministic clock
 -- ARGV[2] = attempt_id
 -- ARGV[3] = job_id exact ownership evidence
+-- ARGV[4] = sys_id assigned system for offer index cleanup
 -- Returns the current state after the atomic decision.
 
-if #KEYS ~= 5 or #ARGV ~= 3 then
+if #KEYS ~= 6 or #ARGV ~= 4 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local now_ms = tonumber(ARGV[1])
@@ -26,6 +28,7 @@ if not now_ms or math.abs(now_ms) > 9007199254740991 or now_ms % 1 ~= 0 then
 end
 local aid = ARGV[2]
 local job_id = ARGV[3]
+local sys_id = ARGV[4]
 
 local function strip_suffix(key, suffix)
   if type(key) ~= 'string' or #key <= #suffix or string.sub(key, -#suffix) ~= suffix then
@@ -34,9 +37,10 @@ local function strip_suffix(key, suffix)
   return string.sub(key, 1, #key - #suffix)
 end
 local base = strip_suffix(KEYS[1], ':ctr')
-if not base or not base:match('^%{[^{}]+%}$') or aid == '' or job_id == ''
+if not base or not base:match('^%{[^{}]+%}$') or aid == '' or job_id == '' or sys_id == ''
   or KEYS[2] ~= base .. ':att:' .. aid or KEYS[3] ~= base .. ':leases'
-  or KEYS[4] ~= base .. ':budget_actions' or KEYS[5] ~= base .. ':cancel_actions' then
+  or KEYS[4] ~= base .. ':budget_actions' or KEYS[5] ~= base .. ':cancel_actions'
+  or KEYS[6] ~= base .. ':sys:' .. sys_id .. ':offers' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 
@@ -53,6 +57,9 @@ if state == 'succeeded' or state == 'failed' or state == 'cancelled' then
 end
 if state ~= 'offered' then
   return state
+end
+if current[3] and current[3] ~= '' and current[3] ~= sys_id then
+  return redis.error_reply('ERR_ATTEMPT_CONFLICT')
 end
 
 redis.call('HSET', KEYS[2],
@@ -77,4 +84,5 @@ end
 redis.call('ZREM', KEYS[3], aid)
 redis.call('ZADD', KEYS[4], now_ms, aid)
 redis.call('ZREM', KEYS[5], aid)
+redis.call('ZREM', KEYS[6], aid)
 return 'cancelled'

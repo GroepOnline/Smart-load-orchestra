@@ -199,7 +199,7 @@ func (s *Service) applyCancellationAction(ctx context.Context, poolID, attemptID
 		return s.ackTerminalCancellationAttempt(ctx, poolID, att)
 	}
 	if att.State == domain.AttemptOffered {
-		state, err := s.deps.Store.CancelOfferedAttempt(ctx, poolID, attemptID, resolved.jobID, s.cfg.WritePin)
+		state, err := s.deps.Store.CancelOfferedAttempt(ctx, poolID, att.SystemID, attemptID, resolved.jobID, s.cfg.WritePin)
 		if err != nil {
 			return err
 		}

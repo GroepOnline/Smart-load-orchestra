@@ -20,6 +20,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(PoolBase("p1"))
 	add(PoolCtrKey("p1"))
 	add(PoolSystemKey("p1", "s1"))
+	add(PoolSystemOffersKey("p1", "s1"))
 	add(PoolAttemptKey("p1", "a1"))
 	add(PoolLeasesKey("p1"))
 	add(PoolBudgetActionsKey("p1"))
@@ -35,7 +36,7 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 	add(LogKey("l1"))
 	_ = err
 
-	poolKeys := keys[:7]
+	poolKeys := keys[:8]
 	for _, k := range poolKeys {
 		if HashTag(k) != "pool:p1" {
 			t.Fatalf("%s tag=%q", k, HashTag(k))
@@ -44,8 +45,8 @@ func TestKeyBuildersSingleSlot(t *testing.T) {
 			t.Fatalf("%s not in pool slot", k)
 		}
 	}
-	for _, k := range keys[7:13] {
-		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[7]) {
+	for _, k := range keys[8:14] {
+		if HashTag(k) != "bud:b1" || !SameSlot(k, keys[8]) {
 			t.Fatalf("%s not in bud slot", k)
 		}
 	}
@@ -61,6 +62,12 @@ func TestKeyBuilderValidation(t *testing.T) {
 		}
 		if _, err := PoolSystemKey("p", id); !errors.Is(err, ErrKey) {
 			t.Fatalf("sys id=%q err=%v", id, err)
+		}
+		if _, err := PoolSystemOffersKey("p", id); !errors.Is(err, ErrKey) {
+			t.Fatalf("sys offers id=%q err=%v", id, err)
+		}
+		if _, err := PoolSystemOffersKey(id, "s1"); !errors.Is(err, ErrKey) {
+			t.Fatalf("pool offers id=%q err=%v", id, err)
 		}
 		if _, err := TenantKey(id); !errors.Is(err, ErrKey) {
 			t.Fatalf("tenant id=%q err=%v", id, err)

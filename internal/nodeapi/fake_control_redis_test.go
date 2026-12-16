@@ -1738,7 +1738,7 @@ type controlTestEnv struct {
 	idem     *redisstore.IdempotencyStore
 }
 
-func newControlTestEnv(t *testing.T, shardCount int) *controlTestEnv {
+func newControlTestEnv(t testing.TB, shardCount int) *controlTestEnv {
 	t.Helper()
 	f := newFakeServer(t)
 	clock := newTestClock()
