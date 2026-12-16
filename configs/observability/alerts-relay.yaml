@@ -13,7 +13,7 @@ groups:
         annotations:
           summary: "chef-relay instance {{ $labels.instance }} is down"
           description: "Prometheus can no longer scrape /metrics on chef-relay instance {{ $labels.instance }} for >2m."
-          runbook: docs/runbooks/dlq-503-replay.md
+          runbook: docs/runbooks/observability.md
 
       - alert: ChefRelayScrapeError
         expr: chef_relay_scrape_error > 0
@@ -24,7 +24,7 @@ groups:
         annotations:
           summary: "chef-relay {{ $labels.scope }} scrape error on {{ $labels.instance }}"
           description: "chef-relay failed to collect {{ $labels.scope }} metrics from Valkey on {{ $labels.instance }} for >2m; lag or DLQ series may be incomplete."
-          runbook: docs/runbooks/dlq-503-replay.md
+          runbook: docs/runbooks/observability.md
 
       - alert: ChefRelayStreamLagHigh
         expr: chef_relay_stream_lag > 100

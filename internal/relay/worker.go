@@ -194,7 +194,7 @@ func (w *Worker) consumeShard(pollCtx, drainCtx context.Context, shard int) (int
 				return processed, nil
 			}
 			if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
-				return processed, err
+				return processed, drainError{err: err}
 			}
 			processed++
 		}
@@ -245,7 +245,7 @@ func (w *Worker) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int
 		}
 		if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
 			w.resetReclaimCursor(shard)
-			return processed, err
+			return processed, drainError{err: err}
 		}
 		processed++
 	}
@@ -388,6 +388,24 @@ func (w *Worker) Run(ctx context.Context) error {
 	return nil
 }
 
+type drainError struct{ err error }
+
+func (e drainError) Error() string { return e.err.Error() }
+func (e drainError) Unwrap() error { return e.err }
+
+func (w *Worker) logShardError(pollCtx, drainCtx context.Context, shard int, msg string, err error) {
+	var dErr drainError
+	if pollCtx.Err() != nil && !errors.As(err, &dErr) {
+		return
+	}
+	logCtx := pollCtx
+	if pollCtx.Err() != nil {
+		logCtx = drainCtx
+	}
+	w.logger.LogAttrs(logCtx, slog.LevelWarn, msg,
+		slog.Int("shard", shard), slog.String("error", err.Error()))
+}
+
 func (w *Worker) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 	reclaimTicker := time.NewTicker(w.cfg.StreamClaimInterval)
 	defer reclaimTicker.Stop()
@@ -399,9 +417,11 @@ func (w *Worker) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 		case <-pollCtx.Done():
 			return
 		case <-reclaimTicker.C:
-			if _, err := w.reclaimShard(pollCtx, drainCtx, shard); err != nil && pollCtx.Err() == nil {
-				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard reclaim error",
-					slog.Int("shard", shard), slog.String("error", err.Error()))
+			if _, err := w.reclaimShard(pollCtx, drainCtx, shard); err != nil {
+				w.logShardError(pollCtx, drainCtx, shard, "relay shard reclaim error", err)
+			}
+			if pollCtx.Err() != nil {
+				return
 			}
 		case <-pollTimer.C:
 			bridged, err := w.BridgeShard(pollCtx, shard)
@@ -413,9 +433,8 @@ func (w *Worker) runShardLoop(pollCtx, drainCtx context.Context, shard int) {
 				return
 			}
 			consumed, err := w.consumeShard(pollCtx, drainCtx, shard)
-			if err != nil && pollCtx.Err() == nil {
-				w.logger.LogAttrs(pollCtx, slog.LevelWarn, "relay shard consume error",
-					slog.Int("shard", shard), slog.String("error", err.Error()))
+			if err != nil {
+				w.logShardError(pollCtx, drainCtx, shard, "relay shard consume error", err)
 			}
 			if pollCtx.Err() != nil {
 				return

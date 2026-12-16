@@ -885,3 +885,96 @@ func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
 		t.Fatalf("hung delivery must not be acked, got %d acks", acked)
 	}
 }
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestWorkerRunLogsDrainErrorWhenPollCanceled(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	slots := newMemStreamStore()
+	outbox := &memOutbox{streams: slots, events: map[int64][]domain.Event{}}
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots.streams["{ev:0}:stream"] = []redis.XMessage{
+		{ID: "30-0", Values: map[string]any{"payload": string(rawEv)}},
+	}
+	dests := &memDestinations{dests: []domain.WebhookDestination{{
+		Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FD4", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Endpoint:   "https://drain-err.example/hook",
+		SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+		EventTypes: []string{"job.completed"},
+	}}}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	deliverer := stubDeliverer{fn: func(ctx context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+		close(started)
+		select {
+		case <-release:
+			return webhook.Result{DeliveryID: del.ID, StatusCode: 503, Retryable: true}, errors.New("dlq persist failed during drain")
+		case <-ctx.Done():
+			return webhook.Result{}, ctx.Err()
+		}
+	}}
+
+	var logs syncBuffer
+	cfg := testRelayConfig(t)
+	cfg.WorkerShutdownTimeout = 2 * time.Second
+	w, err := NewWorker(cfg, Dependencies{
+		Slots:        slots,
+		Outbox:       outbox,
+		Destinations: dests,
+		Deliverer:    deliverer,
+		Logger:       slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(runCtx) }()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for delivery to start")
+	}
+	cancel()
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Worker.Run returned error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Worker.Run to stop")
+	}
+
+	gotLogs := logs.String()
+	if !strings.Contains(gotLogs, "relay shard consume error") || !strings.Contains(gotLogs, "dlq persist failed during drain") {
+		t.Fatalf("expected drain error to be logged after poll cancel, got logs:\n%s", gotLogs)
+	}
+}
