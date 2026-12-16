@@ -39,10 +39,13 @@ Release artifacts are static Linux binaries built with `CGO_ENABLED=0` and
 
 Each tarball contains the binaries, this policy, the README and the default
 `configs/relay.json` validated by the host smoke test. The release
-contains one `SHA256SUMS` file covering both tarballs. In addition, the release
-workflow builds and publishes a multi-arch (`linux/amd64`, `linux/arm64`) OCI
-image (`ghcr.io/groeponline/chef-relay:<version>`) containing `chef-relay` and
-`configs/relay.json`. OCI tags replace the SemVer build metadata separator
+contains one `SHA256SUMS` file covering both tarballs. After the GitHub
+release is created or completed, the release workflow builds and publishes a
+multi-arch (`linux/amd64`, `linux/arm64`) OCI image
+(`ghcr.io/groeponline/chef-relay:<version>`) containing `chef-relay` and
+`configs/relay.json`. Existing immutable version tags are preserved on reruns,
+and `:latest` is updated only when the released tag is the highest stable SemVer
+release. OCI tags replace the SemVer build metadata separator
 `+` with `_`. Git tags and binary version stamps retain the original value.
 The native amd64 artifact is smoke-tested with:
 

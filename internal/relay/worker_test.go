@@ -563,7 +563,7 @@ func TestReclaimShardAdvancesAutoClaimCursor(t *testing.T) {
 	}
 }
 
-func TestReclaimShardResetsCursorOnProcessingError(t *testing.T) {
+func TestReclaimShardAdvancesCursorOnProcessingError(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	rawEv, err := json.Marshal(domain.Event{
 		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FE1", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
@@ -617,12 +617,13 @@ func TestReclaimShardResetsCursorOnProcessingError(t *testing.T) {
 	if _, err := w.ReclaimShard(ctx, 0); err == nil {
 		t.Fatal("expected ReclaimShard error when processing fails")
 	}
-	// Because processing failed, the next reclaim must restart from "0-0" rather
-	// than advancing behind the failed entry to "2-0".
+	// Because processing failed, the next reclaim must advance to the returned
+	// cursor ("2-0") so later pending entries on the shard are not head-of-line
+	// blocked by the failing entry.
 	if _, err := w.ReclaimShard(ctx, 0); err != nil {
 		t.Fatalf("second ReclaimShard: %v", err)
 	}
-	wantStarts := []string{"0-0", "0-0"}
+	wantStarts := []string{"0-0", "2-0"}
 	if len(cmdable.starts) != len(wantStarts) {
 		t.Fatalf("starts=%v, want %v", cmdable.starts, wantStarts)
 	}
@@ -798,14 +799,27 @@ func TestWorkerRunDrainsInFlightDeliveryAndAcksOnCancel(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- w.Run(runCtx) }()
 
-	<-started
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for delivery to start")
+	}
 	cancel()
 	// Give cancellation a moment to propagate; the drain context must stay alive.
-	time.Sleep(25 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("Worker.Run returned prematurely before in-flight delivery finished: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
 	close(release)
 
-	if err := <-done; err != nil {
-		t.Fatalf("Worker.Run returned error: %v", err)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Worker.Run returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Worker.Run to stop")
 	}
 	deliveredMu.Lock()
 	gotDelivered := append([]string(nil), delivered...)
@@ -868,7 +882,11 @@ func TestWorkerRunBoundsHungDeliveryByDrainBudget(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- w.Run(runCtx) }()
 
-	<-started
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for hung delivery to start")
+	}
 	cancel()
 	select {
 	case err := <-done:

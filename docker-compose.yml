@@ -15,7 +15,8 @@ services:
     restart: unless-stopped
 
   chef-relay:
-    image: ghcr.io/groeponline/chef-relay:${CHEF_RELAY_IMAGE_TAG:-latest}
+    image: ghcr.io/groeponline/chef-relay:${CHEF_RELAY_IMAGE_TAG:-dev}
+    pull_policy: build
     build:
       context: .
       dockerfile: Dockerfile.chef-relay

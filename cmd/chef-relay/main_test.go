@@ -456,16 +456,29 @@ func TestServeRelayAwaitsWorkerDrainBeforeValkeyClose(t *testing.T) {
 		done <- err
 	}()
 
-	<-started
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for delivery to start")
+	}
 	cancel()
-	time.Sleep(25 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("serveRelay returned prematurely before in-flight delivery finished: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
 	if vkClosed.Load() {
 		t.Fatal("serveRelay returned and closed Valkey before in-flight delivery finished")
 	}
 	close(release)
 
-	if err := <-done; err != nil {
-		t.Fatalf("serveRelay returned error: %v", err)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serveRelay returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for serveRelay to stop")
 	}
 	if ackAfterClose.Load() {
 		t.Fatal("XAck ran after Valkey was closed")
@@ -475,5 +488,97 @@ func TestServeRelayAwaitsWorkerDrainBeforeValkeyClose(t *testing.T) {
 	cmdable.mu.Unlock()
 	if len(acked) != 1 || acked[0] != "42-0" {
 		t.Fatalf("acked=%v, want [42-0]", acked)
+	}
+}
+
+type wedgedDeliverer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (d wedgedDeliverer) DeliverWithRetries(_ context.Context, _ string, del webhook.Delivery, _ int) (webhook.Result, error) {
+	close(d.started)
+	<-d.release
+	return webhook.Result{DeliveryID: del.ID, StatusCode: 200, OK: true}, nil
+}
+
+func TestServeRelayBoundsWedgedWorkerShutdown(t *testing.T) {
+	fc, err := relay.LoadFileConfig("../../configs/relay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := fc.RuntimeConfig("relay-test-wedged")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Shards = []int{0}
+	cfg.OutboxPollInterval = 10 * time.Millisecond
+	cfg.StreamReadBlock = 10 * time.Millisecond
+	cfg.StreamClaimInterval = 100 * time.Millisecond
+	cfg.WorkerShutdownTimeout = 20 * time.Millisecond
+	cfg.HTTPShutdownTimeout = 100 * time.Millisecond
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rawEv, err := json.Marshal(domain.Event{
+		Envelope: domain.Envelope{ID: "evt_01ARZ3NDEKTSV4RRFFQ69G5FEA", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+		Type:     "job.completed",
+		Shard:    0,
+		Data:     map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var vkClosed atomic.Bool
+	var ackAfterClose atomic.Bool
+	cmdable := &drainOrderCmdable{
+		msgs:       []redis.XMessage{{ID: "43-0", Values: map[string]any{"payload": string(rawEv)}}},
+		vkClosed:   &vkClosed,
+		ackAfterCl: &ackAfterClose,
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	worker, err := relay.NewWorker(cfg, relay.Dependencies{
+		Slots:  drainSlotProvider{cmd: cmdable},
+		Outbox: emptyOutbox{},
+		Destinations: staticDestStore{dest: domain.WebhookDestination{
+			Envelope:   domain.Envelope{ID: "sub_01ARZ3NDEKTSV4RRFFQ69G5FEA", SchemaVersion: domain.SchemaV1, Revision: 1, CreatedAt: now, UpdatedAt: now},
+			Endpoint:   "https://wedged.example/hook",
+			SecretRefs: []string{"sec_01ARZ3NDEKTSV4RRFFQ69G5FA1"},
+			EventTypes: []string{"job.completed"},
+		}},
+		Deliverer: wedgedDeliverer{started: started, release: release},
+		Logger:    logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveRelay(ctx, ln, fakeValkeyConn{pin: drainSlotProvider{cmd: cmdable}}, time.Second, cfg, worker, logger)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for wedged delivery to start")
+	}
+	cancel()
+
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "worker did not stop") {
+			t.Fatalf("serveRelay err=%v, want worker shutdown timeout error", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("serveRelay blocked indefinitely waiting for wedged worker")
 	}
 }

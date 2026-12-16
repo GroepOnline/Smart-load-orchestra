@@ -240,27 +240,24 @@ func (w *Worker) reclaimShard(pollCtx, drainCtx context.Context, shard int) (int
 	processed := 0
 	for _, msg := range msgs {
 		if pollCtx.Err() != nil {
-			w.resetReclaimCursor(shard)
 			return processed, nil
 		}
 		if err := w.processMessage(drainCtx, c, streamKey, msg); err != nil {
-			w.resetReclaimCursor(shard)
+			w.setReclaimCursor(shard, next)
 			return processed, drainError{err: err}
 		}
 		processed++
 	}
-	w.reclaimMu.Lock()
-	if next == "" {
-		next = "0-0"
-	}
-	w.reclaimStarts[shard] = next
-	w.reclaimMu.Unlock()
+	w.setReclaimCursor(shard, next)
 	return processed, nil
 }
 
-func (w *Worker) resetReclaimCursor(shard int) {
+func (w *Worker) setReclaimCursor(shard int, next string) {
+	if next == "" {
+		next = "0-0"
+	}
 	w.reclaimMu.Lock()
-	w.reclaimStarts[shard] = "0-0"
+	w.reclaimStarts[shard] = next
 	w.reclaimMu.Unlock()
 }
 

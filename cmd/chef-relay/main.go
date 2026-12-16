@@ -257,8 +257,20 @@ func serveRelay(ctx context.Context, ln net.Listener, vk valkeyConn, readyTimeou
 
 	cancel()
 	if !workerDone {
-		if err := <-workerErr; err != nil && runErr == nil {
-			runErr = err
+		workerWait := cfg.WorkerShutdownTimeout + time.Second
+		timer := time.NewTimer(workerWait)
+		select {
+		case err := <-workerErr:
+			timer.Stop()
+			if err != nil && runErr == nil {
+				runErr = err
+			}
+		case <-timer.C:
+			logger.LogAttrs(context.WithoutCancel(ctx), slog.LevelError, "chef-relay worker did not stop within shutdown budget",
+				slog.Duration("timeout", workerWait))
+			if runErr == nil {
+				runErr = fmt.Errorf("relay: worker did not stop within %s", workerWait)
+			}
 		}
 	}
 	drainCtx, drainCancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTPShutdownTimeout)
