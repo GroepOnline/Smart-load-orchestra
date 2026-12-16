@@ -1,0 +1,156 @@
+name: Autonomous SemVer tagger
+
+on:
+  workflow_run:
+    workflows: ["Milestone verification"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: Verified main commit SHA to tag (defaults to origin/main HEAD)
+        required: false
+        type: string
+      dry_run:
+        description: Compute and validate the next tag without creating a tag or dispatching release.yml
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: auto-tag-main
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  checks: read
+  contents: write
+
+jobs:
+  auto-tag:
+    name: Tag verified main commit and dispatch release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on:
+      group: chefgroep-ci-ephemeral
+      labels: chefgroep-ci-oci
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ensure GitHub CLI
+        run: bash tools/ensure-gh.sh
+
+      - name: Validate verified main commit and compute next SemVer
+        id: compute
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TARGET_SHA: ${{ github.event.inputs.target_sha }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          target="${INPUT_TARGET_SHA:-${WORKFLOW_RUN_SHA:-}}"
+          if [ -z "$target" ]; then
+            target="$(git rev-parse origin/main)"
+          fi
+          git rev-parse --verify --quiet "$target^{commit}" >/dev/null
+          git merge-base --is-ancestor "$target" origin/main
+
+          existing_tags="$(git tag --points-at "$target" --list 'v*')"
+          if [ -n "$existing_tags" ]; then
+            echo "Commit $target already tagged: $existing_tags"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
+            python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs
+
+          runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
+          RUNS_JSONL="$runs_jsonl" python3 <<'PYEOF' > /tmp/verify-run-ids
+          import json
+          import os
+
+          runs = [json.loads(line) for line in os.environ["RUNS_JSONL"].splitlines() if line.strip()]
+          runs.sort(key=lambda run: (run.get("created_at") or "", int(run.get("id") or 0)), reverse=True)
+          for run in runs:
+              print(run["id"])
+          PYEOF
+          if [ ! -s /tmp/verify-run-ids ]; then
+            echo "no successful milestone verification run found for $target" >&2
+            exit 1
+          fi
+
+          evidence_root="$(mktemp -d)"
+          trap 'rm -rf "$evidence_root"' EXIT
+          validated=0
+          milestone_profile=""
+          while IFS= read -r run_id; do
+            evidence_dir="$evidence_root/$run_id"
+            mkdir -p "$evidence_dir"
+            if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
+              continue
+            fi
+            if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" 2>"$evidence_dir/validate.err")"; then
+              milestone_profile="$profile"
+              validated=1
+              break
+            fi
+          done < /tmp/verify-run-ids
+          if [ "$validated" != 1 ]; then
+            echo "no valid milestone-evidence artifact found for $target" >&2
+            exit 1
+          fi
+
+          latest_tag="$(git tag --merged "$target" --list 'v*' --sort=-v:refname | head -n 1)"
+          if [ -z "$latest_tag" ]; then
+            echo "no reachable v* baseline tag found for $target" >&2
+            exit 1
+          fi
+
+          next_tag="$(git log --format=%s "${latest_tag}..${target}" | python3 tools/next-semver.py --latest-tag "$latest_tag")"
+          if [ -z "$next_tag" ]; then
+            echo "no new commits between $latest_tag and $target"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
+            echo "computed tag $next_tag already exists; refusing to overwrite immutable tag" >&2
+            exit 1
+          fi
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "latest_tag=$latest_tag" >> "$GITHUB_OUTPUT"
+          echo "next_tag=$next_tag" >> "$GITHUB_OUTPUT"
+          echo "milestone_profile=$milestone_profile" >> "$GITHUB_OUTPUT"
+          echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile)"
+
+      - name: Create immutable annotated tag and dispatch release workflow
+        if: steps.compute.outputs.skip != 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ steps.compute.outputs.target }}
+          NEXT_TAG: ${{ steps.compute.outputs.next_tag }}
+          LATEST_TAG: ${{ steps.compute.outputs.latest_tag }}
+          MILESTONE_PROFILE: ${{ steps.compute.outputs.milestone_profile }}
+        run: |
+          set -euo pipefail
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+            -f tag="$NEXT_TAG" \
+            -f message="Autonomous verified release $NEXT_TAG (from $LATEST_TAG, profile $MILESTONE_PROFILE)" \
+            -f object="$TARGET_SHA" \
+            -f type="commit" \
+            --jq '.sha')"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$NEXT_TAG" \
+            -f sha="$tag_sha" >/dev/null
+          gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"
+          echo "Created immutable tag $NEXT_TAG ($tag_sha) and dispatched release.yml"
