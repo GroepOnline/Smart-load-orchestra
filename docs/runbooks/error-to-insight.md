@@ -27,9 +27,10 @@ structured error logs┘   per source        aggregate          comment once)
      request` step from `Milestone verification`/`verify` or `Hygiene
      Gates`/`Structural hygiene`, the workflow records no insight and skips the
      expensive collection/build after the trusted default-branch checkout. That
-     suppression additionally requires immutable workflow provenance: the
-     workflow file at the run's exact head SHA must be byte-identical to the
-     trusted default-branch workflow, and that trusted workflow must still
+     suppression additionally requires immutable workflow provenance: the run's
+     authoritative workflow path must be the canonical path for that display
+     name, the workflow file at the run's exact head SHA must be byte-identical
+     to the trusted default-branch workflow, and that trusted workflow must still
      contain the exact draft-guarded sentinel step. Any additional failing step,
      missing jobs pagination evidence, missing or false trusted-workflow
      provenance, or malformed sentinel shape disables suppression and leaves the
@@ -174,8 +175,9 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   evidence rather than product defects. They do not create `insight:auto`
   issues; a manual dry run can therefore contain zero workflow events even
   though the Actions run itself is red. If any other step or job fails, if the
-  head workflow blob differs from the trusted default-branch workflow, or if
-  jobs evidence is incomplete/malformed, the suppression does not apply.
+  workflow path is not the canonical trusted path, if the head workflow blob
+  differs from the trusted default-branch workflow, or if jobs evidence is
+  incomplete/malformed, the suppression does not apply.
 
 ## Security boundaries
 

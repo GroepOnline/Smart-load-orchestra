@@ -9,6 +9,7 @@ import scripts.error_to_insight_sentinel as sentinel
 
 RUN = {
     "name": "Milestone verification",
+    "path": ".github/workflows/verify.yml",
     "event": "pull_request",
     "head_sha": "a" * 40,
 }
@@ -118,6 +119,21 @@ class TrustedWorkflowTests(unittest.TestCase):
                 self.assertTrue(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
             with mock.patch.object(sentinel, "fetch_head_workflow", return_value=(workflow + "# mutation\n").encode()):
                 self.assertFalse(sentinel.sentinel_trust_for(RUN, "o/r", "token", tmp))
+
+    def test_same_display_name_on_another_workflow_path_is_not_trusted(self):
+        wrong_path = {**RUN, "path": ".github/workflows/copycat.yml"}
+        workflow = "\n".join(sentinel.TRUSTED_STEP_FRAGMENTS) + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, ".github", "workflows")
+            os.makedirs(path)
+            with open(os.path.join(path, "verify.yml"), "w", encoding="utf-8") as handle:
+                handle.write(workflow)
+            with mock.patch.object(sentinel, "fetch_head_workflow", side_effect=AssertionError("must not fetch")):
+                self.assertFalse(sentinel.sentinel_trust_for(wrong_path, "o/r", "token", tmp))
+                evidence = sentinel.sentinel_trust_evidence(wrong_path, "o/r", "token", tmp)
+        self.assertFalse(evidence["sentinel_trusted"])
+        self.assertNotIn("sentinel_workflow_path", evidence)
+        self.assertNotIn("sentinel_workflow_sha256", evidence)
 
     def test_refactored_default_workflow_is_not_trusted(self):
         with tempfile.TemporaryDirectory() as tmp:

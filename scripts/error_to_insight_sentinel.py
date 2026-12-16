@@ -162,10 +162,17 @@ def trusted_default_workflow(path, root):
     return raw
 
 
-def sentinel_trust_for(run, repo, token, root="."):
+def canonical_sentinel_path(run):
     if not isinstance(run, dict):
-        return False
-    path = WORKFLOW_PATHS.get(run.get("name"))
+        return None
+    expected = WORKFLOW_PATHS.get(run.get("name"))
+    if expected is None or run.get("path") != expected:
+        return None
+    return expected
+
+
+def sentinel_trust_for(run, repo, token, root="."):
+    path = canonical_sentinel_path(run)
     if path is None:
         return False
     try:
@@ -184,7 +191,7 @@ def sentinel_trust_evidence(run, repo, token, root="."):
         number = pull_requests[0].get("number")
         if isinstance(number, int) and not isinstance(number, bool) and number > 0:
             evidence["pull_request_number"] = number
-    path = WORKFLOW_PATHS.get(run.get("name")) if isinstance(run, dict) else None
+    path = canonical_sentinel_path(run)
     if path:
         try:
             evidence["sentinel_workflow_sha256"] = hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()
