@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -402,6 +400,23 @@ func TestExecuteDiscoveryAdmissionsDeduplicatesRepeatedCandidateIdentity(t *test
 	}
 }
 
+type classificationCommandResponse struct {
+	headSHA string
+	body    []byte
+}
+
+func writeClassificationCommandFixture(t *testing.T, responses ...classificationCommandResponse) string {
+	t.Helper()
+	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
+	// The fixture only emits static JSON. Keep a real subprocess without
+	// charging interpreter startup against the CLI's end-to-end deadline.
+	script := "#!/bin/sh\ncase \"$4\" in\n"
+	for _, response := range responses {
+		script += fmt.Sprintf("%s) printf '%%s\\n' %s ;;\n", quote(response.headSHA), quote(string(response.body)))
+	}
+	return writeDiscoveryCommandFixture(t, script+"*) exit 9 ;;\nesac\n")
+}
+
 func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 	rec := &dispatchRecorder{status: http.StatusCreated, body: `{"id":"job_01KE5Q8600YP1F1M7WM20HANKA"}`}
 	control := newDispatchServer(t, rec)
@@ -470,11 +485,10 @@ func TestDispatchDiscoveryCLIEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	classifierPath := filepath.Join(t.TempDir(), "classifier-wrapper")
-	classifierBody := fmt.Sprintf("#!/usr/bin/env python3\nimport sys\nif sys.argv[4] == %q:\n    print(%q)\nelif sys.argv[4] == %q:\n    print(%q)\nelse:\n    raise SystemExit(9)\n", testDirectHeadSHA, string(pushJSON), testDiscoveryPRMergeSHA, string(pullJSON))
-	if err := os.WriteFile(classifierPath, []byte(classifierBody), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	classifierPath := writeClassificationCommandFixture(t,
+		classificationCommandResponse{headSHA: testDirectHeadSHA, body: pushJSON},
+		classificationCommandResponse{headSHA: testDiscoveryPRMergeSHA, body: pullJSON},
+	)
 	code, outText, errText := invoke(t, []string{
 		"dispatch-discovery",
 		"--policy", directPolicyPath(t),
@@ -535,11 +549,7 @@ func TestDispatchSourceQueueCLIConsumesEnvelopeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	classifierPath := filepath.Join(t.TempDir(), "classifier-wrapper")
-	classifierBody := fmt.Sprintf("#!/usr/bin/env python3\nimport sys\nif sys.argv[4] == %q:\n    print(%q)\nelse:\n    raise SystemExit(9)\n", testDirectHeadSHA, string(pushJSON))
-	if err := os.WriteFile(classifierPath, []byte(classifierBody), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	classifierPath := writeClassificationCommandFixture(t, classificationCommandResponse{headSHA: testDirectHeadSHA, body: pushJSON})
 	code, outText, errText := invoke(t, []string{
 		"dispatch-source-queue",
 		"--policy", directPolicyPath(t),
