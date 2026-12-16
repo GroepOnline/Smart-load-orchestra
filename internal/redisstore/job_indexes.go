@@ -140,9 +140,9 @@ func (s *EntityStore) pruneIndexMembers(ctx context.Context, idxKey string, memb
 	if err != nil {
 		return err
 	}
-	args := make([]any, len(members))
-	for i, member := range members {
-		args[i] = member
+	args := make([]any, 0, len(members))
+	for _, member := range members {
+		args = append(args, member)
 	}
 	if err := c.ZRem(ctx, idxKey, args...).Err(); err != nil {
 		return fmt.Errorf("redisstore: prune secondary index %q: %w", idxKey, err)

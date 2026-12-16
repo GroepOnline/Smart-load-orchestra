@@ -231,6 +231,40 @@ func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.J
 	return true, nil
 }
 
+func workflowConcurrencyGroupIdle(job domain.Job, current redisstore.JobConcurrencyState) bool {
+	return len(current.Pending) == 0 && (current.Holder == "" || (current.Holder == job.ID && job.State != domain.JobQueued))
+}
+
+func (s *Service) pruneQueuedWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error {
+	if err := s.deps.Aux.PruneQueuedJobConcurrencyGroup(ctx, repositoryID, group); err != nil {
+		return translateError(err)
+	}
+	return nil
+}
+
+func (s *Service) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID string) (domain.Job, error) {
+	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) {
+			return domain.Job{}, workflowConcurrencyStateConflict("workflow concurrency holder is missing")
+		}
+		return domain.Job{}, err
+	}
+	return job, nil
+}
+
+func (s *Service) dispatchWorkflowConcurrencyHolder(ctx context.Context, job domain.Job) (bool, error) {
+	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
+	if err != nil {
+		return false, err
+	}
+	policy, err := s.admissionPolicy(ctx)
+	if err != nil {
+		return false, err
+	}
+	return s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
+}
+
 func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
 	activated, err := s.workflowConcurrencyIdentityActivated(ctx)
 	if err != nil || !activated {
@@ -241,16 +275,10 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 		return false, err
 	}
 	if holderID == "" {
-		if err := s.deps.Aux.PruneQueuedJobConcurrencyGroup(ctx, repositoryID, group); err != nil {
-			return false, translateError(err)
-		}
-		return false, nil
+		return false, s.pruneQueuedWorkflowConcurrencyGroup(ctx, repositoryID, group)
 	}
-	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
+	job, err := s.loadWorkflowConcurrencyHolderJob(ctx, holderID)
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
-			return false, workflowConcurrencyStateConflict("workflow concurrency holder is missing")
-		}
 		return false, err
 	}
 	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
@@ -262,26 +290,12 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 		return false, err
 	}
 	if !ready {
-		if len(current.Pending) == 0 && (current.Holder == "" || (current.Holder == job.ID && job.State != domain.JobQueued)) {
-			if err := s.deps.Aux.PruneQueuedJobConcurrencyGroup(ctx, repositoryID, group); err != nil {
-				return false, translateError(err)
-			}
+		if workflowConcurrencyGroupIdle(job, current) {
+			return false, s.pruneQueuedWorkflowConcurrencyGroup(ctx, repositoryID, group)
 		}
 		return false, nil
 	}
-	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
-	if err != nil {
-		return false, err
-	}
-	policy, err := s.admissionPolicy(ctx)
-	if err != nil {
-		return false, err
-	}
-	dispatched, err := s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
-	if err != nil {
-		return false, err
-	}
-	return dispatched, nil
+	return s.dispatchWorkflowConcurrencyHolder(ctx, job)
 }
 
 // ReconcileWorkflowConcurrency scans indexed workflow-concurrency groups with

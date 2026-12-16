@@ -456,60 +456,90 @@ func jobDedupeEntryStale(job, existing domain.Job, impactSHA string, isImpact bo
 	return existing.Impact != nil || existing.IdempotencyKey != job.IdempotencyKey
 }
 
-func (s *Service) pruneStaleJobDedupe(ctx context.Context, tenantID, impactSHA, idemKey string, isImpact bool, stale []string) error {
+type jobDedupeLookup struct {
+	tenantID  string
+	impactSHA string
+	idemKey   string
+	isImpact  bool
+}
+
+func jobDedupeLookupFor(job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (jobDedupeLookup, bool) {
+	if policy == domain.DedupeNone {
+		return jobDedupeLookup{}, false
+	}
+	if job.Impact != nil {
+		if impactDecision == nil || !impactDecision.reusable() {
+			return jobDedupeLookup{}, false
+		}
+		return jobDedupeLookup{
+			tenantID:  job.TenantID,
+			impactSHA: impactDecision.identitySHA256,
+			isImpact:  true,
+		}, true
+	}
+	return jobDedupeLookup{
+		tenantID: job.TenantID,
+		idemKey:  job.IdempotencyKey,
+	}, true
+}
+
+func (s *Service) pruneStaleJobDedupe(ctx context.Context, lookup jobDedupeLookup, stale []string) error {
 	if len(stale) == 0 {
 		return nil
 	}
-	if err := s.deps.Aux.PruneJobDedupeIDs(ctx, tenantID, impactSHA, idemKey, isImpact, stale...); err != nil {
+	if err := s.deps.Aux.PruneJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, stale...); err != nil {
 		return translateError(err)
 	}
 	return nil
 }
 
+func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job, lookup jobDedupeLookup, impactDecision *impactDedupeDecision, jobID string) (existing domain.Job, matched, isStale bool, err error) {
+	if jobID == job.ID {
+		return domain.Job{}, false, false, nil
+	}
+	existing, _, err = getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+	if err != nil {
+		if controlErrorCode(err) == ErrCodeNotFound {
+			return domain.Job{}, false, true, nil
+		}
+		return domain.Job{}, false, false, err
+	}
+	if jobDedupeEntryStale(job, existing, lookup.impactSHA, lookup.isImpact) {
+		return domain.Job{}, false, true, nil
+	}
+	if !jobDedupeCandidateMatches(job, existing, impactDecision) {
+		return domain.Job{}, false, false, nil
+	}
+	return existing, true, false, nil
+}
+
 func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (domain.Job, bool, []domain.Job, error) {
-	if policy == domain.DedupeNone {
+	lookup, ok := jobDedupeLookupFor(job, policy, impactDecision)
+	if !ok {
 		return domain.Job{}, false, nil, nil
-	}
-	if job.Impact != nil && (impactDecision == nil || !impactDecision.reusable()) {
-		return domain.Job{}, false, nil, nil
-	}
-	isImpact := job.Impact != nil
-	impactSHA := ""
-	idemKey := ""
-	if isImpact {
-		impactSHA = impactDecision.identitySHA256
-	} else {
-		idemKey = job.IdempotencyKey
 	}
 	var superseded []domain.Job
 	var stale []string
 	cursor := ""
 	for {
-		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, job.TenantID, impactSHA, idemKey, isImpact, cursor, s.cfg.MaxPageLimit)
+		ids, nextCursor, err := s.deps.Aux.ListJobDedupeIDs(ctx, lookup.tenantID, lookup.impactSHA, lookup.idemKey, lookup.isImpact, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
 			return domain.Job{}, false, nil, translateError(err)
 		}
 		for _, jobID := range ids {
-			if jobID == job.ID {
-				continue
-			}
-			existing, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, jobID)
+			existing, matched, isStale, err := s.inspectJobDedupeCandidate(ctx, job, lookup, impactDecision, jobID)
 			if err != nil {
-				if controlErrorCode(err) == ErrCodeNotFound {
-					stale = append(stale, jobID)
-					continue
-				}
 				return domain.Job{}, false, nil, err
 			}
-			if jobDedupeEntryStale(job, existing, impactSHA, isImpact) {
+			if isStale {
 				stale = append(stale, jobID)
 				continue
 			}
-			if !jobDedupeCandidateMatches(job, existing, impactDecision) {
+			if !matched {
 				continue
 			}
 			if policy == domain.DedupeDropIfQueued {
-				if err := s.pruneStaleJobDedupe(ctx, job.TenantID, impactSHA, idemKey, isImpact, stale); err != nil {
+				if err := s.pruneStaleJobDedupe(ctx, lookup, stale); err != nil {
 					return domain.Job{}, false, nil, err
 				}
 				return existing, true, nil, nil
@@ -519,7 +549,7 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 			}
 		}
 		if nextCursor == "" {
-			if err := s.pruneStaleJobDedupe(ctx, job.TenantID, impactSHA, idemKey, isImpact, stale); err != nil {
+			if err := s.pruneStaleJobDedupe(ctx, lookup, stale); err != nil {
 				return domain.Job{}, false, nil, err
 			}
 			return domain.Job{}, false, superseded, nil

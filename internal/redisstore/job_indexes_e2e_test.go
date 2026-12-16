@@ -29,6 +29,52 @@ type jobIndexE2EEnv struct {
 	source   domain.Source
 }
 
+type controlServiceE2EOptions struct {
+	clock        fixedClock
+	wPin         redisstore.Pin
+	entities     *redisstore.EntityStore
+	leases       *redisstore.ExclusiveLeaseStore
+	outbox       *redisstore.OutboxStore
+	idem         *redisstore.IdempotencyStore
+	ids          *domain.ULIDGenerator
+	attemptStore *redisstore.Store
+	dispatchMode domain.DispatchMode
+	dedupePolicy domain.DedupePolicy
+}
+
+func newControlServiceForE2E(tb testing.TB, opts controlServiceE2EOptions) (*control.Service, error) {
+	tb.Helper()
+	return control.NewService(control.Config{
+		Planes:              []string{domain.Control},
+		SchemaCount:         20,
+		IdemInflightTTL:     30 * time.Second,
+		IdemDoneTTL:         24 * time.Hour,
+		MutationJournalTTL:  48 * time.Hour,
+		DefaultPageLimit:    20,
+		MaxPageLimit:        100,
+		EventShardCount:     16,
+		DefaultDispatchMode: opts.dispatchMode,
+		DefaultDedupePolicy: opts.dedupePolicy,
+		ApprovalPolicy:      control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
+		ILBPolicy: ilb.PolicyConfig{
+			EWMADecay: 0.2, PeakDecay: 0.1, UCB1Mu: 0.5, DiscountGamma: 0.95,
+			Weights:        ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},
+			MaxErrorStreak: 3, FitSaturation: 2, MinEstimatedUnits: 1,
+		},
+	}, control.Dependencies{
+		Entities:    opts.entities,
+		Aux:         opts.entities,
+		Leases:      opts.leases,
+		Outbox:      opts.outbox,
+		Idempotency: opts.idem,
+		Validator:   newRealValidatorTB(tb),
+		Clock:       opts.clock,
+		IDs:         opts.ids,
+		Attempts:    opts.attemptStore,
+		AttemptPin:  opts.wPin,
+	})
+}
+
 func setupJobIndexE2E(tb testing.TB) *jobIndexE2EEnv {
 	tb.Helper()
 	addr, cmds := redisstore.TrackFakeServerCommandsForTest(tb)
@@ -64,34 +110,17 @@ func setupJobIndexE2E(tb testing.TB) *jobIndexE2EEnv {
 		tb.Fatal(err)
 	}
 
-	svc, err := control.NewService(control.Config{
-		Planes:              []string{domain.Control},
-		SchemaCount:         20,
-		IdemInflightTTL:     30 * time.Second,
-		IdemDoneTTL:         24 * time.Hour,
-		MutationJournalTTL:  48 * time.Hour,
-		DefaultPageLimit:    20,
-		MaxPageLimit:        100,
-		EventShardCount:     16,
-		DefaultDispatchMode: domain.DispatchShadow,
-		DefaultDedupePolicy: domain.DedupeDropIfQueued,
-		ApprovalPolicy:      control.ApprovalPolicy{ReviewerScopes: []string{"control:approve"}},
-		ILBPolicy: ilb.PolicyConfig{
-			EWMADecay: 0.2, PeakDecay: 0.1, UCB1Mu: 0.5, DiscountGamma: 0.95,
-			Weights:        ilb.Weights{Fit: 1, Load: 1, Pressure: 1, Latency: 1, Health: 1, Cost: 1},
-			MaxErrorStreak: 3, FitSaturation: 2, MinEstimatedUnits: 1,
-		},
-	}, control.Dependencies{
-		Entities:    entities,
-		Aux:         entities,
-		Leases:      leases,
-		Outbox:      outbox,
-		Idempotency: idem,
-		Validator:   newRealValidatorTB(tb),
-		Clock:       clock,
-		IDs:         ids,
-		Attempts:    attemptStore,
-		AttemptPin:  wPin,
+	svc, err := newControlServiceForE2E(tb, controlServiceE2EOptions{
+		clock:        clock,
+		wPin:         wPin,
+		entities:     entities,
+		leases:       leases,
+		outbox:       outbox,
+		idem:         idem,
+		ids:          ids,
+		attemptStore: attemptStore,
+		dispatchMode: domain.DispatchShadow,
+		dedupePolicy: domain.DedupeDropIfQueued,
 	})
 	if err != nil {
 		tb.Fatal(err)
