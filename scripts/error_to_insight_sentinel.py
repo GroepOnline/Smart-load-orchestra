@@ -128,13 +128,8 @@ def github_json_request(url, token, accept="application/vnd.github+json", max_by
 
 
 def fetch_jobs(repo, run_id, token):
-    url = (
-        "https://api.github.com/repos/"
-        + repo
-        + "/actions/runs/"
-        + urllib.parse.quote(str(run_id), safe="")
-        + "/jobs?filter=latest&per_page=100"
-    )
+    quoted_run = urllib.parse.quote(str(run_id), safe="")
+    url = f"https://api.github.com/repos/{repo}/actions/runs/{quoted_run}/jobs?filter=latest&per_page=100"
     payload = github_json_request(url, token, max_bytes=MAX_JOBS_BYTES)
     return validate_jobs_payload(json.loads(payload.decode("utf-8")))
 
@@ -143,14 +138,8 @@ def fetch_head_workflow(repo, path, head_sha, token):
     if not isinstance(head_sha, str) or len(head_sha) != 40 or any(c not in "0123456789abcdef" for c in head_sha.lower()):
         raise ValueError("workflow run head SHA is not an exact commit SHA")
     quoted_path = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
-    url = (
-        "https://api.github.com/repos/"
-        + repo
-        + "/contents/"
-        + quoted_path
-        + "?ref="
-        + urllib.parse.quote(head_sha, safe="")
-    )
+    quoted_sha = urllib.parse.quote(head_sha, safe="")
+    url = f"https://api.github.com/repos/{repo}/contents/{quoted_path}?ref={quoted_sha}"
     return github_json_request(url, token, accept="application/vnd.github.raw+json", max_bytes=MAX_WORKFLOW_BYTES)
 
 
@@ -196,8 +185,8 @@ def sentinel_trust_evidence(run, repo, token, root="."):
         try:
             evidence["sentinel_workflow_sha256"] = hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()
             evidence["sentinel_workflow_path"] = path
-        except OSError:
-            pass
+        except OSError as error:
+            evidence["sentinel_workflow_evidence_error"] = type(error).__name__
     return evidence
 
 

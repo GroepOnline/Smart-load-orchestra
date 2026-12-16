@@ -93,7 +93,7 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 	}
 	classifier := string(raw)
 	for _, want := range []string{
-		`"/jobs?filter=latest&per_page=100"`,
+		`f"https://api.github.com/repos/{repo}/actions/runs/{quoted_run}/jobs?filter=latest&per_page=100"`,
 		`"X-GitHub-Api-Version": "2026-03-10"`,
 		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
 		"class NoRedirect(urllib.request.HTTPRedirectHandler):",

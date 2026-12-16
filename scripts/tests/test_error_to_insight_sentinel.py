@@ -135,6 +135,15 @@ class TrustedWorkflowTests(unittest.TestCase):
         self.assertNotIn("sentinel_workflow_path", evidence)
         self.assertNotIn("sentinel_workflow_sha256", evidence)
 
+    def test_missing_default_workflow_records_evidence_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(sentinel, "fetch_head_workflow", side_effect=AssertionError("must not fetch")):
+                evidence = sentinel.sentinel_trust_evidence(RUN, "o/r", "token", tmp)
+        self.assertFalse(evidence["sentinel_trusted"])
+        self.assertEqual(evidence["sentinel_workflow_evidence_error"], "FileNotFoundError")
+        self.assertNotIn("sentinel_workflow_path", evidence)
+        self.assertNotIn("sentinel_workflow_sha256", evidence)
+
     def test_refactored_default_workflow_is_not_trusted(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, ".github", "workflows")
