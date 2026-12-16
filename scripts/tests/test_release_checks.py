@@ -13,6 +13,47 @@ ROOT = Path(__file__).resolve().parents[2]
 VALIDATE = [sys.executable, ROOT / "tools/validate-release-evidence.py", "--target-sha", "candidate"]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())["jobs"]
 CHECKS = [JOBS[key]["name"] for key in [*JOBS["verify"]["needs"], "verify"]]
+PR_TRANSITION_TYPES = ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]
+DRAFT_GUARD = "${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}"
+PR_CANCELLATION = "${{ github.event_name == 'pull_request' }}"
+
+
+def trigger_configuration(document):
+    triggers = document.get("on", document.get(True))
+    return triggers if isinstance(triggers, dict) else {}
+
+
+class TriggerScopeContract(unittest.TestCase):
+    def test_private_runner_pr_lanes_cover_draft_transitions(self):
+        for workflow_name in ("hygiene.yml", "verify.yml"):
+            with self.subTest(workflow=workflow_name):
+                document = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+                pull_request = trigger_configuration(document).get("pull_request")
+                self.assertIsInstance(pull_request, dict)
+                self.assertEqual(pull_request.get("types"), PR_TRANSITION_TYPES)
+                self.assertEqual(document["concurrency"]["cancel-in-progress"], PR_CANCELLATION)
+
+    def test_hygiene_remains_terminal_on_draft_pull_requests(self):
+        document = yaml.safe_load((ROOT / ".github/workflows/hygiene.yml").read_text())
+        self.assertNotIn("if", document["jobs"]["hygiene"])
+
+    def test_verify_jobs_skip_draft_pull_requests_without_skipping_required_gates(self):
+        for key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
+            with self.subTest(job=key):
+                self.assertEqual(JOBS[key].get("if"), DRAFT_GUARD)
+        upload = JOBS["upload-coverage-go"]["if"]
+        self.assertTrue(
+            upload.startswith("${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && "),
+            upload,
+        )
+        self.assertEqual(JOBS["verify"]["if"], "${{ !cancelled() }}")
+        steps = JOBS["verify"]["steps"]
+        self.assertEqual(steps[0]["name"], "Reject draft pull request")
+        self.assertEqual(
+            steps[0]["if"],
+            "github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+        )
+        self.assertEqual(steps[1]["name"], "Require both architectures and both cluster lanes")
 
 
 class ReleaseChecks(unittest.TestCase):

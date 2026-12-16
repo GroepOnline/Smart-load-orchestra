@@ -98,6 +98,58 @@ func TestParseWorkflow(t *testing.T) {
 	}
 }
 
+func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
+	t.Parallel()
+	draftJob := func(name, conclusion string) workflowJob {
+		return workflowJob{ID: 1, Name: name, Conclusion: conclusion}
+	}
+	aggregate := workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps: []workflowStep{
+			{Name: "Reject draft pull request", Number: 1, Conclusion: "failure"},
+		},
+	}
+	run := workflowRun{
+		ID:         100,
+		Name:       "Milestone verification",
+		Conclusion: "failure",
+		RunAttempt: 1,
+		Event:      "pull_request",
+		Jobs: []workflowJob{
+			draftJob("verify (amd64)", "skipped"),
+			draftJob("verify (arm64)", "skipped"),
+			draftJob("verify-cluster", "skipped"),
+			draftJob("verify-cluster (arm64)", "skipped"),
+			draftJob("upload-coverage (go)", "skipped"),
+			aggregate,
+		},
+	}
+	if got := runEvents(run, "GroepOnline/Smart-load-orchestra"); len(got) != 0 {
+		t.Fatalf("draft sentinel produced %d events: %+v", len(got), got)
+	}
+
+	genuine := run
+	genuine.Jobs = append([]workflowJob(nil), run.Jobs...)
+	genuine.Jobs[0] = draftJob("verify (amd64)", "failure")
+	if got := runEvents(genuine, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("genuine verification lane failure was suppressed")
+	}
+
+	wrongStep := run
+	wrongStep.Jobs = append([]workflowJob(nil), run.Jobs...)
+	wrongStep.Jobs[len(wrongStep.Jobs)-1] = workflowJob{
+		ID:         5,
+		Name:       "verify",
+		Conclusion: "failure",
+		Steps:      []workflowStep{{Name: "Require both architectures and both cluster lanes", Number: 2, Conclusion: "failure"}},
+	}
+	if got := runEvents(wrongStep, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
+		t.Fatal("aggregate failure without the explicit draft sentinel was suppressed")
+	}
+}
+
 func TestWorkflowFingerprintStableAcrossBranchesAndCommits(t *testing.T) {
 	t.Parallel()
 	makeRun := func(branch, sha string) workflowRun {

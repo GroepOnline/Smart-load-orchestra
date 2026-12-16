@@ -296,6 +296,13 @@ func workflowFailed(conclusion string) bool {
 	}
 }
 
+func isDraftVerificationSentinelJob(run workflowRun, job workflowJob) bool {
+	return run.Name == "Milestone verification" &&
+		run.Event == "pull_request" &&
+		job.Name == "verify" &&
+		failedStepNames(job.Steps) == "Reject draft pull request"
+}
+
 func runEvents(run workflowRun, repository string) []Event {
 	severity := SeverityError
 	if run.Event == "schedule" {
@@ -318,9 +325,14 @@ func runEvents(run workflowRun, repository string) []Event {
 		fields["repository"] = repository
 	}
 	failedJobs := 0
+	draftSentinel := false
 	var events []Event
 	for _, job := range run.Jobs {
 		if !workflowFailed(job.Conclusion) {
+			continue
+		}
+		if isDraftVerificationSentinelJob(run, job) {
+			draftSentinel = true
 			continue
 		}
 		failedJobs++
@@ -345,7 +357,7 @@ func runEvents(run workflowRun, repository string) []Event {
 			Fields:     jobFields,
 		})
 	}
-	if failedJobs == 0 {
+	if failedJobs == 0 && !draftSentinel {
 		events = append(events, Event{
 			Source:     SourceWorkflow,
 			ID:         fmt.Sprintf("workflow-run:%s:attempt:%d", runKey, run.RunAttempt),

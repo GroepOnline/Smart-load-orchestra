@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+// TestDraftVerificationSentinelWorkflowContract pins the parser-side draft
+// sentinel to the exact verification workflow shape it intentionally ignores.
+func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../.github/workflows/verify.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(raw)
+	for _, want := range []string{
+		"name: verify (amd64)",
+		"name: verify (arm64)",
+		"name: verify-cluster",
+		"name: verify-cluster (arm64)",
+		"name: verify\n",
+		"name: Reject draft pull request",
+		"ready_for_review reruns exact validation",
+	} {
+		if !strings.Contains(workflow, want) {
+			t.Errorf("verify workflow missing draft-sentinel contract fragment %q", want)
+		}
+	}
+}
+
 // TestErrorToInsightWorkflowContract guards the embedded collector contract
 // that the Go unit tests cannot execute directly.
 func TestErrorToInsightWorkflowContract(t *testing.T) {
@@ -22,6 +46,11 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]`,
 		`"status": "completed"`,
 		`"failure", "timed_out", "startup_failure", "action_required"`,
+		"name: Classify draft verification sentinel",
+		"write_output(\"true\" if sentinel_only else \"false\")",
+		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
+		"if not draft_sentinel_only(run):",
+		"if len(runs) >= 20:",
 	} {
 		if !strings.Contains(workflow, want) {
 			t.Errorf("error-to-insight workflow missing contract fragment %q", want)

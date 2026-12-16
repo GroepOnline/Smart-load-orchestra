@@ -2,6 +2,7 @@ name: Milestone verification
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   merge_group:
@@ -31,6 +32,7 @@ env:
 jobs:
   native-amd64:
     name: verify (amd64)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     outputs:
       coverage-artifact-id: ${{ steps.coverage_artifact.outputs.artifact-id }}
     # Forks (including missing head metadata) use disposable hosted VMs.
@@ -123,6 +125,7 @@ jobs:
 
   native-arm64:
     name: verify (arm64)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: &arm64 ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '["ubuntu-24.04-arm"]' || '["self-hosted","Linux","ARM64","slo-arm64","lanes-arm64"]') }}
     timeout-minutes: 25
     env:
@@ -140,6 +143,7 @@ jobs:
 
   verify-cluster:
     name: verify-cluster
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: *amd64
     # Keep the same bound as the arm64 testcontainers lane: cold lanes compile
     # race-instrumented binaries before the serial integration packages start.
@@ -164,6 +168,7 @@ jobs:
 
   verify-cluster-arm64:
     name: verify-cluster (arm64)
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     # Split arm64 testcontainers out of verify (arm64): the serial all-in-one
     # lane hit the 25-minute cancellation boundary while tests were passing.
     # Keep the fork-isolated runner expression and the 25-minute bound: cold
@@ -184,7 +189,7 @@ jobs:
   upload-coverage-go:
     name: upload-coverage (go)
     needs: native-amd64
-    if: ${{ !cancelled() && needs.native-amd64.result == 'success' && needs.native-amd64.outputs.coverage-artifact-id != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && !cancelled() && needs.native-amd64.result == 'success' && needs.native-amd64.outputs.coverage-artifact-id != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # Publication-only signal: must never flip the workflow run's own
     # conclusion to failure, since release.yml gates on a green verify.yml
     # run for the target SHA. The coverage threshold is still enforced,
@@ -214,11 +219,17 @@ jobs:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
     timeout-minutes: 5
-    # A superseded PR must release its concurrency slot even while this job
-    # awaits a runner. Failed dependencies still reach the assertions below.
-    if: ${{ !cancelled() || failure() || github.event_name != 'pull_request' }}
+    # Failed and draft dependencies must still produce a terminal red aggregate:
+    # a skipped required check is never exact-head evidence. Do not re-enter the
+    # runner pool after the workflow itself was cancelled for a superseded head.
+    if: ${{ !cancelled() }}
     needs: [native-amd64, native-arm64, verify-cluster, verify-cluster-arm64]
     steps:
+      - name: Reject draft pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
+        run: |
+          echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"
+          exit 1
       - name: Require both architectures and both cluster lanes
         env:
           AMD64_RESULT: ${{ needs.native-amd64.result }}
