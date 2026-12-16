@@ -78,6 +78,9 @@ def validate_jobs_page(data):
     for job in jobs:
         if not isinstance(job, dict):
             raise ValueError("jobs response contains a non-object job")
+        job_id = job.get("id")
+        if not isinstance(job_id, int) or isinstance(job_id, bool) or job_id <= 0:
+            raise ValueError("jobs response contains an invalid job id")
         steps = job.get("steps", [])
         if not isinstance(steps, list):
             raise ValueError("jobs response contains non-list job steps")
@@ -133,6 +136,7 @@ def github_json_request(url, token, accept="application/vnd.github+json", max_by
 def fetch_jobs(repo, run_id, token):
     quoted_run = urllib.parse.quote(str(run_id), safe="")
     collected = []
+    seen_ids = set()
     expected_total = None
     for page in range(1, MAX_JOBS_PAGES + 1):
         url = f"https://api.github.com/repos/{repo}/actions/runs/{quoted_run}/jobs?filter=latest&per_page=100&page={page}"
@@ -142,6 +146,10 @@ def fetch_jobs(repo, run_id, token):
             expected_total = total_count
         elif total_count != expected_total:
             raise ValueError("jobs total_count changed during pagination")
+        for job in jobs:
+            if job["id"] in seen_ids:
+                raise ValueError("jobs response repeats a job id during pagination")
+            seen_ids.add(job["id"])
         collected.extend(jobs)
         if len(collected) == expected_total:
             return collected

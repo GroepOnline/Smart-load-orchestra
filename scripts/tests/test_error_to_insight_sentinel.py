@@ -65,9 +65,9 @@ class MalformedEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sentinel.validate_jobs_payload({"jobs": [None], "total_count": 1})
         with self.assertRaises(ValueError):
-            sentinel.validate_jobs_payload({"jobs": [{"steps": None}], "total_count": 1})
+            sentinel.validate_jobs_payload({"jobs": [{"id": 1, "steps": None}], "total_count": 1})
         with self.assertRaises(ValueError):
-            sentinel.validate_jobs_payload({"jobs": [{"steps": [None]}], "total_count": 1})
+            sentinel.validate_jobs_payload({"jobs": [{"id": 1, "steps": [None]}], "total_count": 1})
         with self.assertRaises(ValueError):
             sentinel.exact_failed_step_names({"name": "verify", "conclusion": "failure", "steps": None})
         with self.assertRaises(ValueError):
@@ -120,7 +120,7 @@ class JobsPaginationTests(unittest.TestCase):
 
         def payload(page):
             count = 100 if page == 1 else 1
-            start = (page - 1) * 100
+            start = (page - 1) * 100 + 1
             return json.dumps(
                 {
                     "total_count": total,
@@ -145,9 +145,23 @@ class JobsPaginationTests(unittest.TestCase):
         self.assertIn("page=1", urls[0])
         self.assertIn("page=2", urls[1])
 
+    def test_fetch_jobs_rejects_duplicate_job_ids_across_pages(self):
+        pages = {
+            1: {"total_count": 101, "jobs": [{"id": index, "steps": []} for index in range(1, 101)]},
+            2: {"total_count": 101, "jobs": [{"id": 100, "steps": []}]},
+        }
+
+        def fake_request(url, token, accept="application/vnd.github+json", max_bytes=sentinel.MAX_JOBS_BYTES):
+            page = int(url.rsplit("page=", 1)[1])
+            return json.dumps(pages[page]).encode()
+
+        with mock.patch.object(sentinel, "github_json_request", side_effect=fake_request):
+            with self.assertRaisesRegex(ValueError, "repeats a job id"):
+                sentinel.fetch_jobs("o/r", 123, "token")
+
     def test_fetch_jobs_rejects_total_count_mutation_between_pages(self):
         responses = {
-            1: {"total_count": 101, "jobs": [{"id": index, "steps": []} for index in range(100)]},
+            1: {"total_count": 101, "jobs": [{"id": index, "steps": []} for index in range(1, 101)]},
             2: {"total_count": 102, "jobs": [{"id": 100, "steps": []}]},
         }
 
