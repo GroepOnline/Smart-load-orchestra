@@ -2,7 +2,6 @@ package insight
 
 import (
 	"os"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -181,10 +180,6 @@ func errorToInsightWorkflowMissingFragments(workflow string) []string {
 		`except (OSError, http.client.HTTPException, urllib.error.URLError, TimeoutError, TypeError, ValueError, subprocess.CalledProcessError):`,
 		"if not jobs_complete or not draft_sentinel_only(run):",
 		"if jobs_complete and draft_sentinel_only(run):",
-		"name: Checkout default branch",
-		"name: Classify draft verification sentinel",
-		"run: python3 scripts/error_to_insight_sentinel.py",
-		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
 		"if len(runs) >= 20:",
 	} {
 		if !activeWorkflowContains(workflow, want) {
@@ -192,6 +187,61 @@ func errorToInsightWorkflowMissingFragments(workflow string) []string {
 		}
 	}
 	return missing
+}
+
+func workflowStepHasKey(workflow, stepName, want string) bool {
+	lines := strings.Split(workflow, "\n")
+	for _, item := range activeWorkflowStepItems(workflow) {
+		if item.name != stepName {
+			continue
+		}
+		keyIndent := item.indent + 2
+		for _, candidate := range lines[item.index+1:] {
+			trimmed := strings.TrimSpace(candidate)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			indent := len(candidate) - len(strings.TrimLeft(candidate, " "))
+			if indent <= item.indent {
+				break
+			}
+			if indent == keyIndent && trimmed == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func errorToInsightWorkflowStructuralProblems(workflow string) []string {
+	problems := []string{}
+	if workflowStepIndex(workflow, "Checkout default branch") < 0 {
+		problems = append(problems, "missing active step name: Checkout default branch")
+	}
+	if workflowStepIndex(workflow, "Classify draft verification sentinel") < 0 {
+		problems = append(problems, "missing active step name: Classify draft verification sentinel")
+	}
+	if !workflowStepHasKey(workflow, "Classify draft verification sentinel", "run: python3 scripts/error_to_insight_sentinel.py") {
+		problems = append(problems, "missing active classifier key run: python3 scripts/error_to_insight_sentinel.py")
+	}
+	guard := "if: steps.draft_sentinel.outputs.sentinel_only != 'true'"
+	for _, stepName := range []string{
+		"Ensure GitHub CLI",
+		"Set up Go",
+		"Build chef-cli",
+		"Ensure insight label exists",
+		"Collect error events",
+		"Triage and sync issues",
+	} {
+		if workflowStepIndex(workflow, stepName) < 0 {
+			problems = append(problems, "missing active step name: "+stepName)
+			continue
+		}
+		if !workflowStepHasKey(workflow, stepName, guard) {
+			problems = append(problems, "missing active sentinel guard on step name: "+stepName)
+		}
+	}
+	return problems
 }
 
 // TestErrorToInsightWorkflowContract guards the extracted sentinel classifier
@@ -206,6 +256,9 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 	workflow := string(raw)
 	for _, want := range errorToInsightWorkflowMissingFragments(workflow) {
 		t.Errorf("error-to-insight workflow missing active contract fragment %q", want)
+	}
+	for _, problem := range errorToInsightWorkflowStructuralProblems(workflow) {
+		t.Errorf("error-to-insight workflow missing active structural contract: %s", problem)
 	}
 	checkout := workflowStepIndex(workflow, "Checkout default branch")
 	classify := workflowStepIndex(workflow, "Classify draft verification sentinel")
@@ -255,14 +308,21 @@ func TestErrorToInsightWorkflowMissingFragmentsIgnoresCommentedDecoys(t *testing
 	commented = strings.ReplaceAll(commented,
 		"        if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
 		"        # if: steps.draft_sentinel.outputs.sentinel_only != 'true'")
-	missing := errorToInsightWorkflowMissingFragments(commented)
+	problems := strings.Join(errorToInsightWorkflowStructuralProblems(commented), "\n")
 	for _, want := range []string{
-		"name: Classify draft verification sentinel",
-		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",
+		"missing active step name: Classify draft verification sentinel",
+		"missing active sentinel guard on step name: Collect error events",
 	} {
-		if !slices.Contains(missing, want) {
-			t.Errorf("commented workflow fragment %q still satisfied the active contract", want)
+		if !strings.Contains(problems, want) {
+			t.Errorf("commented workflow structural fragment %q still satisfied the active contract", want)
 		}
+	}
+	scalarFake := strings.ReplaceAll(string(raw),
+		"      - name: Classify draft verification sentinel",
+		"          echo '- name: Classify draft verification sentinel'")
+	problems = strings.Join(errorToInsightWorkflowStructuralProblems(scalarFake), "\n")
+	if !strings.Contains(problems, "missing active step name: Classify draft verification sentinel") {
+		t.Error("scalar-only classifier step text satisfied the active structural contract")
 	}
 }
 
