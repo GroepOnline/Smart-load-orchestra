@@ -28,6 +28,21 @@ func TestDraftVerificationSentinelWorkflowContract(t *testing.T) {
 			t.Errorf("verify workflow missing draft-sentinel contract fragment %q", want)
 		}
 	}
+
+	raw, err = os.ReadFile("../../.github/workflows/hygiene.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow = string(raw)
+	for _, want := range []string{
+		"name: Structural hygiene",
+		"name: Reject draft pull request",
+		"ready_for_review reruns exact validation",
+	} {
+		if !strings.Contains(workflow, want) {
+			t.Errorf("hygiene workflow missing draft-sentinel contract fragment %q", want)
+		}
+	}
 }
 
 // TestErrorToInsightWorkflowContract guards the embedded collector contract
@@ -46,6 +61,13 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]`,
 		`"status": "completed"`,
 		`"failure", "timed_out", "startup_failure", "action_required"`,
+		`("Hygiene Gates", "Structural hygiene")`,
+		`"/jobs?filter=latest&per_page=100"`,
+		`"X-GitHub-Api-Version": "2026-03-10"`,
+		`"User-Agent": "chefgroep-exec-insight/0.1.0"`,
+		"class NoRedirect(urllib.request.HTTPRedirectHandler):",
+		"jobs response exceeds 8 MiB",
+		"jobs response is incomplete",
 		"name: Classify draft verification sentinel",
 		"write_output(\"true\" if sentinel_only else \"false\")",
 		"if: steps.draft_sentinel.outputs.sentinel_only != 'true'",

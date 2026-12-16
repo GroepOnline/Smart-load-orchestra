@@ -297,9 +297,10 @@ func workflowFailed(conclusion string) bool {
 }
 
 func isDraftVerificationSentinelJob(run workflowRun, job workflowJob) bool {
-	return run.Name == "Milestone verification" &&
+	sentinelShape := (run.Name == "Milestone verification" && job.Name == "verify") ||
+		(run.Name == "Hygiene Gates" && job.Name == "Structural hygiene")
+	return sentinelShape &&
 		run.Event == "pull_request" &&
-		job.Name == "verify" &&
 		failedStepNames(job.Steps) == "Reject draft pull request"
 }
 

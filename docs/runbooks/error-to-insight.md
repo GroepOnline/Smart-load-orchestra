@@ -21,7 +21,14 @@ structured error logs┘   per source        aggregate          comment once)
 
 1. **Collect.** The workflow gathers a bounded payload per source:
    - `workflow_run` failure: the failed run plus its jobs (default branch
-     checkout only; no pull-request code is executed).
+     checkout only; no pull-request code is executed). One intentional
+     exception is the draft-admission sentinel: when every failing job in the
+     completed pull-request run is exactly the terminal `Reject draft pull
+     request` step from `Milestone verification`/`verify` or `Hygiene
+     Gates`/`Structural hygiene`, the workflow records no insight and skips the
+     expensive collection before checkout/build. Any additional failing step,
+     missing jobs pagination evidence or malformed sentinel shape disables that
+     suppression and leaves the run visible as a genuine failure candidate.
    - Daily schedule / manual dispatch: failed workflow runs from the last 24
      hours, capped at 20 runs.
    - `repository_dispatch` (`alertmanager`, `sentry`, `error-batch`): the
@@ -154,6 +161,12 @@ GITHUB_REPOSITORY=GroepOnline/Smart-load-orchestra \
   trim the collector output rather than raising the cap without a bound.
 - **Rate limiting** → the workflow fails visibly. Pagination is capped (50
   pages of 100 issues/comments) so the tool cannot loop forever.
+- **Draft sentinel skipped** → draft pull-request validation intentionally
+  fails fast, so those exact sentinel-only runs are operational admission
+  evidence rather than product defects. They do not create `insight:auto`
+  issues; a manual dry run can therefore contain zero workflow events even
+  though the Actions run itself is red. If any other step or job fails, the
+  suppression does not apply.
 
 ## Security boundaries
 

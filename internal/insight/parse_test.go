@@ -148,6 +148,25 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 	if got := runEvents(wrongStep, "GroepOnline/Smart-load-orchestra"); len(got) == 0 {
 		t.Fatal("aggregate failure without the explicit draft sentinel was suppressed")
 	}
+
+	hygiene := workflowRun{
+		ID:         101,
+		Name:       "Hygiene Gates",
+		Conclusion: "failure",
+		RunAttempt: 1,
+		Event:      "pull_request",
+		Jobs: []workflowJob{{
+			ID:         6,
+			Name:       "Structural hygiene",
+			Conclusion: "failure",
+			Steps: []workflowStep{
+				{Name: "Reject draft pull request", Number: 1, Conclusion: "failure"},
+			},
+		}},
+	}
+	if got := runEvents(hygiene, "GroepOnline/Smart-load-orchestra"); len(got) != 0 {
+		t.Fatalf("hygiene draft sentinel produced %d events: %+v", len(got), got)
+	}
 }
 
 func TestWorkflowFingerprintStableAcrossBranchesAndCommits(t *testing.T) {

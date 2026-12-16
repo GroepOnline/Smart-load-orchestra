@@ -35,7 +35,16 @@ class TriggerScopeContract(unittest.TestCase):
 
     def test_hygiene_remains_terminal_on_draft_pull_requests(self):
         document = yaml.safe_load((ROOT / ".github/workflows/hygiene.yml").read_text())
-        self.assertNotIn("if", document["jobs"]["hygiene"])
+        job = document["jobs"]["hygiene"]
+        self.assertNotIn("if", job)
+        first_step = job["steps"][0]
+        self.assertEqual(first_step["name"], "Reject draft pull request")
+        self.assertEqual(
+            first_step["if"],
+            "github.event_name == 'pull_request' && github.event.pull_request.draft == true",
+        )
+        self.assertIn("exit 1", first_step["run"])
+        self.assertEqual(job["steps"][1]["name"], "Checkout")
 
     def test_verify_jobs_skip_draft_pull_requests_without_skipping_required_gates(self):
         for key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):

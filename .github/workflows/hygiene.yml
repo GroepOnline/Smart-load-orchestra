@@ -22,6 +22,12 @@ jobs:
       labels: chefgroep-ci-oci
     timeout-minutes: 10
     steps:
+      - name: Reject draft pull request
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
+        run: |
+          echo "::error::draft PR is not admitted; ready_for_review reruns exact validation"
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
