@@ -39,6 +39,7 @@ COPY --from=builder /out/chef-relay /usr/local/bin/chef-relay
 COPY configs/relay.json /etc/chef-relay/relay.json
 
 ENV CHEF_RELAY_CONFIG=/etc/chef-relay/relay.json
+ENV CHEF_LISTEN_ADDR=:8081
 
 USER 10001:10001
 EXPOSE 8081
