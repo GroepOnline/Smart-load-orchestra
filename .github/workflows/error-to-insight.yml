@@ -98,14 +98,18 @@ jobs:
           import datetime
           import json
           import os
+          import importlib.util
           import subprocess
-          import sys
           import urllib.error
           import urllib.parse
           import urllib.request
 
-          sys.path.insert(0, os.getcwd())
-          import scripts.error_to_insight_sentinel as sentinel_contract
+          sentinel_path = os.path.join(os.getcwd(), "scripts", "error_to_insight_sentinel.py")
+          sentinel_spec = importlib.util.spec_from_file_location("error_to_insight_sentinel", sentinel_path)
+          if sentinel_spec is None or sentinel_spec.loader is None:
+              raise RuntimeError("draft sentinel contract is unavailable")
+          sentinel_contract = importlib.util.module_from_spec(sentinel_spec)
+          sentinel_spec.loader.exec_module(sentinel_contract)
 
           repo = os.environ["REPOSITORY"]
           out_dir = os.path.join(os.environ["RUNNER_TEMP"], "insight")
@@ -161,11 +165,11 @@ jobs:
           failure_conclusions = {"failure", "timed_out", "startup_failure", "action_required"}
 
           def jobs_for(run_id):
-              data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
               try:
+                  data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")
                   raw_jobs = sentinel_contract.validate_jobs_payload(data)
                   jobs = [slim_job(job) for job in raw_jobs]
-              except (TypeError, ValueError):
+              except (OSError, TypeError, ValueError, subprocess.CalledProcessError):
                   return [], False
               return jobs, True
 

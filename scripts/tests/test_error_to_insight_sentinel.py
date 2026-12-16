@@ -107,9 +107,25 @@ class MalformedEvidenceTests(unittest.TestCase):
                 self.assertIn(f"sentinel_only={expected}\n", handle.read())
 
 
+def sentinel_workflow():
+    fragments = sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS
+    return "\n".join(
+        [
+            "jobs:",
+            "  verify:",
+            "    steps:",
+            "      " + fragments[0],
+            "        " + fragments[1],
+            "        run: |",
+            "          " + fragments[2],
+            "          " + fragments[3],
+        ]
+    ) + "\n"
+
+
 class TrustedWorkflowTests(unittest.TestCase):
     def test_equal_head_blob_is_trusted_and_mutation_is_not(self):
-        workflow = "\n".join(sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS) + "\n"
+        workflow = sentinel_workflow()
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, ".github", "workflows")
             os.makedirs(path)
@@ -122,7 +138,7 @@ class TrustedWorkflowTests(unittest.TestCase):
 
     def test_same_display_name_on_another_workflow_path_is_not_trusted(self):
         wrong_path = {**RUN, "path": ".github/workflows/copycat.yml"}
-        workflow = "\n".join(sentinel.DRAFT_SENTINEL_STEP_FRAGMENTS) + "\n"
+        workflow = sentinel_workflow()
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, ".github", "workflows")
             os.makedirs(path)
@@ -134,6 +150,14 @@ class TrustedWorkflowTests(unittest.TestCase):
         self.assertFalse(evidence["sentinel_trusted"])
         self.assertNotIn("sentinel_workflow_path", evidence)
         self.assertNotIn("sentinel_workflow_sha256", evidence)
+
+    def test_commented_or_detached_sentinel_text_is_not_trusted(self):
+        active = sentinel_workflow()
+        commented = "".join("# " + line + "\n" for line in active.splitlines())
+        detached = active.replace("        if: github.event_name", "        # if: github.event_name")
+        self.assertTrue(sentinel.active_draft_sentinel_shape(active))
+        self.assertFalse(sentinel.active_draft_sentinel_shape(commented))
+        self.assertFalse(sentinel.active_draft_sentinel_shape(detached))
 
     def test_missing_default_workflow_records_evidence_error(self):
         with tempfile.TemporaryDirectory() as tmp:

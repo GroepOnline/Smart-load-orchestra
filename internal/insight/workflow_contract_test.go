@@ -67,9 +67,10 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`slimmed["steps"] = [slim_step(step) for step in job.get("steps", [])]`,
 		`"status": "completed"`,
 		`"failure", "timed_out", "startup_failure", "action_required"`,
-		"import scripts.error_to_insight_sentinel as sentinel_contract",
+		"importlib.util.spec_from_file_location(\"error_to_insight_sentinel\", sentinel_path)",
 		"bind_sentinel_trust(run)",
 		`run["jobs"], jobs_complete = jobs_for(run["id"])`,
+		`except (OSError, TypeError, ValueError, subprocess.CalledProcessError):`,
 		"if not jobs_complete or not draft_sentinel_only(run):",
 		"if jobs_complete and draft_sentinel_only(run):",
 		"name: Checkout default branch",
@@ -107,6 +108,8 @@ func TestErrorToInsightWorkflowContract(t *testing.T) {
 		`def sentinel_trust_evidence(run, repo, token, root="."):`,
 		`accept="application/vnd.github.raw+json"`,
 		"return head_blob == default_blob",
+		"def active_draft_sentinel_shape(text):",
+		"if not active_draft_sentinel_shape(text):",
 	} {
 		if !strings.Contains(classifier, want) {
 			t.Errorf("sentinel classifier missing contract fragment %q", want)

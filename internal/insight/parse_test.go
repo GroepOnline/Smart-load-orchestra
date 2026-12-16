@@ -210,6 +210,13 @@ func TestDraftVerificationSentinelDoesNotCreateInsight(t *testing.T) {
 		t.Fatalf("untrusted sentinel provenance produced %+v, want one run-level fallback", got)
 	}
 
+	untrustedMixed := genuine
+	untrustedMixed.SentinelTrusted = false
+	got = runEvents(untrustedMixed, "GroepOnline/Smart-load-orchestra")
+	if len(got) != 1 || got[0].Signal != "Milestone verification / verify (amd64)" {
+		t.Fatalf("untrusted sentinel beside a genuine failure produced %+v, want only the actionable job event", got)
+	}
+
 	whitespaceStep := run
 	whitespaceStep.Jobs = append([]workflowJob(nil), run.Jobs...)
 	whitespaceStep.Jobs[len(whitespaceStep.Jobs)-1] = workflowJob{

@@ -46,6 +46,15 @@ class TriggerScopeContract(unittest.TestCase):
         self.assertIn("exit 1", first_step["run"])
         self.assertEqual(job["steps"][1]["name"], "Checkout")
 
+    def test_error_to_insight_jobs_fetch_failure_degrades_to_incomplete_evidence(self):
+        document = yaml.safe_load((ROOT / ".github/workflows/error-to-insight.yml").read_text())
+        collect = next(step for step in document["jobs"]["triage"]["steps"] if step.get("name") == "Collect error events")
+        script = collect["run"]
+        compile(script, "error-to-insight-collect.py", "exec")
+        self.assertIn('data = gh_api(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")', script)
+        self.assertIn("except (OSError, TypeError, ValueError, subprocess.CalledProcessError):", script)
+        self.assertIn("return [], False", script)
+
     def test_verify_jobs_skip_draft_pull_requests_without_skipping_required_gates(self):
         for key in ("native-amd64", "native-arm64", "verify-cluster", "verify-cluster-arm64"):
             with self.subTest(job=key):

@@ -336,9 +336,11 @@ func runEvents(run workflowRun, repository string) []Event {
 			continue
 		}
 		if isDraftVerificationSentinelJob(run, job) {
-			// Sentinel failures are never product evidence themselves. Suppression
-			// additionally requires immutable trusted-workflow provenance and complete
-			// jobs evidence; otherwise the run-level failure fallback stays visible.
+			// Sentinel failures are never product evidence themselves. Trusted complete
+			// evidence suppresses the deliberate admission rejection. Without that proof,
+			// the run-level fallback remains visible when the sentinel is the only failure;
+			// a genuine job failure already keeps the run visible, so the non-actionable
+			// sentinel must not add a second event.
 			if jobsComplete && run.SentinelTrusted {
 				draftSentinel = true
 			}

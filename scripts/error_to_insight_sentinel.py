@@ -143,10 +143,39 @@ def fetch_head_workflow(repo, path, head_sha, token):
     return github_json_request(url, token, accept="application/vnd.github.raw+json", max_bytes=MAX_WORKFLOW_BYTES)
 
 
+def active_draft_sentinel_shape(text):
+    """Match the draft rejection step as active YAML-like workflow structure.
+
+    The workflow runtime does not install a YAML parser, so this deliberately
+    validates only the narrow step shape this classifier trusts: the named list
+    item must be uncommented and the guarded command lines must live inside its
+    indented block. Text in comments or another scalar is not enough.
+    """
+    fragments = DRAFT_SENTINEL_STEP_FRAGMENTS
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped != fragments[0]:
+            continue
+        indent = len(line) - len(line.lstrip())
+        block = []
+        for candidate in lines[index + 1:]:
+            candidate_stripped = candidate.strip()
+            if not candidate_stripped or candidate_stripped.startswith("#"):
+                continue
+            candidate_indent = len(candidate) - len(candidate.lstrip())
+            if candidate_indent <= indent:
+                break
+            block.append(candidate_stripped)
+        if all(fragment in block for fragment in fragments[1:]):
+            return True
+    return False
+
+
 def trusted_default_workflow(path, root):
     raw = (Path(root) / path).read_bytes()
     text = raw.decode("utf-8")
-    if not all(fragment in text for fragment in DRAFT_SENTINEL_STEP_FRAGMENTS):
+    if not active_draft_sentinel_shape(text):
         raise ValueError("default-branch workflow no longer matches the trusted draft sentinel shape")
     return raw
 
