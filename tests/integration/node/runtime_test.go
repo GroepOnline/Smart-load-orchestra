@@ -27,6 +27,8 @@ import (
 	"github.com/coder/websocket"
 )
 
+const integrationOfflineLogBufferBytes = 65536
+
 type runtimeClock struct{}
 
 func (runtimeClock) Now() time.Time { return time.Now().UTC() }
@@ -100,7 +102,7 @@ func seedRuntimeEntitiesWithSlotsAndTimingAndNodeMode(t *testing.T, slots rediss
 		{domain.KindPlatformPolicy, domain.PlatformPolicy{
 			Envelope: env(newID(domain.KindPlatformPolicy)), HeartbeatIntervalMs: 100, AcceptTTLMs: acceptMS,
 			RunningLeaseTTLMs: runningMS, ReaperIntervalMs: 100, FailoverBudgetMs: 100, SelfFenceMarginMs: 20,
-			OfflineLogBufferBytes: 65536, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
+			OfflineLogBufferBytes: integrationOfflineLogBufferBytes, NodeJWTMaxTTLSec: 600, RunnerImageMaxAgeDays: 63,
 			Limits: []domain.Limit{{Name: "node_response_body", Value: 65536, Unit: "bytes"}}, ControlEndpoints: []string{"https://exec-control.chefgroep.online"},
 			DispatchMode: dispatchMode, DedupePolicy: domain.DedupeNone,
 		}},
