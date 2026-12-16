@@ -33,7 +33,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main')
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on:
       group: chefgroep-ci-ephemeral
       labels: chefgroep-ci-oci
@@ -57,9 +58,13 @@ jobs:
           set -euo pipefail
           target="${INPUT_TARGET_SHA:-${WORKFLOW_RUN_SHA:-}}"
           if [ -z "$target" ]; then
-            target="$(git rev-parse origin/main)"
+            target="$(git rev-parse --verify origin/main^{commit})"
           fi
-          git rev-parse --verify --quiet "$target^{commit}" >/dev/null
+          if [[ ! "$target" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "release target must be a full lowercase commit SHA: $target" >&2
+            exit 1
+          fi
+          git rev-parse --verify --quiet "${target}^{commit}" >/dev/null
           git merge-base --is-ancestor "$target" origin/main
 
           existing_tags="$(git tag --points-at "$target" --list 'v*')"
@@ -69,11 +74,36 @@ jobs:
             exit 0
           fi
 
+          latest_tag="$(git tag --merged "$target" --list 'v*' --sort=-v:refname | head -n 1)"
+          if [ -z "$latest_tag" ]; then
+            echo "no reachable v* baseline tag found for $target" >&2
+            exit 1
+          fi
+
+          next_tag="$(git log -z --format=%B "${latest_tag}..${target}" | \
+            python3 tools/next-semver.py --latest-tag "$latest_tag" --full-messages)"
+          if [ -z "$next_tag" ]; then
+            echo "no new commits between $latest_tag and $target"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$next_tag" != *-m4 ]]; then
+            echo "refusing autonomous tag $next_tag: keep the active -m4 prerelease suffix until M7/CI-03 cutover" >&2
+            exit 1
+          fi
+          if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
+            echo "computed tag $next_tag already exists; refusing to overwrite immutable tag" >&2
+            exit 1
+          fi
+
           gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$target/check-runs?per_page=100" --jq '.check_runs[] | @json' | \
             python3 tools/validate-release-evidence.py --target-sha "$target" --check-runs
 
           runs_jsonl="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?head_sha=$target&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | @json')"
-          RUNS_JSONL="$runs_jsonl" python3 <<'PYEOF' > /tmp/verify-run-ids
+          run_ids="$(mktemp)"
+          evidence_root="$(mktemp -d)"
+          trap 'rm -rf "$run_ids" "$evidence_root"' EXIT
+          RUNS_JSONL="$runs_jsonl" python3 - <<'PYEOF' > "$run_ids"
           import json
           import os
 
@@ -82,47 +112,43 @@ jobs:
           for run in runs:
               print(run["id"])
           PYEOF
-          if [ ! -s /tmp/verify-run-ids ]; then
+          if [ ! -s "$run_ids" ]; then
             echo "no successful milestone verification run found for $target" >&2
             exit 1
           fi
 
-          evidence_root="$(mktemp -d)"
-          trap 'rm -rf "$evidence_root"' EXIT
           validated=0
           milestone_profile=""
+          milestone_run_id=""
           while IFS= read -r run_id; do
             evidence_dir="$evidence_root/$run_id"
             mkdir -p "$evidence_dir"
             if ! gh run download "$run_id" --name milestone-evidence --dir "$evidence_dir" >/dev/null 2>&1; then
               continue
             fi
-            if profile="$(python3 tools/validate-release-evidence.py --evidence "$evidence_dir/milestone-evidence.json" --target-sha "$target" --run-id "$run_id" 2>"$evidence_dir/validate.err")"; then
+            if [[ ! -f "$evidence_dir/milestone-evidence.json" ]]; then
+              continue
+            fi
+            if profile="$(python3 tools/validate-release-evidence.py \
+              --evidence "$evidence_dir/milestone-evidence.json" \
+              --target-sha "$target" \
+              --run-id "$run_id" \
+              --expected-profile m4 \
+              2>"$evidence_dir/validate.err")"; then
+              if [[ "$profile" != m4 ]]; then
+                echo "candidate run $run_id returned unexpected profile $profile" >&2
+                continue
+              fi
               milestone_profile="$profile"
+              milestone_run_id="$run_id"
               validated=1
               break
             fi
-          done < /tmp/verify-run-ids
+            echo "milestone evidence candidate run $run_id rejected; trying older exact-head candidate" >&2
+            sed 's/^/  /' "$evidence_dir/validate.err" >&2
+          done < "$run_ids"
           if [ "$validated" != 1 ]; then
-            echo "no valid milestone-evidence artifact found for $target" >&2
-            exit 1
-          fi
-
-          latest_tag="$(git tag --merged "$target" --list 'v*' --sort=-v:refname | head -n 1)"
-          if [ -z "$latest_tag" ]; then
-            echo "no reachable v* baseline tag found for $target" >&2
-            exit 1
-          fi
-
-          next_tag="$(git log --format=%s "${latest_tag}..${target}" | python3 tools/next-semver.py --latest-tag "$latest_tag")"
-          if [ -z "$next_tag" ]; then
-            echo "no new commits between $latest_tag and $target"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if git rev-parse --verify --quiet "refs/tags/$next_tag" >/dev/null; then
-            echo "computed tag $next_tag already exists; refusing to overwrite immutable tag" >&2
+            echo "no valid m4 milestone-evidence artifact found for $target" >&2
             exit 1
           fi
 
@@ -131,7 +157,8 @@ jobs:
           echo "latest_tag=$latest_tag" >> "$GITHUB_OUTPUT"
           echo "next_tag=$next_tag" >> "$GITHUB_OUTPUT"
           echo "milestone_profile=$milestone_profile" >> "$GITHUB_OUTPUT"
-          echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile)"
+          echo "milestone_run_id=$milestone_run_id" >> "$GITHUB_OUTPUT"
+          echo "Computed next immutable tag: $next_tag (from $latest_tag, profile $milestone_profile, verification run $milestone_run_id)"
 
       - name: Create immutable annotated tag and dispatch release workflow
         if: steps.compute.outputs.skip != 'true' && inputs.dry_run != true
@@ -141,15 +168,24 @@ jobs:
           NEXT_TAG: ${{ steps.compute.outputs.next_tag }}
           LATEST_TAG: ${{ steps.compute.outputs.latest_tag }}
           MILESTONE_PROFILE: ${{ steps.compute.outputs.milestone_profile }}
+          MILESTONE_RUN_ID: ${{ steps.compute.outputs.milestone_run_id }}
         run: |
           set -euo pipefail
-          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG" >/dev/null 2>&1; then
+            echo "tag ref $NEXT_TAG already exists; refusing to overwrite immutable tag" >&2
+            exit 1
+          fi
+          tag_sha="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
             -f tag="$NEXT_TAG" \
-            -f message="Autonomous verified release $NEXT_TAG (from $LATEST_TAG, profile $MILESTONE_PROFILE)" \
+            -f message="Autonomous verified release $NEXT_TAG (from $LATEST_TAG, profile $MILESTONE_PROFILE, verification run $MILESTONE_RUN_ID)" \
             -f object="$TARGET_SHA" \
             -f type="commit" \
             --jq '.sha')"
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+          if [ -z "$tag_sha" ]; then
+            echo "GitHub did not return a tag object SHA for $NEXT_TAG" >&2
+            exit 1
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f ref="refs/tags/$NEXT_TAG" \
             -f sha="$tag_sha" >/dev/null
           gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"

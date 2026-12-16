@@ -61,7 +61,20 @@ publication as a substitute for that workflow.
 
 ## Automated release path
 
-`.github/workflows/release.yml` runs on protected `v*` tag pushes. It validates
+`.github/workflows/auto-tag.yml` runs after a successful `Milestone verification`
+workflow run for a `main` push, or manually through `workflow_dispatch` with an
+optional `target_sha` and `dry_run`. It requires the exact-head required checks
+and a valid `milestone-evidence` artifact at profile `m4` on the target commit,
+then computes the next tag from the highest reachable `v*` baseline tag and
+Conventional Commits in `tools/next-semver.py`. While M4 is active it preserves
+the `-m4` prerelease suffix, including breaking-change bumps, and fails closed
+when that suffix or evidence is missing. After tagging, it creates an immutable
+annotated tag through the GitHub API and explicitly dispatches
+`.github/workflows/release.yml` with `workflow_dispatch`, because tag refs
+created with `GITHUB_TOKEN` do not trigger `push` workflows.
+
+`.github/workflows/release.yml` runs on protected `v*` tag pushes or
+`workflow_dispatch` from the autonomous tagger. It validates
 the tag shape, verifies that the tagged commit is reachable from `origin/main`,
 builds both artifact archives, smoke-tests the native amd64 binaries, generates
 release notes and creates the GitHub prerelease/release. Tags containing a

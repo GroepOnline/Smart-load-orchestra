@@ -44,6 +44,10 @@ De workflow gebruikt standaard profiel `m4`; `workflow_dispatch` kan expliciet e
 3. Tags zonder `m<N>`-prerelease vereisen alsnog een geldig milestone-artifact op exact dezelfde SHA; publicatie zonder evidence failt closed.
 4. Artifact-publicatie blijft losstaan van deployment, runtime-rollout en workload-cutover.
 
+De autonome tagger (`auto-tag.yml`) gebruikt dezelfde fail-closed validatie met
+`--expected-profile m4` voordat hij een `-m4`-tag maakt en `release.yml` via
+`workflow_dispatch` start.
+
 Het releaseproces legt het gevalideerde profiel ook in de release notes vast. Linear en Notion moeten per release alleen verwijzen naar de exacte tag, target-SHA, verification-run en release-run; schrijf geen afleidbare of handmatig verzonnen status als bewijs.
 
 ## Profiel verhogen

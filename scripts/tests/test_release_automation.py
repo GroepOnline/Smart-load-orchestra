@@ -1,0 +1,358 @@
+"""Contract tests for autonomous release tagging and artifact publication."""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[2]
+NEXT_SEMVER = ROOT / "tools/next-semver.py"
+VALIDATE = [
+    sys.executable,
+    str(ROOT / "tools/validate-release-evidence.py"),
+    "--target-sha",
+    "candidate",
+]
+VERIFY_DOCUMENT = yaml.safe_load((ROOT / ".github/workflows/verify.yml").read_text())
+VERIFY_JOBS = VERIFY_DOCUMENT["jobs"]
+VERIFY_CHECKS = [
+    VERIFY_JOBS[key]["name"] for key in [*VERIFY_JOBS["verify"]["needs"], "verify"]
+]
+
+
+def load_next_semver():
+    spec = importlib.util.spec_from_file_location("next_semver", NEXT_SEMVER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def trigger_configuration(document):
+    triggers = document.get("on", document.get(True))
+    return triggers if isinstance(triggers, dict) else {}
+
+
+class NextSemVerTests(unittest.TestCase):
+    def setUp(self):
+        self.semver = load_next_semver()
+
+    def test_bumps_preserve_m4_prerelease_suffix(self):
+        cases = [
+            ("v0.3.0-m4", ["fix: repair"], "v0.3.1-m4"),
+            ("v0.3.0-m4", ["feat: add capability"], "v0.4.0-m4"),
+            ("v0.3.0-m4", ["feat(core)!: replace API"], "v0.4.0-m4"),
+            ("v0.3.0-m4", ["chore: maintenance"], "v0.3.1-m4"),
+            (
+                "v0.3.0-m4",
+                ["fix: repair\n\nBREAKING CHANGE: drop old endpoint"],
+                "v0.4.0-m4",
+            ),
+            ("v1.2.3", ["feat: add capability"], "v1.3.0"),
+            ("v1.2.3", ["fix: repair"], "v1.2.4"),
+            ("v1.2.3", ["feat!: replace API"], "v2.0.0"),
+            ("v0.2.3", ["fix!: replace API"], "v0.3.0"),
+            ("v0.3.0-m4+build.7", ["fix: repair"], "v0.3.1-m4"),
+        ]
+        for latest, messages, expected in cases:
+            with self.subTest(latest=latest, messages=messages):
+                self.assertEqual(self.semver.compute_next(latest, messages), expected)
+
+    def test_breaking_change_words_only_in_subject_do_not_force_major(self):
+        self.assertEqual(
+            self.semver.compute_next(
+                "v0.3.0-m4", ["docs: describe BREAKING CHANGE policy"]
+            ),
+            "v0.3.1-m4",
+        )
+
+    def test_empty_or_non_conventional_history_is_safe(self):
+        self.assertEqual(self.semver.compute_next("v0.3.0-m4", []), "")
+        self.assertEqual(self.semver.compute_next("v0.3.0-m4", ["", "  "]), "")
+        self.assertEqual(
+            self.semver.compute_next("v0.3.0-m4", ["Merge pull request #1"]),
+            "v0.3.1-m4",
+        )
+
+    def test_invalid_baseline_tag_fails_closed(self):
+        with self.assertRaises(ValueError):
+            self.semver.compute_next("not-semver", ["fix: repair"])
+
+    def test_cli_reads_subjects_and_full_messages(self):
+        subject_result = subprocess.run(
+            [sys.executable, str(NEXT_SEMVER), "--latest-tag", "v0.3.0-m4"],
+            input="feat: add capability\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(subject_result.returncode, 0, subject_result.stderr)
+        self.assertEqual(subject_result.stdout.strip(), "v0.4.0-m4")
+
+        full_result = subprocess.run(
+            [
+                sys.executable,
+                str(NEXT_SEMVER),
+                "--latest-tag",
+                "v0.3.0-m4",
+                "--full-messages",
+            ],
+            input="fix: repair\n\nBREAKING CHANGE: drop old endpoint\x00",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(full_result.returncode, 0, full_result.stderr)
+        self.assertEqual(full_result.stdout.strip(), "v0.4.0-m4")
+
+
+class AutoTaggerWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.document = yaml.safe_load(
+            (ROOT / ".github/workflows/auto-tag.yml").read_text()
+        )
+        self.job = self.document["jobs"]["auto-tag"]
+        self.steps = {
+            step["name"]: step for step in self.job["steps"] if "name" in step
+        }
+        self.compute = self.steps[
+            "Validate verified main commit and compute next SemVer"
+        ]["run"]
+        self.publish = self.steps[
+            "Create immutable annotated tag and dispatch release workflow"
+        ]["run"]
+
+    def test_shell_steps_are_syntactically_valid(self):
+        for step in self.job["steps"]:
+            if "run" not in step:
+                continue
+            with self.subTest(step=step.get("name", "unnamed")):
+                with tempfile.NamedTemporaryFile("w", suffix=".sh") as handle:
+                    handle.write(step["run"])
+                    handle.flush()
+                    result = subprocess.run(
+                        ["bash", "-n", handle.name], capture_output=True, text=True
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_triggers_and_permissions_are_scoped(self):
+        triggers = trigger_configuration(self.document)
+        workflow_run = triggers["workflow_run"]
+        self.assertEqual(workflow_run["workflows"], ["Milestone verification"])
+        self.assertEqual(workflow_run["types"], ["completed"])
+        self.assertEqual(workflow_run["branches"], ["main"])
+        dispatch = triggers["workflow_dispatch"]["inputs"]
+        self.assertEqual(dispatch["dry_run"]["type"], "boolean")
+        self.assertIs(dispatch["dry_run"]["default"], False)
+        self.assertEqual(
+            self.document["permissions"],
+            {
+                "actions": "write",
+                "checks": "read",
+                "contents": "write",
+            },
+        )
+        self.assertEqual(
+            self.document["concurrency"],
+            {
+                "group": "auto-tag-main",
+                "cancel-in-progress": False,
+            },
+        )
+
+    def test_workflow_run_requires_successful_main_push_from_this_repository(self):
+        condition = " ".join(self.job["if"].split())
+        self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", condition)
+        self.assertIn("github.event.workflow_run.event == 'push'", condition)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", condition)
+        self.assertIn(
+            "github.event.workflow_run.head_repository.full_name == github.repository",
+            condition,
+        )
+
+    def test_compute_step_fails_closed_on_evidence_and_m4_suffix(self):
+        self.assertIn(
+            'git merge-base --is-ancestor "$target" origin/main', self.compute
+        )
+        self.assertIn('"$next_tag" != *-m4', self.compute)
+        self.assertIn(
+            'tools/next-semver.py --latest-tag "$latest_tag" --full-messages',
+            self.compute,
+        )
+        self.assertIn(
+            'validate-release-evidence.py --target-sha "$target" --check-runs',
+            self.compute,
+        )
+        self.assertIn("--expected-profile m4", self.compute)
+        self.assertIn('if [[ "$profile" != m4 ]]; then', self.compute)
+        self.assertIn(
+            'gh run download "$run_id" --name milestone-evidence', self.compute
+        )
+        self.assertIn(
+            'if git rev-parse --verify --quiet "refs/tags/$next_tag"', self.compute
+        )
+
+    def test_tagging_step_is_immutable_and_dispatches_release_workflow(self):
+        self.assertIn(
+            "steps.compute.outputs.skip != 'true'",
+            self.steps["Create immutable annotated tag and dispatch release workflow"][
+                "if"
+            ],
+        )
+        self.assertIn(
+            "inputs.dry_run != true",
+            self.steps["Create immutable annotated tag and dispatch release workflow"][
+                "if"
+            ],
+        )
+        self.assertIn(
+            'gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$NEXT_TAG"', self.publish
+        )
+        create_object = self.publish.index("repos/$GITHUB_REPOSITORY/git/tags")
+        create_ref = self.publish.index("repos/$GITHUB_REPOSITORY/git/refs")
+        dispatch = self.publish.index(
+            'gh workflow run release.yml --ref main -f "tag=$NEXT_TAG"'
+        )
+        self.assertLess(create_object, create_ref)
+        self.assertLess(create_ref, dispatch)
+
+    def test_release_workflow_accepts_dispatched_tag_input(self):
+        release = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+        dispatch = trigger_configuration(release)["workflow_dispatch"]["inputs"]["tag"]
+        self.assertTrue(dispatch["required"])
+        checkout = release["jobs"]["release"]["steps"][0]
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+
+
+class ReleaseEvidenceProfileTests(unittest.TestCase):
+    def evidence(self, profile):
+        return {
+            "schema_version": 1,
+            "profile": profile,
+            "sha": "candidate",
+            "run_id": 7,
+            "required_checks": VERIFY_CHECKS,
+        }
+
+    def test_expected_m4_profile_rejects_lower_cumulative_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "milestone-evidence.json"
+            for profile, expected in (("m4", 0), ("m3", 1), ("m0", 1)):
+                with self.subTest(profile=profile):
+                    path.write_text(json.dumps(self.evidence(profile)))
+                    result = subprocess.run(
+                        [
+                            *VALIDATE,
+                            "--evidence",
+                            path,
+                            "--run-id",
+                            "7",
+                            "--expected-profile",
+                            "m4",
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stderr)
+
+
+class ReleaseArtifactContractTests(unittest.TestCase):
+    def test_release_scripts_are_executable(self):
+        for relative in (
+            "tools/release-build.sh",
+            "tools/release-notes.sh",
+            "tools/next-semver.py",
+            "tools/validate-release-evidence.py",
+        ):
+            with self.subTest(path=relative):
+                self.assertTrue(os.access(ROOT / relative, os.X_OK))
+
+    def test_release_build_ships_five_binaries_relay_config_and_checksums(self):
+        script = (ROOT / "tools/release-build.sh").read_text()
+        self.assertIn(
+            "for bin in chef-server chef-runner chef-bridge chef-cli chef-relay; do",
+            script,
+        )
+        self.assertIn('cp configs/relay.json "$pkgdir/configs/relay.json"', script)
+        self.assertIn("chef-relay $version commit=$commit built=$build_date", script)
+        self.assertIn("--config configs/relay.json", script)
+        self.assertIn(
+            'sha256sum chef-orchestrator_"$version"_linux_amd64.tar.gz '
+            'chef-orchestrator_"$version"_linux_arm64.tar.gz > SHA256SUMS',
+            script,
+        )
+        syntax = subprocess.run(
+            ["bash", "-n", str(ROOT / "tools/release-build.sh")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+    def test_release_notes_preserve_prerelease_detection_and_oci_reference(self):
+        script = ROOT / "tools/release-notes.sh"
+        self.assertEqual(
+            subprocess.run(
+                ["bash", "-n", str(script)], capture_output=True, text=True
+            ).returncode,
+            0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "initial",
+                ],
+                cwd=repo,
+                check=True,
+            )
+            artifacts = repo / "dist"
+            artifacts.mkdir()
+            (artifacts / "SHA256SUMS").write_text("abc  archive.tar.gz\n")
+            env = os.environ.copy()
+            env.pop("milestone_profile", None)
+            env.pop("milestone_run_url", None)
+            for version, prerelease in (
+                ("0.3.0-m4+build.7", True),
+                ("0.3.0+build.7", False),
+            ):
+                with self.subTest(version=version):
+                    output = repo / f"{version}.md"
+                    result = subprocess.run(
+                        ["bash", str(script), version, str(artifacts), str(output)],
+                        cwd=repo,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    notes = output.read_text()
+                    self.assertEqual(
+                        "This is a prerelease engineering milestone" in notes,
+                        prerelease,
+                    )
+                    self.assertIn(
+                        f"ghcr.io/groeponline/chef-relay:{version.replace('+', '_')}",
+                        notes,
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main()
