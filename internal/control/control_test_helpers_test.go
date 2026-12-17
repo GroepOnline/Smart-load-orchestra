@@ -749,11 +749,7 @@ func (m *memStore) PromoteJobConcurrency(_ context.Context, repositoryID int64, 
 	state.Pending = state.Pending[1:]
 	m.jobConcurrency[key] = state
 	if member != "" {
-		if len(state.Pending) == 0 {
-			delete(m.jobConcQueued, member)
-		} else {
-			m.jobConcQueued[member] = struct{}{}
-		}
+		m.jobConcQueued[member] = struct{}{}
 	}
 	return promoted, nil
 }
@@ -782,11 +778,7 @@ func (m *memStore) ReleaseStaleJobConcurrencyHolder(_ context.Context, repositor
 	state.Holder = promoted
 	state.Pending = state.Pending[1:]
 	m.jobConcurrency[key] = state
-	if len(state.Pending) == 0 {
-		delete(m.jobConcQueued, member)
-	} else {
-		m.jobConcQueued[member] = struct{}{}
-	}
+	m.jobConcQueued[member] = struct{}{}
 	return promoted, nil
 }
 

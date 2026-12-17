@@ -1067,11 +1067,7 @@ func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any
 	promoted := pending[0].ID
 	pending = pending[1:]
 	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
-	if len(pending) == 0 {
-		delete(f.zsets[keys[2]], concGroupMember)
-	} else {
-		f.zset(keys[2])[concGroupMember] = 0
-	}
+	f.zset(keys[2])[concGroupMember] = 0
 	return promoted, nil
 }
 
@@ -1128,11 +1124,7 @@ func mirrorControlJobConcurrencyReleaseHolder(f *fakeServer, keys, args []string
 	promoted := pending[0].ID
 	pending = pending[1:]
 	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
-	if len(pending) == 0 {
-		delete(f.zsets[keys[2]], concGroupMember)
-	} else {
-		f.zset(keys[2])[concGroupMember] = 0
-	}
+	f.zset(keys[2])[concGroupMember] = 0
 	return promoted, nil
 }
 

@@ -667,13 +667,13 @@ func TestPruneQueuedJobConcurrencyGroupAtomicAndReleaseStaleHolder(t *testing.T)
 	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
 		t.Fatalf("conc_queued with remaining pending j3=%+v err=%v, want 1", groups, err)
 	}
-	// Releasing j2 promotes last pending j3 -> pending empty -> group removed from conc_queued.
+	// Releasing j2 promotes j3, which remains discoverable until dispatch.
 	promoted, err = store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", j2.ID)
 	if err != nil || promoted != j3ID {
 		t.Fatalf("release j2=(%q, %v), want %q", promoted, err, j3ID)
 	}
-	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
-		t.Fatalf("conc_queued after promoting last pending=%+v err=%v, want 0", groups, err)
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("conc_queued after promoting last pending=%+v err=%v, want 1", groups, err)
 	}
 	// Releasing j3 with no pending clears holder and prunes.
 	promoted, err = store.ReleaseStaleJobConcurrencyHolder(ctx, 4001, "ci-race", j3ID)
@@ -737,8 +737,7 @@ func TestPromoteAndRemoveConcurrencyQueuedIndexSemantics(t *testing.T) {
 		t.Fatalf("conc_queued after RemoveJobAdmission of last pending behind active holder=%+v err=%v, want empty", groups, err)
 	}
 
-	// 2. Promoting the last pending job removes the group from idx:conc_queued,
-	// while promoting when more pending jobs remain keeps it indexed.
+	// 2. Any promoted job remains discoverable until it is dispatched.
 	concKey, err := jobConcurrencyKeyForIdentity(5002, "ci-prom")
 	if err != nil {
 		t.Fatal(err)
@@ -767,8 +766,8 @@ func TestPromoteAndRemoveConcurrencyQueuedIndexSemantics(t *testing.T) {
 	if err != nil || promoted != "job_p2" {
 		t.Fatalf("second promote=(%q, %v), want job_p2", promoted, err)
 	}
-	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 0 {
-		t.Fatalf("conc_queued after promoting last pending=%+v err=%v, want empty", groups, err)
+	if groups, _, err := store.ScanQueuedJobConcurrencyGroups(ctx, "", 10); err != nil || len(groups) != 1 {
+		t.Fatalf("conc_queued after promoting last pending=%+v err=%v, want 1", groups, err)
 	}
 }
 
