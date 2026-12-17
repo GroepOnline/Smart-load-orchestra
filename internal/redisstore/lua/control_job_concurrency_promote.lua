@@ -6,8 +6,8 @@
 -- mutated, so no dynamic entity key is needed.
 -- KEYS[1] = {tenant:ctl-job}:idx
 -- KEYS[2] = {tenant:ctl-job}:conc:<sha256>
--- KEYS[3] = {tenant:ctl-job}:idx:conc_queued
--- ARGV[1] = concurrency group member (<repository_id>:<lower(group)>)
+-- KEYS[3] = {tenant:ctl-job}:idx:conc_queued (optional for legacy 2-key callers)
+-- ARGV[1] = concurrency group member (<repository_id>:<lower(group)>) (required iff #KEYS == 3)
 -- Returns the promoted job id, an empty string when there is nothing to
 -- promote, or redis.error_reply.
 
@@ -47,17 +47,23 @@ local function decode_pending(raw)
   return out
 end
 
-if #KEYS ~= 3 or #ARGV ~= 1 then
-  return redis.error_reply('ERR_BAD_INPUT')
-end
-local conc_group_member = ARGV[1]
-if type(conc_group_member) ~= 'string' or conc_group_member == '' then
+local has_conc_idx = false
+local conc_group_member = nil
+if #KEYS == 3 and #ARGV == 1 then
+  has_conc_idx = true
+  conc_group_member = ARGV[1]
+  if type(conc_group_member) ~= 'string' or conc_group_member == '' then
+    return redis.error_reply('ERR_BAD_INPUT')
+  end
+elseif #KEYS ~= 2 or #ARGV ~= 0 then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local base = strip_suffix(KEYS[1], ':idx')
 if not base or not base:match('^%{[^{}]+%}$') or KEYS[2] == base .. ':conc:none' or
-  string.sub(KEYS[2], 1, #(base .. ':conc:')) ~= base .. ':conc:' or
-  KEYS[3] ~= base .. ':idx:conc_queued' then
+  string.sub(KEYS[2], 1, #(base .. ':conc:')) ~= base .. ':conc:' then
+  return redis.error_reply('ERR_BAD_INPUT')
+end
+if has_conc_idx and KEYS[3] ~= base .. ':idx:conc_queued' then
   return redis.error_reply('ERR_BAD_INPUT')
 end
 local holder = redis.call('HGET', KEYS[2], 'holder')
@@ -77,7 +83,9 @@ if holder ~= false then
   return ''
 end
 if #pending == 0 then
-  redis.call('ZREM', KEYS[3], conc_group_member)
+  if has_conc_idx then
+    redis.call('ZREM', KEYS[3], conc_group_member)
+  end
   return ''
 end
 local promoted = pending[1].id
@@ -89,5 +97,7 @@ else
   redis.call('HSET', KEYS[2], 'pending', cjson.encode(pending))
 end
 -- The promoted holder is still queued until dispatch succeeds.
-redis.call('ZADD', KEYS[3], 0, conc_group_member)
+if has_conc_idx then
+  redis.call('ZADD', KEYS[3], 0, conc_group_member)
+end
 return promoted

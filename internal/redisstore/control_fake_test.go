@@ -39,6 +39,7 @@ var controlScriptImpls = map[string]scriptImpl{
 	"control_job_concurrency_release_holder":     mirrorControlJobConcurrencyReleaseHolder,
 	"control_job_concurrency_migrate_legacy":     mirrorControlJobConcurrencyMigrateLegacy,
 	"control_job_concurrency_activate_migration": mirrorControlJobConcurrencyActivateMigration,
+	"control_job_index_backfill_entry":           mirrorControlJobIndexBackfillEntry,
 	"control_job_index_backfill_complete":        mirrorControlJobIndexBackfillComplete,
 	"control_rule_version_put":                   mirrorControlRuleVersionPut,
 	"control_exl_acquire":                        mirrorControlExlAcquire,
@@ -309,11 +310,10 @@ func controlJobBase(keys []string) (string, bool) {
 }
 
 func controlTenantField(tenant string) (string, bool) {
-	raw, err := json.Marshal(tenant)
-	if err != nil || tenant == "" {
+	if tenant == "" {
 		return "", false
 	}
-	return string(raw), true
+	return encodeLuaCJSONString(tenant), true
 }
 
 func validControlJobConcurrencyKey(base, key string, enabled bool) bool {
@@ -1042,15 +1042,24 @@ func mirrorControlJobRemoveJournal(f *fakeServer, keys, args []string) (any, *re
 }
 
 func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any, *replyError) {
-	if len(keys) != 3 || len(args) != 1 {
-		return nil, errReply("ERR_BAD_INPUT")
-	}
-	concGroupMember := args[0]
-	if concGroupMember == "" {
+	hasConcIdx := false
+	concGroupMember := ""
+	switch {
+	case len(keys) == 3 && len(args) == 1:
+		hasConcIdx = true
+		concGroupMember = args[0]
+		if concGroupMember == "" {
+			return nil, errReply("ERR_BAD_INPUT")
+		}
+	case len(keys) == 2 && len(args) == 0:
+	default:
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	base, ok := poolShapeBase(keys[0], ":idx")
-	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") || keys[2] != base+":idx:conc_queued" {
+	if !ok || keys[1] == base+":conc:none" || !strings.HasPrefix(keys[1], base+":conc:") {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	if hasConcIdx && keys[2] != base+":idx:conc_queued" {
 		return nil, errReply("ERR_BAD_INPUT")
 	}
 	_, holderExists, pending, valid := fakeConcurrencyState(f, keys[1])
@@ -1061,13 +1070,17 @@ func mirrorControlJobConcurrencyPromote(f *fakeServer, keys, args []string) (any
 		return "", nil
 	}
 	if len(pending) == 0 {
-		delete(f.zsets[keys[2]], concGroupMember)
+		if hasConcIdx {
+			delete(f.zsets[keys[2]], concGroupMember)
+		}
 		return "", nil
 	}
 	promoted := pending[0].ID
 	pending = pending[1:]
 	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
-	f.zset(keys[2])[concGroupMember] = 0
+	if hasConcIdx {
+		f.zset(keys[2])[concGroupMember] = 0
+	}
 	return promoted, nil
 }
 
@@ -1126,6 +1139,54 @@ func mirrorControlJobConcurrencyReleaseHolder(f *fakeServer, keys, args []string
 	fakeWriteConcurrencyState(f, keys[1], promoted, true, pending)
 	f.zset(keys[2])[concGroupMember] = 0
 	return promoted, nil
+}
+
+func mirrorControlJobIndexBackfillEntry(f *fakeServer, keys, args []string) (any, *replyError) {
+	if len(keys) != 4 || len(args) != 2 {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	jobID, concGroupMember := args[0], args[1]
+	if jobID == "" {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	base, ok := poolShapeBase(keys[3], ":idx:conc_queued")
+	if !ok || keys[0] != base+":ent:"+jobID ||
+		!validSHA256OrNoneKey(base+":idx:pr:", keys[1]) ||
+		!validSHA256OrNoneKey(base+":idx:dedupe:", keys[2]) {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	raw, exists := fakeGet(f, keys[0], "payload")
+	if !exists || raw == "" {
+		return []any{int64(0), int64(0), int64(0)}, nil
+	}
+	var decoded struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || decoded.ID != jobID {
+		return nil, errReply("ERR_BAD_INPUT")
+	}
+	nonterminal := decoded.State == "queued" || decoded.State == "dispatching" ||
+		decoded.State == "running" || decoded.State == "reconciling"
+	if !nonterminal {
+		return []any{int64(0), int64(0), int64(0)}, nil
+	}
+	var prIndexed, dedupeIndexed, concIndexed int64
+	if keys[1] != base+":idx:pr:none" {
+		f.zset(keys[1])[jobID] = 0
+		prIndexed = 1
+	}
+	if decoded.State == "queued" {
+		if keys[2] != base+":idx:dedupe:none" {
+			f.zset(keys[2])[jobID] = 0
+			dedupeIndexed = 1
+		}
+		if concGroupMember != "" {
+			f.zset(keys[3])[concGroupMember] = 0
+			concIndexed = 1
+		}
+	}
+	return []any{prIndexed, dedupeIndexed, concIndexed}, nil
 }
 
 func mirrorControlJobIndexBackfillComplete(f *fakeServer, keys, args []string) (any, *replyError) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/redis/go-redis/v9"
 
@@ -314,17 +315,52 @@ func parseAdmissionCounter(val any) (int64, error) {
 	return n, nil
 }
 
+// encodeLuaCJSONString matches Valkey/Redis lua-cjson's cjson.encode(str)
+// byte-for-byte so Go callers compute the exact same hash field keys as the
+// job admission Lua scripts (notably leaving '&', '<', '>' unescaped while
+// escaping '/', '"', '\\', control bytes 0x00..0x1f, and 0x7f).
+func encodeLuaCJSONString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '/':
+			b.WriteString(`\/`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if c < 0x20 || c == 0x7f {
+				fmt.Fprintf(&b, `\u%04x`, c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
 // LoadTenantJobCounts reads the maintained queued and active job counts for
 // tenantID directly from {tenant:ctl-job}:adm in a single HMGet RPC.
 func (s *EntityStore) LoadTenantJobCounts(ctx context.Context, tenantID string) (queued, active int64, err error) {
 	if tenantID == "" {
 		return 0, 0, ErrBadInput
 	}
-	encodedTenant, err := json.Marshal(tenantID)
-	if err != nil {
-		return 0, 0, fmt.Errorf("%w: encode tenant id: %v", ErrBadInput, err)
-	}
-	tenantKey := string(encodedTenant)
+	tenantKey := encodeLuaCJSONString(tenantID)
 	admKey := JobAdmissionCountersKey()
 	c, err := s.pin.Cmdable(ctx, admKey)
 	if err != nil {
