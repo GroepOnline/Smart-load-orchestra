@@ -411,7 +411,7 @@ func (s *Service) recoverPoolJob(ctx context.Context, poolID, jobID string) (dom
 
 func (s *Service) applyJobDedupe(ctx context.Context, opts MutateOptions, job domain.Job, now time.Time, policy domain.DedupePolicy) (domain.Job, bool, []domain.Job, *impactDedupeDecision, error) {
 	impactDecision := newImpactDedupeDecision(job, now, policy)
-	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, policy, impactDecision)
+	existing, drop, superseded, err := s.scanJobDedupe(ctx, job, policy, impactDecision, !opts.DryRun)
 	if err != nil {
 		return existing, drop, superseded, impactDecision, err
 	}
@@ -513,7 +513,7 @@ func (s *Service) inspectJobDedupeCandidate(ctx context.Context, job domain.Job,
 	return existing, true, false, nil
 }
 
-func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision) (domain.Job, bool, []domain.Job, error) {
+func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool) (domain.Job, bool, []domain.Job, error) {
 	lookup, ok := jobDedupeLookupFor(job, policy, impactDecision)
 	if !ok {
 		return domain.Job{}, false, nil, nil
@@ -532,7 +532,10 @@ func (s *Service) scanJobDedupe(ctx context.Context, job domain.Job, policy doma
 				return domain.Job{}, false, nil, err
 			}
 			if isStale {
-				stale = append(stale, jobID)
+				// Previews skip stale rows without mutating the shared index.
+				if allowPruning {
+					stale = append(stale, jobID)
+				}
 				continue
 			}
 			if !matched {

@@ -473,9 +473,16 @@ func TestJobSecondaryIndexesConstantRPCWith5000TerminalJobs(t *testing.T) {
 	if _, _, err := env.svc.CreateJob(ctx, control.MutateOptions{IdempotencyKey: "http-stale-dedupe-dry", TenantID: "t-scale", DryRun: true}, staleDedupeCandidate); err != nil {
 		t.Fatal(err)
 	}
-	if ids, _, err := env.entities.ListJobDedupeIDs(ctx, "t-scale", "", "logical-stale-dedupe", false, "", 10); err != nil || len(ids) != 0 {
-		t.Fatalf("stale dedupe job ID was not lazily pruned: %+v, err=%v", ids, err)
+	if ids, _, err := env.entities.ListJobDedupeIDs(ctx, "t-scale", "", "logical-stale-dedupe", false, "", 10); err != nil || len(ids) != 1 || ids[0] != "job_01J00000000000000000009998" {
+		t.Fatalf("dry run changed the stale dedupe index: %+v, err=%v", ids, err)
 	}
+	if _, _, err := env.svc.CreateJob(ctx, control.MutateOptions{IdempotencyKey: "http-stale-dedupe-real", TenantID: "t-scale"}, staleDedupeCandidate); err != nil {
+		t.Fatal(err)
+	}
+	if scoreErr := env.client.ZScore(ctx, dedupeKey, "job_01J00000000000000000009998").Err(); scoreErr != redis.Nil {
+		t.Fatalf("stale dedupe job ID survived real admission: %v", scoreErr)
+	}
+
 }
 
 func BenchmarkReconcileWorkflowConcurrency_10kTerminalJobs(b *testing.B) {

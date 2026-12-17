@@ -81,6 +81,13 @@ func TestJobSecondaryIndexLazyPruningInControlService(t *testing.T) {
 		EstimatedUnits: 1,
 		IdempotencyKey: "logical-dedupe-prune",
 	}
+	if _, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-dedupe-preview", TenantID: "t-impact", DryRun: true}, candidate); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _, err := h.store.ListJobDedupeIDs(ctx, "t-impact", "", "logical-dedupe-prune", false, "", 10); err != nil || len(ids) != 2 {
+		t.Fatalf("dry-run changed stale dedupe entries: ids=%v err=%v", ids, err)
+	}
+
 	admitted, _, err := h.svc.CreateJob(ctx, MutateOptions{IdempotencyKey: "http-dedupe-prune", TenantID: "t-impact"}, candidate)
 	if err != nil {
 		t.Fatal(err)
