@@ -6,7 +6,7 @@
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
-cd "$repo_root"
+cd "$repo_root" || exit 1
 
 failures=0
 
