@@ -486,12 +486,12 @@ func TestCancelJobPropagatesPolicyLoadError(t *testing.T) {
 	poolID, sourceID, profileID := newJobFixtureDeps(t, h)
 
 	job := persistJobFixtureForTenant(t, h, poolID, sourceID, profileID, "pol-err", "t-pol-err", domain.JobRunning)
-	injectedErr := errors.New("injected policy store outage")
-	policyStore := &failPolicyScanStore{memStore: h.store, policyErr: injectedErr}
+	errPolicyLoad := errors.New("injected policy store outage")
+	policyStore := &failPolicyScanStore{memStore: h.store, policyErr: errPolicyLoad}
 	h.svc.deps.Entities = policyStore
 
 	_, _, err := h.svc.CancelJob(ctx, MutateOptions{IdempotencyKey: "cancel-pol-err-k1"}, job.ID)
-	if !errors.Is(err, injectedErr) {
+	if !errors.Is(err, errPolicyLoad) {
 		t.Fatalf("CancelJob under policy store outage err=%v; want injected policy store error", err)
 	}
 
