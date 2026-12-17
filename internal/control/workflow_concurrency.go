@@ -216,19 +216,105 @@ func (s *Service) workflowConcurrencyHolderForReconcile(ctx context.Context, rep
 	return holderID, nil
 }
 
-func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.JobConcurrencyState) (bool, error) {
-	if job.State == domain.JobSucceeded || job.State == domain.JobFailed || job.State == domain.JobCancelled {
-		return false, workflowConcurrencyStateConflict("workflow concurrency holder is terminal")
-	}
-	if job.State != domain.JobQueued || current.Holder != job.ID {
-		return false, nil
+func workflowConcurrencyJobTerminal(state domain.JobState) bool {
+	return state == domain.JobSucceeded || state == domain.JobFailed || state == domain.JobCancelled
+}
+
+func validateWorkflowConcurrencyHolderState(job domain.Job, current redisstore.JobConcurrencyState) (ready, stale bool, err error) {
+	if workflowConcurrencyJobTerminal(job.State) {
+		return false, true, nil
 	}
 	for _, entry := range current.Pending {
 		if entry.ID == job.ID {
-			return false, workflowConcurrencyStateConflict("workflow concurrency holder is also pending")
+			return false, false, workflowConcurrencyStateConflict("workflow concurrency holder is also pending")
 		}
 	}
-	return true, nil
+	if job.State != domain.JobQueued || current.Holder != job.ID {
+		return false, false, nil
+	}
+	return true, false, nil
+}
+
+func workflowConcurrencyIdleActiveHolder(job domain.Job, current redisstore.JobConcurrencyState) (string, bool) {
+	if len(current.Pending) != 0 {
+		return "", false
+	}
+	if current.Holder == "" {
+		return "", true
+	}
+	if current.Holder == job.ID && job.State != domain.JobQueued {
+		return job.ID, true
+	}
+	return "", false
+}
+
+func (s *Service) pruneIdleWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group, activeHolderID string) error {
+	if err := s.deps.Aux.PruneIdleJobConcurrencyGroup(ctx, repositoryID, group, activeHolderID); err != nil {
+		return translateError(err)
+	}
+	return nil
+}
+
+func (s *Service) loadWorkflowConcurrencyHolderJob(ctx context.Context, holderID string) (domain.Job, bool, error) {
+	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
+	if err != nil {
+		if errors.Is(err, redisstore.ErrNotFound) || controlErrorCode(err) == ErrCodeNotFound {
+			return domain.Job{}, false, nil
+		}
+		return domain.Job{}, false, err
+	}
+	return job, true, nil
+}
+
+func (s *Service) releaseStaleWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (string, error) {
+	nextHolder, err := s.deps.Aux.ReleaseStaleJobConcurrencyHolder(ctx, repositoryID, group, holderID)
+	if err != nil {
+		return "", translateError(err)
+	}
+	return nextHolder, nil
+}
+
+func (s *Service) dispatchWorkflowConcurrencyHolder(ctx context.Context, job domain.Job) (bool, error) {
+	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
+	if err != nil {
+		return false, err
+	}
+	policy, err := s.admissionPolicy(ctx)
+	if err != nil {
+		return false, err
+	}
+	return s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
+}
+
+func (s *Service) reconcileWorkflowConcurrencyHolder(ctx context.Context, repositoryID int64, group, holderID string) (nextHolder string, dispatched, done bool, err error) {
+	job, exists, err := s.loadWorkflowConcurrencyHolderJob(ctx, holderID)
+	if err != nil {
+		return "", false, true, err
+	}
+	if !exists {
+		promoted, err := s.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		return promoted, false, promoted == "", err
+	}
+	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
+	if err != nil {
+		return "", false, true, translateError(err)
+	}
+	ready, stale, err := validateWorkflowConcurrencyHolderState(job, current)
+	if err != nil {
+		return "", false, true, err
+	}
+	if stale {
+		promoted, err := s.releaseStaleWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		return promoted, false, promoted == "", err
+	}
+	if !ready {
+		if activeHolderID, idle := workflowConcurrencyIdleActiveHolder(job, current); idle {
+			return "", false, true, s.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, activeHolderID)
+		}
+		return "", false, true, nil
+	}
+	ok, err := s.dispatchWorkflowConcurrencyHolder(ctx, job)
+	return "", ok, true, err
 }
 
 func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, repositoryID int64, group string) (bool, error) {
@@ -241,90 +327,66 @@ func (s *Service) reconcileWorkflowConcurrencyGroup(ctx context.Context, reposit
 		return false, err
 	}
 	if holderID == "" {
-		return false, nil
+		return false, s.pruneIdleWorkflowConcurrencyGroup(ctx, repositoryID, group, "")
 	}
-	job, _, err := getEntity[domain.Job](ctx, s, domain.KindJob, holderID)
-	if err != nil {
-		if errors.Is(err, redisstore.ErrNotFound) {
-			return false, workflowConcurrencyStateConflict("workflow concurrency holder is missing")
+	for holderID != "" {
+		nextHolder, dispatched, done, err := s.reconcileWorkflowConcurrencyHolder(ctx, repositoryID, group, holderID)
+		if err != nil || done {
+			return dispatched, err
 		}
-		return false, err
+		if nextHolder == holderID {
+			return false, workflowConcurrencyStateConflict("workflow concurrency stale holder repair made no progress")
+		}
+		holderID = nextHolder
 	}
-	current, err := s.deps.Aux.LoadJobConcurrencyState(ctx, repositoryID, group)
-	if err != nil {
-		return false, translateError(err)
-	}
-	ready, err := validateWorkflowConcurrencyHolderState(job, current)
-	if err != nil || !ready {
-		return false, err
-	}
-	decision, err := s.recoverWorkflowAdmissionDecision(ctx, job)
-	if err != nil {
-		return false, err
-	}
-	policy, err := s.admissionPolicy(ctx)
-	if err != nil {
-		return false, err
-	}
-	dispatched, err := s.dispatchAcceptedJobNewly(ctx, job, policy, decision)
-	if err != nil {
-		return false, err
-	}
-	return dispatched, nil
+	return false, nil
 }
 
-// ReconcileWorkflowConcurrency scans queued impact jobs and dispatches the
-// current FIFO holder of each workflow-concurrency group. The bound limits new
-// dispatches, not group discovery or idempotent recovery: resetting a group scan
-// cursor every pass, or counting deterministic recovery as new work, would
-// permanently starve groups after the first page. Deterministic dispatch
-// evidence makes repeated passes convergent after crashes or competing terminal
-// mutations.
+// ReconcileWorkflowConcurrency scans indexed workflow-concurrency groups with
+// queued or unpromoted jobs and dispatches the current FIFO holder of each
+// group. The bound limits new dispatches, not group discovery or idempotent
+// recovery: resetting a group scan cursor every pass, or counting deterministic
+// recovery as new work, would permanently starve groups after the first page.
+// Deterministic dispatch evidence makes repeated passes convergent after
+// crashes or competing terminal mutations.
 func (s *Service) ReconcileWorkflowConcurrency(ctx context.Context, limit int) (int, error) {
 	if limit < 1 {
 		return 0, badRequest("workflow concurrency reconciliation limit must be positive", nil)
 	}
 	seenGroups := map[string]struct{}{}
 	dispatched := 0
+	var groupErrors []error
 	cursor := ""
 	for dispatched < limit {
-		page, err := listEntities[domain.Job](ctx, s, domain.KindJob, cursor, s.cfg.MaxPageLimit)
+		refs, nextCursor, err := s.deps.Aux.ScanQueuedJobConcurrencyGroups(ctx, cursor, s.cfg.MaxPageLimit)
 		if err != nil {
-			return dispatched, err
+			return dispatched, errors.Join(append(groupErrors, translateError(err))...)
 		}
-		for _, job := range page.Items {
+		for _, ref := range refs {
 			if dispatched >= limit {
 				break
 			}
-			evidence := jobConcurrencyEvidence(job.Impact)
-			if job.State != domain.JobQueued || evidence == nil || job.Impact == nil {
-				continue
-			}
-			if job.Impact.RepositoryID <= 0 {
-				// A job admitted before exact repository ids carries name-keyed
-				// occupancy that the id-keyed key cannot address. Skipping it
-				// per job keeps one legacy entry from aborting the whole pass
-				// and starving every other group; the documented cutover drain
-				// is what moves it.
-				continue
-			}
-			key := workflowConcurrencyKey(job.Impact.RepositoryID, evidence.Group)
+			key := workflowConcurrencyKey(ref.RepositoryID, ref.Group)
 			if _, seen := seenGroups[key]; seen {
 				continue
 			}
 			seenGroups[key] = struct{}{}
-			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, job.Impact.RepositoryID, evidence.Group)
+			ok, err := s.reconcileWorkflowConcurrencyGroup(ctx, ref.RepositoryID, ref.Group)
 			if err != nil {
-				return dispatched, err
+				groupErrors = append(groupErrors, fmt.Errorf("control: reconcile workflow concurrency group %d/%q: %w", ref.RepositoryID, ref.Group, err))
+				if ctx.Err() != nil {
+					return dispatched, errors.Join(groupErrors...)
+				}
+				continue
 			}
 			if ok {
 				dispatched++
 			}
 		}
-		if page.NextCursor == "" {
-			return dispatched, nil
+		if nextCursor == "" {
+			return dispatched, errors.Join(groupErrors...)
 		}
-		cursor = page.NextCursor
+		cursor = nextCursor
 	}
-	return dispatched, nil
+	return dispatched, errors.Join(groupErrors...)
 }

@@ -188,7 +188,11 @@ type memStore struct {
 	outbox            []domain.Event
 	idem              map[string]memIdemEntry
 	jobAdm            map[string]map[string]int64
+	pruneDedupeErr    error
 	jobConcurrency    map[string]redisstore.JobConcurrencyState
+	jobConcQueued     map[string]struct{}
+	jobPRIdx          map[string]map[string]struct{}
+	jobDedupeIdx      map[string]map[string]struct{}
 	prBarriers        map[string]memPullRequestAdmissionBarrier
 	prReports         map[string]memPullRequestCancellationReport
 	// jobConcurrencyActivated mirrors the durable cutover marker; the
@@ -228,6 +232,9 @@ func newMemStore(clock domain.Clock) *memStore {
 		idem:                    make(map[string]memIdemEntry),
 		jobAdm:                  make(map[string]map[string]int64),
 		jobConcurrency:          make(map[string]redisstore.JobConcurrencyState),
+		jobConcQueued:           make(map[string]struct{}),
+		jobPRIdx:                make(map[string]map[string]struct{}),
+		jobDedupeIdx:            make(map[string]map[string]struct{}),
 		prBarriers:              make(map[string]memPullRequestAdmissionBarrier),
 		prReports:               make(map[string]memPullRequestCancellationReport),
 		jobConcurrencyActivated: true,
@@ -589,6 +596,105 @@ func memPendingHas(pending []redisstore.JobConcurrencyPendingEntry, id string) b
 	return false
 }
 
+func memJobPRIndexKey(job domain.Job) (string, bool) {
+	if job.Impact == nil || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.EventType != "pull_request" {
+		return "", false
+	}
+	if job.Impact.RepositoryID < 1 || job.Impact.SourceEvent.PullNumber < 1 {
+		return "", false
+	}
+	key, err := redisstore.JobPullRequestIndexKey(job.Impact.RepositoryID, int64(job.Impact.SourceEvent.PullNumber))
+	if err != nil {
+		return "", false
+	}
+	return key, true
+}
+
+func memJobDedupeIndexKey(job domain.Job) (string, bool) {
+	if job.TenantID == "" {
+		return "", false
+	}
+	if job.Impact != nil {
+		digest := job.ImpactIdentitySHA256()
+		if digest == "" {
+			return "", false
+		}
+		key, err := redisstore.JobDedupeImpactIndexKey(job.TenantID, digest)
+		if err != nil {
+			return "", false
+		}
+		return key, true
+	}
+	key, err := redisstore.JobDedupeIdempotencyIndexKey(job.TenantID, job.IdempotencyKey)
+	if err != nil {
+		return "", false
+	}
+	return key, true
+}
+
+func memJobConcQueuedMember(job domain.Job) (string, bool) {
+	if job.Impact == nil || job.Impact.RepositoryID < 1 || job.Impact.SourceEvent == nil || job.Impact.SourceEvent.Concurrency == nil {
+		return "", false
+	}
+	member, err := redisstore.JobConcurrencyQueuedMember(job.Impact.RepositoryID, job.Impact.SourceEvent.Concurrency.Group)
+	if err != nil {
+		return "", false
+	}
+	return member, true
+}
+
+func (m *memStore) addSetMemberLocked(buckets map[string]map[string]struct{}, key, id string) {
+	if key == "" || id == "" {
+		return
+	}
+	bucket := buckets[key]
+	if bucket == nil {
+		bucket = make(map[string]struct{})
+		buckets[key] = bucket
+	}
+	bucket[id] = struct{}{}
+}
+
+func (m *memStore) removeSetMemberLocked(buckets map[string]map[string]struct{}, key, id string) {
+	if key == "" || id == "" {
+		return
+	}
+	bucket := buckets[key]
+	if bucket == nil {
+		return
+	}
+	delete(bucket, id)
+	if len(bucket) == 0 {
+		delete(buckets, key)
+	}
+}
+
+func (m *memStore) removeJobSecondaryIndexesLocked(job domain.Job) {
+	if prKey, ok := memJobPRIndexKey(job); ok {
+		m.removeSetMemberLocked(m.jobPRIdx, prKey, job.ID)
+	}
+	if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
+		m.removeSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
+	}
+}
+
+func (m *memStore) syncJobConcQueuedAfterReleaseLocked(job domain.Job) {
+	member, ok := memJobConcQueuedMember(job)
+	if !ok {
+		return
+	}
+	key, ok := memJobConcurrencyKey(job)
+	if !ok {
+		return
+	}
+	state := m.jobConcurrency[key]
+	if state.Holder == "" && len(state.Pending) == 0 {
+		delete(m.jobConcQueued, member)
+		return
+	}
+	m.jobConcQueued[member] = struct{}{}
+}
+
 func (m *memStore) releaseJobConcurrencyKeyLocked(key, id string) {
 	state := copyJobConcurrencyState(m.jobConcurrency[key])
 	state.Pending = removeMemPendingJob(state.Pending, id)
@@ -606,6 +712,7 @@ func (m *memStore) releaseJobConcurrencyKeyLocked(key, id string) {
 func (m *memStore) releaseJobConcurrencyJobLocked(job domain.Job) {
 	if key, ok := memJobConcurrencyKey(job); ok {
 		m.releaseJobConcurrencyKeyLocked(key, job.ID)
+		m.syncJobConcQueuedAfterReleaseLocked(job)
 		return
 	}
 	for key := range m.jobConcurrency {
@@ -630,14 +737,181 @@ func (m *memStore) PromoteJobConcurrency(_ context.Context, repositoryID int64, 
 	defer m.mu.Unlock()
 	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
 	state := copyJobConcurrencyState(m.jobConcurrency[key])
+	member, _ := redisstore.JobConcurrencyQueuedMember(repositoryID, group)
 	if state.Holder != "" || len(state.Pending) == 0 {
+		if state.Holder == "" && len(state.Pending) == 0 && member != "" {
+			delete(m.jobConcQueued, member)
+		}
 		return "", nil
 	}
 	promoted := state.Pending[0].ID
 	state.Holder = promoted
 	state.Pending = state.Pending[1:]
 	m.jobConcurrency[key] = state
+	if member != "" {
+		m.jobConcQueued[member] = struct{}{}
+	}
 	return promoted, nil
+}
+
+func (m *memStore) ReleaseStaleJobConcurrencyHolder(_ context.Context, repositoryID int64, group, expectedHolderID string) (string, error) {
+	if repositoryID < 1 || repositoryID > 9007199254740991 || expectedHolderID == "" {
+		return "", redisstore.ErrBadInput
+	}
+	member, err := redisstore.JobConcurrencyQueuedMember(repositoryID, group)
+	if err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
+	state := copyJobConcurrencyState(m.jobConcurrency[key])
+	if state.Holder != "" && state.Holder != expectedHolderID {
+		return "", nil
+	}
+	if len(state.Pending) == 0 {
+		delete(m.jobConcurrency, key)
+		delete(m.jobConcQueued, member)
+		return "", nil
+	}
+	promoted := state.Pending[0].ID
+	state.Holder = promoted
+	state.Pending = state.Pending[1:]
+	m.jobConcurrency[key] = state
+	m.jobConcQueued[member] = struct{}{}
+	return promoted, nil
+}
+
+func scanMemStringSet(set map[string]struct{}, cursor string, limit int) ([]string, string, error) {
+	if limit < 1 {
+		return nil, "", redisstore.ErrBadInput
+	}
+	if strings.ContainsAny(cursor, "{}") {
+		return nil, "", redisstore.ErrBadInput
+	}
+	members := make([]string, 0, len(set))
+	for item := range set {
+		if cursor == "" || item > cursor {
+			members = append(members, item)
+		}
+	}
+	sort.Strings(members)
+	out := make([]string, 0, min(limit, len(members)))
+	var next string
+	for i, item := range members {
+		if i == limit {
+			next = members[i-1]
+			break
+		}
+		out = append(out, item)
+	}
+	return out, next, nil
+}
+
+func (m *memStore) ScanQueuedJobConcurrencyGroups(_ context.Context, cursor string, limit int) ([]redisstore.JobConcurrencyGroupRef, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	members, next, err := scanMemStringSet(m.jobConcQueued, cursor, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	refs := make([]redisstore.JobConcurrencyGroupRef, 0, len(members))
+	for _, member := range members {
+		repoID, group, err := redisstore.ParseJobConcurrencyQueuedMember(member)
+		if err != nil {
+			continue
+		}
+		refs = append(refs, redisstore.JobConcurrencyGroupRef{RepositoryID: repoID, Group: group})
+	}
+	return refs, next, nil
+}
+
+func (m *memStore) PruneQueuedJobConcurrencyGroup(ctx context.Context, repositoryID int64, group string) error {
+	return m.PruneIdleJobConcurrencyGroup(ctx, repositoryID, group, "")
+}
+
+func (m *memStore) PruneIdleJobConcurrencyGroup(_ context.Context, repositoryID int64, group, activeHolderID string) error {
+	member, err := redisstore.JobConcurrencyQueuedMember(repositoryID, group)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := strconv.FormatInt(repositoryID, 10) + "\x00" + strings.ToLower(group)
+	state := m.jobConcurrency[key]
+	if len(state.Pending) > 0 {
+		return nil
+	}
+	if state.Holder == "" || (activeHolderID != "" && state.Holder == activeHolderID) {
+		delete(m.jobConcQueued, member)
+	}
+	return nil
+}
+
+func (m *memStore) ListPullRequestJobIDs(_ context.Context, repositoryID, pullNumber int64, cursor string, limit int) ([]string, string, error) {
+	key, err := redisstore.JobPullRequestIndexKey(repositoryID, pullNumber)
+	if err != nil {
+		return nil, "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.jobPRIdx[key], cursor, limit)
+}
+
+func (m *memStore) PrunePullRequestJobIDs(_ context.Context, repositoryID, pullNumber int64, jobIDs ...string) error {
+	key, err := redisstore.JobPullRequestIndexKey(repositoryID, pullNumber)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range jobIDs {
+		m.removeSetMemberLocked(m.jobPRIdx, key, id)
+	}
+	return nil
+}
+
+func memDedupeIndexKeyForQuery(tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool) (string, error) {
+	if isImpact {
+		return redisstore.JobDedupeImpactIndexKey(tenantID, impactIdentitySHA256)
+	}
+	return redisstore.JobDedupeIdempotencyIndexKey(tenantID, idempotencyKey)
+}
+
+func (m *memStore) ListJobDedupeIDs(_ context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, cursor string, limit int) ([]string, string, error) {
+	key, err := memDedupeIndexKeyForQuery(tenantID, impactIdentitySHA256, idempotencyKey, isImpact)
+	if err != nil {
+		return nil, "", err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return scanMemStringSet(m.jobDedupeIdx[key], cursor, limit)
+}
+
+func (m *memStore) PruneJobDedupeIDs(_ context.Context, tenantID, impactIdentitySHA256, idempotencyKey string, isImpact bool, jobIDs ...string) error {
+	key, err := memDedupeIndexKeyForQuery(tenantID, impactIdentitySHA256, idempotencyKey, isImpact)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pruneDedupeErr != nil {
+		return m.pruneDedupeErr
+	}
+	for _, id := range jobIDs {
+		m.removeSetMemberLocked(m.jobDedupeIdx, key, id)
+	}
+	return nil
+}
+
+func (m *memStore) LoadTenantJobCounts(_ context.Context, tenantID string) (queued, active int64, err error) {
+	if tenantID == "" {
+		return 0, 0, redisstore.ErrBadInput
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := m.jobAdm[tenantID]
+	return counts["queued"], counts["active"], nil
 }
 
 func (m *memStore) JobConcurrencyIdentityActivated(context.Context) (bool, error) {
@@ -810,11 +1084,20 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 			m.moveJobAdmissionLocked(tenantID, item.oldClass, "none")
 		}
 		if oldJob, err := decodeMemJobPayload(item.entry.payload); err == nil {
+			m.removeJobSecondaryIndexesLocked(oldJob)
 			m.releaseJobConcurrencyJobLocked(oldJob)
 		}
 	}
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: 1, payload: append(json.RawMessage(nil), payload...), lifecycle: m.nextLifecycleLocked(domain.KindJob, env.ID)}
 	counts[admissionClass]++
+	if prKey, ok := memJobPRIndexKey(admitted); ok {
+		m.addSetMemberLocked(m.jobPRIdx, prKey, env.ID)
+	}
+	if admissionClass == "queued" {
+		if dedupeKey, ok := memJobDedupeIndexKey(admitted); ok {
+			m.addSetMemberLocked(m.jobDedupeIdx, dedupeKey, env.ID)
+		}
+	}
 	if concEnabled {
 		state := copyJobConcurrencyState(m.jobConcurrency[concKey])
 		if initialConc.Holder != "" || len(initialConc.Pending) > 0 {
@@ -823,6 +1106,9 @@ func (m *memStore) CreateJobAdmission(_ context.Context, payload json.RawMessage
 			state.Holder = env.ID
 		}
 		m.jobConcurrency[concKey] = state
+		if member, ok := memJobConcQueuedMember(admitted); ok && (admissionClass == "queued" || len(state.Pending) > 0) {
+			m.jobConcQueued[member] = struct{}{}
+		}
 	}
 	m.writes++
 	return nil
@@ -850,7 +1136,27 @@ func (m *memStore) SaveJobAdmission(_ context.Context, payload json.RawMessage, 
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
 	if newClass == "none" {
+		m.removeJobSecondaryIndexesLocked(job)
 		m.releaseJobConcurrencyJobLocked(job)
+	} else if newClass != "queued" {
+		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
+			m.removeSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
+		}
+		if member, ok := memJobConcQueuedMember(job); ok {
+			if key, ok := memJobConcurrencyKey(job); ok {
+				state := m.jobConcurrency[key]
+				if state.Holder == job.ID && len(state.Pending) == 0 {
+					delete(m.jobConcQueued, member)
+				}
+			}
+		}
+	} else {
+		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
+			m.addSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
+		}
+		if member, ok := memJobConcQueuedMember(job); ok {
+			m.jobConcQueued[member] = struct{}{}
+		}
 	}
 	m.writes++
 	return next, nil
@@ -873,6 +1179,7 @@ func (m *memStore) RemoveJobAdmission(_ context.Context, id string, ifMatch int6
 	job.ID = id
 	delete(m.entities[domain.KindJob], id)
 	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
+	m.removeJobSecondaryIndexesLocked(job)
 	m.releaseJobConcurrencyJobLocked(job)
 	m.writes++
 	return nil
@@ -906,7 +1213,27 @@ func (m *memStore) SaveJobAdmissionWithJournal(_ context.Context, payload json.R
 	m.entities[domain.KindJob][env.ID] = memEntry{rev: next, payload: append(json.RawMessage(nil), payload...), lifecycle: ent.lifecycle}
 	m.moveJobAdmissionLocked(tenantID, oldClass, newClass)
 	if newClass == "none" {
+		m.removeJobSecondaryIndexesLocked(job)
 		m.releaseJobConcurrencyJobLocked(job)
+	} else if newClass != "queued" {
+		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
+			m.removeSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
+		}
+		if member, ok := memJobConcQueuedMember(job); ok {
+			if key, ok := memJobConcurrencyKey(job); ok {
+				state := m.jobConcurrency[key]
+				if state.Holder == job.ID && len(state.Pending) == 0 {
+					delete(m.jobConcQueued, member)
+				}
+			}
+		}
+	} else {
+		if dedupeKey, ok := memJobDedupeIndexKey(job); ok {
+			m.addSetMemberLocked(m.jobDedupeIdx, dedupeKey, job.ID)
+		}
+		if member, ok := memJobConcQueuedMember(job); ok {
+			m.jobConcQueued[member] = struct{}{}
+		}
 	}
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true
@@ -937,6 +1264,7 @@ func (m *memStore) RemoveJobAdmissionWithJournal(_ context.Context, id string, i
 	job.ID = id
 	delete(m.entities[domain.KindJob], id)
 	m.moveJobAdmissionLocked(tenantID, oldClass, "none")
+	m.removeJobSecondaryIndexesLocked(job)
 	m.releaseJobConcurrencyJobLocked(job)
 	m.journalBucketLocked(domain.KindJob)[mutationID] = append(json.RawMessage(nil), journal...)
 	m.journalPend[domain.KindJob][mutationID] = true
